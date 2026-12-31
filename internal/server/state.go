@@ -40,6 +40,8 @@ type State struct {
 	Storages  []*Storage `json:"storages"`
 	NextID    int        `json:"nextId"`
 	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
+
+	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 }
 
 type Settings struct {

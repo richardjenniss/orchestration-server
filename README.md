@@ -50,6 +50,7 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
 | Drive restore | A backup back to a drive of the same or another client, after you confirm the drive. |
+| BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |

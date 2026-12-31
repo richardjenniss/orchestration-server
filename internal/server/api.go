@@ -236,6 +236,8 @@ type clientView struct {
 	Restore       *JobRecord       `json:"restore"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
+
+	BitLockerKeys []BitLockerKeyView `json:"bitLockerKeys"`
 }
 
 type storageView struct {
@@ -336,7 +338,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c)}
+			BackupTargets: s.backupTargets(st, c), BitLockerKeys: st.bitLockerKeys(c)}
 		if c.Deploy != nil {
 			d := *c.Deploy
 			d.Token = ""
@@ -464,6 +466,7 @@ func (s *Server) api() http.Handler {
 			}
 		}
 		if s.save(w, func(st *State) error {
+			st.dropBitLockerKeys(id)
 			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
 			return nil
 		}) {
@@ -475,6 +478,7 @@ func (s *Server) api() http.Handler {
 	})
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
 	s.windowsRoutes(mux)
+	s.bitLockerRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
 
@@ -562,16 +566,19 @@ func (s *Server) api() http.Handler {
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
 	// ---- backup and power ----
-	mux.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
-		b, err := json.MarshalIndent(s.store.Get(), "", " ")
-		if err != nil {
-			httpError(w, http.StatusInternalServerError, err)
+	mux.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) { s.sendBackup(w, "") })
+	mux.HandleFunc("POST /api/backup", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Password string `json:"password"`
+		}
+		if !readJSON(w, r, &in) {
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Disposition", `attachment; filename="orchestration-backup-`+time.Now().Format("2006-01-02")+`.json"`)
-		w.Write(b)
+		if err := checkPassword(in.Password); err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		s.sendBackup(w, in.Password)
 	})
 	mux.HandleFunc("POST /api/restore", s.handleRestore)
 	mux.HandleFunc("POST /api/server/{action}", func(w http.ResponseWriter, r *http.Request) {
@@ -737,7 +744,15 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err)
 		return
 	}
-	in, err := decodeState(b)
+	var in *State
+	b, err = openBackup(b)
+	if errors.Is(err, errBackupPassword) {
+		httpError(w, http.StatusForbidden, err)
+		return
+	}
+	if err == nil {
+		in, err = decodeState(b)
+	}
 	if err == nil {
 		err = checkBackup(in)
 	}
@@ -763,6 +778,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 				c.Deploy.fail(errors.New("the server's settings were restored from a backup in the meantime"))
 			}
 		}
+		in.keepBitLockerKeys(st)
 		*st = *in
 		return nil
 	}) {
@@ -798,6 +814,14 @@ func checkBackup(s *State) error {
 		}
 		if d := c.Deploy; d != nil && (d.ESP != "" && !partUUIDRE.MatchString(d.ESP) || d.BIOSDrive != "" && !biosDriveRE.MatchString(d.BIOSDrive)) {
 			return errors.New("its client list is damaged")
+		}
+	}
+	for _, k := range s.BitLocker {
+		if k == nil || len(k.KeyIDs) == 0 || slices.ContainsFunc(k.KeyIDs, func(id string) bool { return !keyIDRE.MatchString(id) }) {
+			return errors.New("its list of BitLocker keys is damaged")
+		}
+		if _, err := parseRecoveryKey(k.Key); err != nil {
+			return errors.New("its list of BitLocker keys is damaged")
 		}
 	}
 	for _, a := range s.Answers {
