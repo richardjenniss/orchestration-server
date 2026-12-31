@@ -5,6 +5,8 @@
 # drive never needs to be rewritten.
 # Boot files look at this: sanboot --uuid finds any drive (see find-drive.patch).
 set orch-finder 1
+# The server gives no file to network boot to an iPXE that says this.
+set user-class orchestration
 echo
 echo Orchestration client: looking for the orchestration server...
 :retry

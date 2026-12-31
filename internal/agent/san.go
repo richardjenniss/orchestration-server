@@ -71,6 +71,7 @@ func (m *sanManager) apply(c *proto.SANConfig) error {
 		m.clear()
 		if len(c.Targets) > 0 {
 			for _, x := range []string{"target_core_iblock", "iscsi_target_mod"} {
+				os.MkdirAll("/etc/target", 0o700) // the module complains on the screen without it
 				if out, err := exec.Command("modprobe", x).CombinedOutput(); err != nil {
 					return fmt.Errorf("could not load the iSCSI target: %s", strings.TrimSpace(string(out)))
 				}

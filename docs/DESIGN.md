@@ -2,7 +2,11 @@
 
 ## How a client boots
 
-1. The iPXE drive asks for an address. Kea answers and names the server.
+1. The machine boots from the network, or from the iPXE drive. For network boot, Kea hands out
+   `ipxe/undionly.kpxe` (BIOS) or `ipxe/snponly.efi` (UEFI) by the type of firmware. Our iPXE marks itself
+   with the user class `orchestration` and gets no boot file, or it would load itself forever. Many adapters and
+   VMs have another iPXE built in, and those do get the file. A VM on a client gets none.
+   iPXE then asks for an address, and the answer names the server.
 2. iPXE loads `boot.ipxe` from TFTP. That script tries `clients/uuid-<uuid>.ipxe`, then
    `clients/mac-<mac>.ipxe`, then `new-client.ipxe`. The drive itself never needs an update.
 3. A new client starts the default orchestration, the QEMU hypervisor. A client without an orchestration
@@ -15,6 +19,31 @@ Deleting a client removes its record and its boot file. The machine then takes s
 
 The server rewrites the boot files whenever something changes. Some boards ship with a placeholder UUID, or
 two boards share one. Those clients are identified by MAC address instead.
+
+## The boot menu
+
+A client has one choice for every start and, if set, one for the next start. The hypervisor, iSCSI storage and
+"none" are the same Linux with a different `orch.mode`. For the client's own systems the boot file asks the server
+at `/start/<token>/<id>`, which uses up the one-time choice and records the start. If the server doesn't answer,
+the choice for every start is in the boot file too.
+
+iPXE finds a drive by its identifier (GPT) or its signature (MBR), not by its number, because numbers change when
+a USB drive is plugged in. `image/ipxe/find-drive.patch` adds this. iPXE drives made before this patch load
+the newer iPXE from the server first. On UEFI the file that the firmware's own entry names is tried first, then
+the usual ones of Windows and the large Linux distributions, then `BOOTX64.EFI`.
+
+If nothing starts, the boot file continues to the hypervisor and the web interface says so. That can't work when
+a BIOS drive has boot code that starts and then hangs.
+
+## iSCSI storage
+
+The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the
+list each time the client connects, so the export starts by itself after a restart. Only confirmed drives are
+exported, never the iPXE drive. Exported drives can't be tested, backed up or erased.
+
+LIO has no limit of one computer per target. The agent looks once a second: while a computer is connected, no new
+one may log in. Two computers that connect within the same second can both get in. After a computer lost its power,
+the drive is locked until LIO notices, which can take about half a minute.
 
 ## Connections
 
@@ -68,9 +97,8 @@ An installation has two halves:
    client. Windows now finds the real hardware and finishes its setup. If the answer file signs in once by
    itself, Windows then calls the server at `/windows/<key>/ready`.
 
-With UEFI, iPXE finds the drive by the identifier of its EFI partition. With BIOS it uses the drive number that
-the BIOS reported while Linux ran, or tries the second and then the first drive. The agent also adds Windows to
-the UEFI boot menu, in the last place, so that the iPXE drive stays first and the server keeps control.
+The drive becomes the client's choice for every start (see "The boot menu"). The agent also adds Windows to
+the UEFI boot menu, in the last place, so that network boot or the iPXE drive stays first and the server keeps control.
 
 If the client loses power while Windows is copied, the installation counts as failed and does not start again
 by itself.
@@ -114,6 +142,7 @@ same drive normally leaves that area alone, and the server finds its settings ag
 
 - Everything rests on the client network being isolated. TFTP and the boot images are not encrypted, so
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
+- iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
 - A VM with an adapter on the client network is on that network too.
 - An administrator can run any command as root on a client, through the backup command.
 - Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are

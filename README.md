@@ -1,25 +1,27 @@
 # Orchestration Server
 
 A Linux you boot from a USB drive. It turns a machine into a server that network-boots other machines and
-runs a virtual machine on each of them, or installs Windows on them, all controlled from one web interface.
+runs a virtual machine on each of them, installs Windows on them, starts their own systems or turns them into
+iSCSI storage, all controlled from one web interface.
 
 ```
  Server ───────── network switch ───────── Client
    │              (one isolated VLAN)         │
- USB: orchestration-server.iso      USB: orchestration-client-ipxe.iso
+ USB: orchestration-server.iso      network boot, or USB: orchestration-client-ipxe.iso
 ```
 
 ## Getting started
 
 1. Get the two images from the repository's **Releases** page, or [build them](docs/BUILDING.md).
-2. Write `orchestration-server.iso` to a USB drive of 4 GB or more, and `orchestration-client-ipxe.iso` to one
-   for each client. [balenaEtcher](https://etcher.balena.io) works, and so does [Rufus](https://rufus.ie). If
+2. Write `orchestration-server.iso` to a USB drive of 4 GB or more. Clients that can't boot from the network
+   need a USB drive with `orchestration-client-ipxe.iso`. [balenaEtcher](https://etcher.balena.io) works, and so does [Rufus](https://rufus.ie). If
    Rufus asks for a mode, choose **DD image**. **This erases the USB drive.**
 3. Start the server from its drive. The screen asks which network adapter the clients are on and for an
    administrator password. Then it shows the address of the web interface, `https://10.77.0.1` by default.
 4. Connect your own computer to the same network and open that address. The browser warns about the
    certificate once, because the server made it itself.
-5. Start a client from its iPXE drive. It appears in the list with its hardware and runs the QEMU hypervisor.
+5. In the client's BIOS setup, turn Secure Boot off, turn network boot (PXE) on and put it first in the boot
+   order. Or put the USB drive first. Start the client. It appears in the list with its hardware and runs the QEMU hypervisor.
 6. Under **Storage**, add the USB drive, NAS or Windows share that holds your ISO files.
 7. Open the client. Under **Hardware**, choose an ISO or a local drive to boot from. Press **Start**, then
    **Console**.
@@ -31,7 +33,7 @@ To install Windows on a client's own drive instead:
    privacy, looks, apps to remove, your own scripts and more.
 3. Open **Windows** on the client, choose the answer file and the drive, and confirm. **The drive is erased.**
 
-The client then starts Windows from its own drive each time, until you give it another orchestration.
+The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
 That copy asks which drive to erase.
 
@@ -49,6 +51,10 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | Hardware list | Everything Linux finds on a client. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a VHDX file on a USB drive, NAS or Windows share. The `qemu-img` command can be edited. |
+| Boot menu | What a client starts, every time or only the next time: the hypervisor, one of its own drives, an entry of its UEFI firmware, a USB drive, or iSCSI storage. If its own system can't be started, the hypervisor starts instead. |
+| Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
+| Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |
+| iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -163,7 +164,7 @@ func (c *Client) choiceName(choice string) string {
 		} else if c.Deploy != nil && c.Deploy.Disk == path {
 			name = c.Deploy.Edition + " on " + c.Deploy.DiskName
 		} else {
-			name = "a drive that is not in this client any more"
+			name = "Missing drive (" + filepath.Base(path) + ")"
 		}
 	case strings.HasPrefix(choice, choiceEFI):
 		name = "UEFI entry"

@@ -210,8 +210,9 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 }
 
 // netbootClasses give iPXE to machines that boot from the network by
-// themselves. Their second request comes from that iPXE, which has its script
-// inside and needs no file name. VMs on the clients are left out: a VM without
+// themselves. Their second request comes from that iPXE, which names itself
+// (image/ipxe/embed.ipxe) and needs no file any more. Some network adapters and
+// virtual machines have an iPXE of their own, and those do need ours. VMs on the clients are left out: a VM without
 // a system would otherwise become a client too.
 func netbootClasses(s *State) []m {
 	var vms []string
@@ -223,7 +224,7 @@ func netbootClasses(s *State) []m {
 		}
 	}
 	var out []m
-	not := "not (option[77].text == 'iPXE')"
+	not := "not (option[77].text == 'orchestration')"
 	if len(vms) > 0 {
 		out = append(out, m{"name": "vm", "test": strings.Join(vms, " or ")})
 		not += " and not member('vm')"
