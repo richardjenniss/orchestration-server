@@ -59,6 +59,7 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | Hardware list | Everything Linux finds on a client. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a VHDX file on a USB drive, NAS or Windows share. The `qemu-img` command can be edited. |
+| BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
 | Software | winget packages and package lists, installed silently on one or more PCs, with a result for each package. |

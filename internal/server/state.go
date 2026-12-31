@@ -42,6 +42,8 @@ type State struct {
 	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
 	WinKey    string     `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
 	Software  *Software  `json:"software,omitempty"`
+
+	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 }
 
 type Settings struct {

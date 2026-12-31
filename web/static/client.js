@@ -3,6 +3,7 @@ import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, pan
 import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
 import { winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
+import { bitLockerPanel } from './bitlocker.js';
 import RFB from './novnc/core/rfb.js';
 
 const HYP = 'qemu-hypervisor';
@@ -39,7 +40,7 @@ async function act(c, action, refresh, force) {
 }
 export async function deleteClient(c, refresh) {
   const again = check('Also restart the machine, so that it starts fresh right away', true);
-  const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'Its inventory, VM hardware and settings are deleted from this server. The machine\'s own drives are not touched.'),
+  const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'Its inventory, VM hardware, settings and saved BitLocker keys are deleted from this server. The machine\'s own drives are not touched.'),
     h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : c.windows?.online ? 'It comes back as a new client within seconds, because the agent in its Windows runs. To prevent that, remove the agent in Windows first.' : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
     c.online && vmOf(c)?.state !== 'stopped' ? h('p', {}, 'Its VM is running. Restarting the machine is like pulling the VM\'s power plug.') : null);
   if (!await confirmBox(`Delete ${c.id} (${c.name})`, text, 'Delete client', true)) return;
@@ -196,6 +197,7 @@ function foundHardware(c, refresh) {
       panel('Processor and memory', h('div', { class: 'in' }, list([['Processor', i.cpu], ['Layout', `${i.sockets} socket${i.sockets > 1 ? 's' : ''}, ${i.cores} cores, ${i.threads} threads`], ['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.'], ['Memory', bytes(i.memoryBytes)], ['Graphics', i.gpus.length ? i.gpus.map(g => h('div', {}, g)) : 'None found']])))),
     panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, d.transport === 'usb' ? 'USB drive' : `${(d.transport || '').toUpperCase()} ${d.rotational ? 'hard disk' : 'solid state'}`), h('td', { class: 'num' }, bytes(d.sizeBytes)),
       h('td', {}, d.partitions.map(p => `${p.name}${p.fsType ? ' ' + p.fsType : ''}${p.label ? ` "${p.label}"` : ''}`).join(', ') || 'None'), h('td', {}, d.bootDrive ? 'iPXE start' : inVM(d) ? 'VM' : h('span', { class: 'muted' }, 'Nothing')))), 'No drives found.')),
+    bitLockerPanel(c, refresh),
     panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used by'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.speedMb > 0 ? `${n.speedMb} Mb/s` : ''),
       h('td', {}, [n.boot || n.mac === c.bootMac ? 'Hypervisor' : '', nicInVM(n) ? 'VM' : ''].filter(Boolean).join(' and ') || h('span', { class: 'muted' }, 'Nothing')))), 'None')),
     mods.length ? panel('Memory modules', table(['Slot', '#Size', 'Type', '#Speed', 'Maker', 'Part number'], mods.map(m => h('tr', {}, h('td', {}, m.slot), m.sizeBytes ? [h('td', { class: 'num' }, bytes(m.sizeBytes, 0)), h('td', {}, m.type), h('td', { class: 'num' }, m.speedMt ? `${m.speedMt} MT/s` : ''), h('td', {}, m.maker), h('td', { class: 'mono' }, m.part)] : h('td', { colspan: 5, class: 'muted' }, 'Empty'))), '')) : null,

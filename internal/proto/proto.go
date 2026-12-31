@@ -38,6 +38,8 @@ const (
 	CmdTest       = "job.test"
 	CmdBackup     = "job.backup"
 	CmdJobCancel  = "job.cancel"
+
+	CmdBitLockerTest = "bitlocker.test"
 )
 
 // Message is the envelope for everything on the control connection.
@@ -130,6 +132,24 @@ type Partition struct {
 	SizeBytes uint64 `json:"sizeBytes"`
 	FSType    string `json:"fsType"`
 	Label     string `json:"label"`
+
+	BitLocker *BitLocker `json:"bitLocker,omitempty"` // only when it is encrypted with BitLocker
+}
+
+// BitLocker describes an encrypted partition.
+type BitLocker struct {
+	// KeyIDs name the recovery keys that open it, in lower case. Windows shows
+	// the ID on its recovery screen and stores it next to the key.
+	KeyIDs []string `json:"keyIds"`
+	// ClearKey means that the protection is suspended or was never finished, so
+	// that anyone can open the drive.
+	ClearKey bool `json:"clearKey"`
+}
+
+// BitLockerTest asks a client whether a recovery key opens a partition.
+type BitLockerTest struct {
+	Path string `json:"path"`
+	Key  string `json:"key"`
 }
 
 type NIC struct {

@@ -136,6 +136,7 @@ const network = {
 const admin = {
   open(el, { refresh }) {
     const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Backup file' });
+    const seal = h('input', { type: 'password', autocomplete: 'new-password' }), unseal = h('input', { type: 'password', autocomplete: 'off' });
     const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true }), a = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 }), b = h('input', { type: 'password', autocomplete: 'new-password', required: true });
     const power = (action, title, label) => async () => {
       if (!await confirmBox(title, 'Virtual machines on the clients keep running, but you can\'t manage them until the server is back. A VM that uses an ISO from this server\'s USB drive waits for it.', label, true)) return;
@@ -143,12 +144,17 @@ const admin = {
     };
     el.replaceChildren(
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares and Windows answer files, and the keys of your Windows PCs, so keep it somewhere safe.'),
-        h('a', { class: 'btn primary', href: '/api/backup', download: '', style: 'text-decoration:none;display:inline-block' }, 'Download backup'))),
-      panel('Restore', h('div', { class: 'in' }, form([field('Backup file', file, 'Replaces everything saved on this server. Your current password stays.')], async () => {
+        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys are left out.')], async () => {
+          if (!seal.value) { h('a', { href: '/api/backup', download: '' }).click(); return; }
+          const data = await api('POST', '/backup', { password: seal.value }), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+          h('a', { href: url, download: `orchestration-backup-${new Date().toISOString().slice(0, 10)}.json` }).click();
+          setTimeout(() => URL.revokeObjectURL(url), 60000); seal.value = '';
+        }, 'Download backup'))),
+      panel('Restore', h('div', { class: 'in' }, form([field('Backup file', file, 'Replaces everything saved on this server. Your current password stays.'), field('Password', unseal, 'Only for a backup that was made with one.')], async () => {
         if (!file.files[0]) throw new Error('choose a backup file first');
         if (!await confirmBox('Restore this backup', 'All clients, settings and storage on this server are replaced by the ones in the backup.', 'Restore', true)) return;
-        await api('POST', '/restore', file.files[0]);
-        file.value = ''; toast('Backup restored'); refresh();
+        await api('POST', '/restore', unseal.value ? { password: unseal.value, backup: await file.files[0].text().then(JSON.parse).catch(() => { throw new Error('this is not a backup file'); }) } : file.files[0]);
+        file.value = unseal.value = ''; toast('Backup restored'); refresh();
       }, 'Restore backup'))),
       panel('Administrator password', h('div', { class: 'in' }, form([field('Current password', cur), field('New password', a, 'At least 8 characters.'), field('New password again', b)], async () => {
         if (a.value !== b.value) throw new Error('the two new passwords are different');
