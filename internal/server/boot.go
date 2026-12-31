@@ -639,8 +639,8 @@ func (c *Client) bootView(a *agentConn) bootView {
 		v.Next, v.HasNext = c.choiceName(c.Next.Choice), true
 	}
 	if back := c.wayBack(); c.Back != nil {
-		again := c.Restore != nil && (c.Restore.State == proto.JobRunning || c.Restore.State == proto.JobWaiting)
-		v.Back, v.Stays = c.choiceName(c.Back.Choice), c.Back.Broken && !again
+		r := c.Restore
+		v.Back, v.Stays = c.choiceName(c.Back.Choice), c.Back.Broken && r != nil && (r.State == proto.JobFailed || r.State == proto.JobCanceled)
 		v.Returning = !v.Stays
 	} else if back != "" {
 		v.Back = c.choiceName(back)

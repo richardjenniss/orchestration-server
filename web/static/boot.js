@@ -38,8 +38,8 @@ export function bootNotes(c, refresh) {
   const b = c.boot, out = [], w = waiting(c);
   if (w) return [h('div', { class: 'note' }, h('span', {}, `This PC restarts into the hypervisor for a ${w.kind}.${b.returning ? ` After that it goes back to ${b.back}.` : ''}`), button('Show', () => { location.hash = `client/${c.id}/backup`; }))];
   if (c.online && b.fallback) out.push(h('div', { class: 'note bad' }, h('span', {}, `Nothing could be started from ${b.last?.failed ? b.last.name : 'the chosen drive'}, so the QEMU hypervisor started instead. Check the boot menu, or restart the client to try again.`), button('Boot menu', () => { location.hash = `client/${c.id}/boot`; })));
-  if (b.hasNext) out.push(h('div', { class: 'note' }, h('span', {}, `Next start only: ${b.next}. After that: ${b.name}.`), up(c) ? button('Restart now', () => restart(c, refresh), 'primary') : null));
-  else if (c.online && b.stays) out.push(h('div', { class: 'note warn' }, h('span', {}, `This client stays in the hypervisor, because a restore was not finished and its drive may not start. Restore again. After that it goes back to ${b.back}.`), button('Show', () => { location.hash = `client/${c.id}/backup`; })));
+  if (c.online && b.stays) out.push(h('div', { class: 'note warn' }, h('span', {}, `This client stays in the hypervisor, because a restore was not finished and its drive may not start. Restore again. After that it goes back to ${b.back}.`), button('Show', () => { location.hash = `client/${c.id}/backup`; })));
+  else if (b.hasNext) out.push(h('div', { class: 'note' }, h('span', {}, `Next start only: ${b.next}. After that: ${b.name}.`), up(c) ? button('Restart now', () => restart(c, refresh), 'primary') : null));
   else if (c.online && b.once && !b.returning) out.push(h('div', { class: 'note' }, h('span', {}, `This was chosen for one start. The next start is ${b.name} again.`)));
   return out;
 }
