@@ -39,7 +39,7 @@ a BIOS drive has boot code that starts and then hangs.
 
 The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the
 list each time the client connects, so the export starts by itself after a restart. Only confirmed drives are
-exported, never the iPXE drive. Exported drives can't be tested, backed up or erased.
+exported, never the iPXE drive. Exported drives can't be tested or backed up, and Windows can't be installed while a computer is connected.
 
 LIO has no limit of one computer per target. The agent looks once a second: while a computer is connected, no new
 one may log in. Two computers that connect within the same second can both get in. After a computer lost its power,
