@@ -6,3 +6,4 @@ echo orchestration-client > "$r/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 orchestration-client\n' > "$r/etc/hosts"
 chroot "$r" systemctl --quiet mask systemd-networkd-wait-online.service getty@tty1.service nfs-blkmap.service
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-net orch-agent
+ln -sf orch-agent "$r/usr/local/bin/drive-image" # what the partclone commands call

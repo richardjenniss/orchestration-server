@@ -17,16 +17,16 @@ import (
 
 const stateVersion = 1
 
-// Orchestrations a client can be assigned.
+// Orchestrations a client can be assigned. Systems on its own drives are in boot.go.
 const (
 	OrchNone       = ""
 	OrchHypervisor = "qemu-hypervisor"
-	OrchWindows    = "windows" // start from the client's own drive, once Windows is on it
+	OrchStorage    = "iscsi-storage" // see san.go
 
 	OrchDefault = OrchHypervisor // for new clients
 )
 
-var orchNames = map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor", OrchWindows: "Windows on its own drive"}
+var orchNames = map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor", OrchStorage: "iSCSI storage"}
 
 // State is everything that is saved on the server's boot USB.
 type State struct {
@@ -82,10 +82,14 @@ type Client struct {
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
 	Deploy        *Deploy          `json:"deploy,omitempty"`
-	Test          *JobRecord       `json:"test,omitempty"`   // the last hardware test
-	Backup        *JobRecord       `json:"backup,omitempty"` // the last drive backup
+	Test          *JobRecord       `json:"test,omitempty"`    // the last hardware test
+	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup
+	Restore       *JobRecord       `json:"restore,omitempty"` // the last drive restore
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 	Console       proto.Console    `json:"console"`
+	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
+	LastStart     *LastStart       `json:"lastStart,omitempty"`
+	SAN           *SAN             `json:"san,omitempty"`
 }
 
 type Storage struct {
@@ -288,6 +292,7 @@ func decodeState(b []byte) (*State, error) {
 	if st.Version != stateVersion {
 		return nil, fmt.Errorf("saved data has version %d, this server understands %d", st.Version, stateVersion)
 	}
+	migrateBoot(&st)
 	return &st, nil
 }
 

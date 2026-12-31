@@ -1,6 +1,7 @@
 // The VM's console: screen, on-screen keyboard, pasting text, USB devices.
 import { h, api, toast, sentence, button, table, meter, field, select, check, form, modal } from './ui.js';
 import { vmOf } from './client.js';
+import { isStorage } from './boot.js';
 import RFB from './novnc/core/rfb.js';
 import { keyboardPanel, loadKeyboards } from './keyboard.js';
 
@@ -101,7 +102,7 @@ export const consoleTab = {
         c = next;
         const vm = vmOf(c), on = vm && vm.state !== 'stopped', u = vm?.unlock;
         if (on && !rfb && Date.now() > wait) connect();
-        else if (!on && !connected) show(!c.online ? 'The client is offline.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : 'The VM is stopped. Start it to see its screen.');
+        else if (!on && !connected) show(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : 'The VM is stopped. Start it to see its screen.');
         const parts = (c.inventory?.disks || []).filter(d => vm?.config?.disks?.some(x => x.path === d.path)).flatMap(d => d.partitions).flatMap(p => p.bitLocker?.keyIds || []);
         unlock.hidden = !on || !c.bitLockerKeys.some(k => k.keyIds.some(i => parts.includes(i)));
         unlock.disabled = !!vm?.typing;

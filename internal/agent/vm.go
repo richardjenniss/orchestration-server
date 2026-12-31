@@ -149,6 +149,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 			v.saveNVRAM()
 			v.cleanup()
 			v.endInstall()
+			v.rereadTables()
 			v.mu.Lock()
 			v.cfg, v.st = nil, proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}
 			v.mu.Unlock()

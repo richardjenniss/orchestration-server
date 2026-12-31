@@ -206,3 +206,5 @@ fieldset.script { margin-bottom: 16px; }
 .osk .r button:hover { background: var(--hover); } .osk .r button.down, .osk .r button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .osk .r button.down *, .osk .r button[aria-pressed=true] * { color: inherit; }
 @media (max-width: 760px) { .osk { padding: 4px; gap: 2px; } .osk .r { gap: 2px; } .osk .r button { font-size: 11px; gap: 2px; } .osk .r button span, .osk .r button small { font-size: 10px; } }
+fieldset.choices { border: 0; padding: 0; margin: 0 0 14px; } fieldset.choices legend { padding: 0; font-weight: 600; margin-bottom: 4px; }
+label.check .hint { margin-top: 1px; }

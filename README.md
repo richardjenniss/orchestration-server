@@ -1,25 +1,27 @@
 # Orchestration Server
 
 A Linux you boot from a USB drive. It turns a machine into a server that network-boots other machines and
-runs a virtual machine on each of them, or installs Windows on them, all controlled from one web interface.
+runs a virtual machine on each of them, installs Windows on them, starts their own systems or turns them into
+iSCSI storage, all controlled from one web interface.
 
 ```
  Server ───────── network switch ───────── Client
    │              (one isolated VLAN)         │
- USB: orchestration-server.iso      USB: orchestration-client-ipxe.iso
+ USB: orchestration-server.iso      network boot, or USB: orchestration-client-ipxe.iso
 ```
 
 ## Getting started
 
 1. Get the two images from the repository's **Releases** page, or [build them](docs/BUILDING.md).
-2. Write `orchestration-server.iso` to a USB drive of 4 GB or more, and `orchestration-client-ipxe.iso` to one
-   for each client. [balenaEtcher](https://etcher.balena.io) works, and so does [Rufus](https://rufus.ie). If
+2. Write `orchestration-server.iso` to a USB drive of 4 GB or more. Clients that can't boot from the network
+   need a USB drive with `orchestration-client-ipxe.iso`. [balenaEtcher](https://etcher.balena.io) works, and so does [Rufus](https://rufus.ie). If
    Rufus asks for a mode, choose **DD image**. **This erases the USB drive.**
 3. Start the server from its drive. The screen asks which network adapter the clients are on and for an
    administrator password. Then it shows the address of the web interface, `https://10.77.0.1` by default.
 4. Connect your own computer to the same network and open that address. The browser warns about the
    certificate once, because the server made it itself.
-5. Start a client from its iPXE drive. It appears in the list with its hardware and runs the QEMU hypervisor.
+5. In the client's BIOS setup, turn Secure Boot off, turn network boot (PXE) on and put it first in the boot
+   order. Or put the USB drive first. Start the client. It appears in the list with its hardware and runs the QEMU hypervisor.
 6. Under **Storage**, add the USB drive, NAS or Windows share that holds your ISO files.
 7. Open the client. Under **Hardware**, choose an ISO or a local drive to boot from. Press **Start**, then
    **Console**.
@@ -31,7 +33,7 @@ To install Windows on a client's own drive instead:
    privacy, looks, apps to remove, your own scripts and more.
 3. Open **Windows** on the client, choose the answer file and the drive, and confirm. **The drive is erased.**
 
-The client then starts Windows from its own drive each time, until you give it another orchestration.
+The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
 That copy asks which drive to erase.
 
@@ -48,7 +50,12 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | New clients | Start the QEMU hypervisor and report their hardware. |
 | Hardware list | Everything Linux finds on a client. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
-| Drive backup | A client's drive to a VHDX file on a USB drive, NAS or Windows share. The `qemu-img` command can be edited. |
+| Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
+| Drive restore | A backup back to a drive of the same or another client, after you confirm the drive. |
+| Boot menu | What a client starts, every time or only the next time: the hypervisor, one of its own drives, an entry of its UEFI firmware, a USB drive, or iSCSI storage. If its own system can't be started, the hypervisor starts instead. |
+| Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
+| Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |
+| iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. |
 | BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it, and typed in for you when a VM starts Windows from that drive. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
@@ -65,6 +72,34 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 
 A paused VM's memory is not saved to disk. See
 [docs/DESIGN.md](docs/DESIGN.md) for how the parts fit together and its security limits.
+
+## Backing up and restoring drives
+
+Open **Backup** on the client. The VM must be stopped.
+
+| Method | Result | Good for |
+|---|---|---|
+| `qemu-img` | One VHDX file without the empty space | Windows PCs, and drives you want to open in Windows or Hyper-V. Preselected for drives with Windows partitions. |
+| `partclone` | A folder with the partition table and one compressed file per partition, used space only | Fast and small backups. Preselected for other drives. |
+| `dd` | One compressed file with every byte | Exact copies, unusual or damaged drives |
+
+To restore, choose the backup and a drive that is at least as large as the original. **Everything on that drive is
+erased.** The backup can come from another client, so you can also copy a prepared PC. VHDX files from version 1.1
+and 1.2 work too. The copy has the same identifiers as the original, so don't start a PC with both drives in it.
+
+**Before you attach a VHDX file in Hyper-V or Windows**, run this in an administrator Command Prompt on the PC where
+the file is stored:
+
+```
+fsutil sparse setflag "C:\path\to\file.vhdx" 0
+```
+
+Otherwise you may get the error "The requested operation could not be completed due to a virtual disk system
+limitation. Virtual hard disk files must be uncompressed and unencrypted and must not be sparse". The backup avoids
+that flag where it can, but copying the file can set it again.
+
+In Hyper-V, choose a Generation 2 virtual machine for a drive that starts with UEFI, and Generation 1 for one that
+starts with BIOS. The web interface shows the right one next to the backup.
 
 ## Updating the server
 

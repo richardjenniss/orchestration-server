@@ -75,8 +75,8 @@ func TestDeployment(t *testing.T) {
 			t.Errorf("drive %q accepted", bad)
 		}
 	}
-	if w := do(t, api, "PATCH", "/api/clients/100", `{"orchestration":"windows"}`); w.Code != 400 {
-		t.Error("Windows can be chosen although it is not installed")
+	if w := do(t, api, "PATCH", "/api/clients/100", `{"orchestration":"drive:/dev/sdb"}`); w.Code != 400 {
+		t.Error("the iPXE drive can be chosen")
 	}
 	if c := post("/dev/sda"); c != 200 {
 		t.Fatal(c)
@@ -108,7 +108,7 @@ func TestDeployment(t *testing.T) {
 	}
 	esp := "0a1b2c3d-0000-1111-2222-0123456789ab"
 	s.installReport(100, &proto.InstallStatus{ID: c.Deploy.ID, State: proto.InstallDone, ESP: esp})
-	if b := bootFile(s); !strings.Contains(b, "--uuid "+esp) || strings.Contains(b, "kernel") {
+	if b := bootFile(s); !strings.Contains(b, "--uuid "+esp) || !strings.Contains(b, "/start/") {
 		t.Errorf("the client would not start Windows:\n%s", b)
 	}
 	if w := do(t, plain, "POST", "/windows/"+strings.Repeat("0", 32)+"/ready", ""); w.Code != 404 {
@@ -120,7 +120,7 @@ func TestDeployment(t *testing.T) {
 	if w := do(t, api, "PATCH", "/api/clients/100", `{"orchestration":"qemu-hypervisor"}`); w.Code != 200 || !strings.Contains(bootFile(s), "orch.mode=hypervisor") {
 		t.Error("no way back to the hypervisor")
 	}
-	if w := do(t, api, "PATCH", "/api/clients/100", `{"orchestration":"windows"}`); w.Code != 200 {
+	if w := do(t, api, "PATCH", "/api/clients/100", `{"orchestration":"drive:/dev/sda"}`); w.Code != 200 {
 		t.Error("no way back to Windows")
 	}
 
@@ -166,15 +166,5 @@ func TestAnswerFilesKeepSecrets(t *testing.T) {
 	}
 	if w := do(t, s.webHandler(), "GET", "/api/windows/answers/"+a, ""); w.Code != 401 {
 		t.Error("readable without sign-in")
-	}
-}
-
-func TestLocalScript(t *testing.T) {
-	b := localScript("x", &Deploy{BIOSDrive: "0x80"})
-	if strings.Index(b, "--drive 0x80") > strings.Index(b, "--drive 0x81") || strings.Contains(b, "%!") {
-		t.Error(b)
-	}
-	if b = localScript("x", nil); strings.Index(b, "--drive 0x81") > strings.Index(b, "--drive 0x80") || strings.Contains(b, "--uuid") {
-		t.Error(b)
 	}
 }
