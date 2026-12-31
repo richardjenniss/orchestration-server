@@ -48,7 +48,8 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | New clients | Start the QEMU hypervisor and report their hardware. |
 | Hardware list | Everything Linux finds on a client. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
-| Drive backup | A client's drive to a VHDX file on a USB drive, NAS or Windows share. The `qemu-img` command can be edited. |
+| Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
+| Drive restore | A backup back to a drive of the same or another client, after you confirm the drive. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
@@ -61,6 +62,34 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 
 A paused VM's memory is not saved to disk. See
 [docs/DESIGN.md](docs/DESIGN.md) for how the parts fit together and its security limits.
+
+## Backing up and restoring drives
+
+Open **Backup** on the client. The VM must be stopped.
+
+| Method | Result | Good for |
+|---|---|---|
+| `qemu-img` | One VHDX file without the empty space | Windows PCs, and drives you want to open in Windows or Hyper-V. Preselected for drives with Windows partitions. |
+| `partclone` | A folder with the partition table and one compressed file per partition, used space only | Fast and small backups. Preselected for other drives. |
+| `dd` | One compressed file with every byte | Exact copies, unusual or damaged drives |
+
+To restore, choose the backup and a drive that is at least as large as the original. **Everything on that drive is
+erased.** The backup can come from another client, so you can also copy a prepared PC. VHDX files from version 1.1
+and 1.2 work too. The copy has the same identifiers as the original, so don't start a PC with both drives in it.
+
+**Before you attach a VHDX file in Hyper-V or Windows**, run this in an administrator Command Prompt on the PC where
+the file is stored:
+
+```
+fsutil sparse setflag "C:\path\to\file.vhdx" 0
+```
+
+Otherwise you may get the error "The requested operation could not be completed due to a virtual disk system
+limitation. Virtual hard disk files must be uncompressed and unencrypted and must not be sparse". The backup avoids
+that flag where it can, but copying the file can set it again.
+
+In Hyper-V, choose a Generation 2 virtual machine for a drive that starts with UEFI, and Generation 1 for one that
+starts with BIOS. The web interface shows the right one next to the backup.
 
 ## Updating the server
 

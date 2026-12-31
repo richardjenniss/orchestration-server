@@ -1,7 +1,8 @@
-// The views of one client: status, console, hardware, tests, backup, orchestration.
+// The views of one client: status, console, hardware, tests, orchestration.
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
+import { backup } from './backup.js';
 import RFB from './novnc/core/rfb.js';
 
 const HYP = 'qemu-hypervisor';
@@ -11,7 +12,7 @@ const orchestrations = [ // id, name, explanation
   ['', 'None', 'only collect the hardware and wait'],
 ];
 export const orchName = o => orchestrations.find(x => x[0] === o)?.[1] || o;
-export const jobOf = c => [c.test, c.backup].find(j => j?.state === 'running');
+export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running');
 const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 export function clientState(c) {
@@ -19,7 +20,7 @@ export function clientState(c) {
   if (w) return w;
   if (!c.online) return 'Offline';
   const job = jobOf(c);
-  if (job) return `${job.kind === 'test' ? 'Testing hardware' : 'Backing up'}, ${Math.floor(job.percent)}%`;
+  if (job) return `${{ test: 'Testing hardware', backup: 'Backing up', restore: 'Restoring a drive' }[job.kind]}, ${Math.floor(job.percent)}%`;
   if (c.mode !== 'hypervisor') return c.needsReboot ? 'Restart needed' : 'Waiting for an orchestration';
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
@@ -76,7 +77,7 @@ function notes(c, refresh) {
   if (c.needsReboot) out.push(h('div', { class: 'note warn' }, h('span', {}, `Restart this client so that it starts ${c.orchestration ? 'the ' + orchName(c.orchestration) : 'without an orchestration'}.`),
     button('Restart client', vm && vm.state !== 'stopped' ? askAct(c, 'reboot', refresh, 'Restart the client', 'The VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
-  if (job) out.push(h('div', { class: 'note' }, h('span', {}, job.kind === 'test' ? 'A hardware test is running.' : `A backup of ${job.drive} is running.`, ` The VM can start when it is finished. ${Math.floor(job.percent)}% done.`),
+  if (job) out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.` }[job.kind], ` The VM can start when it is finished. ${Math.floor(job.percent)}% done.`),
     button('Show', () => { location.hash = `client/${c.id}/${job.kind === 'test' ? 'tests' : 'backup'}`; })));
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose an orchestration to continue.' : 'No orchestration is assigned to this client.'), button('Choose orchestration', () => { location.hash = `client/${c.id}/orchestration`; }, 'primary')));
   if (vm?.lastError) out.push(h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(vm.lastError))));
@@ -126,7 +127,7 @@ const summary = {
             meter('Memory', `${bytes(hst.memUsed)} of ${bytes(hst.memTotal)}, ${bytes(hst.memTotal - hst.memUsed)} available`, hst.memUsed / hst.memTotal),
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
           list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ['Orchestration', orchName(c.orchestration)],
-            c.test && ['Hardware test', h('a', { href: `#client/${c.id}/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], c.backup && ['Last backup', h('a', { href: `#client/${c.id}/backup` }, `${c.backup.state === 'passed' ? 'Finished' : results[c.backup.state]}, ${when(c.backup.at)}`)]])),
+            c.test && ['Hardware test', h('a', { href: `#client/${c.id}/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/backup` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
           refreshButton(c, refresh), button('Delete client', () => deleteClient(c, refresh), 'danger'))),
         on && vm.disks.length ? panel('VM drives', table(['Drive', 'Type', '#Size', '#Reading', '#Writing', '#Read in total', '#Written in total'], vm.disks.map((d, i) => h('tr', {},
           h('td', {}, names[d.name] || d.name, (vm.config.boot === 'iso') === d.cdrom && (d.cdrom || i === 0) ? h('span', { class: 'muted' }, ' (boot drive)') : null), h('td', {}, d.cdrom ? 'ISO' : 'Local drive'),
@@ -264,10 +265,10 @@ const hardware = {
 
 const results = { waiting: 'Waiting', running: 'Running', passed: 'Passed', failed: 'Failed', skipped: 'Skipped', canceled: 'Canceled' };
 const dots = { running: 'pause', passed: 'run', failed: 'err' };
-const result = (state, label) => h('span', { class: 'st ' + (state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + (dots[state] || '') }), label || results[state]);
-const lost = c => c.online ? null : h('p', { class: 'fail', style: 'margin:8px 0 0' }, 'The client does not answer. If it crashed or restarted, this is marked as failed as soon as it is back.');
-const vmBusy = c => { const vm = vmOf(c); return !!vm && vm.state !== 'stopped'; };
-const cancelButton = (c, refresh, what) => button('Cancel', askAct(c, 'cancel', refresh, `Cancel the ${what}`, `The ${what} stops on the client.`, `Cancel the ${what}`, true), 'danger');
+export const result = (state, label) => h('span', { class: 'st ' + (state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + (dots[state] || '') }), label || results[state]);
+export const lost = c => c.online ? null : h('p', { class: 'fail', style: 'margin:8px 0 0' }, 'The client does not answer. If it crashed or restarted, this is marked as failed as soon as it is back.');
+export const vmBusy = c => { const vm = vmOf(c); return !!vm && vm.state !== 'stopped'; };
+export const cancelButton = (c, refresh, what, more = '') => button('Cancel', askAct(c, 'cancel', refresh, `Cancel the ${what}`, `The ${what} stops on the client.${more}`, `Cancel the ${what}`, true), 'danger');
 
 const tests = {
   open(el, { refresh, swap }) {
@@ -294,7 +295,7 @@ const tests = {
           ['log', 'Hardware errors since the start', 'Looks for errors that Linux logged.']];
         const boxes = items.map(([id, name, hint, on = true]) => check(h('span', {}, name, h('span', { class: 'hint' }, ' ', hint)), old[id] ?? on, { 'data-t': id }));
         const len = select(oldLen || 'quick', [['quick', 'Quick: a few minutes'], ['thorough', 'Thorough: all memory and every sector of the drives, can take hours']]);
-        const why = !c.online ? 'The client is offline.' : vmBusy(c) ? 'Shut the VM down first. The tests need the hardware for themselves.' : job && job.kind === 'backup' ? 'A backup is running on this client.' : '';
+        const why = !c.online ? 'The client is offline.' : vmBusy(c) ? 'Shut the VM down first. The tests need the hardware for themselves.' : job && job.kind !== 'test' ? 'A backup or a restore is running on this client.' : '';
         const f = form([field('Tests', h('div', {}, boxes)), field('Length', len), why ? h('p', { class: 'muted' }, why) : null], async () => {
           const ids = boxes.filter(b => b.input.checked).map(b => b.input.dataset.t);
           if (!ids.length) throw new Error('choose at least one test');
@@ -303,67 +304,6 @@ const tests = {
         }, 'Start test');
         f.querySelector('button[type=submit]').disabled = !!why || !!job;
         pick.replaceChildren(panel('Hardware test', h('div', { class: 'in' }, f)));
-      },
-    };
-  },
-};
-
-// ---- backup of a drive ----
-
-const standard = 'qemu-img convert -f raw -O vhdx -o subformat=dynamic -p {source} {target}';
-const quote = p => /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
-
-const backup = {
-  open(el, { refresh, swap }) {
-    let shown = '';
-    const pick = h('div'), out = h('div');
-    el.append(pick, out);
-    return {
-      update(s, c) {
-        const inv = c.inventory, b = c.backup, job = jobOf(c);
-        swap(out, b ? panel(b.state === 'running' ? 'Backup in progress' : 'Last backup', h('div', { class: 'in' },
-          b.state === 'running' ? [meter(`${b.step || 'Starting'}, running for ${duration(b.seconds)}`, `${b.percent.toFixed(1)}%`, b.percent / 100), lost(c)] : h('div', {}, result(b.state, b.state === 'passed' ? 'Finished' : b.state === 'failed' ? sentence(b.error) : 'Canceled')),
-          h('div', { style: 'margin-top:12px' }, list([['Drive', b.drive], ['Written to', `${b.target}, ${b.file}`], ['Started', when(b.at)], b.state !== 'running' && ['Took', duration(b.seconds)], b.bytes && ['File size', bytes(b.bytes)]])),
-          b.output ? h('pre', { class: 'out' }, b.output) : null), b.state === 'running' && c.online ? cancelButton(c, refresh, 'backup') : null) : null);
-        const key = JSON.stringify([inv?.disks.map(d => [d.path, d.name]), c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), !!job]);
-        if (key === shown || (shown && pick.querySelector('form')?.dataset.dirty && !job)) return;
-        shown = key;
-        const drives = (inv?.disks || []).filter(d => !d.bootDrive);
-        if (!drives.length) return pick.replaceChildren(h('div', { class: 'note' }, 'No local drive was found on this client.'));
-        const plan = c.backupPlan || {}, now = new Date(), two = n => String(n).padStart(2, '0');
-        let tmpl = plan.command || standard;
-        const drive = select(plan.drive, drives.map(d => [d.path, `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]));
-        const target = h('select'), hint = h('div', { class: 'hint' }), file = text('', { class: 'mono' }), cmd = h('textarea', { class: 'mono', rows: 4, spellcheck: 'false' });
-        const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
-        const pickedDrive = () => drives.find(d => d.path === drive.value), pickedTarget = () => c.backupTargets.find(t => t.id === target.value);
-        const paths = () => ({ source: quote(drive.value), target: `${pickedTarget()?.dir || '/mnt/target'}/${file.value}` });
-        const fill = () => {
-          const p = paths(), t = pickedTarget(), d = pickedDrive();
-          cmd.value = tmpl.replaceAll('{source}', p.source).replaceAll('{target}', p.target);
-          hint.replaceChildren(...[!t ? h('span', {}, 'Add a share under ', h('a', { href: '#server/storage' }, 'Storage'), ', or plug a drive into the client.') : null,
-            t?.problem ? sentence('Not available: ' + t.problem) : t?.free ? `${bytes(t.free)} free. ` : t?.drive ? `${bytes(t.size)} in total. ` : null,
-            t && !t.problem ? `The drive has ${bytes(d.sizeBytes)}, and a dynamic VHDX file only takes the part that holds data.` : null, t?.fsType === 'vfat' ? ' FAT32 can\'t hold files over 4 GB.' : null].filter(Boolean));
-        };
-        const targets = () => {
-          const was = target.value || plan.target;
-          target.replaceChildren(...c.backupTargets.filter(t => t.drive !== drive.value).map(t => h('option', { value: t.id }, t.name + (t.drive ? ' (plugged into the client)' : ''))));
-          target.value = was;
-          if (target.selectedIndex < 0) target.selectedIndex = 0;
-        };
-        const nameFile = () => { file.value = `${c.name}-${pickedDrive().name}-${stamp}.vhdx`; };
-        nameFile(); targets(); fill();
-        drive.addEventListener('change', () => { nameFile(); targets(); fill(); });
-        target.addEventListener('change', fill); file.addEventListener('input', fill);
-        // An edited command keeps following the choices above it.
-        cmd.addEventListener('input', () => { const p = paths(); tmpl = cmd.value.replaceAll(p.target, '{target}').replaceAll(p.source, '{source}'); });
-        const why = !c.online ? 'The client is offline.' : vmBusy(c) ? 'Shut the VM down first. A copy of a drive that is in use would be damaged.' : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
-        const f = form([field('Drive to back up', drive), field('Write to', h('div', {}, target, hint)), field('File name', file), field('Command', cmd, 'Runs as root on the client. Change it if you want another format or other options.'), why ? h('p', { class: 'muted' }, why) : null], async () => {
-          await api('POST', `/clients/${c.id}/backup`, { drive: drive.value, target: target.value, file: file.value.trim(), command: cmd.value });
-          delete f.dataset.dirty; toast('Backup started'); refresh();
-        }, 'Start backup', [button('Use the standard command', () => { tmpl = standard; fill(); })]);
-        f.addEventListener('input', () => { f.dataset.dirty = 1; });
-        f.querySelector('button[type=submit]').disabled = !!why || !!job;
-        pick.replaceChildren(panel('Back up a local drive', h('div', { class: 'in' }, f)));
       },
     };
   },
@@ -388,7 +328,7 @@ const settings = {
         for (const f of [f1, f2, f3]) f.addEventListener('input', () => { f.dataset.dirty = 1; });
         el.replaceChildren(panel('Orchestration', h('div', { class: 'in' }, f1)), panel('Name', h('div', { class: 'in' }, f2)), panel('DNS', h('div', { class: 'in' }, f3)),
           panel('Client machine', h('div', { class: 'in actions', style: 'margin:0' },
-            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. If its VM is running, that is like pulling the VM\'s power plug. A running test or backup ends.', 'Restart client', true)),
+            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. If its VM is running, that is like pulling the VM\'s power plug. A running test, backup or restore ends.', 'Restart client', true)),
             button('Power off client', askAct(c, 'poweroff', refresh, 'Power off the client', 'The physical machine turns off. If its VM is running, that is like pulling the VM\'s power plug.', 'Power off client', true)),
             button('Delete client', () => deleteClient(c, refresh), 'danger'))));
       },

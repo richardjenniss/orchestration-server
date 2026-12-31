@@ -80,8 +80,9 @@ type Client struct {
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
 	Deploy        *Deploy          `json:"deploy,omitempty"`
-	Test          *JobRecord       `json:"test,omitempty"`   // the last hardware test
-	Backup        *JobRecord       `json:"backup,omitempty"` // the last drive backup
+	Test          *JobRecord       `json:"test,omitempty"`    // the last hardware test
+	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup
+	Restore       *JobRecord       `json:"restore,omitempty"` // the last drive restore
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 }
 
