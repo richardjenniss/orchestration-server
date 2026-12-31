@@ -163,7 +163,7 @@ type VMConfig struct {
 
 type VMDisk struct {
 	Path string `json:"path"`
-	Bus  string `json:"bus"` // "sata" or "virtio"
+	Bus  string `json:"bus"` // "sata" or "virtio". Only for installations: "nvme"
 }
 
 type ISORef struct {
@@ -194,6 +194,33 @@ type StartVM struct {
 	Config VMConfig   `json:"config"`
 	ISO    *ISOSource `json:"iso,omitempty"`
 	NVRAM  []byte     `json:"nvram,omitempty"`
+	// Install makes this a temporary VM that installs an operating system on
+	// the client's own drive. It ends when the installer wants to restart.
+	Install *Install `json:"install,omitempty"`
+}
+
+type Install struct {
+	ID     string `json:"id"`
+	Answer []byte `json:"answer"` // autounattend.xml
+}
+
+// InstallMarker is a file on the Windows partition. The answer file has the
+// installation's ID written there once everything is copied.
+const InstallMarker = `Windows/Panther/orchestration.txt`
+
+// Install states.
+const (
+	InstallRunning = "running"
+	InstallDone    = "done"
+	InstallFailed  = "failed"
+)
+
+type InstallStatus struct {
+	ID        string `json:"id"`
+	State     string `json:"state"`
+	Error     string `json:"error,omitempty"`
+	ESP       string `json:"esp,omitempty"`       // partition UUID of the new EFI system partition
+	BIOSDrive string `json:"biosDrive,omitempty"` // the drive's number in the BIOS, such as 0x81
 }
 
 type VNCOpen struct {
@@ -201,9 +228,10 @@ type VNCOpen struct {
 }
 
 type Status struct {
-	Host HostStatus `json:"host"`
-	VM   VMStatus   `json:"vm"`
-	Job  *JobStatus `json:"job,omitempty"` // the running job, or the last one since the client started
+	Host    HostStatus     `json:"host"`
+	VM      VMStatus       `json:"vm"`
+	Install *InstallStatus `json:"install,omitempty"` // the last installation since the client started
+	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
 }
 
 // Kinds of jobs. A client does one at a time, and never while its VM runs.

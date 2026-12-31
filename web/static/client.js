@@ -1,11 +1,13 @@
 // The views of one client: status, console, hardware, tests, backup, orchestration.
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
+import { clientWindows, deployState, installing } from './windows.js';
 import RFB from './novnc/core/rfb.js';
 
 const HYP = 'qemu-hypervisor';
 const orchestrations = [ // id, name, explanation
   [HYP, 'QEMU hypervisor', 'Debian 13 with kernel 7'],
+  ['windows', 'Windows on its own drive', 'installed under Windows, without the hypervisor'],
   ['', 'None', 'only collect the hardware and wait'],
 ];
 export const orchName = o => orchestrations.find(x => x[0] === o)?.[1] || o;
@@ -13,6 +15,8 @@ export const jobOf = c => [c.test, c.backup].find(j => j?.state === 'running');
 const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 export function clientState(c) {
+  const w = deployState(c);
+  if (w) return w;
   if (!c.online) return 'Offline';
   const job = jobOf(c);
   if (job) return `${job.kind === 'test' ? 'Testing hardware' : 'Backing up'}, ${Math.floor(job.percent)}%`;
@@ -66,6 +70,9 @@ export function clientBar(c, refresh) {
 function notes(c, refresh) {
   const vm = vmOf(c), out = [];
   const inv = c.inventory;
+  if (installing(c)) {
+    return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/windows`; }, 'primary'))];
+  }
   if (c.needsReboot) out.push(h('div', { class: 'note warn' }, h('span', {}, `Restart this client so that it starts ${c.orchestration ? 'the ' + orchName(c.orchestration) : 'without an orchestration'}.`),
     button('Restart client', vm && vm.state !== 'stopped' ? askAct(c, 'reboot', refresh, 'Restart the client', 'The VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
@@ -369,11 +376,11 @@ const settings = {
     let shown = '';
     return {
       update(s, c) {
-        const key = JSON.stringify([c.name, c.orchestration, c.dns, c.bootFiles, !!c.inventory]);
+        const key = JSON.stringify([c.name, c.orchestration, c.dns, c.bootFiles, !!c.inventory, c.deploy?.stage]);
         if (key === shown || (shown && el.querySelector('[data-dirty]'))) return;
         shown = key;
         const patch = async (f, body, msg) => { await api('PATCH', '/clients/' + c.id, body); delete f.dataset.dirty; shown = ''; toast(msg); refresh(); };
-        const orch = select(c.orchestration, orchestrations.map(([id, name, what]) => [id, `${name}: ${what}`]), { disabled: !c.inventory });
+        const orch = select(c.orchestration, orchestrations.filter(x => x[0] !== 'windows' || c.orchestration === 'windows' || ['starting', 'ready'].includes(c.deploy?.stage)).map(([id, name, what]) => [id, `${name}: ${what}`]), { disabled: !c.inventory });
         const name = text(c.name), search = text(c.dns.search, { placeholder: s.settings.domain }), servers = text((c.dns.servers || []).join(', '), { placeholder: s.serverIp });
         const f1 = form([field('What to boot', orch, c.inventory ? 'Takes effect the next time the client starts. New clients get the QEMU hypervisor.' : 'Available once the hardware inventory is saved.'), field('Boot file', h('div', { class: 'mono' }, c.bootFiles.map(b => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + b))))], () => patch(f1, { orchestration: orch.value }, 'Orchestration saved'));
         const f2 = form([field('Name', name, `Also its DNS name: ${c.name}.${s.settings.domain}`)], () => patch(f2, { name: name.value }, 'Name saved'));
@@ -391,5 +398,5 @@ const settings = {
 
 export const clientTabs = [
   { id: 'summary', name: 'Summary', ...summary }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
-  { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'orchestration', name: 'Orchestration', ...settings },
+  { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'windows', name: 'Windows', ...clientWindows }, { id: 'orchestration', name: 'Orchestration', ...settings },
 ];

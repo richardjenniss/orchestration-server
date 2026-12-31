@@ -48,6 +48,39 @@ Clients mount a NAS or Windows share directly. A USB drive in the server, or a s
 reaches, is normally read-only. For the time of a backup the server makes it writable and shares it with that
 client through Samba, with a password made for this purpose.
 
+## Windows on a client's own drive
+
+The wizard's choices are saved as they are, and `internal/unattend` makes the `autounattend.xml` from them when
+it is needed. It follows the approach of
+[unattend-generator](https://github.com/cschneegans/unattend-generator) by Christoph Schneegans and contains
+scripts and lists from it (MIT license, in `internal/unattend/data`). Not taken over: AppLocker, tools for
+virtual machines, your own disk layouts, your own XML components and the import of an existing file.
+
+An installation has two halves:
+
+1. **Copying.** The client runs as a hypervisor and starts Windows Setup in a temporary VM. The VM has the chosen
+   drive, the ISO and a small CD with the answer file, and no network. Setup's first phase runs a script that
+   partitions the drive, applies the edition with DISM and writes the boot files. Nothing in this phase depends on
+   the machine, so Setup needs no network or storage drivers for it. When Setup restarts the VM, QEMU ends. The
+   agent checks a marker file on the drive, because only that proves that all went well.
+2. **Finishing.** The server changes the client's boot file so that iPXE starts the drive, and restarts the
+   client. Windows now finds the real hardware and finishes its setup. If the answer file signs in once by
+   itself, Windows then calls the server at `/windows/<key>/ready`.
+
+With UEFI, iPXE finds the drive by the identifier of its EFI partition. With BIOS it uses the drive number that
+the BIOS reported while Linux ran, or tries the second and then the first drive. The agent also adds Windows to
+the UEFI boot menu, in the last place, so that the iPXE drive stays first and the server keeps control.
+
+If the client loses power while Windows is copied, the installation counts as failed and does not start again
+by itself.
+
+Limits:
+
+- The drive needs 32 GB or more. Drives behind Intel VMD (RST or RAID mode) are refused, because Windows has no
+  driver for them on its ISO. Turn VMD off in the BIOS setup.
+- The script replaces Setup's own pages, so Microsoft's hardware requirements (TPM, processor) are not checked.
+- While Windows runs, the server has no status, console or measurements for that client.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual
@@ -82,5 +115,8 @@ same drive normally leaves that area alone, and the server finds its settings ag
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - A VM with an adapter on the client network is on that network too.
 - An administrator can run any command as root on a client, through the backup command.
+- Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are
+  stored readable in the save area and in backups, and Windows itself needs them that way in the file. The script
+  that ends the setup removes the file from the new computer.
 - Passwords of Windows shares are stored readable in the save area and in backups. Clients that mount such a
   share directly receive its password.

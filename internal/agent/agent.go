@@ -276,7 +276,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 }
 
 func (a *Agent) status() proto.Status {
-	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status()}
+	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus()}
 }
 
 // startJob starts a test or a backup, which need the hardware for themselves.

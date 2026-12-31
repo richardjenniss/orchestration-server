@@ -1,7 +1,7 @@
 # Orchestration Server
 
 A Linux you boot from a USB drive. It turns a machine into a server that network-boots other machines and
-runs a virtual machine on each of them, all controlled from one web interface.
+runs a virtual machine on each of them, or installs Windows on them, all controlled from one web interface.
 
 ```
  Server ───────── network switch ───────── Client
@@ -24,6 +24,17 @@ runs a virtual machine on each of them, all controlled from one web interface.
 7. Open the client. Under **Hardware**, choose an ISO or a local drive to boot from. Press **Start**, then
    **Console**.
 
+To install Windows on a client's own drive instead:
+
+1. Put a Windows 10 or 11 ISO (64-bit, for Intel and AMD) on the storage.
+2. Open **Windows** on the server and make an answer file. The wizard asks for the edition, language, accounts,
+   privacy, looks, apps to remove, your own scripts and more.
+3. Open **Windows** on the client, choose the answer file and the drive, and confirm. **The drive is erased.**
+
+The client then starts Windows from its own drive each time, until you give it another orchestration.
+**Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
+That copy asks which drive to erase.
+
 The server hands out network addresses, so only connect it to a network that has no other DHCP server.
 Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD-V. Clients need at least
 2 GB of memory for the hypervisor alone, since it runs entirely from memory.
@@ -38,6 +49,7 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | Hardware list | Everything Linux finds on a client. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a VHDX file on a USB drive, NAS or Windows share. The `qemu-img` command can be edited. |
+| Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |

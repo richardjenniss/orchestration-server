@@ -21,11 +21,12 @@ const stateVersion = 1
 const (
 	OrchNone       = ""
 	OrchHypervisor = "qemu-hypervisor"
+	OrchWindows    = "windows" // start from the client's own drive, once Windows is on it
 
 	OrchDefault = OrchHypervisor // for new clients
 )
 
-var orchNames = map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor"}
+var orchNames = map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor", OrchWindows: "Windows on its own drive"}
 
 // State is everything that is saved on the server's boot USB.
 type State struct {
@@ -38,6 +39,7 @@ type State struct {
 	Clients   []*Client  `json:"clients"`
 	Storages  []*Storage `json:"storages"`
 	NextID    int        `json:"nextId"`
+	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
 }
 
 type Settings struct {
@@ -77,6 +79,7 @@ type Client struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
+	Deploy        *Deploy          `json:"deploy,omitempty"`
 	Test          *JobRecord       `json:"test,omitempty"`   // the last hardware test
 	Backup        *JobRecord       `json:"backup,omitempty"` // the last drive backup
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`

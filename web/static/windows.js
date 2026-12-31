@@ -1,0 +1,370 @@
+// Windows: the wizard for answer files, and the installation on a client.
+import { h, api, toast, sentence, bytes, when, button, panel, list, table, field, text, number, select, check, form, confirmBox } from './ui.js';
+
+let catalog = null;
+let draft = null; // the open wizard, kept while the administrator looks at other pages
+
+const isoKey = i => i ? JSON.stringify([i.storage, i.path]) : '';
+const nameIn = (l, id) => l.find(x => x.id === id)?.name ?? id;
+const langName = id => nameIn(catalog.languages, id);
+const MIN_DRIVE = 32 * 1024 ** 3;
+
+// ---- wizard steps ----
+// Every step is drawn from the draft's options and writes back to them.
+
+const pick = (o, k, options, after) => {
+  const s = select(o[k], options);
+  s.addEventListener('change', () => { o[k] = s.value; after?.(); });
+  return s;
+};
+const type = (o, k, attrs, make = text) => {
+  const i = make(o[k], attrs);
+  i.addEventListener('input', () => { o[k] = i.type === 'number' ? Number(i.value) : i.value; });
+  return i;
+};
+const secret = (v, attrs) => h('input', { type: 'password', autocomplete: 'new-password', value: v ?? '', ...attrs });
+const flag = (o, k, label, hint, after) => {
+  const c = check(label, o[k]);
+  c.input.addEventListener('change', () => { o[k] = c.input.checked; after?.(); });
+  return hint ? h('div', {}, c, h('div', { class: 'hint in-check' }, hint)) : c;
+};
+// member is a check box for one entry of a list such as tweaks or apps.
+const member = (o, k, x) => {
+  const c = check(x.name, o[k].includes(x.id));
+  c.input.addEventListener('change', () => { o[k] = c.input.checked ? [...o[k], x.id] : o[k].filter(i => i !== x.id); });
+  return x.hint ? h('div', {}, c, h('div', { class: 'hint in-check' }, x.hint)) : c;
+};
+const checks = (label, kids) => h('fieldset', { class: 'checks' }, h('legend', {}, label), kids);
+const tweakSet = (o, group, label) => checks(label, catalog.tweaks.filter(t => t.group === group).map(t => member(o, 'tweaks', t)));
+
+function stepWindows(d, redraw) {
+  const o = d.options, cur = isoKey(o.iso);
+  const isos = d.isos.map(([sid, sname, path]) => [JSON.stringify([sid, path]), `${path} (${sname})`]);
+  if (cur && !isos.some(x => x[0] === cur)) isos.push([cur, `${o.iso.path} (not available now)`]);
+  const iso = select(cur, [['', 'Choose an ISO'], ...isos], { required: true });
+  iso.addEventListener('change', () => {
+    const v = iso.value && JSON.parse(iso.value);
+    o.iso = v ? { storage: v[0], path: v[1] } : null;
+    o.image = { index: 0, name: '', languages: [] };
+    d.images = null; d.imagesError = '';
+    if (v) readImages(d, redraw);
+    redraw();
+  });
+  const images = d.images || (o.image.index ? [o.image] : []);
+  const edition = select(String(o.image.index || ''), [['', 'Choose an edition'], ...images.map(i => [String(i.index), `${i.name}${i.arch !== 'x64' ? ` (${i.arch}, can't be used)` : ''}`])], { required: true });
+  edition.addEventListener('change', () => {
+    o.image = images.find(i => String(i.index) === edition.value) || { index: 0, name: '', languages: [] };
+    if (o.image.index && !o.image.languages.includes(o.language)) o.language = o.image.languages[0] || 'en-US';
+    redraw();
+  });
+  const langs = o.image.languages?.length ? o.image.languages : [o.language];
+  return [
+    field('Name', type(d, 'name', { required: true, maxlength: 60, placeholder: 'Office computers' }), 'You choose the answer file by this name when you install a client.'),
+    field('Windows ISO', iso, isos.length ? 'A Windows 10 or 11 ISO for 64-bit Intel and AMD computers.' : h('span', {}, 'Add a storage with a Windows ISO first, under ', h('a', { href: '#server/storage' }, 'Storage'), '. This wizard stays open.')),
+    d.reading ? field('Edition', h('div', { class: 'muted plain', role: 'status' }, 'Reading the editions from the ISO...'))
+      : d.imagesError ? field('Edition', h('div', { class: 'err' }, sentence(d.imagesError)), button('Try again', () => { readImages(d, redraw); redraw(); }))
+        : o.iso ? field('Edition', edition, o.image.build ? `Windows build ${o.image.build}.` : null) : null,
+    o.image.index ? field('Display language', pick(o, 'language', langs.map(l => [l, langName(l)])), langs.length > 1 ? null : 'This ISO contains only this language.') : null,
+    field('Product key', pick(o, 'keyMode', [['firmware', 'Use the key stored in the computer, if any'], ['own', 'Use this key'], ['none', 'Enter it later in Windows']], redraw), 'Many computers sold with Windows hold a key in their firmware. The edition must match the key.'),
+    o.keyMode === 'own' ? field('Key', type(o, 'key', { required: true, class: 'mono', placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX', pattern: '\\s*([A-Za-z0-9]{5}-){4}[A-Za-z0-9]{5}\\s*', title: 'five groups of five letters and digits' })) : null];
+}
+
+async function readImages(d, redraw) {
+  const iso = d.options.iso, key = isoKey(iso);
+  d.reading = true; d.imagesError = '';
+  let images = null, error = '';
+  try { images = await api('GET', `/windows/images?storage=${encodeURIComponent(iso.storage)}&path=${encodeURIComponent(iso.path)}`); } catch (e) { error = e.message; }
+  if (isoKey(d.options.iso) !== key) return; // another ISO was chosen meanwhile
+  d.reading = false; d.images = images; d.imagesError = error;
+  if (images && !d.options.image.index) {
+    const usable = images.filter(i => i.arch === 'x64');
+    const best = usable.find(i => i.edition === 'Professional') || (usable.length === 1 ? usable[0] : null);
+    if (best) { d.options.image = best; if (!best.languages.includes(d.options.language)) d.options.language = best.languages[0] || 'en-US'; }
+  }
+  if (d === draft && d.step === 0) redraw();
+}
+
+function stepRegion(d, redraw) {
+  const o = d.options, formats = catalog.locales.filter(l => l.keyboard).map(l => [l.id, l.name]), boards = catalog.keyboards.map(k => [k.id, k.name]);
+  const rows = o.locales.map((l, i) => {
+    const f = pick(l, 'locale', formats, () => {
+      const x = catalog.locales.find(y => y.id === l.locale);
+      l.keyboard = x.keyboard;
+      if (i === 0 && x.geo) o.country = x.geo;
+      redraw();
+    });
+    f.setAttribute('aria-label', 'Language and format');
+    const k = pick(l, 'keyboard', boards);
+    k.setAttribute('aria-label', 'Keyboard');
+    return h('div', { class: 'line' }, f, k, o.locales.length > 1 ? button('Remove', () => { o.locales.splice(i, 1); redraw(); }, 'danger') : null);
+  });
+  return [
+    field('Formats and keyboards', h('div', {}, rows, o.locales.length < 3 ? button('Add another', () => { o.locales.push({ locale: 'en-US', keyboard: '00000409' }); redraw(); }) : null), 'The first one sets how dates and numbers look. People can switch between the keyboards.'),
+    field('Country', pick(o, 'country', [...catalog.countries].sort((a, b) => a.name.localeCompare(b.name)).map(c => [c.id, c.name]))),
+    field('Time zone', pick(o, 'timeZone', [['', 'Let Windows choose from the country'], ...catalog.timeZones.map(t => [t.id, t.name])]))];
+}
+
+function stepComputer(d, redraw) {
+  const o = d.options;
+  return [
+    field('Computer name', pick(o, 'nameMode', [['client', 'Same as the client\'s name on this server'], ['random', 'Let Windows make one up'], ['custom', 'Use this name']], redraw)),
+    o.nameMode === 'custom' ? field('Name', type(o, 'computerName', { required: true, maxlength: 15, pattern: '\\s*[A-Za-z0-9\\-]{1,15}\\s*', title: 'up to 15 letters, digits and dashes' }), 'Every client installed with this answer file gets this same name.') : null,
+    field('Recovery partition', h('div', {}, flag({ get on() { return o.recoveryMb > 0; }, set on(v) { o.recoveryMb = v ? 1000 : 0; } }, 'on', 'Create a recovery partition', null, redraw), o.recoveryMb > 0 ? type(o, 'recoveryMb', { min: 500, max: 100000, 'aria-label': 'Size in MB', required: true }, number) : null),
+      'Holds the repair tools that start when Windows does not. The size is in MB. The rest of the drive becomes drive C.'),
+    field('Options', h('div', {}, flag(o, 'compact', 'Compress the system files', 'Saves a few GB on small drives. Reading gets a little slower.'),
+      flag(o, 'skipNetCheck', 'Allow setup without internet', 'Without this, Windows 11 stops at a page that wants a network connection.')))];
+}
+
+function stepAccounts(d, redraw) {
+  const o = d.options, show = d.showSecrets ? { type: 'text' } : {};
+  const pw = (x, k, label) => type(x, k, { 'aria-label': label, placeholder: 'No password', ...show }, secret);
+  const acc = o.accounts.map((a, i) => h('div', { class: 'line' },
+    type(a, 'name', { required: true, maxlength: 20, placeholder: 'User name', 'aria-label': 'User name' }), type(a, 'display', { placeholder: 'Full name (optional)', 'aria-label': 'Full name' }), pw(a, 'password', 'Password'),
+    (s => { s.setAttribute('aria-label', 'Rights'); return s; })(pick({ get r() { return a.admin ? '1' : ''; }, set r(v) { a.admin = !!v; } }, 'r', [['1', 'Administrator'], ['', 'Standard user']])),
+    button('Remove', () => { o.accounts.splice(i, 1); redraw(); }, 'danger')));
+  const local = o.accountMode === 'local';
+  const expiry = { get m() { return o.passwordDays < 0 ? 'default' : o.passwordDays ? 'days' : 'never'; }, set m(v) { o.passwordDays = { default: -1, never: 0, days: 90 }[v]; } };
+  return [
+    field('Accounts', pick(o, 'accountMode', [['local', 'Create these local accounts'], ['askLocal', 'Ask for a local account at the computer'], ['askMicrosoft', 'Ask for a Microsoft account at the computer']], () => { if (o.accountMode === 'local' && !o.accounts.length) { o.accounts.push({ name: 'Admin', display: '', password: '', admin: true }); o.logon = 'first'; } redraw(); }),
+      local ? null : 'Windows waits for somebody at the computer to finish the setup.'),
+    local ? field('Local accounts', h('div', {}, acc, o.accounts.length < 15 ? button('Add account', () => { o.accounts.push({ name: '', display: '', password: '', admin: false }); redraw(); }) : null)) : null,
+    local ? field('First sign-in', pick(o, 'logon', [['first', 'Sign in by itself, once, as the first administrator above'], ['administrator', 'Sign in by itself, once, as the built-in Administrator'], ['none', 'Wait for somebody to sign in']], redraw),
+      'Signing in once finishes the setup, and this server then shows that Windows is ready.') : null,
+    local && o.logon === 'administrator' ? field('Administrator password', pw(o, 'adminPassword', 'Administrator password')) : null,
+    local ? field('', flag({ get s() { return d.showSecrets; }, set s(v) { d.showSecrets = v; } }, 's', 'Show passwords', null, redraw)) : null,
+    field('Passwords expire', h('div', {}, pick(expiry, 'm', [['never', 'Never'], ['default', 'After 42 days (Windows\' default)'], ['days', 'After this many days']], redraw), o.passwordDays > 0 ? type(o, 'passwordDays', { min: 1, max: 999, required: true, 'aria-label': 'Days' }, number) : null)),
+    field('Lock accounts', pick(o, 'lockoutMode', [['default', 'After 10 wrong passwords, for 10 minutes (Windows\' default)'], ['custom', 'With these limits'], ['off', 'Never']], redraw), o.lockoutMode === 'off' ? 'Anybody on the network can then try passwords without limit.' : null),
+    o.lockoutMode === 'custom' ? field('Wrong passwords', type(o, 'lockoutTries', { min: 1, max: 999, required: true }, number)) : null,
+    o.lockoutMode === 'custom' ? field('Minutes locked', type(o, 'lockoutMinutes', { min: 1, max: 99999, required: true }, number)) : null];
+}
+
+function stepNetwork(d, redraw) {
+  const o = d.options, w = o.wifi;
+  return [
+    field('Wi-Fi', pick(w, 'mode', [['skip', 'Don\'t set up Wi-Fi'], ['profile', 'Connect to this network'], ['ask', 'Ask at the computer']], redraw), 'A network cable always works without a setting here.'),
+    ...w.mode === 'profile' ? [
+      field('Network name', type(w, 'ssid', { required: true, maxlength: 32 })),
+      field('', flag(w, 'hidden', 'The network does not show its name')),
+      field('Security', pick(w, 'security', [['wpa2', 'WPA2 password'], ['wpa3', 'WPA3 password'], ['open', 'None']], redraw)),
+      w.security === 'open' ? null : field('Password', type(w, 'password', { required: true, minlength: 8, maxlength: 63, ...d.showSecrets ? { type: 'text' } : {} }, secret)),
+      w.security === 'open' ? null : field('', flag({ get s() { return d.showSecrets; }, set s(v) { d.showSecrets = v; } }, 's', 'Show password', null, redraw))] : [],
+    field('Privacy questions', pick(o, 'privacy', [['off', 'Answer all with no'], ['on', 'Answer all with yes'], ['ask', 'Ask at the computer']]), 'Location, diagnostic data, advertising ID and similar.')];
+}
+
+function stepLook(d, redraw) {
+  const o = d.options, t = o.theme;
+  const colour = (x, k, label) => type(x, k, { type: 'color', 'aria-label': label });
+  const own = (k, all) => ({ get v() { return o[k] !== null; }, set v(on) { o[k] = on ? all : null; } });
+  const wall = { get v() { return o.wallpaper ? '1' : ''; }, set v(x) { o.wallpaper = x ? '#1c5f85' : ''; } };
+  const mode = k => pick({ get v() { return t[k] ? '1' : ''; }, set v(x) { t[k] = !!x; } }, 'v', [['', 'Light'], ['1', 'Dark']]);
+  return [
+    field('Colors', pick({ get v() { return t.custom ? '1' : ''; }, set v(x) { t.custom = !!x; } }, 'v', [['', 'Windows\' default'], ['1', 'Choose']], redraw)),
+    ...t.custom ? [field('Taskbar and Start', mode('systemDark')), field('Apps', mode('appsDark')), field('Accent color', colour(t, 'accent', 'Accent color')),
+      field('', h('div', {}, flag(t, 'accentStart', 'Use it on the taskbar and Start menu'), flag(t, 'accentBorders', 'Use it on title bars and borders'), flag(t, 'transparency', 'Transparency')))] : [],
+    field('Desktop background', h('div', {}, pick(wall, 'v', [['', 'Windows\' own picture'], ['1', 'One color']], redraw), o.wallpaper ? colour(o, 'wallpaper', 'Background color') : null)),
+    field('Visual effects', pick(o, 'effects', [['default', 'Let Windows choose'], ['appearance', 'Best appearance'], ['performance', 'Best performance']])),
+    field('Hidden files', pick(o, 'hiddenFiles', [['hide', 'Hide'], ['show', 'Show'], ['showSystem', 'Show, also system files']])),
+    field('Taskbar search', pick(o, 'search', [['box', 'Search box'], ['label', 'Icon and label'], ['icon', 'Icon'], ['hide', 'Hidden']])),
+    field('Desktop icons', h('div', {}, flag(own('desktopIcons', ['RecycleBin']), 'v', 'Choose them', null, redraw), o.desktopIcons ? h('div', { class: 'grid' }, catalog.desktopIcons.map(x => member(o, 'desktopIcons', x))) : null)),
+    field('Folders in Start', h('div', {}, flag(own('startFolders', []), 'v', 'Choose them', 'Windows 11. These appear next to the power button.', redraw), o.startFolders ? h('div', { class: 'grid' }, catalog.startFolders.map(x => member(o, 'startFolders', x))) : null)),
+    tweakSet(o, 'desktop', 'Desktop and File Explorer'), tweakSet(o, 'taskbar', 'Taskbar and Start menu')];
+}
+
+function stepSystem(d) {
+  const o = d.options;
+  return [
+    field('Num Lock at start', pick(o, 'numLock', [['default', 'Windows\' default'], ['on', 'On'], ['off', 'Off']])),
+    field('Caps Lock key', pick(o, 'capsLock', [['default', 'Works as usual'], ['ignore', 'Does nothing']])),
+    tweakSet(o, 'system', 'System'),
+    checks('Security', [flag(o, 'noDefender', 'Turn off Microsoft Defender', 'Lowers security. Do this only when another virus scanner is installed.'), catalog.tweaks.filter(t => t.group === 'security').map(t => member(o, 'tweaks', t))]),
+    tweakSet(o, 'edge', 'Microsoft Edge')];
+}
+
+function stepApps(d, redraw) {
+  const o = d.options;
+  return [h('p', { class: 'lead' }, 'The apps you check here are removed. Which of them are in Windows depends on the edition.'),
+    h('div', { class: 'actions tight' }, button('Check all', () => { o.remove = catalog.apps.map(a => a.id); redraw(); }), button('Uncheck all', () => { o.remove = []; redraw(); })),
+    h('div', { class: 'grid' }, catalog.apps.map(a => member(o, 'remove', a)))];
+}
+
+const phases = [['system', 'Before the first sign-in, as the system'], ['firstLogon', 'At the first sign-in, as an administrator'], ['userOnce', 'Once for every new user, as that user'], ['defaultUser', 'On the default user\'s registry (HKU\\DefaultUser)']];
+const types = [['ps1', 'PowerShell (.ps1)'], ['cmd', 'Batch file (.cmd)'], ['reg', 'Registry file (.reg)'], ['vbs', 'VBScript (.vbs)']];
+
+function stepScripts(d, redraw) {
+  const o = d.options;
+  return [h('p', { class: 'lead' }, 'Optional. Your own scripts run after everything else in this wizard.'),
+    o.scripts.map((s, i) => h('fieldset', { class: 'script' }, h('legend', {}, `Script ${i + 1}`),
+      field('Runs', pick(s, 'phase', phases)), field('Type', pick(s, 'type', types)),
+      type(s, 'text', { rows: 8, required: true, class: 'mono', spellcheck: 'false', 'aria-label': 'Script text' }, (v, a) => h('textarea', a, v)),
+      button('Remove script', () => { o.scripts.splice(i, 1); redraw(); }, 'danger'))),
+    o.scripts.length < 20 ? button('Add script', () => { o.scripts.push({ phase: 'system', type: 'ps1', text: '' }); redraw(); }) : null];
+}
+
+function stepReview(d) {
+  const o = d.options, names = (all, ids) => ids.length ? ids.map(i => nameIn(all, i)).join(', ') : 'None';
+  const pickName = { client: 'The client\'s name', random: 'Made up by Windows', custom: o.computerName };
+  return [list([
+    ['Name', d.name || h('span', { class: 'err' }, 'Missing')],
+    ['Windows', o.image.name ? `${o.image.name}, ${langName(o.language)}` : h('span', { class: 'err' }, 'No edition chosen')], ['ISO', o.iso?.path || h('span', { class: 'err' }, 'None chosen')],
+    ['Product key', { firmware: 'From the computer, if any', none: 'Later', own: o.key }[o.keyMode]],
+    ['Region', o.locales.map(l => `${nameIn(catalog.locales, l.locale)}, ${nameIn(catalog.keyboards, l.keyboard)} keyboard`).map(t => h('div', {}, t))],
+    ['Country', `${nameIn(catalog.countries, o.country)}, ${o.timeZone ? nameIn(catalog.timeZones, o.timeZone) : 'time zone chosen by Windows'}`],
+    ['Computer name', pickName[o.nameMode]],
+    ['Accounts', o.accountMode === 'local' ? o.accounts.map(a => h('div', {}, `${a.name || '(no name)'}, ${a.admin ? 'administrator' : 'standard user'}${a.password ? '' : ', no password'}`)) : 'Asked at the computer'],
+    ['Wi-Fi', { skip: 'None', ask: 'Asked at the computer', profile: o.wifi.ssid }[o.wifi.mode]],
+    ['Settings', names(catalog.tweaks, o.tweaks)], ['Defender', o.noDefender ? 'Turned off' : 'On'], ['Removed apps', names(catalog.apps, o.remove)], ['Own scripts', String(o.scripts.length)]]),
+  h('p', { class: 'muted' }, 'The answer file contains the passwords and the product key. Windows can\'t use them in protected form, so handle a downloaded copy with care.')];
+}
+
+const steps = [['Windows', stepWindows], ['Region and keyboard', stepRegion], ['Computer and drive', stepComputer], ['Accounts', stepAccounts], ['Network and privacy', stepNetwork],
+  ['Desktop', stepLook], ['System and security', stepSystem], ['Apps', stepApps], ['Scripts', stepScripts], ['Check and save', stepReview]];
+
+function wizard(el, refresh, close) {
+  const d = draft, nav = h('ol', { class: 'steps' }), title = h('h3'), body = h('div'), err = h('p', { class: 'err', role: 'alert', hidden: true });
+  const back = button('Back', () => go(d.step - 1)), next = h('button', { type: 'submit', class: 'btn primary' });
+  const frm = h('form', { class: 'wide-form', onsubmit: e => { e.preventDefault(); d.step === steps.length - 1 ? save() : go(d.step + 1); } }, body, err,
+    h('div', { class: 'actions' }, button('Cancel', async () => {
+      if (!await confirmBox('Close the wizard', 'What you entered in this wizard is not saved.', 'Close without saving', true)) return;
+      draft = null; close();
+    }), h('span', { class: 'sp' }), back, next));
+  // A step is left only when it is filled in properly, but going back always works.
+  function go(n) {
+    if (n > d.step && !frm.reportValidity()) return;
+    d.step = n; d.seen = Math.max(d.seen, n);
+    err.hidden = true;
+    draw();
+    title.scrollIntoView({ block: 'nearest' }); title.focus();
+  }
+  function draw() {
+    const [name, build] = steps[d.step], last = d.step === steps.length - 1;
+    const at = [...body.querySelectorAll('input,select,textarea,button')].indexOf(document.activeElement);
+    title.textContent = name; title.tabIndex = -1;
+    body.replaceChildren(...[build(d, draw)].flat(9).filter(Boolean));
+    if (at >= 0) body.querySelectorAll('input,select,textarea,button')[at]?.focus(); // a choice showed or hid other fields
+    back.disabled = d.step === 0;
+    next.textContent = last ? 'Save answer file' : 'Next';
+    nav.replaceChildren(...steps.map(([n], i) => h('li', {}, h('button', { type: 'button', 'aria-current': i === d.step ? 'step' : null, disabled: i > d.seen, onclick: () => go(i) }, h('span', { class: 'n' }, String(i + 1)), n))));
+  }
+  async function save() {
+    err.hidden = true; next.disabled = true;
+    try {
+      await api(d.id ? 'PUT' : 'POST', '/windows/answers' + (d.id ? '/' + d.id : ''), { name: d.name, options: d.options });
+      draft = null; toast('Answer file saved'); close(); refresh();
+    } catch (e) { err.textContent = sentence(e.message); err.hidden = false; }
+    next.disabled = false;
+  }
+  el.replaceChildren(h('div', { class: 'wizard' }, nav, h('section', { class: 'panel' }, h('header', {}, title, h('span', { class: 'sp' }), h('span', { class: 'muted' }, d.id ? 'Change an answer file' : 'New answer file')), h('div', { class: 'in' }, frm))));
+  draw();
+  if (d.options.iso && !d.images && !d.reading) readImages(d, draw);
+  return { isos(l) { if (JSON.stringify(l) === JSON.stringify(d.isos)) return; d.isos = l; if (d.step === 0) draw(); } };
+}
+
+// ---- the server's Windows page ----
+
+const allIsos = s => s.storages.flatMap(t => t.live.isos.map(i => [t.id, t.name, i.path]));
+
+export const windowsPage = {
+  open(el, { refresh, swap }) {
+    let wiz = null, state = null;
+    const start = async (src, copy) => {
+      try {
+        catalog ||= await api('GET', '/windows/catalog');
+        const a = src ? await api('GET', '/windows/answers/' + src.id) : { name: '', options: structuredClone(catalog.defaults) };
+        const n = steps.length - 1;
+        draft = { id: copy ? undefined : a.id, name: copy ? `Copy of ${a.name}`.slice(0, 60) : a.name, options: a.options, step: 0, seen: src ? n : 0, isos: allIsos(state) };
+        show();
+      } catch (e) { toast(e.message, true); }
+    };
+    const show = () => { wiz = draft ? wizard(el, refresh, show) : null; if (!wiz) { el.replaceChildren(); draw(); } };
+    const draw = () => swap(el, panel('Windows answer files', table(['Name', 'Windows', 'ISO', 'Changed', ''], state.answers.map(a => h('tr', {},
+      h('td', {}, a.name), h('td', {}, a.edition), h('td', {}, a.iso.path, state.storages.some(t => t.id === a.iso.storage && t.live.isos.some(i => i.path === a.iso.path)) ? null : h('span', { class: 'muted' }, ' (not available now)')), h('td', { class: 'num' }, when(a.updated)),
+      h('td', {}, h('div', { class: 'actions tight' }, button('Edit', () => start(a)), button('Copy', () => start(a, true)),
+        h('a', { class: 'btn', href: `/api/windows/answers/${a.id}/autounattend.xml`, download: 'autounattend.xml' }, 'Download'),
+        button('Remove', async () => {
+          if (!await confirmBox('Remove the answer file', `"${a.name}" is deleted. Clients that were installed with it are not affected.`, 'Remove', true)) return;
+          try { await api('DELETE', '/windows/answers/' + a.id); refresh(); } catch (e) { toast(e.message, true); }
+        }, 'danger'))))), 'No answer files yet. The wizard asks what Windows Setup would ask, and more. Then Windows installs without questions.'),
+    button('New answer file', () => start(), 'primary')),
+    h('p', { class: 'muted' }, 'To install Windows, open a client and choose Windows there. A downloaded autounattend.xml also works on a USB drive made from the same ISO. That copy asks which drive to erase.'));
+    return {
+      update(s) {
+        const first = !state;
+        state = s;
+        if (first && draft) show();
+        if (wiz) wiz.isos(allIsos(s)); else draw();
+      },
+    };
+  },
+};
+
+// ---- a client's Windows page ----
+
+const stages = [['waiting', 'Start the client as a hypervisor'], ['installing', 'Copy Windows to the drive'], ['starting', 'Start Windows from the drive and finish the setup'], ['ready', 'Windows is ready']];
+export const installing = c => !!c.deploy && ['waiting', 'installing'].includes(c.deploy.stage);
+
+// deployState is the client's state in a few words, or null when Windows has no part in it.
+export function deployState(c) {
+  const d = c.deploy;
+  if (d?.stage === 'waiting') return c.online ? 'Windows installation starts' : 'Offline, Windows installation waits';
+  if (d?.stage === 'installing' && c.online) return 'Installing Windows';
+  if (c.orchestration === 'windows' && !c.online) return d?.stage === 'starting' ? 'Windows is finishing its setup' : 'Runs Windows';
+  return null;
+}
+
+const helpFor = (c, d) => ({
+  waiting: c.online ? 'The client gets ready.' : 'Turn the client on, or restart it. The installation then starts by itself.',
+  installing: 'This usually takes 5 to 20 minutes. Keep the client turned on.',
+  starting: 'The client restarts a few times and shows its progress on its own screen. This server has no view of it. If the answer file lets Windows sign in by itself, this page then shows that Windows is ready.',
+  ready: 'Windows runs on the client itself, so this server shows no console or measurements for it. The client starts Windows each time until you choose another orchestration.',
+  failed: 'You can start the installation again.',
+}[d.stage]);
+
+function progress(c, refresh) {
+  const d = c.deploy;
+  if (!d) return null;
+  const at = d.stage === 'failed' ? -1 : stages.findIndex(s => s[0] === d.stage);
+  return panel('Installation', h('div', { class: 'in' },
+    d.stage === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The installation did not finish: ' + sentence(d.error)))
+      : h('ol', { class: 'stages' }, stages.map(([, name], i) => h('li', { class: i < at || d.stage === 'ready' ? 'done' : i === at ? 'now' : '', 'aria-current': i === at ? 'step' : null }, name))),
+    h('p', {}, helpFor(c, d)),
+    list([['Windows', d.edition], ['Answer file', d.name], ['Drive', d.diskName], ['Requested', when(d.started)], ['Last change', when(d.changed)]]),
+    installing(c) ? h('div', { class: 'actions' }, d.stage === 'waiting' ? button('Cancel installation', async () => {
+      try { await api('DELETE', `/clients/${c.id}/windows`); refresh(); } catch (e) { toast(e.message, true); }
+    }, 'danger', { 'data-k': 'cancel' }) : button('Open console', () => { location.hash = `client/${c.id}/console`; }, '', { 'data-k': 'console' })) : null));
+}
+
+export const clientWindows = {
+  open(el, { refresh, swap }) {
+    const top = h('div'), bottom = h('div');
+    el.append(top, bottom);
+    let shown = '';
+    return {
+      update(s, c) {
+        swap(top, progress(c, refresh));
+        const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive);
+        const key = JSON.stringify([s.answers, disks, installing(c), c.deploy?.id]);
+        if (key === shown) return;
+        shown = key;
+        if (!inv) return bottom.replaceChildren(h('div', { class: 'note' }, 'Available after the client\'s first start.'));
+        if (installing(c)) return bottom.replaceChildren();
+        if (!s.answers.length) return bottom.replaceChildren(h('div', { class: 'note' }, h('span', {}, 'Windows is installed with an answer file. The wizard makes one.'), button('Open the wizard', () => { location.hash = 'server/windows'; }, 'primary')));
+        const prev = bottom.querySelectorAll('select');
+        const ans = select(prev[0]?.value || c.deploy?.answer, [['', 'Choose an answer file'], ...s.answers.map(a => [a.id, `${a.name} (${a.edition})`])], { required: true });
+        const what = d => `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
+        const disk = select(prev[1]?.value || '', [['', 'Choose a drive'], ...disks.filter(d => d.sizeBytes >= MIN_DRIVE).map(d => [d.path, what(d)])], { required: true });
+        bottom.replaceChildren(panel('Install Windows', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'Windows is installed on the client\'s own drive and then runs directly on the machine, without the hypervisor.'), form([
+          field('Answer file', ans, h('span', {}, 'Made with the wizard under ', h('a', { href: '#server/windows' }, 'Windows'), ' on the server.')),
+          field('Drive', disk, 'Everything on this drive is erased. It needs at least 32 GB.')], async () => {
+          const d = disks.find(x => x.path === disk.value), a = s.answers.find(x => x.id === ans.value);
+          const parts = d.partitions || [];
+          if (!await confirmBox('Erase the drive and install Windows', h('div', {}, h('p', {}, `${a.edition} will be installed on ${c.name}. Everything on this drive will be erased:`),
+            h('ul', {}, h('li', {}, what(d), d.serial ? `, serial number ${d.serial}` : '')),
+            parts.length ? [h('p', {}, 'It has these partitions now:'), h('ul', {}, parts.map(p => h('li', {}, [p.name, bytes(p.sizeBytes), p.fsType, p.label && `"${p.label}"`].filter(Boolean).join(', '))))] : h('p', {}, 'It has no partitions now.'),
+            c.online ? null : h('p', {}, 'The client is offline. The installation starts the next time it starts from its iPXE drive.')), 'Erase and install', true)) return;
+          await api('POST', `/clients/${c.id}/windows`, { answer: ans.value, disk: disk.value });
+          toast('Installation requested'); refresh();
+        }, 'Install Windows'))));
+      },
+    };
+  },
+};

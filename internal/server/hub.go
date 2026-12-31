@@ -262,6 +262,8 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	go s.keepAlive(ctx, cancel, ws)
 	if reg.mustBoot {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
+	} else if cl.Deploy.active() {
+		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
 	} else if mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && cl.Orchestration == OrchHypervisor {
 		go s.startVM(cl.ID)
 	}
@@ -279,6 +281,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				conn.status = &st
 				conn.mu.Unlock()
 				s.hub.record(cl.ID, &st)
+				s.installReport(cl.ID, st.Install)
 				s.trackJob(cl.ID, st.Job)
 			}
 		case proto.MsgInventory:

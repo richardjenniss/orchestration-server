@@ -1,5 +1,6 @@
 // The views of the server itself: summary, clients, storage, network, backup.
 import { h, api, toast, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { windowsPage } from './windows.js';
 import { clientDot, clientState, deleteClient, orchName } from './client.js';
 
 const live = draw => ({
@@ -140,7 +141,7 @@ const admin = {
       try { await api('POST', '/server/' + action); toast(label + ' requested'); } catch (e) { toast(e.message, true); }
     };
     el.replaceChildren(
-      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, so keep it somewhere safe.'),
+      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares and Windows answer files, so keep it somewhere safe.'),
         h('a', { class: 'btn primary', href: '/api/backup', download: '', style: 'text-decoration:none;display:inline-block' }, 'Download backup'))),
       panel('Restore', h('div', { class: 'in' }, form([field('Backup file', file, 'Replaces everything saved on this server. Your current password stays.')], async () => {
         if (!file.files[0]) throw new Error('choose a backup file first');
@@ -159,6 +160,6 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storage },
+  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storage }, { id: 'windows', name: 'Windows', ...windowsPage },
   { id: 'network', name: 'Network', ...network }, { id: 'admin', name: 'Administration', ...admin },
 ];

@@ -62,11 +62,57 @@ boot
 `, comment, ip, strings.Join(args, " "), ip)
 }
 
+// localScript starts the client from its own drive.
+func localScript(comment string, d *Deploy) string {
+	esp, first := "", "0x81"
+	if d != nil && d.ESP != "" {
+		esp = " --uuid " + d.ESP
+	}
+	if d != nil && d.BIOSDrive != "" {
+		first = d.BIOSDrive
+	}
+	other := "0x80" // the iPXE drive itself, unless the BIOS started it as a CD
+	if first == other {
+		other = "0x81"
+	}
+	return fmt.Sprintf(`#!ipxe
+# Written by the orchestration server. Do not edit: it is regenerated.
+# %s
+imgfree
+echo Starting from this computer's own drive...
+iseq ${platform} efi && goto efi ||
+sanboot --no-describe --drive %s ||
+sanboot --no-describe --drive %s ||
+goto failed
+:efi
+sanboot --no-describe --drive 0%s --filename \EFI\Microsoft\Boot\bootmgfw.efi ||
+:failed
+echo Windows could not be started from this computer's own drive.
+echo To start the QEMU hypervisor instead, choose it for this client on the orchestration server.
+sleep 20
+reboot
+`, comment, first, other, esp)
+}
+
 func bootMode(orchestration string) string {
-	if orchestration == OrchHypervisor {
+	switch orchestration {
+	case OrchHypervisor:
 		return proto.ModeHypervisor
+	case OrchWindows:
+		return bootLocal
 	}
 	return proto.ModeInventory
+}
+
+// bootLocal stands for the client's own drive, where no agent of ours runs.
+const bootLocal = "local"
+
+// clientMode is what a client should run now. Installing Windows needs the hypervisor.
+func clientMode(c *Client) string {
+	if c.Deploy.active() {
+		return proto.ModeHypervisor
+	}
+	return bootMode(c.Orchestration)
 }
 
 func bootFileNames(c *Client) []string {
@@ -90,7 +136,11 @@ func bootFiles(s *State, fingerprint string) map[string]string {
 		"new-client.ipxe": linuxScript("New client: "+orchNames[OrchDefault], ip, fingerprint, bootMode(OrchDefault), ""),
 	}
 	for _, c := range s.Clients {
-		body := linuxScript(fmt.Sprintf("Client %d: %s", c.ID, orchNames[c.Orchestration]), ip, fingerprint, bootMode(c.Orchestration), c.Token)
+		mode, what := clientMode(c), fmt.Sprintf("Client %d: %s", c.ID, orchNames[c.Orchestration])
+		body := linuxScript(what, ip, fingerprint, mode, c.Token)
+		if mode == bootLocal {
+			body = localScript(what, c.Deploy)
+		}
 		for _, n := range bootFileNames(c) {
 			out["clients/"+n] = body
 		}

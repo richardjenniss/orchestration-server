@@ -1,0 +1,390 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/unattend"
+)
+
+// Answer is a saved set of choices from the wizard. The autounattend.xml is
+// made from it when it is needed.
+type Answer struct {
+	ID      string           `json:"id"`
+	Name    string           `json:"name"`
+	Options unattend.Options `json:"options"`
+	Updated time.Time        `json:"updated"`
+}
+
+// Stages of a deployment.
+const (
+	DeployWaiting    = "waiting"    // starts when the client connects as a hypervisor
+	DeployInstalling = "installing" // Setup copies Windows, in the VM
+	DeployStarting   = "starting"   // the client starts from its own drive and Windows finishes
+	DeployReady      = "ready"      // somebody, or the automatic sign-in, reached the desktop
+	DeployFailed     = "failed"
+)
+
+// Deploy is a client's last Windows installation.
+type Deploy struct {
+	ID        string    `json:"id"`
+	Token     string    `json:"token,omitempty"` // lets the new Windows report back
+	Answer    string    `json:"answer"`
+	Name      string    `json:"name"`    // of the answer file
+	Edition   string    `json:"edition"` // Windows 11 Pro
+	Disk      string    `json:"disk"`
+	DiskName  string    `json:"diskName"`
+	Stage     string    `json:"stage"`
+	Error     string    `json:"error,omitempty"`
+	Started   time.Time `json:"started"`
+	Changed   time.Time `json:"changed"`
+	ESP       string    `json:"esp,omitempty"`
+	BIOSDrive string    `json:"biosDrive,omitempty"`
+}
+
+func (d *Deploy) active() bool {
+	return d != nil && (d.Stage == DeployWaiting || d.Stage == DeployInstalling)
+}
+
+func (d *Deploy) stage(s string) { d.Stage, d.Error, d.Changed = s, "", time.Now() }
+
+func (d *Deploy) fail(err error) {
+	d.Stage, d.Error, d.Changed = DeployFailed, err.Error(), time.Now()
+}
+
+func (s *State) answer(id string) *Answer {
+	for _, a := range s.Answers {
+		if a.ID == id {
+			return a
+		}
+	}
+	return nil
+}
+
+type answerView struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Edition string        `json:"edition"`
+	ISO     *proto.ISORef `json:"iso"`
+	Updated time.Time     `json:"updated"`
+}
+
+// saveAnswer checks and stores a wizard result. Every answer file has a name
+// of its own, because the administrator picks them by name.
+func saveAnswer(st *State, a *Answer) error {
+	a.Name = strings.TrimSpace(a.Name)
+	if a.Name == "" || len(a.Name) > 60 || strings.ContainsAny(a.Name, "\r\n\x00") {
+		return errors.New("give the answer file a name of up to 60 characters")
+	}
+	if err := a.Options.Validate(); err != nil {
+		return err
+	}
+	for _, x := range st.Answers {
+		if x.ID != a.ID && strings.EqualFold(x.Name, a.Name) {
+			return errors.New("another answer file already has that name")
+		}
+	}
+	a.Updated = time.Now()
+	if a.ID == "" {
+		a.ID = "a" + randomHex(4)
+		st.Answers = append(st.Answers, a)
+		return nil
+	}
+	old := st.answer(a.ID)
+	if old == nil {
+		return errors.New("no such answer file")
+	}
+	*old = *a
+	return nil
+}
+
+func (s *Server) windowsRoutes(mux *http.ServeMux) {
+	ok := map[string]bool{"ok": true}
+	mux.HandleFunc("GET /api/windows/catalog", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(unattend.Catalog())
+	})
+	mux.HandleFunc("GET /api/windows/images", func(w http.ResponseWriter, r *http.Request) {
+		l, err := s.windowsImages(proto.ISORef{Storage: r.URL.Query().Get("storage"), Path: r.URL.Query().Get("path")})
+		if err != nil {
+			httpError(w, http.StatusConflict, err)
+			return
+		}
+		writeJSON(w, l)
+	})
+	find := func(w http.ResponseWriter, r *http.Request) *Answer {
+		a := s.store.Get().answer(r.PathValue("id"))
+		if a == nil {
+			httpError(w, http.StatusNotFound, errors.New("no such answer file"))
+		}
+		return a
+	}
+	mux.HandleFunc("GET /api/windows/answers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if a := find(w, r); a != nil {
+			writeJSON(w, a)
+		}
+	})
+	mux.HandleFunc("GET /api/windows/answers/{id}/autounattend.xml", func(w http.ResponseWriter, r *http.Request) {
+		a := find(w, r)
+		if a == nil {
+			return
+		}
+		// This copy is for other installation media, so it must not erase a drive without asking.
+		b, err := unattend.Render(&a.Options, unattend.Target{AskDisk: true})
+		if err != nil {
+			httpError(w, http.StatusConflict, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Disposition", `attachment; filename="autounattend.xml"`)
+		w.Write(b)
+	})
+	put := func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Name    string           `json:"name"`
+			Options unattend.Options `json:"options"`
+		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		a := &Answer{ID: r.PathValue("id"), Name: in.Name, Options: in.Options}
+		if s.save(w, func(st *State) error { return saveAnswer(st, a) }) {
+			s.events.add(0, "Answer file "+a.Name+" saved", nil)
+			writeJSON(w, map[string]string{"id": a.ID})
+		}
+	}
+	mux.HandleFunc("POST /api/windows/answers", put)
+	mux.HandleFunc("PUT /api/windows/answers/{id}", put)
+	mux.HandleFunc("DELETE /api/windows/answers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if s.save(w, func(st *State) error {
+			for _, c := range st.Clients {
+				if c.Deploy.active() && c.Deploy.Answer == id {
+					return fmt.Errorf("%s is being installed with this answer file", c.Name)
+				}
+			}
+			st.Answers = slices.DeleteFunc(st.Answers, func(a *Answer) bool { return a.ID == id })
+			return nil
+		}) {
+			s.events.add(0, "Answer file removed", nil)
+			writeJSON(w, ok)
+		}
+	})
+	mux.HandleFunc("POST /api/clients/{id}/windows", s.handleDeploy)
+	mux.HandleFunc("DELETE /api/clients/{id}/windows", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		if found && s.save(w, func(st *State) error {
+			c := st.client(id)
+			if c == nil || c.Deploy == nil || c.Deploy.Stage != DeployWaiting {
+				return errors.New("no installation is waiting. Stop the VM to end one that is running")
+			}
+			c.Deploy.fail(errors.New("cancelled before it started"))
+			return nil
+		}) {
+			s.events.add(id, "Windows installation cancelled", nil)
+			writeJSON(w, ok)
+		}
+	})
+}
+
+// handleDeploy starts an installation, or lets it wait for the client.
+func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
+	id, found := s.pathClient(w, r)
+	if !found {
+		return
+	}
+	var in struct {
+		Answer string `json:"answer"`
+		Disk   string `json:"disk"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	conn := s.hub.get(id)
+	if err := s.busy(id); err != nil {
+		httpError(w, http.StatusConflict, err)
+		return
+	}
+	if !s.save(w, func(st *State) error {
+		c, a := st.client(id), st.answer(in.Answer)
+		if c == nil || c.Inventory == nil {
+			return errors.New("this client has no hardware inventory yet")
+		}
+		if a == nil {
+			return errors.New("choose an answer file")
+		}
+		if c.Deploy.active() {
+			return errors.New("an installation is already under way on this client")
+		}
+		i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Disk })
+		if i < 0 {
+			return errors.New("choose the drive to install Windows on")
+		}
+		d := c.Inventory.Disks[i]
+		if d.BootDrive {
+			return errors.New("Windows can't be installed on the client's iPXE drive")
+		}
+		if maxVMMemory(c.Inventory) < 2048 {
+			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
+		}
+		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
+			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now()}
+		c.Deploy.stage(DeployWaiting)
+		return nil
+	}) {
+		return
+	}
+	s.events.add(id, "Windows installation requested", nil)
+	if conn != nil && conn.mode == proto.ModeHypervisor {
+		go s.startInstall(id)
+	} else if conn != nil {
+		go s.command(id, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// updateDeploy changes a client's deployment if it is still the one with this ID.
+func (s *Server) updateDeploy(id int, deploy string, fn func(*Client, *Deploy) error) error {
+	err := s.store.Update(func(st *State) error {
+		c := st.client(id)
+		if c == nil || c.Deploy == nil || c.Deploy.ID != deploy {
+			return errors.New("the installation was replaced")
+		}
+		return fn(c, c.Deploy)
+	})
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func (s *Server) startInstall(id int) {
+	c := s.store.Get().client(id)
+	if c == nil || c.Deploy == nil || c.Deploy.Stage != DeployWaiting {
+		return
+	}
+	did := c.Deploy.ID
+	// Taking it out of "waiting" first makes sure that it can't start twice.
+	if err := s.updateDeploy(id, did, func(_ *Client, d *Deploy) error {
+		if d.Stage != DeployWaiting {
+			return errors.New("already started")
+		}
+		d.stage(DeployInstalling)
+		return nil
+	}); err != nil {
+		return
+	}
+	req, err := s.installRequest(id)
+	if err == nil {
+		err = s.command(id, "Start Windows Setup", proto.CmdVMStart, req, 2*time.Minute)
+	} else {
+		s.events.add(id, "Start Windows Setup", err)
+	}
+	if err != nil {
+		s.updateDeploy(id, did, func(_ *Client, d *Deploy) error {
+			if d.Stage == DeployInstalling {
+				d.fail(err)
+			}
+			return nil
+		})
+	}
+}
+
+func (s *Server) installRequest(id int) (*proto.StartVM, error) {
+	st := s.store.Get()
+	c := st.client(id)
+	if c == nil || c.Deploy == nil {
+		return nil, errors.New("no such client")
+	}
+	a := st.answer(c.Deploy.Answer)
+	if a == nil {
+		return nil, errors.New("the answer file was removed")
+	}
+	src, err := s.storage.isoSource(st, a.Options.ISO)
+	if err != nil {
+		return nil, err
+	}
+	xml, err := unattend.Render(&a.Options, unattend.Target{ClientName: c.Name, Marker: c.Deploy.ID,
+		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready"})
+	if err != nil {
+		return nil, err
+	}
+	fw := "bios"
+	if c.Inventory.Firmware == "uefi" {
+		fw = "uefi" // the drive must fit the firmware of the machine itself
+	}
+	return &proto.StartVM{ISO: src, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml},
+		Config: proto.VMConfig{UUID: c.VM.UUID, Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
+			Firmware: fw, Boot: "iso", Disks: []proto.VMDisk{{Path: c.Deploy.Disk, Bus: "sata"}}, ISO: a.Options.ISO, NICs: []proto.VMNIC{}}}, nil
+}
+
+// installReport handles what the client says about an installation.
+func (s *Server) installReport(id int, in *proto.InstallStatus) {
+	c := s.store.Get().client(id)
+	if in == nil || in.State == proto.InstallRunning || c == nil || c.Deploy == nil || c.Deploy.ID != in.ID || c.Deploy.Stage != DeployInstalling {
+		return
+	}
+	err := s.updateDeploy(id, in.ID, func(c *Client, d *Deploy) error {
+		if in.State != proto.InstallDone {
+			d.fail(errors.New(in.Error))
+			return nil
+		}
+		d.stage(DeployStarting)
+		if partUUIDRE.MatchString(in.ESP) {
+			d.ESP = in.ESP
+		}
+		if biosDriveRE.MatchString(in.BIOSDrive) {
+			d.BIOSDrive = in.BIOSDrive
+		}
+		c.Orchestration = OrchWindows
+		return nil
+	})
+	if err == nil && in.State != proto.InstallDone {
+		err = errors.New(in.Error)
+	}
+	s.events.add(id, "Copy Windows to the client's drive", err)
+	if err == nil {
+		// The boot file already points to the drive.
+		go s.command(id, "Restart client to start Windows", proto.CmdReboot, nil, 20*time.Second)
+	}
+}
+
+// deployOnConnect continues a deployment when the client has connected.
+func (s *Server) deployOnConnect(c *Client, mode string, firstBoot bool) {
+	d := c.Deploy
+	if !d.active() {
+		return
+	}
+	switch {
+	case d.Stage == DeployInstalling && firstBoot:
+		err := errors.New("the client restarted before Windows was copied to its drive")
+		if s.updateDeploy(c.ID, d.ID, func(_ *Client, d *Deploy) error { d.fail(err); return nil }) == nil {
+			s.events.add(c.ID, "Copy Windows to the client's drive", err)
+		}
+	case d.Stage == DeployWaiting && mode == proto.ModeHypervisor:
+		go s.startInstall(c.ID)
+	case d.Stage == DeployWaiting:
+		go s.command(c.ID, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
+	}
+}
+
+// handleWindowsReady is called by the new Windows itself.
+func (s *Server) handleWindowsReady(w http.ResponseWriter, r *http.Request) {
+	t := r.PathValue("token")
+	for _, c := range s.store.Get().Clients {
+		if d := c.Deploy; tokenRE.MatchString(t) && d != nil && d.Token == t {
+			if d.Stage == DeployStarting && s.updateDeploy(c.ID, d.ID, func(_ *Client, d *Deploy) error { d.stage(DeployReady); return nil }) == nil {
+				s.events.add(c.ID, "Windows is ready", nil)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	http.NotFound(w, r)
+}

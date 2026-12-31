@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/unattend"
 	"github.com/richardjenniss/orchestration-server/web"
 )
 
@@ -58,6 +59,9 @@ type Server struct {
 	applyErr  string
 	bootErr   string
 
+	imgMu  sync.Mutex
+	images map[string][]unattend.Image // editions found in ISOs
+
 	certMu sync.Mutex
 	certPE string
 	cert   *tls.Certificate
@@ -71,7 +75,7 @@ func New(cfg Config) (*Server, error) {
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
 		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[int]string{}},
-		applyKick: make(chan struct{}, 1)}
+		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
@@ -280,7 +284,8 @@ func (s *Server) webHandler() http.Handler {
 }
 
 // plainHandler serves HTTP for iPXE and the early boot, which can't check our
-// certificate. It gives out boot images and signed ISO links, nothing else.
+// certificate. It gives out boot images and signed ISO links, and a new
+// Windows reports here that it is ready.
 func (s *Server) plainHandler() http.Handler {
 	mux := http.NewServeMux()
 	for _, f := range []string{"vmlinuz", "initrd.img", "filesystem.squashfs"} {
@@ -290,6 +295,7 @@ func (s *Server) plainHandler() http.Handler {
 		})
 	}
 	mux.HandleFunc("GET /iso/{token}/{storage}/{path...}", s.storage.serveISO(func() []byte { return s.store.Get().Secret }))
+	mux.HandleFunc("POST /windows/{token}/ready", s.handleWindowsReady)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {

@@ -51,6 +51,8 @@ func (s *Server) busy(id int) error {
 	switch {
 	case a.status == nil:
 		return nil
+	case a.status.Install != nil && a.status.Install.State == proto.InstallRunning:
+		return errors.New("Windows is being installed on this client")
 	case a.status.VM.State != proto.VMStopped:
 		return errors.New("the VM is still running on this client")
 	case a.status.Job.Running():
