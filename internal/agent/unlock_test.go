@@ -49,7 +49,7 @@ func shown(p *picture, id string) bool {
 // The pictures are Windows 11's own recovery screens, in the usual and in the
 // older style, with a sample drive from the cryptsetup project.
 func TestRecoveryScreen(t *testing.T) {
-	for _, name := range []string{"recovery-blue.png", "recovery-text.png"} {
+	for _, name := range []string{"recovery-blue.png", "recovery-text.png", "recovery-busy.png"} {
 		p := screenshot(t, "testdata/"+name)
 		if !shown(p, "79342515-351d-4c1d-bc1d-0046b5a2c879") {
 			t.Errorf("%s: the key ID on the screen is not recognized", name)

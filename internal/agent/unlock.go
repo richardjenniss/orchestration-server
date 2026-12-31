@@ -86,11 +86,14 @@ func (v *vmManager) unlockNow() error {
 }
 
 func (v *vmManager) recoveryScreen(q *qmp, keys []proto.BitLockerKey) (*proto.BitLockerKey, string) {
-	img := v.capture(q)
-	if img == nil {
-		return nil, ""
+	if img := v.capture(q); img != nil {
+		return img.recoveryScreen(keys)
 	}
-	lines := img.idLines()
+	return nil, ""
+}
+
+func (p *picture) recoveryScreen(keys []proto.BitLockerKey) (*proto.BitLockerKey, string) {
+	lines := p.idLines()
 	for i := range keys {
 		for _, id := range keys[i].KeyIDs {
 			for _, l := range lines {
@@ -153,12 +156,20 @@ func (v *vmManager) typeKey(q *qmp, k *proto.BitLockerKey, id string) error {
 	if !hasKVM() {
 		limit = time.Now().Add(5 * time.Minute)
 	}
-	for time.Now().Before(limit) {
+	// The screen can be caught half drawn, and the digits are still on it. So it
+	// counts as gone only when several pictures in a row don't show it.
+	for gone := 0; time.Now().Before(limit); {
 		time.Sleep(1500 * time.Millisecond)
 		if _, err := v.conn(); err != nil {
 			return err
 		}
-		if x, _ := v.recoveryScreen(q, []proto.BitLockerKey{*k}); x == nil {
+		img := v.capture(q)
+		if img == nil {
+			continue
+		}
+		if x, _ := img.recoveryScreen([]proto.BitLockerKey{*k}); x != nil {
+			gone = 0
+		} else if gone++; gone == 3 {
 			set(proto.UnlockDone, "")
 			return nil
 		}

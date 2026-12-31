@@ -104,7 +104,7 @@ screenshot every 1.5 seconds and looks for the recovery screen that shows this k
 text. It looks for a line in the form of a key ID and compares its characters with each other: those that are
 equal in the ID have to look alike, the others different. That works in every language and in both styles of the
 screen. Then it types the digits with F1 to F10, which Windows accepts there on any keyboard layout, once. The
-client's own monitor is black meanwhile. If the recovery screen is still there half a minute later, the web
+client's own monitor is black meanwhile. If the recovery screen is still there half a minute later, the agent empties the field, and the web
 interface says so and nothing more is typed until the VM restarts.
 
 A drive that asks for a password at startup shows its recovery screen only after Esc. Press it in the console, and
