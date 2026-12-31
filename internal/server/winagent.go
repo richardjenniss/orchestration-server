@@ -267,13 +267,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			delete(conn.pending, k)
 		}
 		conn.mu.Unlock()
-		s.win.mu.Lock()
-		current := s.win.m[id] == conn
-		if current {
-			delete(s.win.m, id)
-		}
-		s.win.mu.Unlock()
-		if current && s.ctx.Err() == nil {
+		if s.win.get(id) == conn && s.ctx.Err() == nil {
 			s.store.Update(func(st *State) error {
 				if c := st.client(id); c != nil && c.Windows != nil {
 					c.Windows.LastSeen = time.Now()
@@ -282,6 +276,11 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			})
 			s.events.add(id, "Windows disconnected", nil)
 		}
+		s.win.mu.Lock()
+		if s.win.m[id] == conn {
+			delete(s.win.m, id)
+		}
+		s.win.mu.Unlock()
 	}()
 	what := "Windows connected"
 	if created {

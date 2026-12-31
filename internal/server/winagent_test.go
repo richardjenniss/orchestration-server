@@ -22,14 +22,18 @@ type fakePC struct {
 	wel proto.WinWelcome
 }
 
-func connectPC(t *testing.T, url, token string, h proto.WinHello) *fakePC {
+func connectPC(t *testing.T, s *Server, url, token string, h proto.WinHello) *fakePC {
 	t.Helper()
 	ctx := t.Context()
 	ws, _, err := websocket.Dial(ctx, strings.Replace(url, "http", "ws", 1)+"/winagent", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ws.CloseNow() })
+	t.Cleanup(func() {
+		ws.CloseNow()
+		until(t, "still connected", func() bool { return s.win.get(100) == nil })
+		time.Sleep(20 * time.Millisecond) // a job may still be on its way
+	})
 	p := &fakePC{t: t, ws: ws}
 	b, _ := json.Marshal(h)
 	wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgHello, Data: b})
@@ -81,11 +85,11 @@ func TestWindowsAgentEnrolls(t *testing.T) {
 	s, ts := testServer(t)
 	key := s.store.Get().WinKey
 	h := proto.WinHello{Hostname: "PC1", UUID: strings.ToUpper(uuidA), MACs: []string{strings.ToUpper(macA)}, OS: "Windows 11"}
-	if p := connectPC(t, ts.URL, "", h); p.ws != nil {
+	if p := connectPC(t, s, ts.URL, "", h); p.ws != nil {
 		t.Fatal("a PC without the key was let in")
 	}
 	h.EnrollKey = key
-	p := connectPC(t, ts.URL, key, h)
+	p := connectPC(t, s, ts.URL, key, h)
 	if p.wel.ClientID != 100 || !tokenRE.MatchString(p.wel.Token) {
 		t.Fatalf("%+v", p.wel)
 	}
@@ -100,7 +104,7 @@ func TestWindowsAgentEnrolls(t *testing.T) {
 		t.Errorf("%+v %+v", r, c)
 	}
 	h.EnrollKey = ""
-	if q := connectPC(t, ts.URL, p.wel.Token, h); q.wel.ClientID != 100 || q.wel.Token != "" {
+	if q := connectPC(t, s, ts.URL, p.wel.Token, h); q.wel.ClientID != 100 || q.wel.Token != "" {
 		t.Errorf("%+v", q.wel)
 	}
 	if v := do(t, s.localOnly(s.api()), "GET", "/api/state", "").Body.String(); strings.Contains(v, p.wel.Token) || strings.Contains(v, key) || !strings.Contains(v, `"PC1"`) {
@@ -125,7 +129,7 @@ func TestWindowsJobs(t *testing.T) {
 		}
 	}
 	list := s.store.Get().Software.Lists[0].ID
-	p := connectPC(t, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
+	p := connectPC(t, s, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
 	post := func(body string) int { return do(t, api, "POST", "/api/windows/jobs", body).Code }
 	for _, bad := range []string{`{"clients":[],"kind":"software","list":"` + list + `"}`, `{"clients":[100],"kind":"software","packages":["No.Such"]}`, `{"clients":[7],"kind":"command","script":"x"}`,
 		`{"clients":[100],"kind":"updates","updates":{"restart":"at","at":"3 am"}}`, `{"clients":[100],"kind":"command","script":" "}`} {
@@ -193,7 +197,7 @@ func TestWindowsJobs(t *testing.T) {
 func TestLostHandoverIsRepeated(t *testing.T) {
 	s, ts := testServer(t)
 	key := s.store.Get().WinKey
-	p := connectPC(t, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
+	p := connectPC(t, s, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
 	s.queueWindows([]int{100}, "x", proto.WinJob{Kind: proto.WinCommand, Script: "x"})
 	id := s.store.Get().client(100).Windows.Jobs[0].Job.ID
 	// The server stopped after it noted the start, and before the PC heard of it.
