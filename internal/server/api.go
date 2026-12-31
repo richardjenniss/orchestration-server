@@ -757,6 +757,11 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		if u := in.Settings.Uplink.Interface; u != "" && (!has(u) || u == in.Settings.Interface) {
 			in.Settings.Uplink = Uplink{}
 		}
+		for _, c := range in.Clients {
+			if c.Deploy.active() { // an old request must never erase a drive
+				c.Deploy.fail(errors.New("the server's settings were restored from a backup in the meantime"))
+			}
+		}
 		*st = *in
 		return nil
 	}) {

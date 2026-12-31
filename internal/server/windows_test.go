@@ -158,6 +158,12 @@ func TestAnswerFilesKeepSecrets(t *testing.T) {
 	if err != nil || checkBackup(in) != nil {
 		t.Error("a backup can't be restored:", err, checkBackup(in))
 	}
+	if w := do(t, api, "POST", "/api/restore", string(b)); w.Code != 200 {
+		t.Error(w.Body)
+	}
+	if d := s.store.Get().client(100).Deploy; d.Stage != DeployFailed {
+		t.Error("an installation from an old backup would still erase the drive:", d.Stage)
+	}
 	if w := do(t, s.webHandler(), "GET", "/api/windows/answers/"+a, ""); w.Code != 401 {
 		t.Error("readable without sign-in")
 	}

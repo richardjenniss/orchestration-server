@@ -44,6 +44,7 @@ func (v *vmManager) setInstall(i *installation) {
 	v.mu.Unlock()
 	if i == nil {
 		os.Remove(v.file("install.json"))
+		os.Remove(v.file("answer.iso"))
 		return
 	}
 	b, _ := json.Marshal(i)
