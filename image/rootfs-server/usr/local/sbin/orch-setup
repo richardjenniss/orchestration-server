@@ -1,0 +1,26 @@
+#!/bin/sh
+# Prepares the save area on the boot USB. On the first start it grows to fill
+# the whole drive.
+set -eu
+DATA=/var/lib/orchestration
+sys=$(findmnt -n -o SOURCE /run/live/medium)
+disk=/dev/$(lsblk -n -o PKNAME "$sys" | head -1)
+case "$disk" in *[0-9]) part=${disk}p4 ;; *) part=${disk}4 ;; esac
+num() { cat "/sys/class/block/$(basename "$1")/$2"; }
+free=$(( $(num "$disk" size) - $(num "$part" start) - $(num "$part" size) ))
+if [ "$free" -gt 131072 ]; then # more than 64 MB unused behind it
+  echo ", +" | sfdisk --quiet --no-reread --force -N 4 "$disk" || echo "could not grow the save area"
+  partx --update --nr 4 "$disk" || true
+  udevadm settle
+fi
+rc=0; e2fsck -p "$part" || rc=$?
+[ "$rc" -lt 4 ] || e2fsck -y "$part" || true
+resize2fs "$part" || true
+mkdir -p "$DATA"
+mountpoint -q "$DATA" || mount -o noatime,nosuid,nodev,noexec "$part" "$DATA"
+chmod 755 "$DATA"
+# DHCP leases survive a restart too, so that no address is given out twice.
+mkdir -p "$DATA/kea" "$DATA/server" /var/lib/kea /srv/storage
+chmod 700 "$DATA/server"
+chown _kea:_kea "$DATA/kea"; chmod 750 "$DATA/kea"
+mountpoint -q /var/lib/kea || mount --bind "$DATA/kea" /var/lib/kea

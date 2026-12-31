@@ -1,0 +1,13 @@
+[Unit]
+Description=Network configuration from the boot file
+DefaultDependencies=no
+Before=systemd-networkd.service
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/orch-agent netsetup
+
+[Install]
+WantedBy=systemd-networkd.service

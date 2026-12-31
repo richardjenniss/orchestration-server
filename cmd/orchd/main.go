@@ -1,0 +1,57 @@
+// orchd is the orchestration server. "orchd serve" runs it, "orchd console"
+// shows the welcome dialog on the server's own screen.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/richardjenniss/orchestration-server/internal/server"
+)
+
+func main() {
+	log.SetFlags(0)
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: orchd serve|console|version [options]")
+		os.Exit(2)
+	}
+	var c server.Config
+	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
+	fs.StringVar(&c.Socket, "socket", "/run/orchd.sock", "local control socket")
+	fs.StringVar(&c.DataDir, "data", "/var/lib/orchestration", "save area")
+	fs.StringVar(&c.BootDir, "boot", "/run/live/medium/client", "client boot images")
+	fs.StringVar(&c.TFTPDir, "tftp", "/srv/tftp", "TFTP directory")
+	fs.StringVar(&c.StorageDir, "storage", "/srv/storage", "where ISO storages are mounted")
+	fs.StringVar(&c.HTTPAddr, "http", ":80", "address for boot files")
+	fs.StringVar(&c.HTTPSAddr, "https", ":443", "address for the web interface")
+	fs.BoolVar(&c.Dev, "dev", false, "development: don't change this machine")
+	fs.StringVar(&c.Root, "root", "", "development: write system configuration below this directory")
+	fs.Parse(os.Args[2:])
+	if c.Dev && c.Root == "" {
+		log.Fatal("-dev needs -root")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	switch os.Args[1] {
+	case "serve":
+		s, err := server.New(c)
+		if err == nil {
+			err = s.Run(ctx)
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+	case "console":
+		server.Console(c.Socket)
+	case "version":
+		fmt.Println(server.Version)
+	default:
+		log.Fatalf("unknown command %q", os.Args[1])
+	}
+}

@@ -1,0 +1,195 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+func CollectInventory(bootMAC string) proto.Inventory {
+	dmi := func(n string) string { return readFile("/sys/class/dmi/id/" + n) }
+	inv := proto.Inventory{Vendor: dmi("sys_vendor"), Product: dmi("product_name"), Serial: dmi("product_serial"),
+		BIOS: strings.TrimSpace(dmi("bios_vendor") + " " + dmi("bios_version")), Firmware: "bios",
+		MemoryBytes: meminfo()["MemTotal"], Disks: disks(), NICs: physicalNICs(), GPUs: []string{}}
+	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
+		inv.Firmware = "uefi"
+	}
+	if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err == nil {
+		inv.KVM = true
+		f.Close()
+	}
+	inv.CPU, inv.Sockets, inv.Cores, inv.Threads = parseCPU(readFile("/proc/cpuinfo"))
+	for i := range inv.NICs {
+		inv.NICs[i].Boot = inv.NICs[i].MAC == bootMAC
+	}
+	for _, d := range pciDevices() {
+		if strings.Contains(d.class, "VGA") || strings.Contains(d.class, "3D controller") || strings.Contains(d.class, "Display") {
+			inv.GPUs = append(inv.GPUs, d.name)
+		}
+	}
+	return inv
+}
+
+func parseCPU(s string) (model string, sockets, cores, threads int) {
+	phys, core := map[string]bool{}, map[string]bool{}
+	for _, blk := range strings.Split(s, "\n\n") {
+		v := map[string]string{}
+		for _, l := range strings.Split(blk, "\n") {
+			if k, x, ok := strings.Cut(l, ":"); ok {
+				v[strings.TrimSpace(k)] = strings.TrimSpace(x)
+			}
+		}
+		if _, ok := v["processor"]; !ok {
+			continue
+		}
+		threads++
+		model = v["model name"]
+		phys[v["physical id"]] = true
+		id := v["core id"]
+		if id == "" {
+			id = v["processor"]
+		}
+		core[v["physical id"]+"/"+id] = true
+	}
+	return model, len(phys), len(core), threads
+}
+
+type pciDev struct{ slot, class, name string }
+
+var quoted = regexp.MustCompile(`"([^"]*)"`)
+
+func pciDevices() []pciDev {
+	out, err := exec.Command("lspci", "-Dmm").Output()
+	if err != nil {
+		return nil
+	}
+	return parsePCI(string(out))
+}
+
+func parsePCI(s string) []pciDev {
+	var l []pciDev
+	for _, line := range strings.Split(s, "\n") {
+		slot, rest, ok := strings.Cut(line, " ")
+		q := quoted.FindAllStringSubmatch(rest, -1)
+		if ok && len(q) >= 3 {
+			l = append(l, pciDev{slot: slot, class: q[0][1], name: q[1][1] + " " + q[2][1]})
+		}
+	}
+	return l
+}
+
+func physicalNICs() []proto.NIC {
+	names := map[string]string{}
+	for _, d := range pciDevices() {
+		names[d.slot] = d.name
+	}
+	out := []proto.NIC{}
+	ents, _ := os.ReadDir("/sys/class/net")
+	for _, e := range ents {
+		d := "/sys/class/net/" + e.Name()
+		dev, err := filepath.EvalSymlinks(d + "/device")
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(d + "/wireless"); err == nil {
+			continue // Wi-Fi can't be bridged to a VM
+		}
+		n := proto.NIC{Name: e.Name(), MAC: readFile(d + "/address"), Carrier: readFile(d+"/carrier") == "1"}
+		fmt.Sscan(readFile(d+"/speed"), &n.SpeedMb)
+		if l, err := os.Readlink(d + "/device/driver"); err == nil {
+			n.Driver = filepath.Base(l)
+		}
+		for p := dev; len(p) > len("/sys/devices"); p = filepath.Dir(p) {
+			if x := names[filepath.Base(p)]; x != "" {
+				n.Model = x
+				break
+			}
+			if x := readFile(p + "/product"); x != "" { // USB adapter
+				n.Model = strings.TrimSpace(readFile(p+"/manufacturer") + " " + x)
+				break
+			}
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+type lsblkDev struct {
+	Name     string     `json:"name"`
+	Type     string     `json:"type"`
+	Size     uint64     `json:"size"`
+	Model    string     `json:"model"`
+	Serial   string     `json:"serial"`
+	Tran     string     `json:"tran"`
+	Rota     bool       `json:"rota"`
+	FSType   string     `json:"fstype"`
+	Label    string     `json:"label"`
+	Children []lsblkDev `json:"children"`
+}
+
+func disks() []proto.Disk {
+	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,FSTYPE,LABEL").Output()
+	if err != nil {
+		return []proto.Disk{}
+	}
+	return parseDisks(out, stablePaths())
+}
+
+func parseDisks(b []byte, stable map[string]string) []proto.Disk {
+	res := []proto.Disk{}
+	var in struct {
+		Blockdevices []lsblkDev `json:"blockdevices"`
+	}
+	if json.Unmarshal(b, &in) != nil {
+		return res
+	}
+	for _, d := range in.Blockdevices {
+		if d.Type != "disk" || d.Size == 0 || strings.HasPrefix(d.Name, "zram") || strings.HasPrefix(d.Name, "nbd") || strings.HasPrefix(d.Name, "fd") {
+			continue
+		}
+		x := proto.Disk{Name: d.Name, Path: stable[d.Name], Model: strings.TrimSpace(d.Model), Serial: d.Serial,
+			SizeBytes: d.Size, Transport: d.Tran, Rotational: d.Rota, BootDrive: d.Label == "ORCH-IPXE", Partitions: []proto.Partition{}}
+		if x.Path == "" {
+			x.Path = "/dev/" + d.Name
+		}
+		for _, p := range d.Children {
+			x.BootDrive = x.BootDrive || p.Label == "ORCH-IPXE"
+			x.Partitions = append(x.Partitions, proto.Partition{Name: p.Name, SizeBytes: p.Size, FSType: p.FSType, Label: p.Label})
+		}
+		res = append(res, x)
+	}
+	return res
+}
+
+// stablePaths maps sda to a name that survives a change of device order.
+func stablePaths() map[string]string {
+	out := map[string]string{}
+	for _, dir := range []string{"/dev/disk/by-id", "/dev/disk/by-path"} {
+		ents, _ := os.ReadDir(dir)
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		// Names with model and serial number read better than bare numbers.
+		num := func(s string) bool {
+			return strings.HasPrefix(s, "wwn-") || strings.HasPrefix(s, "nvme-eui.") || strings.HasPrefix(s, "nvme-nvme.")
+		}
+		sort.SliceStable(names, func(i, j int) bool { return !num(names[i]) && num(names[j]) })
+		for _, n := range names {
+			p := filepath.Join(dir, n)
+			if dev, err := filepath.EvalSymlinks(p); err == nil {
+				if b := filepath.Base(dev); out[b] == "" {
+					out[b] = p
+				}
+			}
+		}
+	}
+	return out
+}

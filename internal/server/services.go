@@ -1,0 +1,353 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// System applies configuration to the operating system. In development mode
+// it only writes files under Root and runs nothing.
+type System struct {
+	Root string // "" on the appliance
+	Dev  bool
+}
+
+func (y *System) path(p string) string { return filepath.Join(y.Root, p) }
+
+func (y *System) run(name string, args ...string) (string, error) {
+	if y.Dev {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// put writes a file when its content differs and reports whether it did.
+func (y *System) put(p, body string, mode os.FileMode) (bool, error) {
+	p = y.path(p)
+	if old, err := os.ReadFile(p); err == nil && string(old) == body {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return false, err
+	}
+	return true, writeAtomic(p, []byte(body), mode)
+}
+
+// Apply brings network, DHCP and DNS in line with the state. Services are
+// only touched when their configuration changed.
+func (y *System) Apply(s *State) error {
+	if s.AdminHash == "" || s.Settings.Interface == "" {
+		return nil // first boot: stay silent on the network until setup is done
+	}
+	if err := y.applyNetwork(s.Settings); err != nil {
+		return err
+	}
+	if err := y.applyKea(s); err != nil {
+		return err
+	}
+	return y.applyBIND(s)
+}
+
+func (y *System) applyNetwork(c Settings) error {
+	lan := fmt.Sprintf(`[Match]
+MACAddress=%s
+Type=ether
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=%s
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+ConfigureWithoutCarrier=yes
+IgnoreCarrierLoss=yes
+`, c.Interface, c.Address)
+	if c.Router != "" {
+		// A direct uplink wins over the router when both exist.
+		lan += fmt.Sprintf("\n[Route]\nGateway=%s\nMetric=2048\n", c.Router)
+	}
+	up := ""
+	if u := c.Uplink; u.Interface != "" {
+		up = fmt.Sprintf("[Match]\nMACAddress=%s\nType=ether\n\n[Link]\nRequiredForOnline=no\n\n[Network]\n", u.Interface)
+		if u.Mode == "dhcp" {
+			up += "DHCP=ipv4\n"
+		} else {
+			up += "Address=" + u.Address + "\n"
+			if u.Gateway != "" {
+				up += "Gateway=" + u.Gateway + "\n"
+			}
+		}
+	}
+	dns := "[Resolve]\nLLMNR=no\nMulticastDNS=no\n"
+	if f := forwarders(c); len(f) > 0 {
+		dns += "DNS=" + strings.Join(f, " ") + "\n"
+	}
+	ch1, err := y.put("/etc/systemd/network/10-orch-clients.network", lan, 0o644)
+	if err != nil {
+		return err
+	}
+	ch2, err := y.put("/etc/systemd/network/20-orch-uplink.network", up, 0o644)
+	if err != nil {
+		return err
+	}
+	ch3, err := y.put("/etc/systemd/resolved.conf.d/orch.conf", dns, 0o644)
+	if err != nil {
+		return err
+	}
+	if ch3 {
+		if _, err := y.run("systemctl", "restart", "systemd-resolved"); err != nil {
+			return err
+		}
+	}
+	if ch1 || ch2 {
+		// A restart also drops addresses that are no longer configured.
+		if _, err := y.run("systemctl", "restart", "systemd-networkd"); err != nil {
+			return err
+		}
+		y.waitForAddress(c.IP())
+	}
+	return nil
+}
+
+func (y *System) waitForAddress(ip string) {
+	for i := 0; i < 40 && !y.Dev; i++ {
+		if out, _ := y.run("ip", "-4", "-o", "addr", "show"); strings.Contains(out, " "+ip+"/") {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func forwarders(c Settings) []string {
+	if len(c.UpstreamDNS) > 0 {
+		return c.UpstreamDNS
+	}
+	if c.Router != "" {
+		return []string{c.Router}
+	}
+	return nil
+}
+
+type m = map[string]any
+
+func keaConfig(s *State, ifname string) ([]byte, error) {
+	c := s.Settings
+	p, err := netip.ParsePrefix(c.Address)
+	if err != nil {
+		return nil, err
+	}
+	opts := []m{
+		{"name": "domain-name-servers", "data": c.IP()},
+		{"name": "domain-name", "data": c.Domain},
+	}
+	if c.Router != "" {
+		opts = append(opts, m{"name": "routers", "data": c.Router})
+	}
+	// Per-client DNS applies to the client itself and to its VM's adapters.
+	res, seen := []m{}, map[string]bool{}
+	for _, cl := range s.Clients {
+		var o []m
+		if len(cl.DNS.Servers) > 0 {
+			o = append(o, m{"name": "domain-name-servers", "data": strings.Join(cl.DNS.Servers, ", ")})
+		}
+		if cl.DNS.Search != "" {
+			o = append(o, m{"name": "domain-name", "data": cl.DNS.Search})
+		}
+		if len(o) == 0 {
+			continue
+		}
+		macs := append([]string{}, cl.MACs...)
+		for _, n := range cl.VM.NICs {
+			macs = append(macs, n.MAC)
+		}
+		for _, mac := range macs {
+			if macRE.MatchString(mac) && !seen[mac] {
+				seen[mac] = true
+				res = append(res, m{"hw-address": mac, "option-data": o})
+			}
+		}
+	}
+	return json.MarshalIndent(m{"Dhcp4": m{
+		"interfaces-config": m{
+			"interfaces":                      []string{ifname},
+			"service-sockets-max-retries":     100000,
+			"service-sockets-retry-wait-time": 3000,
+		},
+		"authoritative":                true,
+		"match-client-id":              false, // iPXE and Linux send different ids; the MAC is stable
+		"valid-lifetime":               c.LeaseSeconds,
+		"lease-database":               m{"type": "memfile", "persist": true, "name": "/var/lib/kea/kea-leases4.csv", "lfc-interval": 3600},
+		"host-reservation-identifiers": []string{"hw-address"},
+		"subnet4": []m{{
+			"id": 1, "subnet": p.Masked().String(),
+			"pools":        []m{{"pool": c.DHCPStart + " - " + c.DHCPEnd}},
+			"next-server":  c.IP(),
+			"option-data":  opts,
+			"reservations": res,
+		}},
+		"loggers": []m{{"name": "kea-dhcp4", "severity": "WARN", "output_options": []m{{"output": "stdout"}}}},
+	}}, "", "  ")
+}
+
+func (y *System) applyKea(s *State) error {
+	ifname := "eth0"
+	if !y.Dev {
+		var err error
+		if ifname, err = ifaceByMAC(s.Settings.Interface); err != nil {
+			return err
+		}
+	}
+	b, err := keaConfig(s, ifname)
+	if err != nil {
+		return err
+	}
+	changed, err := y.put("/etc/kea/kea-dhcp4.conf", string(b), 0o644)
+	if err != nil || !changed {
+		return err
+	}
+	if _, err := y.run("kea-dhcp4", "-t", y.path("/etc/kea/kea-dhcp4.conf")); err != nil {
+		return err
+	}
+	_, err = y.run("systemctl", "restart", "kea-dhcp4-server")
+	return err
+}
+
+func dnsNames(s *State) map[string]string {
+	out := map[string]string{}
+	ip, err := netip.ParsePrefix(s.Settings.Address)
+	if err != nil {
+		return out
+	}
+	for _, c := range s.Clients {
+		if a, err := netip.ParseAddr(c.LastIP); err == nil && ip.Contains(a) && nameRE.MatchString(c.Name) {
+			out[c.Name] = a.String()
+		}
+	}
+	out["server"] = ip.Addr().String()
+	return out
+}
+
+func bindFiles(s *State) (options, local, fwd, rev string) {
+	c := s.Settings
+	p, _ := netip.ParsePrefix(c.Address)
+	var b strings.Builder
+	fmt.Fprintf(&b, "options {\n\tdirectory \"/var/cache/bind\";\n\tlisten-on { 127.0.0.1; %s; };\n\tlisten-on-v6 { none; };\n", c.IP())
+	fmt.Fprintf(&b, "\tallow-query { localhost; %s; };\n\tallow-transfer { none; };\n\tdnssec-validation no;\n", p.Masked())
+	if f := forwarders(c); len(f) > 0 {
+		fmt.Fprintf(&b, "\trecursion yes;\n\tforward only;\n\tforwarders { %s; };\n", strings.Join(f, "; "))
+	} else {
+		b.WriteString("\trecursion no;\n")
+	}
+	b.WriteString("};\n")
+
+	o := p.Addr().As4()
+	revZone := fmt.Sprintf("%d.%d.%d.in-addr.arpa", o[2], o[1], o[0])
+	local = fmt.Sprintf("zone \"%s\" { type primary; file \"/var/lib/bind/orch.zone\"; };\nzone \"%s\" { type primary; file \"/var/lib/bind/orch.rev\"; };\n", c.Domain, revZone)
+
+	names := dnsNames(s)
+	keys := make([]string, 0, len(names))
+	for k := range names {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	// The serial is filled in when the content changes.
+	head := fmt.Sprintf("$TTL 60\n@ IN SOA server.%s. admin.%s. ( SERIAL 3600 600 604800 60 )\n@ IN NS server.%s.\n", c.Domain, c.Domain, c.Domain)
+	fwd, rev = head, head
+	for _, k := range keys {
+		fwd += fmt.Sprintf("%s IN A %s\n", k, names[k])
+		a := netip.MustParseAddr(names[k]).As4()
+		if a[0] == o[0] && a[1] == o[1] && a[2] == o[2] {
+			rev += fmt.Sprintf("%d IN PTR %s.%s.\n", a[3], k, c.Domain)
+		}
+	}
+	return b.String(), local, fwd, rev
+}
+
+func (y *System) applyBIND(s *State) error {
+	options, local, fwd, rev := bindFiles(s)
+	conf, err := y.put("/etc/bind/named.conf.options", options, 0o644)
+	if err != nil {
+		return err
+	}
+	c2, err := y.put("/etc/bind/named.conf.local", local, 0o644)
+	if err != nil {
+		return err
+	}
+	zones := false
+	serial := fmt.Sprint(uint32(time.Now().Unix()))
+	for name, body := range map[string]string{"/var/lib/bind/orch.zone": fwd, "/var/lib/bind/orch.rev": rev} {
+		ch, err := y.put(name+".src", body, 0o644)
+		if err != nil {
+			return err
+		}
+		if ch {
+			zones = true
+			if _, err := y.put(name, strings.Replace(body, "SERIAL", serial, 1), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	if conf || c2 {
+		if _, err := y.run("named-checkconf", "-z"); err != nil {
+			return err
+		}
+		_, err = y.run("systemctl", "restart", "named")
+	} else if zones {
+		_, err = y.run("rndc", "reload")
+	}
+	return err
+}
+
+func ifaceByMAC(mac string) (string, error) {
+	for _, n := range serverNICs() {
+		if n.MAC == mac {
+			return n.Name, nil
+		}
+	}
+	return "", fmt.Errorf("the client network adapter %s is not in this machine. Choose another on the server console", mac)
+}
+
+// serverNICs lists the machine's physical wired adapters.
+func serverNICs() []proto.NIC {
+	out := []proto.NIC{}
+	ents, _ := os.ReadDir("/sys/class/net")
+	for _, e := range ents {
+		d := filepath.Join("/sys/class/net", e.Name())
+		if _, err := os.Stat(d + "/device"); err != nil {
+			continue
+		}
+		if _, err := os.Stat(d + "/wireless"); err == nil {
+			continue
+		}
+		n := proto.NIC{Name: e.Name(), MAC: sysfs(d + "/address"), Carrier: sysfs(d+"/carrier") == "1"}
+		fmt.Sscan(sysfs(d+"/speed"), &n.SpeedMb)
+		if l, err := os.Readlink(d + "/device/driver"); err == nil {
+			n.Driver = filepath.Base(l)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func sysfs(p string) string {
+	b, _ := os.ReadFile(p)
+	return string(bytes.TrimSpace(b))
+}

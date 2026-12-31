@@ -1,0 +1,12 @@
+[Unit]
+Description=Orchestration client agent
+After=systemd-networkd.service systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+ExecStart=/usr/local/bin/orch-agent
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

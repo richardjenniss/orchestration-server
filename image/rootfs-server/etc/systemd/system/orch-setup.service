@@ -1,0 +1,11 @@
+[Unit]
+Description=Prepare the save area
+Before=kea-dhcp4-server.service orchd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/orch-setup
+
+[Install]
+WantedBy=multi-user.target

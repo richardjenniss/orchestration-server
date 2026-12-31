@@ -1,0 +1,440 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// Sample is one point of a client's graphs.
+type Sample struct {
+	T       int64   `json:"t"`
+	HostCPU float64 `json:"hostCpu"`
+	VMCPU   float64 `json:"vmCpu"`
+	HostMem uint64  `json:"hostMem"`
+	VMMem   uint64  `json:"vmMem"`
+	Rx      float64 `json:"rx"`
+	Tx      float64 `json:"tx"`
+	Read    float64 `json:"read"`
+	Write   float64 `json:"write"`
+}
+
+const (
+	historyStep = 5 * time.Second
+	historyLen  = 720 // one hour
+)
+
+type agentConn struct {
+	ws      *websocket.Conn
+	mode    string
+	ip      string
+	version string
+	kernel  string
+	since   time.Time
+
+	mu      sync.Mutex
+	pending map[string]chan proto.Message
+	closed  bool
+	status  *proto.Status
+}
+
+type hub struct {
+	mu      sync.Mutex
+	conns   map[int]*agentConn
+	history map[int][]Sample
+	tunnels map[string]chan net.Conn
+}
+
+func newHub() *hub {
+	return &hub{conns: map[int]*agentConn{}, history: map[int][]Sample{}, tunnels: map[string]chan net.Conn{}}
+}
+
+func (h *hub) get(id int) *agentConn {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.conns[id]
+}
+
+func (h *hub) historyOf(id int) []Sample {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]Sample{}, h.history[id]...)
+}
+
+func (h *hub) forget(id int) {
+	h.mu.Lock()
+	c := h.conns[id]
+	delete(h.conns, id)
+	delete(h.history, id)
+	h.mu.Unlock()
+	if c != nil {
+		c.ws.CloseNow()
+	}
+}
+
+func (h *hub) dropAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, c := range h.conns {
+		c.ws.CloseNow()
+		delete(h.conns, id)
+	}
+}
+
+func (h *hub) record(id int, st *proto.Status) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := h.history[id]
+	now := time.Now()
+	if n := len(l); n > 0 && now.UnixMilli()-l[n-1].T < historyStep.Milliseconds()-500 {
+		return
+	}
+	s := Sample{T: now.UnixMilli(), HostCPU: st.Host.CPUPercent, HostMem: st.Host.MemUsed}
+	if st.VM.State != proto.VMStopped {
+		s.VMCPU, s.VMMem, s.Rx, s.Tx = st.VM.CPUPercent, st.VM.MemHost, st.VM.NetRxPS, st.VM.NetTxPS
+		if st.VM.GuestInfo {
+			s.VMMem = st.VM.GuestTotal - min(st.VM.GuestTotal, st.VM.GuestAvail)
+		}
+		for _, d := range st.VM.Disks {
+			s.Read += d.ReadPS
+			s.Write += d.WritePS
+		}
+	}
+	l = append(l, s)
+	if len(l) > historyLen {
+		l = append([]Sample{}, l[len(l)-historyLen:]...)
+	}
+	h.history[id] = l
+}
+
+var errOffline = errors.New("the client is not connected")
+
+// call sends a command and waits for the client's answer.
+func (c *agentConn) call(ctx context.Context, name string, data any) error {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	id := randomHex(8)
+	ch := make(chan proto.Message, 1)
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return errOffline
+	}
+	c.pending[id] = ch
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+	if err := wsjson.Write(ctx, c.ws, proto.Message{Type: proto.MsgCommand, ID: id, Name: name, Data: b}); err != nil {
+		return errOffline
+	}
+	select {
+	case r, ok := <-ch:
+		if !ok {
+			return errors.New("the client disconnected before it answered")
+		}
+		if r.Err != "" {
+			return errors.New(r.Err)
+		}
+		return nil
+	case <-ctx.Done():
+		return errors.New("the client did not answer in time")
+	}
+}
+
+func bearer(r *http.Request) string {
+	t, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return t
+}
+
+func remoteIP(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return ""
+	}
+	return h
+}
+
+// handleAgent is the control connection of one client.
+func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(8 << 20)
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+
+	hctx, hcancel := context.WithTimeout(ctx, 20*time.Second)
+	defer hcancel()
+	var msg proto.Message
+	var hello proto.Hello
+	if wsjson.Read(hctx, ws, &msg) != nil || msg.Type != proto.MsgHello || json.Unmarshal(msg.Data, &hello) != nil {
+		ws.Close(websocket.StatusPolicyViolation, "expected hello")
+		return
+	}
+	token, ip := bearer(r), remoteIP(r)
+	var reg registration
+	err = s.store.Update(func(st *State) error {
+		var err error
+		reg, err = register(st, &hello, token, ip, time.Now())
+		if err == nil && !reg.created && token != st.client(reg.id).Token {
+			// Without the key it may update the inventory, but not push a
+			// working hypervisor aside.
+			if c := s.hub.get(reg.id); c != nil && c.mode == proto.ModeHypervisor {
+				return errToken
+			}
+		}
+		return err
+	})
+	if err != nil {
+		wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgWelcome, Err: err.Error()})
+		ws.Close(websocket.StatusPolicyViolation, "refused")
+		return
+	}
+	s.changed()
+	cl := s.store.Get().client(reg.id)
+	if cl == nil {
+		return
+	}
+	b, _ := json.Marshal(proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS})
+	if wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgWelcome, Data: b}) != nil {
+		return
+	}
+
+	conn := &agentConn{ws: ws, mode: hello.Mode, ip: ip, version: hello.Version, kernel: hello.Kernel, since: time.Now(), pending: map[string]chan proto.Message{}}
+	s.hub.mu.Lock()
+	old := s.hub.conns[cl.ID]
+	s.hub.conns[cl.ID] = conn
+	s.hub.mu.Unlock()
+	if old != nil {
+		old.ws.CloseNow()
+	}
+	defer func() {
+		conn.mu.Lock()
+		conn.closed = true
+		for id, ch := range conn.pending {
+			close(ch)
+			delete(conn.pending, id)
+		}
+		conn.mu.Unlock()
+		s.hub.mu.Lock()
+		current := s.hub.conns[cl.ID] == conn
+		if current {
+			delete(s.hub.conns, cl.ID)
+		}
+		s.hub.mu.Unlock()
+		if current && s.ctx.Err() == nil {
+			s.events.add(cl.ID, "Client disconnected", nil)
+		}
+	}()
+	switch {
+	case reg.created:
+		s.events.add(cl.ID, "New client found, hardware inventory saved", nil)
+	case hello.Mode == proto.ModeHypervisor:
+		s.events.add(cl.ID, "Client connected as QEMU hypervisor", nil)
+	default:
+		s.events.add(cl.ID, "Client connected and waiting, inventory updated", nil)
+	}
+
+	go s.keepAlive(ctx, cancel, ws)
+	if reg.mustBoot {
+		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
+	} else if hello.Mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && cl.Orchestration == OrchHypervisor {
+		go s.startVM(cl.ID)
+	}
+
+	for {
+		var in proto.Message
+		if err := wsjson.Read(ctx, ws, &in); err != nil {
+			return
+		}
+		switch in.Type {
+		case proto.MsgStatus:
+			var st proto.Status
+			if json.Unmarshal(in.Data, &st) == nil {
+				conn.mu.Lock()
+				conn.status = &st
+				conn.mu.Unlock()
+				s.hub.record(cl.ID, &st)
+			}
+		case proto.MsgNVRAM:
+			var nv []byte
+			if json.Unmarshal(in.Data, &nv) == nil && len(nv) <= 1<<20 {
+				err := s.store.Update(func(st *State) error {
+					if c := st.client(cl.ID); c != nil {
+						c.NVRAM = nv
+					}
+					return nil
+				})
+				if err != nil {
+					s.events.add(cl.ID, "Save UEFI settings", err)
+				}
+			}
+		case proto.MsgResult:
+			conn.mu.Lock()
+			if ch := conn.pending[in.ID]; ch != nil {
+				ch <- in
+				delete(conn.pending, in.ID)
+			}
+			conn.mu.Unlock()
+		}
+	}
+}
+
+func (s *Server) keepAlive(ctx context.Context, cancel func(), ws *websocket.Conn) {
+	defer cancel()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+		pctx, pc := context.WithTimeout(ctx, 10*time.Second)
+		err := ws.Ping(pctx)
+		pc()
+		if err != nil {
+			return
+		}
+	}
+}
+
+// command runs one command on a client and logs the outcome.
+func (s *Server) command(id int, what, name string, data any, timeout time.Duration) error {
+	c := s.hub.get(id)
+	err := errOffline
+	if c != nil {
+		ctx, cancel := context.WithTimeout(s.ctx, timeout)
+		defer cancel()
+		err = c.call(ctx, name, data)
+	}
+	s.events.add(id, what, err)
+	return err
+}
+
+func (s *Server) startVM(id int) error {
+	st := s.store.Get()
+	c := st.client(id)
+	if c == nil {
+		return errors.New("no such client")
+	}
+	fail := func(err error) error { s.events.add(id, "Start VM", err); return err }
+	req := proto.StartVM{Config: c.VM}
+	if c.VM.Firmware == "uefi" {
+		req.NVRAM = c.NVRAM
+	}
+	if c.VM.Boot == "iso" && c.VM.ISO == nil {
+		return fail(errors.New("the VM boots from an ISO, but no ISO is chosen. Choose one under Hardware"))
+	}
+	if c.VM.Boot == "disk" && len(c.VM.Disks) == 0 {
+		return fail(errors.New("the VM boots from a local drive, but no drive is attached. Attach one under Hardware"))
+	}
+	if c.VM.ISO != nil {
+		src, err := s.storage.isoSource(st, c.VM.ISO)
+		if err != nil {
+			return fail(err)
+		}
+		req.ISO = src
+	}
+	return s.command(id, "Start VM", proto.CmdVMStart, req, 90*time.Second)
+}
+
+// ---- console ----
+
+// handleTunnel is dialled by the agent after a vnc.open command.
+func (s *Server) handleTunnel(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	s.hub.mu.Lock()
+	ch := s.hub.tunnels[id]
+	delete(s.hub.tunnels, id)
+	s.hub.mu.Unlock()
+	if ch == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(-1)
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	nc := &doneConn{Conn: websocket.NetConn(ctx, ws, websocket.MessageBinary), done: make(chan struct{})}
+	ch <- nc
+	select {
+	case <-nc.done:
+	case <-ctx.Done():
+	}
+}
+
+type doneConn struct {
+	net.Conn
+	once sync.Once
+	done chan struct{}
+}
+
+func (d *doneConn) Close() error {
+	err := d.Conn.Close()
+	d.once.Do(func() { close(d.done) })
+	return err
+}
+
+func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.pathClient(w, r)
+	if !ok {
+		return
+	}
+	conn := s.hub.get(id)
+	if conn == nil {
+		httpError(w, http.StatusConflict, errOffline)
+		return
+	}
+	tid := randomHex(16)
+	ch := make(chan net.Conn, 1)
+	s.hub.mu.Lock()
+	s.hub.tunnels[tid] = ch
+	s.hub.mu.Unlock()
+	defer func() {
+		s.hub.mu.Lock()
+		delete(s.hub.tunnels, tid)
+		s.hub.mu.Unlock()
+		select {
+		case c := <-ch: // arrived after we gave up
+			c.Close()
+		default:
+		}
+	}()
+	cctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := conn.call(cctx, proto.CmdVNCOpen, proto.VNCOpen{Tunnel: tid}); err != nil {
+		httpError(w, http.StatusConflict, err)
+		return
+	}
+	var agent net.Conn
+	select {
+	case agent = <-ch:
+	case <-cctx.Done():
+		httpError(w, http.StatusGatewayTimeout, errors.New("the client did not open the console in time"))
+		return
+	}
+	defer agent.Close()
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"binary"}})
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(-1)
+	browser := websocket.NetConn(s.ctx, ws, websocket.MessageBinary)
+	defer browser.Close()
+	proto.Pipe(browser, agent)
+}
