@@ -148,19 +148,22 @@ func matchEDD(dir string, signature uint32, sectors uint64) string {
 }
 
 func installArgs(dir string) []string {
-	return []string{"-action", "reboot=shutdown",
-		"-blockdev", jsonArg(obj{"driver": "raw", "node-name": "cd1n", "read-only": true, "file": obj{"driver": "file", "filename": filepath.Join(dir, "answer.iso"), "read-only": true}}),
+	return []string{"-blockdev", jsonArg(obj{"driver": "raw", "node-name": "cd1n", "read-only": true, "file": obj{"driver": "file", "filename": filepath.Join(dir, "answer.iso"), "read-only": true}}),
 		"-device", jsonArg(obj{"driver": "ide-cd", "id": "cd1", "drive": "cd1n", "bus": "ide.4"})}
 }
 
 // pressKey answers "Press any key to boot from CD or DVD". It stops as soon
-// as the VM reads more from the CD than the part that asks.
+// as the VM reads more from the CD than the part that asks. From then on a
+// restart means that Setup has finished here. Before that, it can be the firmware.
 func (v *vmManager) pressKey() {
-	for i := 0; i < 900; i++ {
+	for {
 		time.Sleep(time.Second)
+		if st := v.installStatus(); st == nil || st.State != proto.InstallRunning {
+			return
+		}
 		q, err := v.conn()
 		if err != nil {
-			return
+			continue
 		}
 		v.mu.Lock()
 		read := uint64(0)
@@ -171,6 +174,9 @@ func (v *vmManager) pressKey() {
 		}
 		v.mu.Unlock()
 		if read > 24<<20 {
+			if _, err := q.call("set-action", map[string]any{"reboot": "shutdown"}); err != nil {
+				log.Print("install: ", err)
+			}
 			return
 		}
 		q.call("send-key", map[string]any{"keys": []any{map[string]any{"type": "qcode", "data": "ret"}}})
@@ -252,11 +258,9 @@ func checkInstalled(i *installation, dir string) (string, error) {
 			continue
 		}
 		dev := "/dev/" + p.Name
-		if run(ctx, "mount", "-t", "ntfs3", "-o", "ro", dev, dir) != nil {
-			if err := run(ctx, "ntfs-3g", "-o", "ro", dev, dir); err != nil {
-				log.Print("install: ", err)
-				continue
-			}
+		if err := run(ctx, "ntfs-3g", "-o", "ro", dev, dir); err != nil {
+			log.Print("install: ", err)
+			continue
 		}
 		found = readFile(filepath.Join(dir, proto.InstallMarker)) == i.ID
 		run(ctx, "umount", dir)

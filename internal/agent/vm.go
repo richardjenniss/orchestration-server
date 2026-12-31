@@ -77,7 +77,9 @@ func (v *vmManager) recover() {
 	if err := v.attach(&cfg); err != nil {
 		v.cleanup()
 		v.endInstall()
+		return
 	}
+	go v.pressKey() // does nothing when no installation runs
 }
 
 func (v *vmManager) attach(cfg *proto.VMConfig) error {
