@@ -58,11 +58,11 @@ var errToken = errors.New("this client is already registered with another key. R
 type registration struct {
 	id       int
 	created  bool
-	mustBoot bool // it started from another machine's boot file
+	mustBoot bool // it has to restart to load its own boot file
 }
 
-// register finds or creates the client that sent h. It records the hardware
-// inventory, which is what makes orchestrations available.
+// register finds or creates the client that sent h and records its hardware.
+// New clients get the default orchestration.
 func register(s *State, h *proto.Hello, token, ip string, now time.Time) (registration, error) {
 	var reg registration
 	h.UUID = strings.ToLower(h.UUID)
@@ -88,7 +88,7 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 		}
 	}
 	if c == nil {
-		c = &Client{ID: s.NextID, UUID: h.UUID, ByMAC: !usable || shared, FirstSeen: now, Token: randomHex(16)}
+		c = &Client{ID: s.NextID, UUID: h.UUID, ByMAC: !usable || shared, FirstSeen: now, Token: randomHex(16), Orchestration: OrchDefault}
 		// A client that was removed from the list keeps working with its key.
 		if tokenRE.MatchString(token) && !shared {
 			c.Token = token
@@ -102,9 +102,15 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 					x.ByMAC = true
 				}
 			}
-			reg.mustBoot = h.Mode == proto.ModeHypervisor
 		}
+		// The twin of another machine started from that machine's boot file. And
+		// a client that was removed while it waited can move on now.
+		reg.mustBoot = shared && token != "" || h.Mode != bootMode(c.Orchestration)
 		reg.created = true
+	} else if h.Mode == proto.ModeHypervisor && token == "" {
+		// It started as a new client, for example from a new network adapter,
+		// but it is a known one. Its own boot file exists from now on.
+		reg.mustBoot = true
 	} else if h.Mode == proto.ModeHypervisor && token != c.Token {
 		return reg, errToken
 	}

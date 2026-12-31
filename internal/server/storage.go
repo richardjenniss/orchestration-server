@@ -191,7 +191,7 @@ func MountSource(st *Storage) proto.ISOSource {
 func mountShare(src proto.ISOSource, dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	cmd, cleanup, err := proto.MountCommand(ctx, src, dir, true)
+	cmd, cleanup, err := proto.MountCommand(ctx, src, dir, "ro", true)
 	if err != nil {
 		return err
 	}

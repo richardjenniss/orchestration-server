@@ -8,14 +8,14 @@ import (
 	"strings"
 )
 
-// MountCommand builds the command that mounts an NFS or Windows share
-// read-only. The password travels in a private file, not on the command line.
+// MountCommand builds the command that mounts an NFS or Windows share. mode is
+// "ro" or "rw". The password travels in a private file, not on the command line.
 // soft makes a dead server return errors instead of blocking forever.
-func MountCommand(ctx context.Context, s ISOSource, dir string, soft bool) (*exec.Cmd, func(), error) {
+func MountCommand(ctx context.Context, s ISOSource, dir, mode string, soft bool) (*exec.Cmd, func(), error) {
 	nop := func() {}
 	switch s.Kind {
 	case "nfs":
-		o := "ro,nosuid,nodev,noexec,nolock"
+		o := mode + ",nosuid,nodev,noexec,nolock"
 		if soft {
 			o += ",soft,timeo=50,retrans=2"
 		}
@@ -26,9 +26,9 @@ func MountCommand(ctx context.Context, s ISOSource, dir string, soft bool) (*exe
 			return nil, nop, err
 		}
 		cleanup := func() { os.Remove(f.Name()) }
-		o := "ro,nosuid,nodev,noexec,iocharset=utf8,credentials=" + f.Name()
+		o := mode + ",nosuid,nodev,noexec,iocharset=utf8,credentials=" + f.Name()
 		if s.User == "" {
-			o = "ro,nosuid,nodev,noexec,iocharset=utf8,guest"
+			o = mode + ",nosuid,nodev,noexec,iocharset=utf8,guest"
 		}
 		fmt.Fprintf(f, "username=%s\npassword=%s\n", s.User, s.Password)
 		if s.Domain != "" {
