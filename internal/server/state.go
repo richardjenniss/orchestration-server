@@ -40,6 +40,9 @@ type State struct {
 	Storages  []*Storage `json:"storages"`
 	NextID    int        `json:"nextId"`
 	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
+
+	GLPI       *GLPISettings `json:"glpi,omitempty"`
+	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
 }
 
 type Settings struct {

@@ -258,7 +258,12 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 		go func() {
 			res := proto.Message{Type: proto.MsgResult, ID: m.ID}
-			err := a.handle(ctx, m)
+			var err error
+			if m.Name == proto.CmdRecord {
+				res.Data, err = a.readRecord(ctx, m.Data)
+			} else {
+				err = a.handle(ctx, m)
+			}
 			if m.Name == proto.CmdRefresh && err == nil {
 				err = sendInventory(ctx)
 			}
