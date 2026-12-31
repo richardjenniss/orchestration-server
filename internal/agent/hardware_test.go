@@ -64,7 +64,7 @@ func TestJudgeDrive(t *testing.T) {
 func TestSplitLines(t *testing.T) {
 	var got []string
 	splitLines(strings.NewReader("    (1.00/100%)\r    (2.00/100%)\r\nabc\b\bx\n\nlast"), func(s string) { got = append(got, s) })
-	if !slices.Equal(got, []string{"(1.00/100%)", "(2.00/100%)", "ax", "last"}) {
+	if !slices.Equal(got, []string{"(1.00/100%)\r", "(2.00/100%)\r", "ax", "last"}) {
 		t.Errorf("%q", got)
 	}
 }

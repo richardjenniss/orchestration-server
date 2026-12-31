@@ -70,8 +70,9 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	step("Copying")
 	var out tail
 	cerr := tool(ctx, in.Dir, func(l string) {
+		l, redo := strings.CutSuffix(l, "\r")
 		m := progressRE.FindStringSubmatch(l)
-		out.add(l, m != nil)
+		out.add(l, redo || m != nil)
 		j.update(func(st *proto.JobStatus) {
 			st.Output = out.String()
 			if m != nil {

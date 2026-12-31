@@ -33,7 +33,7 @@ async function act(c, action, refresh, force) {
 export async function deleteClient(c, refresh) {
   const again = check('Also restart the machine, so that it starts fresh right away', true);
   const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'Its inventory, VM hardware and settings are deleted from this server. The machine\'s own drives are not touched.'),
-    h('p', {}, c.online ? again : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
+    h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
     c.online && vmOf(c)?.state !== 'stopped' ? h('p', {}, 'Its VM is running. Restarting the machine is like pulling the VM\'s power plug.') : null);
   if (!await confirmBox(`Delete ${c.id} (${c.name})`, text, 'Delete client', true)) return;
   try {
