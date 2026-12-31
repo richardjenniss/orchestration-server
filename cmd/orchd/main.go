@@ -48,6 +48,7 @@ func main() {
 			log.Fatal(err)
 		}
 	case "console":
+		stop() // the dialog waits for keys, so let signals end it directly
 		server.Console(c.Socket)
 	case "version":
 		fmt.Println(server.Version)

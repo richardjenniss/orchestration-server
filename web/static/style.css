@@ -104,7 +104,7 @@ input[type=number] { max-width: 140px; }
 label.check { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; }
 label.check input { margin-top: 3px; }
 .actions { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
-.line { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; } .line > select, .line > input { flex: 1 1 130px; width: auto; }
+.line { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; } .line > select, .line > input { flex: 1 1 130px; width: auto; min-width: 0; }
 .line > .wide { flex: 3 1 240px; }
 
 .charts { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); }
@@ -124,7 +124,7 @@ label.check input { margin-top: 3px; }
 .screen > p { padding: 20px; text-align: center; }
 
 .log { grid-column: 1 / -1; border-top: 1px solid var(--line); background: var(--panel); height: 150px; overflow: auto; }
-.log table { font-size: 13px; } .log th, .log td { padding: 4px 14px; } .log th { position: sticky; top: 0; background: var(--panel); }
+.log table { font-size: 13px; } .log td.num { text-align: left; } .log th, .log td { padding: 4px 14px; } .log th { position: sticky; top: 0; background: var(--panel); }
 .fail { color: var(--bad); }
 
 dialog { border: 1px solid var(--line); border-radius: 7px; padding: 0; background: var(--panel); color: var(--text); width: min(600px, calc(100vw - 32px)); }

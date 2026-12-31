@@ -1,0 +1,60 @@
+name: Build images
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l cmd internal web)"
+      - run: go vet ./...
+      - run: go test ./...
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # to publish a release for a tag
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mmdebstrap debian-archive-keyring squashfs-tools \
+            mtools dosfstools fdisk e2fsprogs syslinux syslinux-common grub-pc-bin grub-common \
+            liblzma-dev build-essential curl xz-utils
+      - name: Build
+        run: sudo env "PATH=$PATH" VERSION="$(git describe --tags --always)" image/build.sh
+      - name: Compress
+        run: |
+          cd dist
+          sudo chown -R "$USER" .
+          xz -T0 -3 *.img
+          sha256sum *.xz | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orchestration-images
+          path: dist/*
+          compression-level: 0
+          retention-days: 14
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Orchestration Server $GITHUB_REF_NAME" --generate-notes

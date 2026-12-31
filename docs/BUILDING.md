@@ -1,0 +1,30 @@
+# Building the images
+
+GitHub Actions builds both images: run the **Build images** workflow, or push a tag such as `v1.0.0` to also
+publish them as a release.
+
+To build on your own Debian 13 or Ubuntu 24.04 machine, with about 5 GB of free space:
+
+```sh
+sudo apt install mmdebstrap debian-archive-keyring squashfs-tools mtools dosfstools fdisk e2fsprogs \
+  syslinux syslinux-common grub-pc-bin grub-common liblzma-dev build-essential curl xz-utils golang
+sudo image/build.sh      # results in dist/
+```
+
+Go must be at least the version named in `go.mod`. After changing only the Go code or the web interface,
+`sudo image/40-assemble.sh` is enough.
+
+| Path | Content |
+|---|---|
+| `cmd/orchd`, `internal/server` | The server: web interface, API, DHCP/DNS/TFTP configuration, console dialog |
+| `cmd/orch-agent`, `internal/agent` | The client's agent: inventory, status, QEMU |
+| `internal/proto` | Messages between the two |
+| `web/static` | The web interface, plain JavaScript without a build step |
+| `image` | The scripts and files that make the two USB images |
+
+`go test ./...` runs the tests. To run the server without changing your machine:
+
+```sh
+go run ./cmd/orchd serve -dev -root /tmp/orch/root -data /tmp/orch/data -tftp /tmp/orch/tftp \
+  -storage /tmp/orch/storage -socket /tmp/orch/sock -http :8080 -https :8443
+```
