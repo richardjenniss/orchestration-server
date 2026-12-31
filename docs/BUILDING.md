@@ -1,7 +1,8 @@
 # Building the images
 
-GitHub Actions builds both images: run the **Build images** workflow, or push a tag such as `v1.0.0` to also
-publish them as a release.
+GitHub Actions builds both images: run the **Build images** workflow. To also publish them, create a release with a
+new tag such as `v1.0.0` on GitHub's release page, or push the tag. The images are added to the release when the
+build is done.
 
 To build on your own Debian 13 or Ubuntu 24.04 machine, with about 5 GB of free space:
 
