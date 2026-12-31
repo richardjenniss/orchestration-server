@@ -1,7 +1,10 @@
 #!ipxe
-# Runs from the client's "Network iPXE drive". It only finds the orchestration
-# server; every decision after that is made by files the server writes to TFTP,
-# so this drive never needs to be rewritten.
+# Runs from the client's "Network iPXE drive", or from the server when the
+# client's own network boot loaded it. It only finds the orchestration server;
+# every decision after that is made by files the server writes to TFTP, so the
+# drive never needs to be rewritten.
+# Boot files look at this: sanboot --uuid finds any drive (see find-drive.patch).
+set orch-finder 1
 echo
 echo Orchestration client: looking for the orchestration server...
 :retry

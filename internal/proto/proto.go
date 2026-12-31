@@ -8,6 +8,7 @@ import "encoding/json"
 const (
 	ModeInventory  = "inventory"
 	ModeHypervisor = "hypervisor"
+	ModeStorage    = "storage" // exports its drives over iSCSI, runs no VM
 )
 
 // Message types on the agent's control connection.
@@ -38,6 +39,7 @@ const (
 	CmdTest       = "job.test"
 	CmdBackup     = "job.backup"
 	CmdJobCancel  = "job.cancel"
+	CmdSAN        = "san.apply"
 )
 
 // Message is the envelope for everything on the control connection.
@@ -58,6 +60,8 @@ type Hello struct {
 	Version   string    `json:"version"`
 	Kernel    string    `json:"kernel"`
 	FirstBoot bool      `json:"firstBoot"` // first connection since the client booted
+	Once      bool      `json:"once"`      // started this way by a "next start only" choice
+	Fallback  bool      `json:"fallback"`  // started because the chosen drive could not be started
 	Inventory Inventory `json:"inventory"`
 }
 
@@ -90,6 +94,16 @@ type Inventory struct {
 	Board   string         `json:"board"`
 	Modules []MemoryModule `json:"modules"`
 	Devices []Device       `json:"devices"`
+
+	// What a UEFI machine could start from its own drives, in the firmware's order.
+	BootEntries []BootEntry `json:"bootEntries"`
+}
+
+type BootEntry struct {
+	Number    string `json:"number"`    // 0001
+	Name      string `json:"name"`      // Windows Boot Manager
+	Partition string `json:"partition"` // same as Partition.ID
+	File      string `json:"file"`      // \EFI\ubuntu\shimx64.efi
 }
 
 type MemoryModule struct {
@@ -120,6 +134,11 @@ type Disk struct {
 	Rotational bool        `json:"rotational"`
 	BootDrive  bool        `json:"bootDrive"` // the client's own iPXE drive
 	Partitions []Partition `json:"partitions"`
+
+	Table     string `json:"table"`     // partition table: gpt, dos or nothing
+	TableID   string `json:"tableId"`   // its GUID, or the disk signature of a dos table
+	BIOSBoot  bool   `json:"biosBoot"`  // the first sector holds a program to start
+	BIOSDrive string `json:"biosDrive"` // number that the BIOS gave it at this start, such as 0x81
 }
 
 // Partition is a file system. A drive without partitions that holds a file
@@ -130,6 +149,8 @@ type Partition struct {
 	SizeBytes uint64 `json:"sizeBytes"`
 	FSType    string `json:"fsType"`
 	Label     string `json:"label"`
+	Type      string `json:"type"` // of the partition table entry: a GUID, or 0x7
+	ID        string `json:"id"`   // unique GUID, or disk signature and number: 1a2b3c4d-01
 }
 
 type NIC struct {
@@ -140,6 +161,7 @@ type NIC struct {
 	SpeedMb int    `json:"speedMb"`
 	Carrier bool   `json:"carrier"`
 	Boot    bool   `json:"boot"` // the adapter the client network-booted from
+	Wake    bool   `json:"wake"` // it can turn the client on (Wake-on-LAN)
 }
 
 type DNS struct {
@@ -232,6 +254,7 @@ type Status struct {
 	VM      VMStatus       `json:"vm"`
 	Install *InstallStatus `json:"install,omitempty"` // the last installation since the client started
 	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
+	SAN     *SANStatus     `json:"san,omitempty"`
 }
 
 // Kinds of jobs. A client does one at a time, and never while its VM runs.
@@ -345,4 +368,46 @@ type DiskRate struct {
 	WritePS  float64 `json:"writePs"`
 	ReadTot  uint64  `json:"readTotal"`
 	WriteTot uint64  `json:"writeTotal"`
+}
+
+// SANConfig exports drives over iSCSI. An empty list ends the export.
+type SANConfig struct {
+	Targets  []SANTarget `json:"targets"`
+	ReadOnly bool        `json:"readOnly"`
+	Shared   bool        `json:"shared"` // several computers may use a drive at the same time
+	User     string      `json:"user"`   // empty: no sign-in
+	Password string      `json:"password"`
+}
+
+type SANTarget struct {
+	IQN  string `json:"iqn"`
+	Disk string `json:"disk"` // Disk.Path
+	Name string `json:"name"` // model, shown to the computers
+}
+
+type SANStatus struct {
+	Targets []SANTargetStatus `json:"targets"`
+	Peers   []string          `json:"peers"` // addresses of the connected computers
+}
+
+type SANTargetStatus struct {
+	IQN       string   `json:"iqn"`
+	Disk      string   `json:"disk"`
+	Error     string   `json:"error,omitempty"`
+	Computers []string `json:"computers"` // names of the connected initiators
+	ReadPS    float64  `json:"readPs"`
+	WritePS   float64  `json:"writePs"`
+	ReadTot   uint64   `json:"readTotal"`
+	WriteTot  uint64   `json:"writeTotal"`
+}
+
+// Connected counts the connections to all targets.
+func (s *SANStatus) Connected() int {
+	n := 0
+	if s != nil {
+		for _, t := range s.Targets {
+			n += len(t.Computers)
+		}
+	}
+	return n
 }

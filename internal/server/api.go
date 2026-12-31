@@ -235,6 +235,9 @@ type clientView struct {
 	Backup        *JobRecord       `json:"backup"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
+	Boot          bootView         `json:"boot"`
+	SAN           *SAN             `json:"san"`
+	SANTargets    []sanTarget      `json:"sanTargets"`
 }
 
 type storageView struct {
@@ -335,7 +338,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c)}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets()}
 		if c.Deploy != nil {
 			d := *c.Deploy
 			d.Token = ""
@@ -346,7 +349,7 @@ func (s *Server) view() stateView {
 		}
 		if a := s.hub.get(c.ID); a != nil {
 			cv.Online, cv.Mode, cv.Kernel = true, a.mode, a.kernel
-			cv.NeedsReboot = clientMode(c) != a.mode
+			cv.NeedsReboot = clientMode(c) != a.mode && !a.once
 			a.mu.Lock()
 			cv.Status = a.status
 			a.mu.Unlock()
@@ -474,6 +477,7 @@ func (s *Server) api() http.Handler {
 	})
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
 	s.windowsRoutes(mux)
+	s.bootRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	mux.HandleFunc("POST /api/clients/{id}/backup", s.handleBackup)
 
@@ -628,21 +632,11 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			what = append(what, "Name changed")
 		}
 		if in.Orchestration != nil {
-			o := *in.Orchestration
-			if _, known := orchNames[o]; !known {
-				return errors.New("unknown orchestration")
+			if err := c.checkChoice(*in.Orchestration); err != nil {
+				return err
 			}
-			if o == OrchWindows && (c.Deploy == nil || c.Deploy.Stage != DeployStarting && c.Deploy.Stage != DeployReady) {
-				return errors.New("install Windows on this client first, under Windows")
-			}
-			if c.Deploy.active() {
-				return errors.New("Windows is being installed on this client")
-			}
-			if o != OrchNone && c.Inventory == nil {
-				return errors.New("orchestrations become available once the client's hardware inventory is saved")
-			}
-			c.Orchestration = o
-			what = append(what, "Orchestration set to "+orchNames[o])
+			c.Orchestration, c.Next = *in.Orchestration, nil
+			what = append(what, "Boot choice set to "+c.choiceName(c.Orchestration))
 		}
 		if in.DNS != nil {
 			in.DNS.Search = strings.ToLower(strings.Trim(in.DNS.Search, ". "))

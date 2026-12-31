@@ -236,6 +236,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
 			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now()}
 		c.Deploy.stage(DeployWaiting)
+		c.Next = nil
 		return nil
 	}) {
 		return
@@ -342,7 +343,7 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 		if biosDriveRE.MatchString(in.BIOSDrive) {
 			d.BIOSDrive = in.BIOSDrive
 		}
-		c.Orchestration = OrchWindows
+		c.Orchestration, c.Next = choiceDrive+d.Disk, nil
 		return nil
 	})
 	if err == nil && in.State != proto.InstallDone {
@@ -351,7 +352,11 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 	s.events.add(id, "Copy Windows to the client's drive", err)
 	if err == nil {
 		// The boot file already points to the drive.
-		go s.command(id, "Restart client to start Windows", proto.CmdReboot, nil, 20*time.Second)
+		go func() {
+			// Setup made a new partition table, and the boot file names it.
+			s.command(id, "Refresh hardware", proto.CmdRefresh, nil, 40*time.Second)
+			s.command(id, "Restart client to start Windows", proto.CmdReboot, nil, 20*time.Second)
+		}()
 	}
 }
 

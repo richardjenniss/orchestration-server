@@ -295,6 +295,7 @@ func (s *Server) plainHandler() http.Handler {
 		})
 	}
 	mux.HandleFunc("GET /iso/{token}/{storage}/{path...}", s.storage.serveISO(func() []byte { return s.store.Get().Secret }))
+	mux.HandleFunc("GET /start/{token}/{id}", s.handleStart)
 	mux.HandleFunc("POST /windows/{token}/ready", s.handleWindowsReady)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host

@@ -35,12 +35,13 @@ const (
 )
 
 type agentConn struct {
-	ws      *websocket.Conn
-	mode    string
-	ip      string
-	version string
-	kernel  string
-	since   time.Time
+	ws             *websocket.Conn
+	mode           string
+	ip             string
+	version        string
+	kernel         string
+	once, fallback bool
+	since          time.Time
 
 	mu      sync.Mutex
 	pending map[string]chan proto.Message
@@ -192,7 +193,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		if err == nil && !reg.created && token != st.client(reg.id).Token {
 			// Without the key it may update the inventory, but not push a
 			// working hypervisor aside.
-			if c := s.hub.get(reg.id); c != nil && c.mode == proto.ModeHypervisor {
+			if c := s.hub.get(reg.id); c != nil && c.mode != proto.ModeInventory {
 				return errToken
 			}
 		}
@@ -220,7 +221,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn := &agentConn{ws: ws, mode: mode, ip: ip, version: hello.Version, kernel: hello.Kernel, since: time.Now(), pending: map[string]chan proto.Message{}}
+	conn := &agentConn{ws: ws, mode: mode, ip: ip, version: hello.Version, kernel: hello.Kernel, once: hello.Once, fallback: hello.Fallback, since: time.Now(), pending: map[string]chan proto.Message{}}
 	s.hub.mu.Lock()
 	old := s.hub.conns[cl.ID]
 	s.hub.conns[cl.ID] = conn
@@ -255,17 +256,24 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.events.add(cl.ID, "New client found, hardware inventory saved", nil)
 	case mode == proto.ModeHypervisor:
 		s.events.add(cl.ID, "Client connected as QEMU hypervisor", nil)
+	case mode == proto.ModeStorage:
+		s.events.add(cl.ID, "Client connected as iSCSI storage", nil)
 	default:
 		s.events.add(cl.ID, "Client connected and waiting, inventory updated", nil)
 	}
 
+	if hello.Fallback && hello.FirstBoot {
+		s.startFailed(cl.ID)
+	}
 	go s.keepAlive(ctx, cancel, ws)
 	if reg.mustBoot {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
 	} else if cl.Deploy.active() {
 		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
-	} else if mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && cl.Orchestration == OrchHypervisor {
+	} else if mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && !hello.Fallback && (cl.Orchestration == OrchHypervisor || hello.Once) {
 		go s.startVM(cl.ID)
+	} else if mode == proto.ModeStorage {
+		go s.applySAN(cl.ID) // changes nothing when it exports them already
 	}
 
 	for {

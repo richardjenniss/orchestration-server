@@ -185,7 +185,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 			}
 		}
 	}
-	return json.MarshalIndent(m{"Dhcp4": m{
+	conf := m{
 		"interfaces-config": m{
 			"interfaces":                      []string{ifname},
 			"service-sockets-max-retries":     100000,
@@ -203,8 +203,36 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 			"option-data":  opts,
 			"reservations": res,
 		}},
-		"loggers": []m{{"name": "kea-dhcp4", "severity": "WARN", "output_options": []m{{"output": "stdout"}}}},
-	}}, "", "  ")
+		"client-classes": netbootClasses(s),
+		"loggers":        []m{{"name": "kea-dhcp4", "severity": "WARN", "output_options": []m{{"output": "stdout"}}}},
+	}
+	return json.MarshalIndent(m{"Dhcp4": conf}, "", "  ")
+}
+
+// netbootClasses give iPXE to machines that boot from the network by
+// themselves. Their second request comes from that iPXE, which has its script
+// inside and needs no file name. VMs on the clients are left out: a VM without
+// a system would otherwise become a client too.
+func netbootClasses(s *State) []m {
+	var vms []string
+	for _, c := range s.Clients {
+		for _, n := range c.VM.NICs {
+			if macRE.MatchString(n.MAC) {
+				vms = append(vms, "pkt4.mac == 0x"+strings.ReplaceAll(n.MAC, ":", ""))
+			}
+		}
+	}
+	var out []m
+	not := "not (option[77].text == 'iPXE')"
+	if len(vms) > 0 {
+		out = append(out, m{"name": "vm", "test": strings.Join(vms, " or ")})
+		not += " and not member('vm')"
+	}
+	pxe := "substring(option[60].text,0,9) == 'PXEClient' and " + not + " and "
+	return append(out,
+		m{"name": "netboot-bios", "test": pxe + "option[93].hex == 0x0000", "next-server": s.Settings.IP(), "boot-file-name": "ipxe/undionly.kpxe"},
+		// 7 and 9 both mean 64-bit UEFI, depending on the age of the firmware.
+		m{"name": "netboot-uefi", "test": pxe + "(option[93].hex == 0x0007 or option[93].hex == 0x0009)", "next-server": s.Settings.IP(), "boot-file-name": "ipxe/snponly.efi"})
 }
 
 func (y *System) applyKea(s *State) error {

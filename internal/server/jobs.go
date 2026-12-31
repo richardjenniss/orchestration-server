@@ -55,6 +55,8 @@ func (s *Server) busy(id int) error {
 		return errors.New("Windows is being installed on this client")
 	case a.status.VM.State != proto.VMStopped:
 		return errors.New("the VM is still running on this client")
+	case a.status.SAN.Connected() > 0:
+		return errors.New("other computers are connected to this client's drives over iSCSI")
 	case a.status.Job.Running():
 		return errors.New("a hardware test or a backup is still running on this client")
 	}
