@@ -33,6 +33,7 @@ var Version = "dev"
 // Boot is what the server's boot file passed on the kernel command line.
 type Boot struct {
 	Mode, Server, Fingerprint, UUID, MAC, Token string
+	Once, Fallback                              bool
 }
 
 func ParseCmdline(s string) Boot {
@@ -43,7 +44,7 @@ func ParseCmdline(s string) Boot {
 		}
 	}
 	return Boot{Mode: v["mode"], Server: v["server"], Fingerprint: v["fp"], UUID: strings.ToLower(v["uuid"]),
-		MAC: strings.ToLower(v["mac"]), Token: v["token"]}
+		MAC: strings.ToLower(v["mac"]), Token: v["token"], Once: v["once"] != "", Fallback: v["fallback"] != ""}
 }
 
 type Agent struct {
@@ -52,6 +53,7 @@ type Agent struct {
 	vm     *vmManager
 	stats  *statReader
 	jobs   *jobManager
+	san    *sanManager
 	gate   sync.Mutex    // the VM and a job never start at the same moment
 	rescan chan struct{} // hardware was plugged in or pulled
 	http   *http.Client
@@ -80,7 +82,7 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	}
 	vm := newVMManager(runDir, b.MAC)
 	return &Agent{boot: b, runDir: runDir, screen: screen, vm: vm, stats: newStatReader(),
-		jobs: &jobManager{changed: vm.notify}, rescan: make(chan struct{}, 1),
+		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1),
 		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}, nil
 }
 
@@ -100,8 +102,11 @@ func (a *Agent) show(text string) {
 
 func (a *Agent) Run(ctx context.Context) error {
 	switchOnNICs(ctx)
+	allowWake(ctx)
+	exec.Command("modprobe", "edd").Run() // knows how the BIOS numbered the drives
 	a.vm.recover()
 	go a.vm.loop(ctx)
+	go a.san.loop()
 	go func() {
 		if err := watchDevices(ctx, a.rescan); err != nil {
 			log.Print("watching for new hardware: ", err)
@@ -156,7 +161,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 
 	inv := CollectInventory(a.boot.MAC)
 	b, _ := json.Marshal(proto.Hello{UUID: a.boot.UUID, MAC: a.boot.MAC, Mode: a.boot.Mode, Version: Version,
-		Kernel: readFile("/proc/sys/kernel/osrelease"), FirstBoot: first, Inventory: inv})
+		Kernel: readFile("/proc/sys/kernel/osrelease"), FirstBoot: first, Once: a.boot.Once, Fallback: a.boot.Fallback, Inventory: inv})
 	if err := wsjson.Write(dctx, ws, proto.Message{Type: proto.MsgHello, Data: b}); err != nil {
 		return false, err
 	}
@@ -181,11 +186,17 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 	}
 	what := "Hardware inventory sent. This client has no orchestration, so it waits."
+	if a.boot.Mode == proto.ModeStorage {
+		what = "iSCSI storage. The drives of this client are managed from the web interface."
+	}
 	if a.boot.Mode == proto.ModeHypervisor {
 		what = "QEMU hypervisor is ready. The VM is controlled from the web interface."
 		if !inv.KVM {
 			what += "\nHardware virtualization is off. Turn on VT-x or AMD-V in the BIOS setup, or the VM will be very slow."
 		}
+	}
+	if a.boot.Fallback {
+		what = "The drive that was chosen for this client could not be started.\n" + what
 	}
 	a.show(fmt.Sprintf("Client %d (%s), connected to %s.\n\n%s", w.ClientID, w.Name, a.boot.Server, what))
 
@@ -214,6 +225,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				}
 			}
 			switchOnNICs(ctx)
+			allowWake(ctx)
 			sendInventory(ctx)
 		}
 	}()
@@ -261,6 +273,8 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			var err error
 			if m.Name == proto.CmdRecord {
 				res.Data, err = a.readRecord(ctx, m.Data)
+			} else if m.Name == proto.CmdBackups {
+				res.Data, err = a.listBackups(ctx, m.Data)
 			} else {
 				err = a.handle(ctx, m)
 			}
@@ -270,7 +284,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			if err != nil {
 				res.Err = err.Error()
 			}
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -281,7 +295,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 }
 
 func (a *Agent) status() proto.Status {
-	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus()}
+	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status()}
 }
 
 // startJob starts a test or a backup, which need the hardware for themselves.
@@ -290,6 +304,9 @@ func (a *Agent) startJob(st proto.JobStatus, f func(context.Context, *job) error
 	defer a.gate.Unlock()
 	if _, err := a.vm.conn(); err == nil {
 		return errors.New("the VM is running. Shut it down first")
+	}
+	if err := a.san.busy(); err != nil {
+		return err
 	}
 	return a.jobs.start(st, f)
 }
@@ -350,6 +367,27 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
 			func(ctx context.Context, j *job) error { return a.backup(ctx, j, &in) })
+	case proto.CmdSAN:
+		if a.boot.Mode != proto.ModeStorage {
+			return errors.New("this client was not started as iSCSI storage")
+		}
+		var in proto.SANConfig
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		if err := a.jobs.busy(); err != nil {
+			return err
+		}
+		return a.san.apply(&in)
+	case proto.CmdRestore:
+		var in proto.StartRestore
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
+			func(ctx context.Context, j *job) error { return a.restore(ctx, j, &in) })
 	case proto.CmdBitLockerTest:
 		var in proto.BitLockerTest
 		if err := json.Unmarshal(m.Data, &in); err != nil {

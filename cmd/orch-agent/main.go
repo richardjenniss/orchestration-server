@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/richardjenniss/orchestration-server/internal/agent"
@@ -14,6 +15,12 @@ import (
 
 func main() {
 	log.SetFlags(0)
+	if filepath.Base(os.Args[0]) == "drive-image" { // a link to this program, for backup commands
+		if err := agent.DriveImage(os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	cmdline := flag.String("cmdline", "/proc/cmdline", "file with the boot parameters")
 	runDir := flag.String("run", "/run/orch", "working directory")
 	screen := flag.String("screen", "/dev/tty1", "terminal for messages, empty for none")

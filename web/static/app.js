@@ -60,7 +60,7 @@ function drawFrame() {
     node('server/summary', '', h('span', { class: 'dot ' + (state.applyError ? 'err' : 'run') }), 'Server', r.kind === 'server'),
     h('div', { class: 'head' }, 'Clients'),
     state.clients.length ? state.clients.map(c => node(`client/${c.id}/${r.kind === 'client' ? r.tab : 'summary'}`, 'kid', clientDot(c), `${c.id} (${c.name})`, c === client))
-      : h('div', { class: 'empty' }, 'None yet. Start a client from its iPXE drive.'));
+      : h('div', { class: 'empty' }, 'None yet. Start a machine from the network or an iPXE drive.'));
 
   const tabs = client ? clientTabs : serverTabs;
   const tab = tabs.find(t => t.id === r.tab) || tabs[0];

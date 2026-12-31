@@ -45,7 +45,11 @@ func (a *Agent) record(ctx context.Context, in *proto.ReadRecord) (*proto.Record
 		return r, nil
 	}
 	if a.jobs.busy() != nil {
-		r.Notes = append(r.Notes, "A hardware test or a backup is running, so Windows was not read from the drives.")
+		r.Notes = append(r.Notes, "A hardware test, a backup or a restore is running, so Windows was not read from the drives.")
+		return r, nil
+	}
+	if a.san.busy() != nil {
+		r.Notes = append(r.Notes, "The drives are exported over iSCSI, so Windows was not read from them.")
 		return r, nil
 	}
 	r.DrivesRead = true

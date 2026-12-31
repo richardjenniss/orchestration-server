@@ -2,7 +2,7 @@
 import { h, api, toast, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
 import { glpiPage } from './glpi.js';
-import { clientDot, clientState, deleteClient, orchName } from './client.js';
+import { clientDot, clientState, deleteClient } from './client.js';
 
 const live = draw => ({
   open(el, ctx) { return { update: s => ctx.swap(el, draw(s, ctx)) }; },
@@ -27,13 +27,13 @@ const summary = live(s => {
       ['Network adapters', x.nics.map(n => h('div', {}, nicText(n)))]]))))];
 });
 
-const clients = live((s, { refresh }) => [panel('Clients', table(['Client', 'State', 'Orchestration', 'Address', 'Machine', '#Processors', '#Memory', ''], s.clients.map(c =>
+const clients = live((s, { refresh }) => [panel('Clients', table(['Client', 'State', 'Boots', 'Address', 'Machine', '#Processors', '#Memory', ''], s.clients.map(c =>
   h('tr', { class: 'go', onclick: () => { location.hash = `client/${c.id}/summary`; } },
     h('td', {}, h('a', { href: `#client/${c.id}/summary` }, `${c.id} (${c.name})`)), h('td', {}, h('span', { class: 'st' }, clientDot(c), clientState(c))),
-    h('td', {}, orchName(c.orchestration)), h('td', { class: 'num' }, c.ip), h('td', {}, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : ''),
+    h('td', {}, c.boot.name), h('td', { class: 'num' }, c.ip), h('td', {}, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : ''),
     h('td', { class: 'num' }, c.inventory?.threads ?? ''), h('td', { class: 'num' }, c.inventory ? bytes(c.inventory.memoryBytes) : ''),
     h('td', {}, button('Delete', e => { e.stopPropagation(); deleteClient(c, refresh); }, 'danger')))),
-  'No clients yet. Start a machine from its iPXE drive on this network and it appears here by itself.'))]);
+  'No clients yet. Start a machine from the network or from an iPXE drive, and it appears here by itself.'))]);
 
 // ---- storage ----
 

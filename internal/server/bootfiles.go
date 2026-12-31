@@ -24,7 +24,7 @@ var placeholderUUIDs = map[string]bool{
 
 func usableUUID(u string) bool { return uuidRE.MatchString(u) && !placeholderUUIDs[u] }
 
-// entryScript is what every client's iPXE drive loads first. It tries the
+// entryScript is what iPXE loads first, from the client's drive or the network. It tries the
 // client's own boot file by UUID, then by MAC address for older machines. A
 // machine that has neither is new and starts the default orchestration.
 const entryScript = `#!ipxe
@@ -35,7 +35,9 @@ chain --autofree tftp://${next-server}/clients/mac-${netX/mac:hexhyp}.ipxe ||
 chain --autofree tftp://${next-server}/new-client.ipxe
 `
 
-func linuxScript(comment, ip, fingerprint, mode, token string) string {
+const generated = "# Written by the orchestration server. Do not edit: it is regenerated.\n"
+
+func linuxScript(comment, ip, fingerprint, mode, token string, extra ...string) string {
 	args := []string{
 		"initrd=initrd.img", "boot=live",
 		"fetch=http://" + ip + "/boot/filesystem.squashfs",
@@ -49,12 +51,12 @@ func linuxScript(comment, ip, fingerprint, mode, token string) string {
 	if token != "" {
 		args = append(args, "orch.token="+token)
 	}
+	args = append(args, extra...)
 	if mode == proto.ModeHypervisor {
 		args = append(args, "intel_iommu=on", "iommu=pt")
 	}
 	return fmt.Sprintf(`#!ipxe
-# Written by the orchestration server. Do not edit: it is regenerated.
-# %s
+`+generated+`# %s
 imgfree
 kernel http://%s/boot/vmlinuz %s
 initrd --name initrd.img http://%s/boot/initrd.img
@@ -62,49 +64,20 @@ boot
 `, comment, ip, strings.Join(args, " "), ip)
 }
 
-// localScript starts the client from its own drive.
-func localScript(comment string, d *Deploy) string {
-	esp, first := "", "0x81"
-	if d != nil && d.ESP != "" {
-		esp = " --uuid " + d.ESP
-	}
-	if d != nil && d.BIOSDrive != "" {
-		first = d.BIOSDrive
-	}
-	other := "0x80" // the iPXE drive itself, unless the BIOS started it as a CD
-	if first == other {
-		other = "0x81"
-	}
-	return fmt.Sprintf(`#!ipxe
-# Written by the orchestration server. Do not edit: it is regenerated.
-# %s
-imgfree
-echo Starting from this computer's own drive...
-iseq ${platform} efi && goto efi ||
-sanboot --no-describe --drive %s ||
-sanboot --no-describe --drive %s ||
-goto failed
-:efi
-sanboot --no-describe --drive 0%s --filename \EFI\Microsoft\Boot\bootmgfw.efi ||
-:failed
-echo Windows could not be started from this computer's own drive.
-echo To start the QEMU hypervisor instead, choose it for this client on the orchestration server.
-sleep 20
-reboot
-`, comment, first, other, esp)
-}
-
 func bootMode(orchestration string) string {
 	switch orchestration {
 	case OrchHypervisor:
 		return proto.ModeHypervisor
-	case OrchWindows:
+	case OrchStorage:
+		return proto.ModeStorage
+	}
+	if bootsLocally(orchestration) {
 		return bootLocal
 	}
 	return proto.ModeInventory
 }
 
-// bootLocal stands for the client's own drive, where no agent of ours runs.
+// bootLocal stands for a system on the client's own drives, where this agent doesn't run.
 const bootLocal = "local"
 
 // clientMode is what a client should run now. Installing Windows needs the hypervisor.
@@ -136,11 +109,7 @@ func bootFiles(s *State, fingerprint string) map[string]string {
 		"new-client.ipxe": linuxScript("New client: "+orchNames[OrchDefault], ip, fingerprint, bootMode(OrchDefault), ""),
 	}
 	for _, c := range s.Clients {
-		mode, what := clientMode(c), fmt.Sprintf("Client %d: %s", c.ID, orchNames[c.Orchestration])
-		body := linuxScript(what, ip, fingerprint, mode, c.Token)
-		if mode == bootLocal {
-			body = localScript(what, c.Deploy)
-		}
+		body := c.bootScript(ip, fingerprint)
 		for _, n := range bootFileNames(c) {
 			out["clients/"+n] = body
 		}
