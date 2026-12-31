@@ -127,8 +127,8 @@ label.check .hint { color: var(--muted); font-size: 13px; }
 
 .conbar { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); align-items: center; flex-wrap: wrap; }
 .conbar .sp { flex: 1; }
-.screen { flex: 1; min-height: 0; background: #1c1c1c; color: #ddd; display: grid; place-items: center; overflow: hidden; }
-.screen > div { width: 100%; height: 100%; }
+.screen { flex: 1; min-height: 0; background: #1c1c1c; color: #ddd; display: grid; place-items: center; overflow: hidden; position: relative; }
+.screen > div { position: absolute; inset: 0; } /* so that it shrinks when the keyboard opens */
 .screen > p { padding: 20px; text-align: center; }
 
 .log { grid-column: 1 / -1; border-top: 1px solid var(--line); background: var(--panel); height: 150px; overflow: auto; }
