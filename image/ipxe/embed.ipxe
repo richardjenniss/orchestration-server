@@ -1,0 +1,15 @@
+#!ipxe
+# Runs from the client's "Network iPXE drive". It only finds the orchestration
+# server; every decision after that is made by files the server writes to TFTP,
+# so this drive never needs to be rewritten.
+echo
+echo Orchestration client: looking for the orchestration server...
+:retry
+ifclose
+dhcp || goto wait
+isset ${next-server} || goto wait
+chain --autofree tftp://${next-server}/boot.ipxe || goto wait
+:wait
+echo No orchestration server answered. Trying again in 5 seconds. Ctrl-B opens the iPXE shell.
+prompt --key 0x02 --timeout 5000 && shell ||
+goto retry

@@ -1,0 +1,752 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+func httpError(w http.ResponseWriter, code int, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		httpError(w, http.StatusBadRequest, fmt.Errorf("the request is not valid: %w", err))
+		return false
+	}
+	return true
+}
+
+// ---- sign-in ----
+
+const (
+	sessionCookie = "orch_session"
+	sessionLife   = 12 * time.Hour
+	minPassword   = 8
+)
+
+type sessions struct {
+	mu    sync.Mutex
+	m     map[string]time.Time
+	fails int
+	until time.Time
+}
+
+func newSessions() *sessions { return &sessions{m: map[string]time.Time{}} }
+
+func (a *sessions) create() string {
+	t := randomHex(32)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for k, exp := range a.m {
+		if now.After(exp) {
+			delete(a.m, k)
+		}
+	}
+	a.m[t] = now.Add(sessionLife)
+	return t
+}
+
+func (a *sessions) valid(r *http.Request) bool {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	exp, ok := a.m[c.Value]
+	if !ok || time.Now().After(exp) {
+		return false
+	}
+	a.m[c.Value] = time.Now().Add(sessionLife)
+	return true
+}
+
+func (a *sessions) clear() {
+	a.mu.Lock()
+	a.m = map[string]time.Time{}
+	a.mu.Unlock()
+}
+
+// throttle slows password guessing: after five misses, one try per 5 seconds.
+func (a *sessions) throttled() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.fails >= 5 && time.Now().Before(a.until)
+}
+
+func (a *sessions) result(ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ok {
+		a.fails = 0
+		return
+	}
+	a.fails++
+	a.until = time.Now().Add(5 * time.Second)
+}
+
+func checkPassword(p string) error {
+	if len(p) < minPassword {
+		return fmt.Errorf("the password needs at least %d characters", minPassword)
+	}
+	if len(p) > 72 {
+		return errors.New("the password can have at most 72 characters")
+	}
+	return nil
+}
+
+type localKey struct{}
+
+func isLocal(r *http.Request) bool { return r.Context().Value(localKey{}) != nil }
+
+// localOnly marks requests from the root-only control socket.
+func (s *Server) localOnly(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(contextWithLocal(r)))
+	})
+}
+
+func (s *Server) requireLogin(h http.Handler) http.Handler {
+	open := map[string]bool{"/api/session": true, "/api/login": true}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Browsers always name the origin of a cross-site write.
+		if o := r.Header.Get("Origin"); r.Method != http.MethodGet && o != "" && o != "https://"+r.Host {
+			httpError(w, http.StatusForbidden, errors.New("request from another site refused"))
+			return
+		}
+		if !open[r.URL.Path] && !s.auth.valid(r) {
+			httpError(w, http.StatusUnauthorized, errors.New("please sign in"))
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Password string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	hash := s.store.Get().AdminHash
+	if hash == "" {
+		httpError(w, http.StatusForbidden, errors.New("set the administrator password on the server's own screen first"))
+		return
+	}
+	if s.auth.throttled() {
+		httpError(w, http.StatusTooManyRequests, errors.New("too many attempts. Wait a few seconds and try again"))
+		return
+	}
+	ok := bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) == nil
+	s.auth.result(ok)
+	if !ok {
+		httpError(w, http.StatusForbidden, errors.New("wrong password"))
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: s.auth.create(), Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Current, New string }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !isLocal(r) {
+		if s.auth.throttled() {
+			httpError(w, http.StatusTooManyRequests, errors.New("too many attempts. Wait a few seconds and try again"))
+			return
+		}
+		ok := bcrypt.CompareHashAndPassword([]byte(s.store.Get().AdminHash), []byte(in.Current)) == nil
+		s.auth.result(ok)
+		if !ok {
+			httpError(w, http.StatusForbidden, errors.New("the current password is wrong"))
+			return
+		}
+	}
+	if err := checkPassword(in.New); err != nil {
+		httpError(w, http.StatusBadRequest, err)
+		return
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(in.New), bcrypt.DefaultCost)
+	if err == nil {
+		err = s.store.Update(func(st *State) error { st.AdminHash = string(h); return nil })
+	}
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.auth.clear()
+	s.events.add(0, "Administrator password changed", nil)
+	s.changed()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- views ----
+
+type clientView struct {
+	ID            int              `json:"id"`
+	Name          string           `json:"name"`
+	UUID          string           `json:"uuid"`
+	MACs          []string         `json:"macs"`
+	BootMAC       string           `json:"bootMac"`
+	BootFiles     []string         `json:"bootFiles"`
+	Orchestration string           `json:"orchestration"`
+	Inventory     *proto.Inventory `json:"inventory"`
+	InventoryAt   time.Time        `json:"inventoryAt"`
+	DNS           proto.DNS        `json:"dns"`
+	VM            proto.VMConfig   `json:"vm"`
+	MaxMemoryMB   int              `json:"maxMemoryMb"`
+	HasNVRAM      bool             `json:"hasNvram"`
+	Online        bool             `json:"online"`
+	Mode          string           `json:"mode"`
+	IP            string           `json:"ip"`
+	Kernel        string           `json:"kernel"`
+	NeedsReboot   bool             `json:"needsReboot"` // it runs something other than its orchestration
+	Status        *proto.Status    `json:"status"`
+}
+
+type storageView struct {
+	Storage
+	HasPassword bool        `json:"hasPassword"`
+	Live        StorageLive `json:"live"`
+}
+
+type hostView struct {
+	Version  string      `json:"version"`
+	Hostname string      `json:"hostname"`
+	Vendor   string      `json:"vendor"`
+	Product  string      `json:"product"`
+	CPU      string      `json:"cpu"`
+	Threads  int         `json:"threads"`
+	Load     float64     `json:"load"`
+	MemTotal uint64      `json:"memTotal"`
+	MemUsed  uint64      `json:"memUsed"`
+	Uptime   int64       `json:"uptime"`
+	Kernel   string      `json:"kernel"`
+	NICs     []proto.NIC `json:"nics"`
+	SaveSize uint64      `json:"saveSize"`
+	SaveFree uint64      `json:"saveFree"`
+	Time     time.Time   `json:"time"`
+}
+
+type stateView struct {
+	SetupDone  bool          `json:"setupDone"`
+	Settings   Settings      `json:"settings"`
+	ServerIP   string        `json:"serverIp"`
+	ApplyError string        `json:"applyError"`
+	Host       hostView      `json:"host"`
+	Clients    []clientView  `json:"clients"`
+	Storages   []storageView `json:"storages"`
+	Events     []Event       `json:"events"`
+}
+
+func memInfo() map[string]uint64 {
+	out := map[string]uint64{}
+	b, _ := os.ReadFile("/proc/meminfo")
+	for _, l := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(l, ":")
+		if f := strings.Fields(v); ok && len(f) > 0 {
+			n, _ := strconv.ParseUint(f[0], 10, 64)
+			out[k] = n * 1024
+		}
+	}
+	return out
+}
+
+func cpuModel() string {
+	b, _ := os.ReadFile("/proc/cpuinfo")
+	for _, l := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(k) == "model name" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return "unknown"
+}
+
+func diskSpace(p string) (total, free uint64) {
+	var fs syscall.Statfs_t
+	if syscall.Statfs(p, &fs) != nil {
+		return 0, 0
+	}
+	return fs.Blocks * uint64(fs.Bsize), fs.Bavail * uint64(fs.Bsize)
+}
+
+func (s *Server) hostInfo() hostView {
+	mi := memInfo()
+	h := hostView{Version: Version, CPU: cpuModel(), Threads: runtime.NumCPU(), MemTotal: mi["MemTotal"],
+		MemUsed: mi["MemTotal"] - min(mi["MemTotal"], mi["MemAvailable"]), NICs: serverNICs(),
+		Vendor: sysfs("/sys/class/dmi/id/sys_vendor"), Product: sysfs("/sys/class/dmi/id/product_name"),
+		Kernel: sysfs("/proc/sys/kernel/osrelease"), Time: time.Now()}
+	h.Hostname, _ = os.Hostname()
+	var up float64
+	fmt.Sscan(sysfs("/proc/uptime"), &up)
+	h.Uptime = int64(up)
+	fmt.Sscan(sysfs("/proc/loadavg"), &h.Load)
+	h.SaveSize, h.SaveFree = diskSpace(s.cfg.DataDir)
+	return h
+}
+
+func (s *Server) view() stateView {
+	st := s.store.Get()
+	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list()}
+	s.applyMu.Lock()
+	v.ApplyError = s.applyErr
+	if v.ApplyError == "" {
+		v.ApplyError = s.bootErr
+	}
+	s.applyMu.Unlock()
+	for _, c := range st.Clients {
+		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
+			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
+			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP}
+		if c.Inventory != nil {
+			cv.MaxMemoryMB = maxVMMemory(c.Inventory)
+		}
+		if a := s.hub.get(c.ID); a != nil {
+			cv.Online, cv.Mode, cv.Kernel = true, a.mode, a.kernel
+			cv.NeedsReboot = (c.Orchestration == OrchHypervisor) != (a.mode == proto.ModeHypervisor)
+			a.mu.Lock()
+			cv.Status = a.status
+			a.mu.Unlock()
+		}
+		v.Clients = append(v.Clients, cv)
+	}
+	for _, x := range st.Storages {
+		sv := storageView{Storage: *x, HasPassword: x.Password != "", Live: s.storage.Live(x.ID)}
+		sv.Password = ""
+		v.Storages = append(v.Storages, sv)
+	}
+	return v
+}
+
+// ---- routes ----
+
+func (s *Server) pathClient(w http.ResponseWriter, r *http.Request) (int, bool) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || s.store.Get().client(id) == nil {
+		httpError(w, http.StatusNotFound, errors.New("no such client"))
+		return 0, false
+	}
+	return id, true
+}
+
+// save runs a state change for a handler. It answers the request on failure.
+func (s *Server) save(w http.ResponseWriter, fn func(*State) error) bool {
+	if err := s.store.Update(fn); err != nil {
+		httpError(w, http.StatusBadRequest, err)
+		return false
+	}
+	s.changed()
+	return true
+}
+
+func (s *Server) api() http.Handler {
+	mux := http.NewServeMux()
+	ok := map[string]bool{"ok": true}
+
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != ""})
+	})
+	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(sessionCookie); err == nil {
+			s.auth.mu.Lock()
+			delete(s.auth.m, c.Value)
+			s.auth.mu.Unlock()
+		}
+		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
+		writeJSON(w, ok)
+	})
+	mux.HandleFunc("POST /api/password", s.handlePassword)
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.view()) })
+
+	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		var in Settings
+		if !readJSON(w, r, &in) {
+			return
+		}
+		in.Interface, in.Uplink.Interface = strings.ToLower(in.Interface), strings.ToLower(in.Uplink.Interface)
+		in.Domain = strings.ToLower(strings.Trim(in.Domain, ". "))
+		if in.UpstreamDNS == nil {
+			in.UpstreamDNS = []string{}
+		}
+		err := in.validate()
+		if err == nil && !s.cfg.Dev {
+			for _, x := range []string{in.Interface, in.Uplink.Interface} {
+				if x != "" && !slices.ContainsFunc(serverNICs(), func(n proto.NIC) bool { return n.MAC == x }) {
+					err = errors.New("that network adapter is not in the server")
+				}
+			}
+		}
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		if s.save(w, func(st *State) error { st.Settings = in; return nil }) {
+			s.events.add(0, "Network settings changed", nil)
+			s.storage.Kick()
+			writeJSON(w, ok)
+		}
+	})
+
+	// ---- clients ----
+	mux.HandleFunc("GET /api/clients/{id}/history", func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := s.pathClient(w, r); ok {
+			writeJSON(w, s.hub.historyOf(id))
+		}
+	})
+	mux.HandleFunc("GET /api/clients/{id}/console", s.handleConsole)
+	mux.HandleFunc("PATCH /api/clients/{id}", s.handlePatchClient)
+	mux.HandleFunc("DELETE /api/clients/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		if !found {
+			return
+		}
+		if c := s.hub.get(id); c != nil {
+			c.mu.Lock()
+			busy := c.status != nil && c.status.VM.State != proto.VMStopped
+			c.mu.Unlock()
+			if busy {
+				httpError(w, http.StatusConflict, errors.New("stop the VM before you remove the client"))
+				return
+			}
+		}
+		if s.save(w, func(st *State) error {
+			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
+			return nil
+		}) {
+			s.hub.forget(id)
+			s.events.add(id, "Client removed", nil)
+			writeJSON(w, ok)
+		}
+	})
+	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
+
+	// ---- storage ----
+	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
+		l, err := usbPartitions()
+		if err != nil {
+			httpError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, l)
+	})
+	putStorage := func(w http.ResponseWriter, r *http.Request) {
+		var in Storage
+		if !readJSON(w, r, &in) {
+			return
+		}
+		in.ID = r.PathValue("id")
+		if err := in.validate(); err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		if !s.save(w, func(st *State) error {
+			for _, x := range st.Storages {
+				if x.ID != in.ID && strings.EqualFold(x.Name, in.Name) {
+					return errors.New("another storage already has that name")
+				}
+			}
+			if in.ID == "" {
+				in.ID = "s" + randomHex(4)
+				st.Storages = append(st.Storages, &in)
+				return nil
+			}
+			old := st.storage(in.ID)
+			if old == nil {
+				return errors.New("no such storage")
+			}
+			// An empty password means "keep it", but only for the same place.
+			if in.Password == "" && in.User == old.User && in.Server == old.Server {
+				in.Password = old.Password
+			}
+			*old = in
+			return nil
+		}) {
+			return
+		}
+		if r.PathValue("id") != "" {
+			s.sys.run("umount", "-l", s.cfg.StorageDir+"/"+in.ID) // mounted again with the new settings
+		}
+		s.storage.Kick()
+		s.events.add(0, "Storage "+in.Name+" saved", nil)
+		writeJSON(w, map[string]string{"id": in.ID})
+	}
+	mux.HandleFunc("POST /api/storages", putStorage)
+	mux.HandleFunc("PUT /api/storages/{id}", putStorage)
+	mux.HandleFunc("DELETE /api/storages/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if s.save(w, func(st *State) error {
+			for _, c := range st.Clients {
+				if c.VM.ISO != nil && c.VM.ISO.Storage == id {
+					return fmt.Errorf("%s still uses an ISO from this storage", c.Name)
+				}
+			}
+			st.Storages = slices.DeleteFunc(st.Storages, func(x *Storage) bool { return x.ID == id })
+			return nil
+		}) {
+			s.storage.Kick()
+			s.events.add(0, "Storage removed", nil)
+			writeJSON(w, ok)
+		}
+	})
+	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
+
+	// ---- backup and power ----
+	mux.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
+		b, err := json.MarshalIndent(s.store.Get(), "", " ")
+		if err != nil {
+			httpError(w, http.StatusInternalServerError, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Disposition", `attachment; filename="orchestration-backup-`+time.Now().Format("2006-01-02")+`.json"`)
+		w.Write(b)
+	})
+	mux.HandleFunc("POST /api/restore", s.handleRestore)
+	mux.HandleFunc("POST /api/server/{action}", func(w http.ResponseWriter, r *http.Request) {
+		a := r.PathValue("action")
+		if a != "reboot" && a != "poweroff" {
+			http.NotFound(w, r)
+			return
+		}
+		s.events.add(0, "Server "+a, nil)
+		writeJSON(w, ok)
+		go func() { time.Sleep(500 * time.Millisecond); s.sys.run("systemctl", a) }()
+	})
+	return mux
+}
+
+func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
+	id, found := s.pathClient(w, r)
+	if !found {
+		return
+	}
+	var in struct {
+		Name          *string         `json:"name"`
+		Orchestration *string         `json:"orchestration"`
+		DNS           *proto.DNS      `json:"dns"`
+		VM            *proto.VMConfig `json:"vm"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	var what []string
+	if !s.save(w, func(st *State) error {
+		c := st.client(id)
+		if c == nil {
+			return errors.New("no such client")
+		}
+		if in.Name != nil {
+			n := strings.ToLower(strings.TrimSpace(*in.Name))
+			if !nameRE.MatchString(n) || n == "server" {
+				return errors.New("a name can use letters, digits and dashes, because it is also the client's DNS name")
+			}
+			for _, x := range st.Clients {
+				if x.ID != id && x.Name == n {
+					return errors.New("another client already has that name")
+				}
+			}
+			c.Name = n
+			what = append(what, "Name changed")
+		}
+		if in.Orchestration != nil {
+			o := *in.Orchestration
+			if o != OrchNone && o != OrchHypervisor {
+				return errors.New("unknown orchestration")
+			}
+			if o != OrchNone && c.Inventory == nil {
+				return errors.New("orchestrations become available once the client's hardware inventory is saved")
+			}
+			c.Orchestration = o
+			what = append(what, "Orchestration set to "+map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor"}[o])
+		}
+		if in.DNS != nil {
+			in.DNS.Search = strings.ToLower(strings.Trim(in.DNS.Search, ". "))
+			if in.DNS.Servers == nil {
+				in.DNS.Servers = []string{}
+			}
+			if err := validateDNS(*in.DNS); err != nil {
+				return err
+			}
+			c.DNS = *in.DNS
+			what = append(what, "DNS changed")
+		}
+		if in.VM != nil {
+			if err := validateVM(c, in.VM); err != nil {
+				return err
+			}
+			for _, x := range st.Clients {
+				for _, n := range x.VM.NICs {
+					if x.ID != id && slices.ContainsFunc(in.VM.NICs, func(y proto.VMNIC) bool { return y.MAC == n.MAC }) {
+						return fmt.Errorf("MAC address %s is already used by the VM on %s", n.MAC, x.Name)
+					}
+				}
+			}
+			if in.VM.Firmware == "bios" {
+				c.NVRAM = nil
+			}
+			c.VM = *in.VM
+			what = append(what, "VM hardware changed")
+		}
+		return nil
+	}) {
+		return
+	}
+	for _, x := range what {
+		s.events.add(id, x, nil)
+	}
+	if in.DNS != nil && s.hub.get(id) != nil {
+		go s.command(id, "Apply DNS on the client", proto.CmdSetDNS, *in.DNS, 20*time.Second)
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
+	id, found := s.pathClient(w, r)
+	if !found {
+		return
+	}
+	var in struct {
+		Action string `json:"action"`
+		Force  bool   `json:"force"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	type cmd struct{ what, name string }
+	cmds := map[string]cmd{
+		"shutdown": {"Shut down VM", proto.CmdVMShutdown},
+		"stop":     {"Stop VM", proto.CmdVMStop},
+		"reset":    {"Reset VM", proto.CmdVMReset},
+		"pause":    {"Pause VM", proto.CmdVMPause},
+		"resume":   {"Resume VM", proto.CmdVMResume},
+		"reboot":   {"Restart client", proto.CmdReboot},
+		"poweroff": {"Power off client", proto.CmdPowerOff},
+	}
+	var err error
+	if in.Action == "start" {
+		err = s.startVM(id)
+	} else if c, known := cmds[in.Action]; known {
+		if (in.Action == "reboot" || in.Action == "poweroff") && !in.Force {
+			if a := s.hub.get(id); a != nil {
+				a.mu.Lock()
+				busy := a.status != nil && a.status.VM.State != proto.VMStopped
+				a.mu.Unlock()
+				if busy {
+					httpError(w, http.StatusConflict, errors.New("the VM is still running on this client"))
+					return
+				}
+			}
+		}
+		err = s.command(id, c.what, c.name, nil, 30*time.Second)
+	} else {
+		err = errors.New("unknown action")
+	}
+	if err != nil {
+		httpError(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<20))
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err)
+		return
+	}
+	in, err := decodeState(b)
+	if err == nil {
+		err = checkBackup(in)
+	}
+	if err != nil {
+		httpError(w, http.StatusBadRequest, fmt.Errorf("this is not a usable backup: %w", err))
+		return
+	}
+	if !s.save(w, func(st *State) error {
+		// Whoever restores is signed in here, so this server's password stays.
+		in.AdminHash = st.AdminHash
+		nics := serverNICs()
+		has := func(mac string) bool {
+			return slices.ContainsFunc(nics, func(n proto.NIC) bool { return n.MAC == mac })
+		}
+		if !has(in.Settings.Interface) { // restored on other hardware
+			in.Settings.Interface = st.Settings.Interface
+		}
+		if u := in.Settings.Uplink.Interface; u != "" && (!has(u) || u == in.Settings.Interface) {
+			in.Settings.Uplink = Uplink{}
+		}
+		*st = *in
+		return nil
+	}) {
+		return
+	}
+	s.hub.dropAll() // clients introduce themselves again
+	s.storage.Kick()
+	s.events.add(0, "Backup restored", nil)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func checkBackup(s *State) error {
+	if s.TLSCert == "" || len(s.Secret) == 0 {
+		return errors.New("it is incomplete")
+	}
+	if _, err := x509Pair(s.TLSCert, s.TLSKey); err != nil {
+		return err
+	}
+	if err := s.Settings.validate(); err != nil {
+		return err
+	}
+	ids := map[int]bool{}
+	for _, c := range s.Clients {
+		if c == nil || ids[c.ID] || c.ID >= s.NextID {
+			return errors.New("its client list is damaged")
+		}
+		ids[c.ID] = true
+		if !nameRE.MatchString(c.Name) || !tokenRE.MatchString(c.Token) {
+			return errors.New("its client list is damaged")
+		}
+		if err := validateDNS(c.DNS); err != nil {
+			return err
+		}
+	}
+	for _, st := range s.Storages {
+		if st == nil || !storageIDRE.MatchString(st.ID) {
+			return errors.New("its storage list is damaged")
+		}
+		if err := st.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

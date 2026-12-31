@@ -1,0 +1,13 @@
+# Adapters without a job are switched on, so that the server can tell which
+# of them have a cable, but they get no address.
+[Match]
+Type=ether
+Kind=!*
+
+[Link]
+RequiredForOnline=no
+ActivationPolicy=up
+
+[Network]
+LinkLocalAddressing=no
+IPv6AcceptRA=no

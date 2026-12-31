@@ -1,0 +1,14 @@
+[Unit]
+Description=Orchestration server
+Requires=orch-setup.service
+After=orch-setup.service systemd-networkd.service systemd-resolved.service
+
+[Service]
+ExecStart=/usr/local/bin/orchd serve -data /var/lib/orchestration/server
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

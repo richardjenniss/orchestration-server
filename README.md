@@ -1,2 +1,50 @@
-# orchestration-server
-Orchestration Server
+# Orchestration Server
+
+A Linux you boot from a USB drive. It turns a machine into a server that network-boots other machines and
+runs a virtual machine on each of them, all controlled from one web interface.
+
+```
+ Server ───────── network switch ───────── Client
+   │              (one isolated VLAN)         │
+ USB: orchestration-server.img      USB: orchestration-client-ipxe.img
+```
+
+## Getting started
+
+1. Get the two images from the repository's **Releases** page, or [build them](docs/BUILDING.md).
+2. Write `orchestration-server.img` to a USB drive of 4 GB or more, and `orchestration-client-ipxe.img` to one
+   for each client. [balenaEtcher](https://etcher.balena.io) and Rufus (choose "DD image") both work, also with
+   the compressed `.img.xz` files. **This erases the USB drive.**
+3. Start the server from its drive. The screen asks which network adapter the clients are on and for an
+   administrator password. Then it shows the address of the web interface, `https://10.77.0.1` by default.
+4. Connect your own computer to the same network and open that address. The browser warns about the
+   certificate once, because the server made it itself.
+5. Start a client from its iPXE drive. It appears in the list with its hardware inventory and waits.
+6. Under **Storage**, add the USB drive, NAS or Windows share that holds your ISO files.
+7. Open the client, choose the **QEMU hypervisor** orchestration and restart the client.
+8. Under **Hardware**, choose an ISO or a local drive to boot from. Press **Start**, then **Console**.
+
+The server hands out network addresses, so only connect it to a network that has no other DHCP server.
+Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD-V. Clients need at least
+2 GB of memory for the hypervisor alone, since it runs entirely from memory.
+
+## What it does
+
+| Part | How |
+|---|---|
+| Addresses and names | Kea (DHCP) and BIND (DNS). Clients get names such as `client-100.orch.lan`. |
+| Boot files | One per client in the TFTP directory, `clients/uuid-….ipxe`, or `clients/mac-….ipxe` for machines without a usable UUID. |
+| New clients | Boot a small inventory system, report their hardware and wait for an orchestration. |
+| QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
+| VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
+| VM hardware | Cores, memory, BIOS or UEFI, whole local drives, an ISO, network adapters bridged to any of the client's adapters, including the one it booted from. |
+| Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
+| ISO storage | USB drive in the server, NFS or Windows share. The server can relay a share that clients can't reach. |
+| Internet for clients | Off, unless you set a router under **Network**. |
+| Saved data | On the server's boot USB, with download and restore under **Administration**. |
+
+Version 1 does not save a paused VM's memory to disk, and it has one orchestration. See
+[docs/DESIGN.md](docs/DESIGN.md) for how the parts fit together and its security limits.
+
+Writing a new version of the server image to a USB drive erases its save area. Download a backup first and
+restore it afterwards.

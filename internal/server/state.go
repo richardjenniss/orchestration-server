@@ -1,0 +1,336 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+const stateVersion = 1
+
+// Orchestrations a client can be assigned.
+const (
+	OrchNone       = ""
+	OrchHypervisor = "qemu-hypervisor"
+)
+
+// State is everything that is saved on the server's boot USB.
+type State struct {
+	Version   int        `json:"version"`
+	AdminHash string     `json:"adminHash"`
+	Secret    []byte     `json:"secret"` // signs ISO relay links
+	TLSCert   string     `json:"tlsCert"`
+	TLSKey    string     `json:"tlsKey"`
+	Settings  Settings   `json:"settings"`
+	Clients   []*Client  `json:"clients"`
+	Storages  []*Storage `json:"storages"`
+	NextID    int        `json:"nextId"`
+}
+
+type Settings struct {
+	Interface    string   `json:"interface"` // MAC of the adapter on the client VLAN
+	Address      string   `json:"address"`   // CIDR
+	DHCPStart    string   `json:"dhcpStart"`
+	DHCPEnd      string   `json:"dhcpEnd"`
+	LeaseSeconds int      `json:"leaseSeconds"`
+	Domain       string   `json:"domain"`
+	Router       string   `json:"router"`      // default gateway for clients, optional
+	UpstreamDNS  []string `json:"upstreamDns"` // where BIND forwards outside names
+	Uplink       Uplink   `json:"uplink"`
+}
+
+// Uplink is an optional second adapter that reaches another network, for
+// example the one a NAS is on.
+type Uplink struct {
+	Interface string `json:"interface"` // MAC, empty when unused
+	Mode      string `json:"mode"`      // "dhcp" or "static"
+	Address   string `json:"address"`
+	Gateway   string `json:"gateway"`
+}
+
+type Client struct {
+	ID            int              `json:"id"`
+	Name          string           `json:"name"`
+	UUID          string           `json:"uuid"`
+	MACs          []string         `json:"macs"`
+	BootMAC       string           `json:"bootMac"`
+	ByMAC         bool             `json:"byMac"` // boot file is named by MAC because the UUID is missing or shared
+	Token         string           `json:"token"`
+	Orchestration string           `json:"orchestration"`
+	Inventory     *proto.Inventory `json:"inventory"`
+	InventoryAt   time.Time        `json:"inventoryAt"`
+	FirstSeen     time.Time        `json:"firstSeen"`
+	LastIP        string           `json:"lastIp"`
+	DNS           proto.DNS        `json:"dns"`
+	VM            proto.VMConfig   `json:"vm"`
+	NVRAM         []byte           `json:"nvram,omitempty"`
+}
+
+type Storage struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // usb, nfs or cifs
+	FSUUID   string `json:"fsUuid,omitempty"`
+	Server   string `json:"server,omitempty"`
+	Share    string `json:"share,omitempty"`
+	User     string `json:"user,omitempty"`
+	Password string `json:"password,omitempty"`
+	Domain   string `json:"domain,omitempty"`
+	Version  string `json:"smbVersion,omitempty"`
+	Relay    bool   `json:"relay"` // clients read ISOs through this server
+}
+
+func defaultSettings() Settings {
+	return Settings{
+		Address: "10.77.0.1/24", DHCPStart: "10.77.0.100", DHCPEnd: "10.77.0.250",
+		LeaseSeconds: 43200, Domain: "orch.lan", UpstreamDNS: []string{},
+	}
+}
+
+func (s *State) client(id int) *Client {
+	for _, c := range s.Clients {
+		if c.ID == id {
+			return c
+		}
+	}
+	return nil
+}
+
+func (s *State) storage(id string) *Storage {
+	for _, st := range s.Storages {
+		if st.ID == id {
+			return st
+		}
+	}
+	return nil
+}
+
+// IP is the server's address on the client VLAN.
+func (s Settings) IP() string {
+	p, err := netip.ParsePrefix(s.Address)
+	if err != nil {
+		return ""
+	}
+	return p.Addr().String()
+}
+
+var (
+	domainRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+	nameRE   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	macRE    = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+)
+
+func parseV4(what, s string) (netip.Addr, error) {
+	a, err := netip.ParseAddr(s)
+	if err != nil || !a.Is4() {
+		return a, fmt.Errorf("%s is not a valid IPv4 address", what)
+	}
+	return a, nil
+}
+
+func validateDNS(d proto.DNS) error {
+	if d.Search != "" && !domainRE.MatchString(d.Search) {
+		return errors.New("the search domain is not valid")
+	}
+	if len(d.Servers) > 3 {
+		return errors.New("at most three DNS servers are allowed")
+	}
+	for _, s := range d.Servers {
+		if _, err := parseV4("DNS server "+s, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Settings) validate() error {
+	p, err := netip.ParsePrefix(s.Address)
+	if err != nil || !p.Addr().Is4() || p.Bits() < 8 || p.Bits() > 29 {
+		return errors.New("the server address must look like 10.77.0.1/24, with a prefix from /8 to /29")
+	}
+	if p.Addr() == p.Masked().Addr() || p.Addr() == lastAddr(p) {
+		return errors.New("the server address can't be the network or broadcast address")
+	}
+	a, err := parseV4("the first DHCP address", s.DHCPStart)
+	if err != nil {
+		return err
+	}
+	b, err := parseV4("the last DHCP address", s.DHCPEnd)
+	if err != nil {
+		return err
+	}
+	if !p.Contains(a) || !p.Contains(b) || b.Less(a) {
+		return errors.New("the DHCP range must be in order and inside the server's network")
+	}
+	if a == p.Masked().Addr() || b == lastAddr(p) {
+		return errors.New("the DHCP range can't include the network or broadcast address")
+	}
+	if !p.Addr().Less(a) && !b.Less(p.Addr()) {
+		return errors.New("the DHCP range can't include the server's own address")
+	}
+	if s.LeaseSeconds < 120 || s.LeaseSeconds > 31536000 {
+		return errors.New("the lease time must be between 2 minutes and 1 year")
+	}
+	if !domainRE.MatchString(s.Domain) {
+		return errors.New("the DNS domain is not valid")
+	}
+	if s.Router != "" {
+		r, err := parseV4("the router", s.Router)
+		if err != nil {
+			return err
+		}
+		if !p.Contains(r) || r == p.Addr() {
+			return errors.New("the router must be another address inside the server's network")
+		}
+		if !r.Less(a) && !b.Less(r) {
+			return errors.New("the router can't be inside the DHCP range")
+		}
+	}
+	for _, d := range s.UpstreamDNS {
+		if _, err := parseV4("DNS server "+d, d); err != nil {
+			return err
+		}
+	}
+	u := &s.Uplink
+	if u.Interface == "" {
+		*u = Uplink{}
+		return nil
+	}
+	if u.Interface == s.Interface {
+		return errors.New("the second adapter must differ from the client network adapter")
+	}
+	switch u.Mode {
+	case "dhcp":
+		u.Address, u.Gateway = "", ""
+	case "static":
+		up, err := netip.ParsePrefix(u.Address)
+		if err != nil || !up.Addr().Is4() {
+			return errors.New("the second adapter's address must look like 192.168.1.5/24")
+		}
+		if up.Overlaps(p) {
+			return errors.New("the second adapter must be on a different network from the clients")
+		}
+		if u.Gateway != "" {
+			if _, err := parseV4("the second adapter's gateway", u.Gateway); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("the second adapter needs DHCP or a static address")
+	}
+	return nil
+}
+
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Masked().Addr().As4()
+	for i := p.Bits(); i < 32; i++ {
+		b[i/8] |= 1 << (7 - i%8)
+	}
+	return netip.AddrFrom4(b)
+}
+
+// Store keeps the state in memory and on disk. Readers get an immutable
+// snapshot; writers go through Update.
+type Store struct {
+	path string
+	mu   sync.Mutex
+	cur  atomic.Pointer[State]
+}
+
+func OpenStore(dir string) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Store{path: filepath.Join(dir, "state.json")}
+	st := &State{Version: stateVersion, Settings: defaultSettings(), NextID: 100}
+	b, err := os.ReadFile(s.path)
+	switch {
+	case err == nil:
+		if st, err = decodeState(b); err != nil {
+			return nil, fmt.Errorf("%s: %w", s.path, err)
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	s.cur.Store(st)
+	return s, nil
+}
+
+func decodeState(b []byte) (*State, error) {
+	var st State
+	if err := json.Unmarshal(b, &st); err != nil {
+		return nil, err
+	}
+	if st.Version != stateVersion {
+		return nil, fmt.Errorf("saved data has version %d, this server understands %d", st.Version, stateVersion)
+	}
+	return &st, nil
+}
+
+func (s *Store) Get() *State { return s.cur.Load() }
+
+// Update applies fn to a copy of the state, saves it and makes it current.
+// When fn or the save fails, nothing changes.
+func (s *Store) Update(fn func(*State) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, err := json.Marshal(s.cur.Load())
+	if err != nil {
+		return err
+	}
+	next := &State{}
+	if err := json.Unmarshal(b, next); err != nil {
+		return err
+	}
+	if err := fn(next); err != nil {
+		return err
+	}
+	if b, err = json.Marshal(next); err != nil {
+		return err
+	}
+	if err := writeAtomic(s.path, b, 0o600); err != nil {
+		return fmt.Errorf("could not save to the boot USB: %w", err)
+	}
+	s.cur.Store(next)
+	return nil
+}
+
+// writeAtomic survives a power cut: the old or the new file is there, never
+// half of one.
+func writeAtomic(path string, b []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
+}

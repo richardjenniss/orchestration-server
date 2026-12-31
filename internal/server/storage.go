@@ -1,0 +1,444 @@
+package server
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// ISOFile is one installable image on a storage.
+type ISOFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// StorageLive is what the server currently knows about a storage.
+type StorageLive struct {
+	Online    bool      `json:"online"`
+	Error     string    `json:"error,omitempty"`
+	ViaServer bool      `json:"viaServer"` // ISOs are relayed over HTTP by this server
+	ISOs      []ISOFile `json:"isos"`
+	Total     uint64    `json:"total"`
+	Free      uint64    `json:"free"`
+}
+
+// storageManager keeps every configured storage mounted read-only under Base
+// and exports USB drives to the clients over NFS.
+type storageManager struct {
+	base string
+	sys  *System
+	kick chan struct{}
+
+	mu   sync.Mutex
+	live map[string]*StorageLive
+}
+
+func newStorageManager(base string, sys *System) *storageManager {
+	return &storageManager{base: base, sys: sys, kick: make(chan struct{}, 1), live: map[string]*StorageLive{}}
+}
+
+func (g *storageManager) Kick() {
+	select {
+	case g.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (g *storageManager) Live(id string) StorageLive {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if l := g.live[id]; l != nil {
+		return *l
+	}
+	return StorageLive{ISOs: []ISOFile{}}
+}
+
+func (g *storageManager) Run(ctx context.Context, get func() *State) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		g.sync(get())
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-g.kick:
+		}
+	}
+}
+
+func (g *storageManager) sync(s *State) {
+	want := map[string]bool{}
+	var wg sync.WaitGroup
+	for _, st := range s.Storages {
+		want[st.ID] = true
+		wg.Add(1)
+		// In parallel, so that one unreachable NAS doesn't hold up the others.
+		go func() {
+			defer wg.Done()
+			l := g.check(st, s.Settings)
+			g.mu.Lock()
+			g.live[st.ID] = l
+			g.mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	ents, _ := os.ReadDir(g.base)
+	for _, e := range ents {
+		if !want[e.Name()] && !g.sys.Dev {
+			dir := filepath.Join(g.base, e.Name())
+			g.unexport(dir, s.Settings)
+			g.sys.run("umount", "-l", dir)
+			os.Remove(dir) // only succeeds on an empty, unmounted directory
+		}
+	}
+	g.mu.Lock()
+	for id := range g.live {
+		if !want[id] {
+			delete(g.live, id)
+		}
+	}
+	g.mu.Unlock()
+}
+
+func (g *storageManager) unexport(dir string, c Settings) {
+	if n := clientNet(c); n != "" {
+		g.sys.run("exportfs", "-u", n+":"+dir)
+	}
+}
+
+func (g *storageManager) check(st *Storage, c Settings) *StorageLive {
+	l := &StorageLive{ISOs: []ISOFile{}, ViaServer: st.Relay}
+	dir := filepath.Join(g.base, st.ID)
+	fail := func(err error) *StorageLive { l.Error = err.Error(); return l }
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fail(err)
+	}
+	if !g.sys.Dev {
+		if err := g.mount(st, dir, c); err != nil {
+			return fail(err)
+		}
+		if st.Kind == "usb" && !st.Relay {
+			// Some file systems can't be shared over NFS. Relay those.
+			if err := g.export(st, dir, c); err != nil {
+				l.ViaServer = true
+			}
+		}
+		l.Total, l.Free = diskSpace(dir)
+	}
+	isos, err := listISOs(dir)
+	if err != nil {
+		return fail(err)
+	}
+	l.Online, l.ISOs = true, isos
+	return l
+}
+
+func (g *storageManager) mount(st *Storage, dir string, c Settings) error {
+	_, err := g.sys.run("mountpoint", "-q", dir)
+	mounted := err == nil
+	if st.Kind == "usb" {
+		dev := "/dev/disk/by-uuid/" + st.FSUUID
+		if _, err := os.Stat(dev); err != nil {
+			if mounted {
+				g.unexport(dir, c)
+				g.sys.run("umount", "-l", dir)
+			}
+			return errors.New("the USB drive is not plugged in")
+		}
+		if mounted {
+			// A drive that was pulled and put back leaves a dead mount behind.
+			if _, err := os.ReadDir(dir); err == nil && sameDevice(dir, dev) {
+				return nil
+			}
+			g.unexport(dir, c)
+			g.sys.run("umount", "-l", dir)
+		}
+		_, err := g.sys.run("mount", "-o", "ro,nosuid,nodev,noexec", dev, dir)
+		return err
+	}
+	if mounted {
+		return nil
+	}
+	src := MountSource(st)
+	return mountShare(src, dir)
+}
+
+// MountSource describes a NAS share the way both the server and clients mount it.
+func MountSource(st *Storage) proto.ISOSource {
+	return proto.ISOSource{Kind: st.Kind, Server: st.Server, Share: st.Share, User: st.User,
+		Password: st.Password, Domain: st.Domain, Version: st.Version}
+}
+
+func mountShare(src proto.ISOSource, dir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd, cleanup, err := proto.MountCommand(ctx, src, dir, true)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s did not answer", src.Server)
+		}
+		return fmt.Errorf("could not connect to %s: %s", src.Server, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func clientNet(c Settings) string {
+	i := strings.LastIndexByte(c.Address, '/')
+	if i < 0 {
+		return ""
+	}
+	return networkOf(c.Address)
+}
+
+func (g *storageManager) export(st *Storage, dir string, c Settings) error {
+	// A fixed fsid keeps the clients' mounts valid when the server restarts.
+	sum := sha256.Sum256([]byte("orch-fsid:" + st.ID))
+	h := hex.EncodeToString(sum[:16])
+	fsid := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+	_, err := g.sys.run("exportfs", "-o", "ro,no_subtree_check,insecure,all_squash,fsid="+fsid, clientNet(c)+":"+dir)
+	return err
+}
+
+func sameDevice(dir, dev string) bool {
+	out, err := exec.Command("findmnt", "-n", "-o", "SOURCE", "--mountpoint", dir).Output()
+	if err != nil {
+		return false
+	}
+	real, err := filepath.EvalSymlinks(dev)
+	return err == nil && strings.TrimSpace(string(out)) == real
+}
+
+const maxISOs = 2000
+
+func listISOs(dir string) ([]ISOFile, error) {
+	type result struct {
+		l   []ISOFile
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		out := []ISOFile{}
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if p == dir {
+					return err
+				}
+				return nil // unreadable folder: skip it
+			}
+			rel, _ := filepath.Rel(dir, p)
+			if d.IsDir() {
+				if p != dir && (strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "$") ||
+					d.Name() == "System Volume Information" || strings.Count(rel, "/") >= 4) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if d.Type().IsRegular() && strings.EqualFold(path.Ext(p), ".iso") && !strings.HasPrefix(d.Name(), ".") {
+				if fi, err := d.Info(); err == nil {
+					out = append(out, ISOFile{Path: rel, Size: fi.Size()})
+				}
+				if len(out) >= maxISOs {
+					return fs.SkipAll
+				}
+			}
+			return nil
+		})
+		sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Path) < strings.ToLower(out[j].Path) })
+		ch <- result{out, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.l, r.err
+	case <-time.After(20 * time.Second):
+		return nil, errors.New("the storage stopped answering")
+	}
+}
+
+// USBPartition is a file system the administrator can add as storage.
+type USBPartition struct {
+	FSUUID string `json:"fsUuid"`
+	Device string `json:"device"`
+	FSType string `json:"fsType"`
+	Label  string `json:"label"`
+	Size   uint64 `json:"size"`
+	Model  string `json:"model"`
+	USB    bool   `json:"usb"`
+}
+
+type lsblkDev struct {
+	Name     string     `json:"name"`
+	Type     string     `json:"type"`
+	Size     uint64     `json:"size"`
+	Model    string     `json:"model"`
+	Tran     string     `json:"tran"`
+	FSType   string     `json:"fstype"`
+	Label    string     `json:"label"`
+	UUID     string     `json:"uuid"`
+	Children []lsblkDev `json:"children"`
+}
+
+var storageFS = map[string]bool{"vfat": true, "exfat": true, "ntfs": true, "ext4": true, "ext3": true, "ext2": true, "xfs": true, "btrfs": true}
+
+func usbPartitions() ([]USBPartition, error) {
+	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,TRAN,FSTYPE,LABEL,UUID").Output()
+	if err != nil {
+		return nil, err
+	}
+	return parseUSB(out)
+}
+
+func parseUSB(b []byte) ([]USBPartition, error) {
+	var d struct {
+		Blockdevices []lsblkDev `json:"blockdevices"`
+	}
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, err
+	}
+	res := []USBPartition{}
+	for _, disk := range d.Blockdevices {
+		parts := append([]lsblkDev{disk}, disk.Children...)
+		own := false
+		for _, p := range parts {
+			own = own || strings.HasPrefix(p.Label, "ORCH-") // our own boot and iPXE drives
+		}
+		if own || disk.Type != "disk" {
+			continue
+		}
+		for _, p := range parts {
+			if storageFS[p.FSType] && p.UUID != "" {
+				res = append(res, USBPartition{FSUUID: p.UUID, Device: p.Name, FSType: p.FSType, Label: p.Label,
+					Size: p.Size, Model: strings.TrimSpace(disk.Model), USB: disk.Tran == "usb"})
+			}
+		}
+	}
+	return res, nil
+}
+
+var fsUUIDRE = regexp.MustCompile(`^[0-9A-Za-z-]{4,64}$`)
+var hostRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+
+func (st *Storage) validate() error {
+	st.Name = strings.TrimSpace(st.Name)
+	if st.Name == "" || len(st.Name) > 60 {
+		return errors.New("give the storage a name of up to 60 characters")
+	}
+	if strings.ContainsAny(st.Server+st.Share+st.User+st.Password+st.Domain, "\n\r\x00") {
+		return errors.New("line breaks are not allowed")
+	}
+	switch st.Kind {
+	case "usb":
+		if !fsUUIDRE.MatchString(st.FSUUID) {
+			return errors.New("choose a drive")
+		}
+		*st = Storage{ID: st.ID, Name: st.Name, Kind: st.Kind, FSUUID: st.FSUUID, Relay: st.Relay}
+	case "nfs", "cifs":
+		st.FSUUID = ""
+		if !hostRE.MatchString(st.Server) {
+			return errors.New("the server must be a name or an IPv4 address")
+		}
+		if st.Kind == "nfs" {
+			if !strings.HasPrefix(st.Share, "/") {
+				return errors.New("an NFS export starts with /, for example /volume1/iso")
+			}
+			st.User, st.Password, st.Domain, st.Version = "", "", "", ""
+		} else {
+			st.Share = strings.Trim(strings.ReplaceAll(st.Share, `\`, "/"), "/")
+			if st.Share == "" {
+				return errors.New("enter the name of the Windows share")
+			}
+			switch st.Version {
+			case "", "1.0", "2.0", "2.1", "3.0", "3.1.1":
+			default:
+				return errors.New("unknown SMB version")
+			}
+		}
+	default:
+		return errors.New("unknown storage type")
+	}
+	return nil
+}
+
+// ---- ISO access for clients ----
+
+func isoToken(secret []byte, storage, p string) string {
+	h := hmac.New(sha256.New, secret)
+	h.Write([]byte(storage + "\x00" + p))
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// isoSource says how a client should open an ISO.
+func (g *storageManager) isoSource(s *State, ref *proto.ISORef) (*proto.ISOSource, error) {
+	st := s.storage(ref.Storage)
+	if st == nil {
+		return nil, errors.New("the storage that holds the ISO was removed. Choose another ISO")
+	}
+	l := g.Live(st.ID)
+	if l.ViaServer {
+		if !l.Online {
+			return nil, fmt.Errorf("storage %q is not available: %s", st.Name, l.Error)
+		}
+		u := url.URL{Scheme: "http", Host: s.Settings.IP(), Path: "/iso/" + isoToken(s.Secret, st.ID, ref.Path) + "/" + st.ID + "/" + ref.Path}
+		return &proto.ISOSource{Kind: "http", URL: u.String()}, nil
+	}
+	if st.Kind == "usb" {
+		if !l.Online {
+			return nil, fmt.Errorf("storage %q is not available: %s", st.Name, l.Error)
+		}
+		return &proto.ISOSource{Kind: "nfs", Server: s.Settings.IP(), Share: filepath.Join(g.base, st.ID), Path: ref.Path}, nil
+	}
+	src := MountSource(st)
+	src.Path = ref.Path
+	return &src, nil
+}
+
+func (g *storageManager) serveISO(secret func() []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, p := r.PathValue("storage"), r.PathValue("path")
+		if !hmac.Equal([]byte(isoToken(secret(), id, p)), []byte(r.PathValue("token"))) {
+			http.NotFound(w, r)
+			return
+		}
+		root, err := os.OpenRoot(filepath.Join(g.base, id))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer root.Close()
+		f, err := root.Open(p)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil || !fi.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeContent(w, r, "", fi.ModTime(), f)
+	}
+}
