@@ -374,6 +374,12 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.san.apply(&in)
+	case proto.CmdBitLockerTest:
+		var in proto.BitLockerTest
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return testBitLocker(ctx, in.Path, in.Key)
 	case proto.CmdJobCancel:
 		return a.jobs.stop()
 	case proto.CmdSetDNS:

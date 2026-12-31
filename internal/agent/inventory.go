@@ -162,6 +162,13 @@ func disks() []proto.Disk {
 		sys, _ := filepath.EvalSymlinks("/sys/class/block/" + l[i].Name)
 		l[i].BIOSBoot, l[i].BIOSDrive = biosBoot("/dev/"+l[i].Name, sys)
 	}
+	for _, d := range l {
+		for i := range d.Partitions {
+			if p := &d.Partitions[i]; p.FSType == "BitLocker" {
+				p.BitLocker = readBitLocker("/dev/" + p.Name)
+			}
+		}
+	}
 	return l
 }
 

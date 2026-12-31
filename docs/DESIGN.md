@@ -77,6 +77,13 @@ Clients mount a NAS or Windows share directly. A USB drive in the server, or a s
 reaches, is normally read-only. For the time of a backup the server makes it writable and shares it with that
 client through Samba, with a password made for this purpose.
 
+## BitLocker keys
+
+A client reads the IDs of a BitLocker drive's recovery keys with `cryptsetup`. A recovery key that you enter is
+tested on the drive first, then saved on the server under those IDs, so it is found again when the drive moves to
+another client. The list of clients in the web interface never contains a key, only a request for that one key
+returns it. The log doesn't contain any.
+
 ## Windows on a client's own drive
 
 The wizard's choices are saved as they are, and `internal/unattend` makes the `autounattend.xml` from them when
@@ -148,5 +155,8 @@ same drive normally leaves that area alone, and the server finds its settings ag
 - Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are
   stored readable in the save area and in backups, and Windows itself needs them that way in the file. The script
   that ends the setup removes the file from the new computer.
-- Passwords of Windows shares are stored readable in the save area and in backups. Clients that mount such a
+- BitLocker recovery keys are stored readable in the save area, because the server uses them without anyone there.
+  A settings backup contains them only when it has a password, which encrypts the whole file (AES-256-GCM, with a
+  key made by Argon2id). Deleting a client deletes the keys of its drives.
+- Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
   share directly receive its password.
