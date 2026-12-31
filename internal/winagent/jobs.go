@@ -42,6 +42,11 @@ type jobRunner struct {
 
 func newJobRunner(dir string, m machine) *jobRunner {
 	r := &jobRunner{dir: dir, m: m, changed: make(chan struct{}, 1), ctx: context.Background()}
+	// Scripts of a job that a restart ended.
+	left, _ := filepath.Glob(filepath.Join(m.tempDir(), "job-*"))
+	for _, d := range left {
+		os.RemoveAll(d)
+	}
 	var s savedJob
 	if b, err := os.ReadFile(r.file()); err == nil && json.Unmarshal(b, &s) == nil && s.Job.ID != "" {
 		r.cur = &s

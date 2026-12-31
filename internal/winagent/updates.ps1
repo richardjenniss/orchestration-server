@@ -38,7 +38,7 @@ try {
         $get.Updates = $one
         $r = $get.Download()
         if( $r.ResultCode -ne 2 -and $r.ResultCode -ne 3 ) {
-          Say @{ event = 'state'; id = $id; state = 'failed'; code = $r.GetUpdateResult( 0 ).HResult }
+          Say @{ event = 'state'; id = $id; state = 'failed'; code = [int] $r.GetUpdateResult( 0 ).HResult }
           continue
         }
       }
@@ -57,7 +57,7 @@ try {
       if( $x.ResultCode -eq 2 -or $x.ResultCode -eq 3 ) {
         Say @{ event = 'state'; id = $id; state = 'passed'; detail = $( if( $x.RebootRequired ) { 'Installed. The PC must restart to finish' } else { 'Installed' } ) }
       } else {
-        Say @{ event = 'state'; id = $id; state = 'failed'; code = $x.HResult }
+        Say @{ event = 'state'; id = $id; state = 'failed'; code = [int] $x.HResult }
       }
     } catch {
       Say ( @{ event = 'state'; id = $id; state = 'failed' } + ( Fail $_ ) )
