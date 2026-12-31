@@ -258,6 +258,7 @@ const hardware = {
 const results = { waiting: 'Waiting', running: 'Running', passed: 'Passed', failed: 'Failed', skipped: 'Skipped', canceled: 'Canceled' };
 const dots = { running: 'pause', passed: 'run', failed: 'err' };
 const result = (state, label) => h('span', { class: 'st ' + (state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + (dots[state] || '') }), label || results[state]);
+const lost = c => c.online ? null : h('p', { class: 'fail', style: 'margin:8px 0 0' }, 'The client does not answer. If it crashed or restarted, this is marked as failed as soon as it is back.');
 const vmBusy = c => { const vm = vmOf(c); return !!vm && vm.state !== 'stopped'; };
 const cancelButton = (c, refresh, what) => button('Cancel', askAct(c, 'cancel', refresh, `Cancel the ${what}`, `The ${what} stops on the client.`, `Cancel the ${what}`, true), 'danger');
 
@@ -270,7 +271,7 @@ const tests = {
       update(_, c) {
         const inv = c.inventory, t = c.test, job = jobOf(c);
         swap(out, t ? panel('Results', [
-          h('div', { class: 'in' }, t.state === 'running' ? meter(`Running for ${duration(t.seconds)}`, `${Math.floor(t.percent)}%`, t.percent / 100)
+          h('div', { class: 'in' }, t.state === 'running' ? [meter(`Running for ${duration(t.seconds)}`, `${Math.floor(t.percent)}%`, t.percent / 100), lost(c)]
             : h('div', {}, result(t.state, { passed: 'All tests passed', failed: sentence(t.error || 'Failed'), canceled: 'Canceled' }[t.state])),
           h('div', { class: 'muted', style: 'margin-top:6px' }, `${t.thorough ? 'Thorough' : 'Quick'} test, started ${when(t.at)}`)),
           table(['Test', 'Result', 'Details', '#Time'], (t.tests || []).map(x => h('tr', {}, h('td', {}, x.name), h('td', {}, result(x.state, x.state === 'running' ? `Running, ${Math.floor(x.percent)}%` : '')), h('td', {}, x.detail ? sentence(x.detail) : ''), h('td', { class: 'num' }, x.seconds ? duration(x.seconds) : ''))), 'No results were received.'),
@@ -314,7 +315,7 @@ const backup = {
       update(s, c) {
         const inv = c.inventory, b = c.backup, job = jobOf(c);
         swap(out, b ? panel(b.state === 'running' ? 'Backup in progress' : 'Last backup', h('div', { class: 'in' },
-          b.state === 'running' ? meter(`${b.step || 'Starting'}, running for ${duration(b.seconds)}`, `${b.percent.toFixed(1)}%`, b.percent / 100) : h('div', {}, result(b.state, b.state === 'passed' ? 'Finished' : b.state === 'failed' ? sentence(b.error) : 'Canceled')),
+          b.state === 'running' ? [meter(`${b.step || 'Starting'}, running for ${duration(b.seconds)}`, `${b.percent.toFixed(1)}%`, b.percent / 100), lost(c)] : h('div', {}, result(b.state, b.state === 'passed' ? 'Finished' : b.state === 'failed' ? sentence(b.error) : 'Canceled')),
           h('div', { style: 'margin-top:12px' }, list([['Drive', b.drive], ['Written to', `${b.target}, ${b.file}`], ['Started', when(b.at)], b.state !== 'running' && ['Took', duration(b.seconds)], b.bytes && ['File size', bytes(b.bytes)]])),
           b.output ? h('pre', { class: 'out' }, b.output) : null), b.state === 'running' && c.online ? cancelButton(c, refresh, 'backup') : null) : null);
         const key = JSON.stringify([inv?.disks.map(d => [d.path, d.name]), c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), !!job]);
