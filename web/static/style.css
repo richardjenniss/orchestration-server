@@ -198,3 +198,5 @@ dialog.wide { width: min(820px, calc(100vw - 32px)); }
 .items { list-style: none; margin: 12px 0; padding: 0; } .items li { padding: 8px 0; border-top: 1px solid var(--line-soft); }
 .items .line { margin: 0; } .items .grow { flex: 1; font-weight: 500; } .items summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 pre.out.tall { max-height: 420px; }
+fieldset.choices { border: 0; padding: 0; margin: 0 0 14px; } fieldset.choices legend { padding: 0; font-weight: 600; margin-bottom: 4px; }
+label.check .hint { margin-top: 1px; }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestBackupTargets(t *testing.T) {
 		"choose where":         {"/dev/disk/by-id/ata-X", "drive:/dev/y", "a.vhdx", "x"},
 		errOffline.Error()[:9]: {"/dev/disk/by-id/ata-X", l[1].ID, "a.vhdx", "x"},
 	} {
-		if err := s.startBackup(id, a[0], a[1], a[2], a[3]); err == nil || !strings.Contains(err.Error(), want) {
+		if err := s.startBackup(id, a[0], a[1], a[2], "qemu-img", a[3]); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: got %v, want %q", a, err, want)
 		}
 	}
@@ -116,13 +117,47 @@ func TestDeleteClient(t *testing.T) {
 
 func TestSambaConfig(t *testing.T) {
 	c := defaultSettings()
-	conf := smbConfig(c, "/srv/storage", []string{"s1"})
-	for _, w := range []string{"interfaces = 10.77.0.1/24", "bind interfaces only = yes", "map to guest = never", "[s1]\n\tpath = /srv/storage/s1", "valid users = orchbackup"} {
+	conf := smbConfig(c, "/srv/storage", []string{"s1", "s2"}, []string{"s2"})
+	for _, w := range []string{"interfaces = 10.77.0.1/24", "bind interfaces only = yes", "map to guest = never", "[s1]\n\tpath = /srv/storage/s1\n\tread only = yes", "[s2]\n\tpath = /srv/storage/s2\n\tread only = no", "valid users = orchbackup"} {
 		if !strings.Contains(conf, w) {
 			t.Errorf("missing %q in\n%s", w, conf)
 		}
 	}
 	if smbPassword([]byte("a")) == smbPassword([]byte("b")) {
 		t.Error("the password does not depend on the server's secret")
+	}
+}
+
+func TestStartRestore(t *testing.T) {
+	s, id := jobServer(t)
+	st := s.store.Get()
+	usb := s.backupTargets(st, st.client(id))[1].ID
+	disk := st.client(id).Inventory.Disks[0]
+	good := restoreRequest{From: usb, File: "a b/c.vhdx", Method: "qemu-img", Drive: disk.Path, DriveBytes: disk.SizeBytes, DriveModel: disk.Model, Command: "x"}
+	for want, change := range map[string]func(*restoreRequest){
+		"choose the drive":      func(r *restoreRequest) { r.Drive = "/dev/disk/by-id/usb-Y" }, // the iPXE drive
+		"another drive":         func(r *restoreRequest) { r.DriveBytes++ },
+		"on that drive itself":  func(r *restoreRequest) { r.Drive, r.DriveBytes, r.DriveModel = "/dev/disk/by-id/usb-Z", 64<<30, "" },
+		"choose a backup":       func(r *restoreRequest) { r.File = "../c.vhdx" },
+		"choose where":          func(r *restoreRequest) { r.From = "storage:x" },
+		"enter the restore":     func(r *restoreRequest) { r.Command = " " },
+		"the kind of backup":    func(r *restoreRequest) { r.Method = "tar" },
+		errOffline.Error()[:10]: func(r *restoreRequest) {},
+	} {
+		r := good
+		change(&r)
+		if err := s.startRestore(id, r); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want %q", err, want)
+		}
+	}
+}
+
+func TestShareUses(t *testing.T) {
+	l := shareUses{{"b", true}, {"a", false}, {"b", false}}
+	if got := l.ids(); !slices.Equal(got, []string{"a", "b"}) {
+		t.Error(got)
+	}
+	if got := l.writable(); !slices.Equal(got, []string{"b"}) {
+		t.Error(got)
 	}
 }

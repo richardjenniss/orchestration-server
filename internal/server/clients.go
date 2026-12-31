@@ -117,11 +117,11 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 		// a client that was removed while it waited can move on now.
 		reg.mustBoot = shared && token != "" || h.Mode != bootMode(c.Orchestration)
 		reg.created = true
-	} else if h.Mode == proto.ModeHypervisor && token == "" {
+	} else if h.Mode != proto.ModeInventory && token == "" {
 		// It started as a new client, for example from a new network adapter,
 		// but it is a known one. Its own boot file exists from now on.
 		reg.mustBoot = true
-	} else if h.Mode == proto.ModeHypervisor && token != c.Token {
+	} else if h.Mode != proto.ModeInventory && token != c.Token {
 		return reg, errToken
 	}
 	reg.id = c.ID

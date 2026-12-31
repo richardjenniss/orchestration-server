@@ -35,6 +35,8 @@ echo "== root file systems"
 cp "$WORK/server-base/usr/lib/shim/shimx64.efi.signed" "$A/shimx64.efi"
 cp "$WORK/server-base/usr/lib/shim/mmx64.efi.signed" "$A/mmx64.efi"
 cp "$WORK/server-base/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$A/grubx64.efi" # reads /boot/grub/grub.cfg
+mkdir -p "$WORK/server-base/srv/tftp"; rm -rf "$WORK/server-base/srv/tftp/ipxe"
+cp -r "$WORK/netboot" "$WORK/server-base/srv/tftp/ipxe"
 rootfs client orch-agent & c=$!
 rootfs server orchd & s=$!
 wait $c; wait $s

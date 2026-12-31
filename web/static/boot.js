@@ -1,0 +1,134 @@
+// What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
+import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, check, form, confirmBox } from './ui.js';
+import { winOnly, windowsPower } from './winagent.js';
+
+export const bootsLocally = c => c.boot.local;
+export const isStorage = c => c.online && c.mode === 'storage';
+const own = l => !!l && ['drive:', 'efi:', 'usb'].some(x => l.choice.startsWith(x));
+const connected = c => (c.status?.san?.targets || []).reduce((n, t) => n + t.computers.length, 0);
+const up = c => c.online || winOnly(c); // it can be restarted from here
+const vmOn = c => c.online && c.mode === 'hypervisor' && !!c.status && c.status.vm.state !== 'stopped';
+
+// bootState describes a client that runs something other than the hypervisor.
+export function bootState(c) {
+  if (isStorage(c)) { const n = connected(c); return n ? `iSCSI storage, ${n} connected` : 'iSCSI storage'; }
+  const l = c.boot.last;
+  if (up(c) || !own(l) || l.failed) return null;
+  return 'Started its own system';
+}
+
+export const wakeButton = (c, refresh, cls = '') => button('Turn on', async () => {
+  try { await api('POST', `/clients/${c.id}/wake`); toast('Wake-on-LAN sent. The client appears here when it has started'); } catch (e) { toast(e.message, true); }
+  refresh();
+}, cls, { 'data-k': 'wake', title: 'Sends a Wake-on-LAN signal' });
+
+async function restart(c, refresh) {
+  if (winOnly(c)) return windowsPower(c, true, refresh);
+  const why = vmOn(c) ? 'The VM on this client is still running. Restarting is like pulling its power plug.'
+    : connected(c) ? 'Other computers still use this client\'s drives over iSCSI. They lose them, and data they have not written yet is lost.' : '';
+  if (why && !await confirmBox('Restart the client', why, 'Restart client', true)) return;
+  try { await api('POST', `/clients/${c.id}/action`, { action: 'reboot', force: !!why }); toast('The client restarts'); } catch (e) { toast(e.message, true); }
+  refresh();
+}
+
+export function bootNotes(c, refresh) {
+  const b = c.boot, out = [];
+  if (c.online && b.fallback) out.push(h('div', { class: 'note bad' }, h('span', {}, `Nothing could be started from ${b.last?.failed ? b.last.name : 'the chosen drive'}, so the QEMU hypervisor started instead. Check the boot menu, or restart the client to try again.`), button('Boot menu', () => { location.hash = `client/${c.id}/boot`; })));
+  if (b.hasNext) out.push(h('div', { class: 'note' }, h('span', {}, `Next start only: ${b.next}. After that: ${b.name}.`), up(c) ? button('Restart now', () => restart(c, refresh), 'primary') : null));
+  else if (c.online && b.once) out.push(h('div', { class: 'note' }, h('span', {}, `This was chosen for one start. The next start is ${b.name} again.`)));
+  return out;
+}
+
+export const bootFacts = c => [['Boots', c.boot.name], c.boot.hasNext && ['Next start only', c.boot.next],
+  own(c.boot.last) && ['Last own system started', `${c.boot.last.name}, ${when(c.boot.last.at)}${c.boot.last.failed ? ' (failed)' : ''}`]];
+
+// ---- boot menu ----
+
+export const bootMenu = {
+  open(el, { refresh, swap }) {
+    const top = h('div'), box = h('div');
+    let shown = '';
+    el.append(top, box);
+    return {
+      update(s, c) {
+        const b = c.boot;
+        swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
+          try { await api('DELETE', `/clients/${c.id}/boot/next`); } catch (e) { toast(e.message, true); }
+          refresh();
+        }, '', { 'data-k': 'unset' })) : 'Not set'], ...bootFacts(c).slice(2),
+        ['Boot file', h('div', { class: 'mono' }, c.bootFiles.map(f => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + f)))]])),
+        up(c) ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
+        const key = JSON.stringify([b.choices, c.orchestration, !!c.san, up(c), !!c.inventory]);
+        if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
+        shown = key;
+        if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
+        const radio = (name, value, label, hint, on) => h('label', { class: 'check' }, h('input', { type: 'radio', name, value, checked: on }), h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
+        const groups = [...new Set(b.choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
+          b.choices.filter(x => x.group === g).map(x => radio('choice', x.id, x.name, x.hint, x.id === c.orchestration))));
+        const hours = h('fieldset', { class: 'choices' }, h('legend', {}, 'When'), radio('when', 'every', 'Every start', '', true), radio('when', 'next', 'Next start only', 'The start after that is the usual one again.'));
+        let now = false;
+        const f = form([groups, hours, h('p', { class: 'muted' }, 'If a drive can\'t be started, the client starts the hypervisor, so that you can still reach it. The client\'s BIOS must start from the network or the iPXE drive first.')], async () => {
+          const choice = f.elements.choice.value, once = f.elements.when.value === 'next', go = now;
+          now = false;
+          if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/san`; return toast('Choose the drives to export first'); }
+          await api('POST', `/clients/${c.id}/boot`, { choice, once });
+          delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
+          if (go) await restart(c, refresh); else refresh();
+        }, 'Save', up(c) ? [button('Save and restart client', () => { now = true; f.requestSubmit(); })] : []);
+        f.addEventListener('input', () => { f.dataset.dirty = 1; });
+        box.replaceChildren(panel('What to boot', h('div', { class: 'in' }, f)));
+      },
+    };
+  },
+};
+
+// ---- iSCSI storage ----
+
+export const sanTab = {
+  open(el, { refresh, swap }) {
+    const top = h('div'), box = h('div');
+    let shown = '';
+    el.append(top, box);
+    return {
+      update(_, c) {
+        const live = isStorage(c), san = c.san, st = c.status?.san;
+        const state = t => {
+          const x = live && st?.targets.find(y => y.iqn === t.iqn);
+          if (!x) return ['Not exported now'];
+          if (x.error) return [h('span', { class: 'fail' }, sentence(x.error))];
+          return [x.computers.length ? x.computers.map(n => h('div', { class: 'mono' }, n)) : 'Waiting for a connection', speed(x.readPs), speed(x.writePs)];
+        };
+        swap(top, !san ? h('div', { class: 'note' }, h('span', {}, 'This client can export its drives to other computers over the network, as a quick SAN. Choose the drives below, then choose iSCSI storage in the boot menu.'))
+          : [live ? null : h('div', { class: 'note' }, h('span', {}, c.orchestration === 'iscsi-storage' ? 'The drives are exported from the next start on.' : 'The settings are saved. The export starts when this client boots iSCSI storage.'), button('Boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')),
+            panel('Targets', [h('div', { class: 'in' }, list([['Address', live ? h('span', { class: 'mono' }, `${c.ip}:3260`) : 'Known when the export runs'],
+              san.auth ? ['User (CHAP)', h('span', { class: 'mono' }, san.user)] : ['Sign-in', 'None: every computer on this network can connect'], san.auth && ['Password', h('span', { class: 'mono' }, san.password)],
+              ['Access', san.readOnly ? 'Read only' : 'Read and write'], live && ['Connected from', st?.peers.length ? st.peers.join(', ') : 'Nobody']])),
+              table(['Drive', 'Target name', 'Connected computers', '#Reading', '#Writing'], c.sanTargets.map(t => h('tr', {}, h('td', {}, t.name), h('td', { class: 'mono' }, t.iqn), state(t).map((x, i) => h('td', { class: i ? 'num' : '' }, x)))), '')])]);
+        const drives = (c.inventory?.disks || []).filter(d => !d.bootDrive);
+        const key = JSON.stringify([san, drives.map(d => [d.path, d.name]), live]);
+        if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
+        shown = key;
+        if (!drives.length) return box.replaceChildren(h('div', { class: 'note' }, 'No local drive was found on this client.'));
+        const inVM = d => c.vm.disks.some(x => x.path === d.path);
+        const picks = drives.map(d => check(h('span', {}, `${d.model || d.name}, ${bytes(d.sizeBytes)}`, h('div', { class: 'hint' }, [d.name, d.transport === 'usb' ? 'USB drive' : '', d.partitions.length ? `${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}` : 'empty', inVM(d) ? 'used by the VM of this client' : ''].filter(Boolean).join(', '))),
+          san ? san.drives.includes(d.path) : d.transport !== 'usb', { 'data-d': d.path }));
+        const gone = (san?.drives || []).filter(p => !drives.some(d => d.path === p));
+        const ro = check('Read only: connected computers can copy data but change nothing', san?.readOnly), auth = check('Ask for a user and password (CHAP)', san ? san.auth : true);
+        const shared = check('Let several computers use the same drive at the same time', san?.shared), fresh = check('Make a new password', false);
+        const f = form([field('Drives', h('div', {}, picks, gone.length ? h('div', { class: 'hint' }, `Not found now and removed when you save: ${gone.join(', ')}`) : null)),
+          field('Access', h('div', {}, ro, auth, san?.auth ? fresh : null, shared, h('div', { class: 'hint' }, 'Two computers damage a drive if they write to it at the same time, unless they use a cluster file system such as VMFS or Hyper-V\'s CSV.')))], async () => {
+          const list = picks.filter(p => p.input.checked).map(p => p.input.dataset.d);
+          if (!list.length) throw new Error('choose at least one drive');
+          const names = list.map(p => drives.find(d => d.path === p));
+          const grow = !san || list.some(p => !san.drives.includes(p)) || (san.readOnly && !ro.input.checked), busy = live && connected(c) > 0;
+          if ((grow || busy) && !await confirmBox('Export these drives', h('div', {}, busy ? h('p', { style: 'margin-top:0' }, 'Computers are connected now. Their connections end, and data they have not written yet is lost.') : null,
+            h('p', { style: 'margin-top:0' }, ro.input.checked ? 'Connected computers can read everything on:' : 'Connected computers can read, change and erase everything on:'), h('ul', {}, names.map(d => h('li', {}, `${d.model || d.name}, ${bytes(d.sizeBytes)}`)))), 'Export', !ro.input.checked || busy)) return;
+          await api('PUT', `/clients/${c.id}/san`, { drives: list, readOnly: ro.input.checked, auth: auth.input.checked, shared: shared.input.checked, newPassword: fresh.input.checked, force: busy });
+          delete f.dataset.dirty; shown = ''; toast('iSCSI settings saved'); refresh();
+        }, 'Save');
+        f.addEventListener('input', () => { f.dataset.dirty = 1; });
+        box.replaceChildren(panel('What to export', h('div', { class: 'in' }, f)));
+      },
+    };
+  },
+};

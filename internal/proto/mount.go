@@ -26,9 +26,11 @@ func MountCommand(ctx context.Context, s ISOSource, dir, mode string, soft bool)
 			return nil, nop, err
 		}
 		cleanup := func() { os.Remove(f.Name()) }
-		o := mode + ",nosuid,nodev,noexec,iocharset=utf8,credentials=" + f.Name()
+		// Windows refuses to attach a VHDX file that has the sparse flag. With
+		// nosparse, Linux never sets it.
+		o := mode + ",nosuid,nodev,noexec,iocharset=utf8,nosparse,credentials=" + f.Name()
 		if s.User == "" {
-			o = mode + ",nosuid,nodev,noexec,iocharset=utf8,guest"
+			o = mode + ",nosuid,nodev,noexec,iocharset=utf8,nosparse,guest"
 		}
 		fmt.Fprintf(f, "username=%s\npassword=%s\n", s.User, s.Password)
 		if s.Domain != "" {

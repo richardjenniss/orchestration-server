@@ -317,7 +317,7 @@ export function deployState(c) {
   const d = c.deploy;
   if (d?.stage === 'waiting') return c.online ? 'Windows installation starts' : 'Offline, Windows installation waits';
   if (d?.stage === 'installing' && c.online) return 'Installing Windows';
-  if (c.orchestration === 'windows' && !c.online) return d?.stage === 'starting' ? 'Windows is finishing its setup' : 'Runs Windows';
+  if (d?.stage === 'starting' && c.orchestration === 'drive:' + d.disk && !c.online) return 'Windows is finishing its setup';
   return null;
 }
 
@@ -325,7 +325,7 @@ const helpFor = (c, d) => ({
   waiting: c.online ? 'The client gets ready.' : 'Turn the client on, or restart it. The installation then starts by itself.',
   installing: 'This usually takes 5 to 20 minutes. Keep the client turned on.',
   starting: 'The client restarts a few times and shows its progress on its own screen. When its setup is done, this page shows that Windows is ready, and the package list is installed if you chose one.',
-  ready: 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose another orchestration.',
+  ready: 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose something else in its boot menu.',
   failed: 'You can start the installation again.',
 }[d.stage]);
 

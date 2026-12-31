@@ -1,6 +1,7 @@
 // PCs that run Windows with our agent: state, software, updates and commands.
 import { h, api, toast, sentence, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { chart } from './chart.js';
+import { bootNotes } from './boot.js';
 
 const go = to => () => { location.hash = to; };
 
@@ -272,7 +273,7 @@ export const winSummary = {
       update(s, c) {
         last = s;
         const w = c.windows, st = w.status, j = openJob(c);
-        swap(top, j ? h('div', { class: 'note' }, h('span', {}, `${j.name}. ${j.step || ''}`), button('Show', go(`client/${c.id}/windows`))) : null,
+        swap(top, bootNotes(c, refresh), j ? h('div', { class: 'note' }, h('span', {}, `${j.name}. ${j.step || ''}`), button('Show', go(`client/${c.id}/windows`))) : null,
           st?.restartNeeded ? h('div', { class: 'note warn' }, h('span', {}, 'Windows needs a restart to finish installing updates.'), button('Restart', () => windowsPower(c, true, refresh), 'primary')) : null,
           h('div', { class: 'cols' }, panel('Windows', h('div', { class: 'in' }, st ? [meter('Processor', `${pct(st.cpuPercent)} of ${st.threads} threads`, st.cpuPercent / 100),
             meter('Memory', `${bytes(st.memUsed)} of ${bytes(st.memTotal)}, ${bytes(st.memTotal - st.memUsed)} available`, st.memUsed / st.memTotal)] : null,

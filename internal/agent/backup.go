@@ -2,96 +2,80 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/image"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
 var (
 	backupDirRE = regexp.MustCompile(`^/mnt/[a-z0-9][a-z0-9-]{0,40}$`)
-	progressRE  = regexp.MustCompile(`\((\d+(?:\.\d+)?)/100%\)`) // qemu-img -p
+	progressRE  = regexp.MustCompile(`\((\d+(?:\.\d+)?)/100%\)`) // qemu-img -p and drive-image
+	ddRE        = regexp.MustCompile(`^(\d+) bytes .*copied`)
+	ddCountRE   = regexp.MustCompile(`^\d+\+\d+ records (in|out)$`)
 )
 
-// backup copies a drive to a file on a share or on another local drive, by
-// running the administrator's command.
+// backup copies a drive to a share or to another local drive, by running the
+// administrator's command.
 func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err error) {
-	step := func(s string) { j.update(func(st *proto.JobStatus) { st.Step = s }); a.jobs.changed() }
-	if !backupDirRE.MatchString(in.Dir) || in.File != filepath.Base(in.File) {
+	if !backupDirRE.MatchString(in.Dir) || in.File != filepath.Base(in.File) || strings.HasPrefix(in.File, ".") {
 		return errors.New("the backup target is not valid")
 	}
-	if err := checkFree(in.Source); err != nil {
+	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time}
+	if err := describe(in.Source, &info); err != nil {
 		return err
 	}
-	step("Connecting the target")
-	if err := os.MkdirAll(in.Dir, 0o755); err != nil {
-		return err
-	}
-	if err := mountTarget(ctx, in); err != nil {
+	a.step(j, "Connecting the target")
+	if err := openStore(ctx, in.Share, in.Device, in.Dir, "rw"); err != nil {
 		return err
 	}
 	file := filepath.Join(in.Dir, in.File)
-	mine := false // whether this job made the file
+	mine := false // whether this job made the backup
 	defer func() {
 		if err != nil && mine {
-			os.Remove(file) // half a backup is no backup
+			os.RemoveAll(file) // half a backup is no backup
+			os.Remove(file + ".json")
 		}
-		step("Writing the last data")
-		// This returns when everything is on the target, which takes a while on a slow drive.
-		uctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-		defer cancel()
-		if uerr := exec.CommandContext(uctx, "umount", in.Dir).Run(); uerr != nil && isMounted(in.Dir) {
-			run(context.Background(), "umount", "-l", in.Dir)
-			if err == nil {
-				err = errors.New("the target could not be closed cleanly, so the backup may be incomplete")
-			}
+		a.step(j, "Writing the last data")
+		if cerr := closeStore(in.Dir); err == nil && cerr != nil {
+			err = errors.New("the target could not be closed cleanly, so the backup may be incomplete")
 		}
-		os.Remove(in.Dir)
 	}()
+	// After mounting, so that a drive is never backed up to itself.
+	if err := checkFree(in.Source); err != nil {
+		return err
+	}
 
 	probe := filepath.Join(in.Dir, ".orchestration-write-test")
 	if werr := os.WriteFile(probe, []byte("x"), 0o644); werr != nil {
 		return fmt.Errorf("the target can't be written to: %w", errors.Unwrap(werr))
 	}
 	os.Remove(probe)
-	if _, serr := os.Lstat(file); serr == nil {
-		return fmt.Errorf("there is already a file %s on it. Choose another name", in.File)
+	for _, p := range []string{in.File, in.File + ".json"} {
+		if _, serr := os.Lstat(filepath.Join(in.Dir, p)); serr == nil {
+			return fmt.Errorf("there is already a file %s on it. Choose another name", p)
+		}
 	}
 	mine = true
 
-	step("Copying")
-	var out tail
-	cerr := tool(ctx, in.Dir, func(l string) {
-		l, redo := strings.CutSuffix(l, "\r")
-		m := progressRE.FindStringSubmatch(l)
-		out.add(l, redo || m != nil)
-		j.update(func(st *proto.JobStatus) {
-			st.Output = out.String()
-			if m != nil {
-				st.Percent, _ = strconv.ParseFloat(m[1], 64)
-			}
-		})
-	}, "/bin/bash", "-c", in.Command)
-	if errors.Is(cerr, errCanceled) {
-		return cerr
-	}
-	if cerr != nil {
+	a.step(j, "Copying")
+	if err := runCopy(ctx, j, in.Dir, in.Command, info.DriveBytes); err != nil {
 		var fs syscall.Statfs_t
-		if syscall.Statfs(in.Dir, &fs) == nil && fs.Bavail*uint64(fs.Bsize) < 64<<20 {
+		if !errors.Is(err, errCanceled) && syscall.Statfs(in.Dir, &fs) == nil && fs.Bavail*uint64(fs.Bsize) < 64<<20 {
 			return errors.New("the target is full")
 		}
-		if l := out.last(); l != "" {
-			return errors.New(l)
-		}
-		return fmt.Errorf("the command failed: %w", cerr)
+		return err
 	}
 	fi, serr := os.Stat(file)
 	if serr != nil {
@@ -102,37 +86,313 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 		}
 		return fmt.Errorf("the command ended without an error, but %s is not there", in.File)
 	}
-	j.update(func(st *proto.JobStatus) { st.Bytes = uint64(fi.Size()) })
+	if err := finishInfo(file, fi.IsDir(), info); err != nil {
+		return fmt.Errorf("the description of the backup could not be saved: %w", err)
+	}
+	size, boot := uint64(fi.Size()), info.Boot
+	if root, err := os.OpenRoot(in.Dir); err == nil {
+		if f, err := image.Read(root, in.File); err == nil {
+			size, boot = f.Size, f.Boot
+		}
+		root.Close()
+	}
+	j.update(func(st *proto.JobStatus) { st.Bytes, st.Boot = size, boot })
 	return nil
+}
+
+// finishInfo saves where a backup came from. drive-image has already written
+// down the rest.
+func finishInfo(file string, dir bool, info image.Info) error {
+	if !dir {
+		return info.Write(file + ".json")
+	}
+	p := filepath.Join(file, image.InfoFile)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		if info.Method != image.Partclone {
+			return nil // the administrator's own kind of folder
+		}
+		return err
+	}
+	var x image.Info
+	if err := json.Unmarshal(b, &x); err != nil {
+		return err
+	}
+	x.Client, x.Drive, x.Made = info.Client, info.Drive, info.Made
+	return x.Write(p)
+}
+
+// restore writes a backup to a drive, the reverse of backup.
+func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (err error) {
+	if !backupDirRE.MatchString(in.Dir) || !filepath.IsLocal(in.File) {
+		return errors.New("the place of the backup is not valid")
+	}
+	i := slices.IndexFunc(disks(), func(d proto.Disk) bool {
+		return d.Path == in.Target && !d.BootDrive && d.SizeBytes == in.TargetLen
+	})
+	if i < 0 {
+		return errors.New("the drive that you confirmed is not in this client any more. Refresh the hardware and choose again")
+	}
+	a.step(j, "Connecting the storage")
+	if err := openStore(ctx, in.Share, in.Device, in.Dir, "ro"); err != nil {
+		return err
+	}
+	started := false
+	defer func() {
+		closeStore(in.Dir)
+		if err != nil && started && !errors.Is(err, errCanceled) {
+			err = fmt.Errorf("%w. The drive holds only part of the backup now", err)
+		}
+		if started {
+			select { // its partitions are different now
+			case a.rescan <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	// After mounting, so that this also finds a backup on the drive itself.
+	if err := checkFree(in.Target); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(in.Dir)
+	if err != nil {
+		return err
+	}
+	found, err := image.Read(root, in.File)
+	root.Close()
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the backup %s is not there any more", in.File)
+	} else if err != nil {
+		return err
+	}
+	dev, err := filepath.EvalSymlinks(in.Target)
+	if err != nil {
+		return err
+	}
+	if err := fits(found.Info, in.TargetLen, sectorSize(dev)); err != nil {
+		return err
+	}
+
+	total := found.DriveBytes
+	if found.Method == image.QemuImg {
+		total = min(found.Size, found.DriveBytes) // qemu-img passes over the empty parts
+	}
+	a.step(j, "Copying")
+	started = true
+	if err := runCopy(ctx, j, in.Dir, in.Command, total); err != nil {
+		return err
+	}
+	a.step(j, "Writing the last data")
+	if err := syncDrive(dev); err != nil {
+		return fmt.Errorf("the drive reported a write error: %w", err)
+	}
+	if found.Table == "gpt" && found.Method != image.Partclone && in.TargetLen > found.DriveBytes {
+		// The second copy of the partition table belongs at the end of the drive.
+		if err := run(context.Background(), "sfdisk", "--no-reread", "--relocate", "gpt-bak-std", dev); err != nil {
+			j.update(func(st *proto.JobStatus) { st.Output += "\n" + err.Error() })
+		}
+	}
+	run(context.Background(), "blockdev", "--rereadpt", dev)
+	run(context.Background(), "udevadm", "settle")
+	return nil
+}
+
+// fits checks a drive before anything on it is erased.
+func fits(in image.Info, size uint64, sector int) error {
+	if in.DriveBytes > size {
+		return fmt.Errorf("the drive is too small. The backup is from a drive of %d bytes, and this one has %d", in.DriveBytes, size)
+	}
+	if in.SectorBytes != 0 && sector != 0 && in.SectorBytes != sector {
+		return fmt.Errorf("the backup is from a drive with sectors of %d bytes, and this one has %d. Its partitions would not be found", in.SectorBytes, sector)
+	}
+	return nil
+}
+
+// listBackups looks for backups on one of the client's own drives.
+func (a *Agent) listBackups(ctx context.Context, data []byte) (json.RawMessage, error) {
+	var in proto.ListBackups
+	if err := json.Unmarshal(data, &in); err != nil {
+		return nil, err
+	}
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	if _, err := a.vm.conn(); err == nil {
+		return nil, errors.New("the VM is running. Shut it down first")
+	}
+	if err := a.jobs.busy(); err != nil {
+		return nil, err
+	}
+	if err := a.san.busy(); err != nil {
+		return nil, err
+	}
+	const dir = "/mnt/orch-look"
+	if err := openStore(ctx, nil, in.Device, dir, "ro"); err != nil {
+		return nil, err
+	}
+	defer closeStore(dir)
+	l, err := image.List(dir)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(l)
+}
+
+func (a *Agent) step(j *job, s string) {
+	j.update(func(st *proto.JobStatus) { st.Step = s })
+	a.jobs.changed()
+}
+
+// runCopy runs a backup or restore command and follows its progress. total is
+// what a progress of 100% stands for.
+func runCopy(ctx context.Context, j *job, dir, command string, total uint64) error {
+	var out tail
+	var sp speedometer
+	problem := ""
+	err := tool(ctx, dir, func(l string) {
+		l, redo := strings.CutSuffix(l, "\r")
+		pct := -1.0
+		if m := progressRE.FindStringSubmatch(l); m != nil {
+			pct, _ = strconv.ParseFloat(m[1], 64)
+		} else if m := ddRE.FindStringSubmatch(l); m != nil {
+			if n, _ := strconv.ParseFloat(m[1], 64); total > 0 {
+				pct = min(100, n/float64(total)*100)
+			}
+		} else if !redo && !ddCountRE.MatchString(l) {
+			problem = l
+		}
+		out.add(l, redo || pct >= 0)
+		j.update(func(st *proto.JobStatus) {
+			st.Output = out.String()
+			if pct >= 0 {
+				st.Percent = pct
+				st.Rate, st.Left = sp.add(time.Now(), pct, total)
+			}
+		})
+	}, "/bin/bash", "-o", "pipefail", "-c", command)
+	j.update(func(st *proto.JobStatus) { st.Rate, st.Left = 0, 0 })
+	if err == nil || errors.Is(err, errCanceled) {
+		return err
+	}
+	if problem != "" {
+		return errors.New(problem)
+	}
+	return fmt.Errorf("the command failed: %w", err)
+}
+
+// speedometer works out the speed of the last half minute.
+type speedometer struct{ s []speedSample }
+
+type speedSample struct {
+	at  time.Time
+	pct float64
+}
+
+func (m *speedometer) add(now time.Time, pct float64, total uint64) (rate float64, left int64) {
+	m.s = append(m.s, speedSample{now, pct})
+	for len(m.s) > 2 && now.Sub(m.s[1].at) >= 30*time.Second {
+		m.s = m.s[1:]
+	}
+	dt, dp := now.Sub(m.s[0].at).Seconds(), pct-m.s[0].pct
+	if dt < 5 || dp <= 0 {
+		return 0, 0
+	}
+	return dp / 100 * float64(total) / dt, int64((100-pct)/dp*dt + 0.5)
+}
+
+// describe fills in what a drive's own sectors tell.
+func describe(path string, in *image.Info) error {
+	dev, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("drive %s is not in this client any more", filepath.Base(path))
+	}
+	f, err := os.Open(dev)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	n, err := f.Seek(0, 2)
+	if err != nil {
+		return err
+	}
+	in.DriveBytes, in.SectorBytes = uint64(n), sectorSize(dev)
+	in.Layout = image.ReadLayout(f, max(in.SectorBytes, 512))
+	return nil
+}
+
+func sectorSize(dev string) int {
+	return int(counter("/sys/class/block/" + filepath.Base(dev) + "/queue/logical_block_size"))
+}
+
+func syncDrive(dev string) error {
+	f, err := os.OpenFile(dev, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }
 
 func isMounted(dir string) bool { return run(context.Background(), "mountpoint", "-q", dir) == nil }
 
-func mountTarget(ctx context.Context, in *proto.StartBackup) error {
-	if isMounted(in.Dir) {
-		return fmt.Errorf("%s is already in use on this client", in.Dir)
+// openStore mounts the place where backups are: a share, or a file system on
+// one of the client's own drives. mode is "ro" or "rw".
+func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode string) (err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
 	}
+	if isMounted(dir) {
+		return fmt.Errorf("%s is already in use on this client", dir)
+	}
+	defer func() {
+		if err != nil {
+			os.Remove(dir)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	if in.Share == nil {
-		if err := checkFree(in.Device); err != nil {
+	if share == nil {
+		if err := checkFree(device); err != nil {
 			return err
 		}
-		if err := run(ctx, "mount", "-o", "rw,nosuid,nodev,noexec,noatime", "--", in.Device, in.Dir); err != nil {
-			return fmt.Errorf("the client could not open the target drive. If it came from a Windows machine, shut that down fully first: %w", err)
+		opts := mode + ",nosuid,nodev,noexec,noatime"
+		if t, _ := exec.CommandContext(ctx, "blkid", "-o", "value", "-s", "TYPE", device).Output(); mode == "rw" && strings.TrimSpace(string(t)) == "ntfs" {
+			// The default is ntfs-3g, which gives every growing file the sparse
+			// flag, and Windows refuses to attach a VHDX file that has it. The
+			// kernel's own driver, which -i chooses, can do without.
+			if run(ctx, "mount", "-i", "-t", "ntfs", "-o", opts+",disable_sparse", "--", device, dir) == nil {
+				return nil
+			}
+		}
+		if err := run(ctx, "mount", "-o", opts, "--", device, dir); err != nil {
+			return fmt.Errorf("the client could not open the drive with the backups. If it came from a Windows machine, shut that down fully first: %w", err)
 		}
 		return nil
 	}
-	cmd, done, err := proto.MountCommand(ctx, *in.Share, in.Dir, "rw", false)
+	cmd, done, err := proto.MountCommand(ctx, *share, dir, mode, false)
 	if err != nil {
 		return err
 	}
 	defer done()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("the client can't reach %s", in.Share.Server)
+			return fmt.Errorf("the client can't reach %s", share.Server)
 		}
-		return fmt.Errorf("the client could not open the share on %s: %s", in.Share.Server, strings.TrimSpace(string(out)))
+		return fmt.Errorf("the client could not open the share on %s: %s", share.Server, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// closeStore returns when everything is on the target, which takes a while on
+// a slow drive.
+func closeStore(dir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	err := exec.CommandContext(ctx, "umount", dir).Run()
+	if err != nil && isMounted(dir) {
+		run(context.Background(), "umount", "-l", dir)
+	} else {
+		err = nil
+	}
+	os.Remove(dir)
+	return err
 }
