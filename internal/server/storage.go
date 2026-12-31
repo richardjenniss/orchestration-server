@@ -172,7 +172,11 @@ func (g *storageManager) mount(st *Storage, dir string, c Settings) error {
 			g.unexport(dir, c)
 			g.sys.run("umount", "-l", dir)
 		}
-		_, err := g.sys.run("mount", "-o", "ro,nosuid,nodev,noexec", dev, dir)
+		args := []string{"-o", "ro,nosuid,nodev,noexec", dev, dir}
+		if t, _ := g.sys.run("blkid", "-o", "value", "-s", "TYPE", dev); strings.TrimSpace(t) == "ntfs" {
+			args = append([]string{"-t", "ntfs3"}, args...) // the name of this kernel's NTFS driver
+		}
+		_, err := g.sys.run("mount", args...)
 		return err
 	}
 	if mounted {
