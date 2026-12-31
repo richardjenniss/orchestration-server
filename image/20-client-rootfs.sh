@@ -3,7 +3,7 @@
 # excluded files are graphics drivers that stress-ng could test but never does here.
 . "$(dirname "$0")/common.sh"
 mmrootfs "$WORK/client-base" \
-  "$BASE,$FIRMWARE,linux-image-amd64/trixie-backports,qemu-system-x86,qemu-block-extra,qemu-utils,ovmf,seabios,systemd-zram-generator,stress-ng,memtester,smartmontools,genisoimage,efibootmgr,ntfs-3g" \
+  "$BASE,$FIRMWARE,linux-image-amd64/trixie-backports,qemu-system-x86,qemu-block-extra,qemu-utils,ovmf,seabios,systemd-zram-generator,stress-ng,memtester,smartmontools,genisoimage,efibootmgr,ntfs-3g,cryptsetup-bin" \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libLLVM*' \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libgallium*' \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libz3*' \
