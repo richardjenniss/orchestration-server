@@ -20,6 +20,8 @@ Go must be at least the version named in `go.mod`. After changing only the Go co
 | `cmd/orchd`, `internal/server` | The server: web interface, API, DHCP/DNS/TFTP configuration, console dialog |
 | `cmd/orch-agent`, `internal/agent` | The client's agent: hardware list, status, QEMU, hardware tests, backup and restore |
 | `internal/image` | What a drive backup looks like, for both sides |
+| `internal/glpi`, `internal/netscan` | Writes assets to GLPI, reads network devices over SNMP |
+| `internal/winread`, `internal/regf` | Read a Windows installation from its files |
 | `internal/unattend` | Makes `autounattend.xml` files |
 | `internal/proto` | Messages between the two |
 | `web/static` | The web interface, plain JavaScript without a build step |

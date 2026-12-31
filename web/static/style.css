@@ -194,5 +194,6 @@ fieldset.script { margin-bottom: 16px; }
 .stages li.done { color: inherit; } .stages li.done::before { background: var(--good); border-color: var(--good); }
 .stages li.now { color: inherit; font-weight: 600; } .stages li.now::before { border-color: var(--accent); background: var(--accent); }
 @media (max-width: 1000px) { .wizard { grid-template-columns: minmax(0, 1fr); } .steps { display: flex; flex-wrap: wrap; } .steps li { width: auto; } }
+details { margin-top: 8px; } summary { cursor: pointer; padding: 3px 0; }
 fieldset.choices { border: 0; padding: 0; margin: 0 0 14px; } fieldset.choices legend { padding: 0; font-weight: 600; margin-bottom: 4px; }
 label.check .hint { margin-top: 1px; }

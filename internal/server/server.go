@@ -62,6 +62,8 @@ type Server struct {
 	imgMu  sync.Mutex
 	images map[string][]unattend.Image // editions found in ISOs
 
+	glpi glpiState
+
 	certMu sync.Mutex
 	certPE string
 	cert   *tls.Certificate

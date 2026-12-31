@@ -271,7 +271,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		go func() {
 			res := proto.Message{Type: proto.MsgResult, ID: m.ID}
 			var err error
-			if m.Name == proto.CmdBackups {
+			if m.Name == proto.CmdRecord {
+				res.Data, err = a.readRecord(ctx, m.Data)
+			} else if m.Name == proto.CmdBackups {
 				res.Data, err = a.listBackups(ctx, m.Data)
 			} else {
 				err = a.handle(ctx, m)
