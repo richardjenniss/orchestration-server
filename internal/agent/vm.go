@@ -333,7 +333,7 @@ func (v *vmManager) openISO(ctx context.Context, src *proto.ISOSource) (*isoDriv
 	}
 	mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	cmd, done, err := proto.MountCommand(mctx, *src, dir, false)
+	cmd, done, err := proto.MountCommand(mctx, *src, dir, "ro", false)
 	if err != nil {
 		return nil, err
 	}

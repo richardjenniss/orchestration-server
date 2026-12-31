@@ -231,6 +231,10 @@ type clientView struct {
 	NeedsReboot   bool             `json:"needsReboot"` // it runs something other than its orchestration
 	Status        *proto.Status    `json:"status"`
 	Deploy        *Deploy          `json:"deploy"`
+	Test          *JobRecord       `json:"test"`
+	Backup        *JobRecord       `json:"backup"`
+	BackupPlan    *BackupPlan      `json:"backupPlan"`
+	BackupTargets []BackupTarget   `json:"backupTargets"`
 }
 
 type storageView struct {
@@ -254,6 +258,7 @@ type hostView struct {
 	NICs     []proto.NIC `json:"nics"`
 	SaveSize uint64      `json:"saveSize"`
 	SaveFree uint64      `json:"saveFree"`
+	NoSave   bool        `json:"noSave"` // there is no save area, so a restart forgets everything
 	Time     time.Time   `json:"time"`
 }
 
@@ -312,6 +317,7 @@ func (s *Server) hostInfo() hostView {
 	h.Uptime = int64(up)
 	fmt.Sscan(sysfs("/proc/loadavg"), &h.Load)
 	h.SaveSize, h.SaveFree = diskSpace(s.cfg.DataDir)
+	h.NoSave = sysfs("/run/orch-save") == "none" // written by orch-setup
 	return h
 }
 
@@ -328,7 +334,8 @@ func (s *Server) view() stateView {
 	for _, c := range st.Clients {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
-			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP}
+			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, BackupPlan: c.BackupPlan,
+			BackupTargets: s.backupTargets(st, c)}
 		if c.Deploy != nil {
 			d := *c.Deploy
 			d.Token = ""
@@ -339,10 +346,13 @@ func (s *Server) view() stateView {
 		}
 		if a := s.hub.get(c.ID); a != nil {
 			cv.Online, cv.Mode, cv.Kernel = true, a.mode, a.kernel
-			cv.NeedsReboot = bootMode(c) != a.mode
+			cv.NeedsReboot = clientMode(c) != a.mode
 			a.mu.Lock()
 			cv.Status = a.status
 			a.mu.Unlock()
+			if cv.Status != nil {
+				cv.Test, cv.Backup = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job)
+			}
 		}
 		v.Clients = append(v.Clients, cv)
 	}
@@ -440,12 +450,15 @@ func (s *Server) api() http.Handler {
 		if !found {
 			return
 		}
-		if c := s.hub.get(id); c != nil {
-			c.mu.Lock()
-			busy := c.status != nil && c.status.VM.State != proto.VMStopped
-			c.mu.Unlock()
-			if busy {
-				httpError(w, http.StatusConflict, errors.New("stop the VM before you remove the client"))
+		if s.hub.get(id) != nil {
+			// With a restart, the machine comes back as a new client that starts fresh.
+			if r.URL.Query().Get("restart") != "" {
+				if err := s.command(id, "Restart client", proto.CmdReboot, nil, 20*time.Second); err != nil {
+					httpError(w, http.StatusConflict, err)
+					return
+				}
+			} else if err := s.busy(id); err != nil {
+				httpError(w, http.StatusConflict, err)
 				return
 			}
 		}
@@ -454,12 +467,15 @@ func (s *Server) api() http.Handler {
 			return nil
 		}) {
 			s.hub.forget(id)
-			s.events.add(id, "Client removed", nil)
+			s.closeShare(id)
+			s.events.add(id, "Client deleted", nil)
 			writeJSON(w, ok)
 		}
 	})
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
 	s.windowsRoutes(mux)
+	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
+	mux.HandleFunc("POST /api/clients/{id}/backup", s.handleBackup)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
@@ -478,6 +494,10 @@ func (s *Server) api() http.Handler {
 		in.ID = r.PathValue("id")
 		if err := in.validate(); err != nil {
 			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		if s.shareOpen(in.ID) {
+			httpError(w, http.StatusConflict, errWriting)
 			return
 		}
 		if !s.save(w, func(st *State) error {
@@ -515,6 +535,10 @@ func (s *Server) api() http.Handler {
 	mux.HandleFunc("PUT /api/storages/{id}", putStorage)
 	mux.HandleFunc("DELETE /api/storages/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
+		if s.shareOpen(id) {
+			httpError(w, http.StatusConflict, errWriting)
+			return
+		}
 		if s.save(w, func(st *State) error {
 			for _, c := range st.Clients {
 				if c.VM.ISO != nil && c.VM.ISO.Storage == id {
@@ -551,6 +575,14 @@ func (s *Server) api() http.Handler {
 	mux.HandleFunc("POST /api/restore", s.handleRestore)
 	mux.HandleFunc("POST /api/server/{action}", func(w http.ResponseWriter, r *http.Request) {
 		a := r.PathValue("action")
+		if a == "erase" && isLocal(r) { // only on the server's own screen
+			if err := s.store.Erase(); err != nil {
+				httpError(w, http.StatusInternalServerError, err)
+				return
+			}
+			os.RemoveAll("/var/lib/kea/kea-leases4.csv")
+			a = "reboot"
+		}
 		if a != "reboot" && a != "poweroff" {
 			http.NotFound(w, r)
 			return
@@ -597,7 +629,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Orchestration != nil {
 			o := *in.Orchestration
-			if o != OrchNone && o != OrchHypervisor && o != OrchWindows {
+			if _, known := orchNames[o]; !known {
 				return errors.New("unknown orchestration")
 			}
 			if o == OrchWindows && (c.Deploy == nil || c.Deploy.Stage != DeployStarting && c.Deploy.Stage != DeployReady) {
@@ -610,7 +642,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 				return errors.New("orchestrations become available once the client's hardware inventory is saved")
 			}
 			c.Orchestration = o
-			what = append(what, "Orchestration set to "+map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor", OrchWindows: "Windows on its own drive"}[o])
+			what = append(what, "Orchestration set to "+orchNames[o])
 		}
 		if in.DNS != nil {
 			in.DNS.Search = strings.ToLower(strings.Trim(in.DNS.Search, ". "))
@@ -674,20 +706,17 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"resume":   {"Resume VM", proto.CmdVMResume},
 		"reboot":   {"Restart client", proto.CmdReboot},
 		"poweroff": {"Power off client", proto.CmdPowerOff},
+		"refresh":  {"Refresh hardware", proto.CmdRefresh},
+		"cancel":   {"Cancel test or backup", proto.CmdJobCancel},
 	}
 	var err error
 	if in.Action == "start" {
 		err = s.startVM(id)
 	} else if c, known := cmds[in.Action]; known {
 		if (in.Action == "reboot" || in.Action == "poweroff") && !in.Force {
-			if a := s.hub.get(id); a != nil {
-				a.mu.Lock()
-				busy := a.status != nil && a.status.VM.State != proto.VMStopped
-				a.mu.Unlock()
-				if busy {
-					httpError(w, http.StatusConflict, errors.New("the VM is still running on this client"))
-					return
-				}
+			if err := s.busy(id); err != nil {
+				httpError(w, http.StatusConflict, err)
+				return
 			}
 		}
 		err = s.command(id, c.what, c.name, nil, 30*time.Second)

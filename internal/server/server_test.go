@@ -54,12 +54,14 @@ func TestRegisterAndBootFiles(t *testing.T) {
 	}
 	c := s.client(100)
 	f := bootFiles(s, "ff")
-	body, ok := f["clients/uuid-"+uuidA+".ipxe"]
-	if !ok || !strings.Contains(body, "orch.mode=inventory") {
-		t.Fatalf("waiting client should boot the inventory: %v", f)
+	body := f["clients/uuid-"+uuidA+".ipxe"]
+	if !strings.Contains(f["new-client.ipxe"], "orch.mode=hypervisor") || strings.Contains(f["new-client.ipxe"], "orch.token") {
+		t.Errorf("a new client should start the hypervisor without a key:\n%s", f["new-client.ipxe"])
 	}
-	c.Orchestration = OrchHypervisor
-	body = bootFiles(s, "ff")["clients/uuid-"+uuidA+".ipxe"]
+	c.Orchestration = OrchNone
+	if b := bootFiles(s, "ff")["clients/uuid-"+uuidA+".ipxe"]; !strings.Contains(b, "orch.mode=inventory") {
+		t.Errorf("a client without an orchestration should wait:\n%s", b)
+	}
 	for _, w := range []string{"orch.mode=hypervisor", "orch.token=" + c.Token, "orch.fp=ff", "http://10.77.0.1/boot/vmlinuz"} {
 		if !strings.Contains(body, w) {
 			t.Errorf("boot file lacks %q:\n%s", w, body)

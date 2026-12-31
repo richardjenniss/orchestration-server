@@ -207,8 +207,8 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn := s.hub.get(id)
-	if conn != nil && conn.busy() {
-		httpError(w, http.StatusConflict, errors.New("stop the VM on this client first"))
+	if err := s.busy(id); err != nil {
+		httpError(w, http.StatusConflict, err)
 		return
 	}
 	if !s.save(w, func(st *State) error {

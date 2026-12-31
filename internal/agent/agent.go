@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -50,6 +51,9 @@ type Agent struct {
 	runDir string
 	vm     *vmManager
 	stats  *statReader
+	jobs   *jobManager
+	gate   sync.Mutex    // the VM and a job never start at the same moment
+	rescan chan struct{} // hardware was plugged in or pulled
 	http   *http.Client
 	screen string
 	log    string // last text shown on the client's own screen
@@ -71,7 +75,12 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 		}
 		return nil
 	}}
-	return &Agent{boot: b, runDir: runDir, screen: screen, vm: newVMManager(runDir, b.MAC), stats: newStatReader(),
+	if b.Token == "" {
+		b.Token = readFile(filepath.Join(runDir, "token")) // a new client got it from the server
+	}
+	vm := newVMManager(runDir, b.MAC)
+	return &Agent{boot: b, runDir: runDir, screen: screen, vm: vm, stats: newStatReader(),
+		jobs: &jobManager{changed: vm.notify}, rescan: make(chan struct{}, 1),
 		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}, nil
 }
 
@@ -90,13 +99,14 @@ func (a *Agent) show(text string) {
 }
 
 func (a *Agent) Run(ctx context.Context) error {
-	for _, n := range physicalNICs() {
-		// Only an adapter that is switched on can tell whether it has a cable.
-		os.WriteFile("/proc/sys/net/ipv6/conf/"+n.Name+"/disable_ipv6", []byte("1"), 0o644)
-		run(ctx, "ip", "link", "set", n.Name, "up")
-	}
+	switchOnNICs(ctx)
 	a.vm.recover()
 	go a.vm.loop(ctx)
+	go func() {
+		if err := watchDevices(ctx, a.rescan); err != nil {
+			log.Print("watching for new hardware: ", err)
+		}
+	}()
 	first := true
 	marker := filepath.Join(a.runDir, "connected")
 	if _, err := os.Stat(marker); err == nil {
@@ -161,12 +171,16 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 	if err := json.Unmarshal(m.Data, &w); err != nil {
 		return false, err
 	}
+	if w.Token != "" {
+		a.boot.Token = w.Token
+		os.WriteFile(filepath.Join(a.runDir, "token"), []byte(w.Token), 0o600)
+	}
 	if len(w.DNS.Servers) > 0 || w.DNS.Search != "" {
 		if err := setDNS(ctx, w.DNS); err != nil {
 			log.Print("dns: ", err)
 		}
 	}
-	what := "Hardware inventory sent. Waiting for the administrator to assign an orchestration."
+	what := "Hardware inventory sent. This client has no orchestration, so it waits."
 	if a.boot.Mode == proto.ModeHypervisor {
 		what = "QEMU hypervisor is ready. The VM is controlled from the web interface."
 		if !inv.KVM {
@@ -175,13 +189,41 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 	}
 	a.show(fmt.Sprintf("Client %d (%s), connected to %s.\n\n%s", w.ClientID, w.Name, a.boot.Server, what))
 
+	sendInventory := func(ctx context.Context) error {
+		next := CollectInventory(a.boot.MAC)
+		b, _ := json.Marshal(next)
+		wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+		defer wc()
+		return wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgInventory, Data: b})
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-a.rescan:
+			}
+			// One drive causes many events. Wait until they are over.
+			for quiet := false; !quiet; {
+				select {
+				case <-ctx.Done():
+					return
+				case <-a.rescan:
+				case <-time.After(1500 * time.Millisecond):
+					quiet = true
+				}
+			}
+			switchOnNICs(ctx)
+			sendInventory(ctx)
+		}
+	}()
+
 	go func() {
 		defer cancel()
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
 		for {
-			st := proto.Status{Host: a.stats.host(), VM: a.vm.status(), Install: a.vm.installStatus()}
-			b, _ := json.Marshal(st)
+			b, _ := json.Marshal(a.status())
 			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 			err := wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
 			if nv := a.vm.takeNVRAM(); err == nil && nv != nil {
@@ -216,17 +258,35 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 		go func() {
 			res := proto.Message{Type: proto.MsgResult, ID: m.ID}
-			if err := a.handle(ctx, m); err != nil {
+			err := a.handle(ctx, m)
+			if m.Name == proto.CmdRefresh && err == nil {
+				err = sendInventory(ctx)
+			}
+			if err != nil {
 				res.Err = err.Error()
 			}
-			if strings.HasPrefix(m.Name, "vm.") {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") {
 				// The server must know the new state by the time it gets the answer.
-				b, _ := json.Marshal(proto.Status{Host: a.stats.host(), VM: a.vm.status(), Install: a.vm.installStatus()})
+				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
 			}
 			wsjson.Write(ctx, ws, res)
 		}()
 	}
+}
+
+func (a *Agent) status() proto.Status {
+	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus()}
+}
+
+// startJob starts a test or a backup, which need the hardware for themselves.
+func (a *Agent) startJob(st proto.JobStatus, f func(context.Context, *job) error) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	if _, err := a.vm.conn(); err == nil {
+		return errors.New("the VM is running. Shut it down first")
+	}
+	return a.jobs.start(st, f)
 }
 
 func (a *Agent) handle(ctx context.Context, m proto.Message) error {
@@ -237,6 +297,11 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 	case proto.CmdVMStart:
 		var in proto.StartVM
 		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		if err := a.jobs.busy(); err != nil {
 			return err
 		}
 		return a.vm.start(&in)
@@ -256,6 +321,32 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.openVNC(in.Tunnel)
+	case proto.CmdRefresh:
+		rescan(ctx)
+		return nil
+	case proto.CmdTest:
+		var in proto.StartTest
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		checks, err := a.checks(&in)
+		if err != nil {
+			return err
+		}
+		st := proto.JobStatus{ID: in.ID, Kind: proto.JobTest}
+		for _, c := range checks {
+			st.Tests = append(st.Tests, proto.TestResult{ID: c.id, Name: c.name, State: proto.JobWaiting})
+		}
+		return a.startJob(st, func(ctx context.Context, j *job) error { return a.runTests(ctx, j, checks) })
+	case proto.CmdBackup:
+		var in proto.StartBackup
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
+			func(ctx context.Context, j *job) error { return a.backup(ctx, j, &in) })
+	case proto.CmdJobCancel:
+		return a.jobs.stop()
 	case proto.CmdSetDNS:
 		var in proto.DNS
 		if err := json.Unmarshal(m.Data, &in); err != nil {

@@ -152,13 +152,6 @@ func (c *agentConn) call(ctx context.Context, name string, data any) error {
 	}
 }
 
-// busy says whether a VM is on the client, running or paused.
-func (c *agentConn) busy() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.status != nil && c.status.VM.State != proto.VMStopped
-}
-
 func bearer(r *http.Request) string {
 	t, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return t
@@ -215,12 +208,19 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	if cl == nil {
 		return
 	}
-	b, _ := json.Marshal(proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS})
+	wel := proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS}
+	mode := hello.Mode
+	if reg.created && token != cl.Token {
+		wel.Token = cl.Token
+	} else if reg.mustBoot {
+		mode = proto.ModeInventory // it has not shown its key, so it gets no work before the restart
+	}
+	b, _ := json.Marshal(wel)
 	if wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgWelcome, Data: b}) != nil {
 		return
 	}
 
-	conn := &agentConn{ws: ws, mode: hello.Mode, ip: ip, version: hello.Version, kernel: hello.Kernel, since: time.Now(), pending: map[string]chan proto.Message{}}
+	conn := &agentConn{ws: ws, mode: mode, ip: ip, version: hello.Version, kernel: hello.Kernel, since: time.Now(), pending: map[string]chan proto.Message{}}
 	s.hub.mu.Lock()
 	old := s.hub.conns[cl.ID]
 	s.hub.conns[cl.ID] = conn
@@ -235,7 +235,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			close(ch)
 			delete(conn.pending, id)
 		}
+		last := conn.status
 		conn.mu.Unlock()
+		if last != nil && last.Job.Running() {
+			s.keepJob(cl.ID, last.Job) // the client may have crashed, and this tells in which test
+		}
 		s.hub.mu.Lock()
 		current := s.hub.conns[cl.ID] == conn
 		if current {
@@ -249,7 +253,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case reg.created:
 		s.events.add(cl.ID, "New client found, hardware inventory saved", nil)
-	case hello.Mode == proto.ModeHypervisor:
+	case mode == proto.ModeHypervisor:
 		s.events.add(cl.ID, "Client connected as QEMU hypervisor", nil)
 	default:
 		s.events.add(cl.ID, "Client connected and waiting, inventory updated", nil)
@@ -260,7 +264,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
 	} else if cl.Deploy.active() {
 		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
-	} else if hello.Mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && cl.Orchestration == OrchHypervisor {
+	} else if mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && cl.Orchestration == OrchHypervisor {
 		go s.startVM(cl.ID)
 	}
 
@@ -278,6 +282,12 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				conn.mu.Unlock()
 				s.hub.record(cl.ID, &st)
 				s.installReport(cl.ID, st.Install)
+				s.trackJob(cl.ID, st.Job)
+			}
+		case proto.MsgInventory:
+			var inv proto.Inventory
+			if json.Unmarshal(in.Data, &inv) == nil {
+				s.updateInventory(cl.ID, &inv)
 			}
 		case proto.MsgNVRAM:
 			var nv []byte
@@ -340,6 +350,9 @@ func (s *Server) startVM(id int) error {
 		return errors.New("no such client")
 	}
 	fail := func(err error) error { s.events.add(id, "Start VM", err); return err }
+	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
+		return fail(errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client"))
+	}
 	req := proto.StartVM{Config: c.VM}
 	if c.VM.Firmware == "uefi" {
 		req.NVRAM = c.NVRAM

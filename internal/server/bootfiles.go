@@ -25,14 +25,14 @@ var placeholderUUIDs = map[string]bool{
 func usableUUID(u string) bool { return uuidRE.MatchString(u) && !placeholderUUIDs[u] }
 
 // entryScript is what every client's iPXE drive loads first. It tries the
-// client's own boot file by UUID, then by MAC address for older machines, and
-// otherwise starts the inventory.
+// client's own boot file by UUID, then by MAC address for older machines. A
+// machine that has neither is new and starts the default orchestration.
 const entryScript = `#!ipxe
 # Written by the orchestration server. Do not edit: it is regenerated.
 echo Orchestration server ${next-server} found.
 isset ${uuid} && chain --autofree tftp://${next-server}/clients/uuid-${uuid}.ipxe ||
 chain --autofree tftp://${next-server}/clients/mac-${netX/mac:hexhyp}.ipxe ||
-chain --autofree tftp://${next-server}/inventory.ipxe
+chain --autofree tftp://${next-server}/new-client.ipxe
 `
 
 func linuxScript(comment, ip, fingerprint, mode, token string) string {
@@ -94,15 +94,25 @@ reboot
 `, comment, first, other, esp)
 }
 
-// bootMode says what a client starts: one of proto's modes, or "" for its own drive.
-func bootMode(c *Client) string {
-	switch {
-	case c.Orchestration == OrchHypervisor, c.Deploy.active():
+func bootMode(orchestration string) string {
+	switch orchestration {
+	case OrchHypervisor:
 		return proto.ModeHypervisor
-	case c.Orchestration == OrchWindows:
-		return ""
+	case OrchWindows:
+		return bootLocal
 	}
 	return proto.ModeInventory
+}
+
+// bootLocal stands for the client's own drive, where no agent of ours runs.
+const bootLocal = "local"
+
+// clientMode is what a client should run now. Installing Windows needs the hypervisor.
+func clientMode(c *Client) string {
+	if c.Deploy.active() {
+		return proto.ModeHypervisor
+	}
+	return bootMode(c.Orchestration)
 }
 
 func bootFileNames(c *Client) []string {
@@ -122,15 +132,13 @@ func bootFileNames(c *Client) []string {
 func bootFiles(s *State, fingerprint string) map[string]string {
 	ip := s.Settings.IP()
 	out := map[string]string{
-		"boot.ipxe":      entryScript,
-		"inventory.ipxe": linuxScript("Unknown client: collect its hardware inventory.", ip, fingerprint, proto.ModeInventory, ""),
+		"boot.ipxe":       entryScript,
+		"new-client.ipxe": linuxScript("New client: "+orchNames[OrchDefault], ip, fingerprint, bootMode(OrchDefault), ""),
 	}
 	for _, c := range s.Clients {
-		mode := bootMode(c)
-		what := map[string]string{proto.ModeInventory: "no orchestration assigned, wait", proto.ModeHypervisor: "QEMU hypervisor", "": "Windows on its own drive"}[mode]
-		what = fmt.Sprintf("Client %d: %s", c.ID, what)
+		mode, what := clientMode(c), fmt.Sprintf("Client %d: %s", c.ID, orchNames[c.Orchestration])
 		body := linuxScript(what, ip, fingerprint, mode, c.Token)
-		if mode == "" {
+		if mode == bootLocal {
 			body = localScript(what, c.Deploy)
 		}
 		for _, n := range bootFileNames(c) {

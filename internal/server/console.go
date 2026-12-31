@@ -112,8 +112,14 @@ func nicLabel(v *stateView, mac string) string {
 	return "missing: " + mac
 }
 
+const noSaveText = "this medium can't be written to, so the server forgets all settings at a restart. Write the ISO file to a USB drive to keep them."
+
 func (c *console) firstBoot(v *stateView) {
-	say("Welcome! This machine is now your orchestration server.\n\n" + specs(v) +
+	warn := ""
+	if v.Host.NoSave {
+		warn = "\n\nWarning: " + noSaveText
+	}
+	say("Welcome! This machine is now your orchestration server.\n\n" + specs(v) + warn +
 		"\n\nTwo questions finish the setup. Until then the server stays silent on the network.")
 	if len(v.Host.NICs) == 0 {
 		say("No wired network adapter was found. Add one, or a driver may be missing.\n\nPress Enter to look again.")
@@ -243,11 +249,15 @@ func (c *console) welcome(v *stateView) {
 	if v.ApplyError != "" {
 		text += "\nProblem: " + v.ApplyError + "\n"
 	}
-	k, ok := dialog("--nocancel", "--menu", text, "0", "78", "6",
+	if v.Host.NoSave {
+		text += "\nWarning: " + noSaveText + "\n"
+	}
+	k, ok := dialog("--nocancel", "--menu", text, "0", "78", "7",
 		"refresh", "Update this screen",
 		"address", "Change the server's address",
 		"adapter", "Choose the client network adapter",
 		"password", "Change the administrator password",
+		"erase", "Erase all settings and start over",
 		"reboot", "Restart the server",
 		"poweroff", "Shut down the server")
 	if !ok {
@@ -260,6 +270,14 @@ func (c *console) welcome(v *stateView) {
 		c.chooseAdapter(v)
 	case "password":
 		c.changePassword()
+	case "erase":
+		if _, yes := dialog("--defaultno", "--yesno", "This deletes all settings, clients, VM hardware and the password on this server, and restarts it. Files on ISO storages stay.\n\nErase everything?", "12", "70"); yes {
+			if err := c.call("POST", "/api/server/erase", nil, nil); err != nil {
+				say(err.Error())
+				return
+			}
+			time.Sleep(time.Minute)
+		}
 	case "reboot", "poweroff":
 		if _, yes := dialog("--defaultno", "--yesno", "Clients keep running, but can't be managed until the server is back.\n\nContinue?", "10", "70"); yes {
 			if err := c.call("POST", "/api/server/"+k, nil, nil); err != nil {
