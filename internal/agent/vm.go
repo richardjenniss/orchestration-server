@@ -45,10 +45,28 @@ type vmManager struct {
 	nvramNew  []byte // waiting to be sent
 	rates     map[string]*rate
 	inst      *installation // the running or last installation
+
+	tty        string
+	input      *qmp // a second control connection, so that typing never waits for the first
+	session    session
+	typing     *typing
+	unlock     *proto.Unlock
+	armed      time.Time // a BitLocker recovery screen may come up until then
+	screen     *localScreen
+	screenDone chan struct{}      // closed when the last local screen has ended
+	hide       context.CancelFunc // ends the local screen
+	onLocal    string             // what is on the client's monitor
 }
 
-func newVMManager(dir, bootMAC string) *vmManager {
-	return &vmManager{dir: dir, bootMAC: bootMAC, changed: make(chan struct{}, 1),
+// session is what belongs to one run of the VM, besides its hardware.
+type session struct {
+	Console proto.Console        `json:"console"`
+	Unlock  []proto.BitLockerKey `json:"unlock"`
+	Sound   string               `json:"sound"`
+}
+
+func newVMManager(dir, bootMAC, tty string) *vmManager {
+	return &vmManager{dir: dir, bootMAC: bootMAC, tty: tty, changed: make(chan struct{}, 1),
 		st: proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}, rates: map[string]*rate{}}
 }
 
@@ -74,6 +92,9 @@ func (v *vmManager) recover() {
 	}
 	v.nvram, _ = os.ReadFile(v.file("nvram.fd"))
 	v.loadInstall()
+	if b, err := os.ReadFile(v.file("session.json")); err == nil {
+		json.Unmarshal(b, &v.session)
+	}
 	if err := v.attach(&cfg); err != nil {
 		v.cleanup()
 		v.endInstall()
@@ -83,15 +104,25 @@ func (v *vmManager) recover() {
 }
 
 func (v *vmManager) attach(cfg *proto.VMConfig) error {
-	q, err := dialQMP(v.file("qmp.sock"), func(string) { v.notify() })
+	q, err := dialQMP(v.file("qmp.sock"), v.event)
 	if err != nil {
 		return err
 	}
+	input, err := dialQMP(v.file("input.sock"), func(string) {})
+	if err != nil {
+		log.Print("input: ", err) // the VM comes from an older agent, or QEMU just ended
+	}
 	q.call("qom-set", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats-polling-interval", "value": 2})
 	v.mu.Lock()
-	v.q, v.cfg, v.rates = q, cfg, map[string]*rate{}
+	if v.input != nil {
+		v.input.c.Close()
+	}
+	v.q, v.cfg, v.rates, v.input = q, cfg, map[string]*rate{}, input
+	v.unlock, v.armed = nil, time.Now().Add(unlockWindow)
 	v.st = proto.VMStatus{State: proto.VMRunning, Disks: []proto.DiskRate{}, Config: cfg}
 	v.mu.Unlock()
+	v.localScreen()
+	go v.watchUnlock(q)
 	go func() {
 		<-q.done
 		// The connection can drop without QEMU ending. Try to get it back.
@@ -107,8 +138,13 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		mine := v.q == q
 		if mine {
 			v.q = nil
+			if v.input != nil {
+				v.input.c.Close()
+			}
+			v.input, v.session = nil, session{}
 		}
 		v.mu.Unlock()
+		v.localScreen()
 		if mine {
 			v.saveNVRAM()
 			v.cleanup()
@@ -139,7 +175,7 @@ func (v *vmManager) cleanup() {
 	if exec.Command("mountpoint", "-q", iso).Run() == nil {
 		exec.Command("umount", "-l", iso).Run()
 	}
-	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "vnc.sock"} {
+	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm"} {
 		os.Remove(v.file(n))
 	}
 }
@@ -265,14 +301,18 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		v.nvram, v.nvramNew = nv, nil
 		v.mu.Unlock()
 	}
-	kvm := false
-	if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err == nil {
-		f.Close()
-		kvm = true
-	}
-	args := qemuArgs(&in.Config, iso, v.dir, kvm)
+	args := qemuArgs(&in.Config, iso, v.dir, hasKVM())
+	ses := session{Console: in.Console, Unlock: in.Unlock}
+	args = append(args, screenArgs(in.Console)...)
 	if in.Install != nil {
 		args = append(args, installArgs(v.dir)...)
+	} else if !in.Console.NoSound {
+		var a []string
+		a, ses.Sound = soundArgs(ctx)
+		args = append(args, a...)
+	}
+	if err := v.setSession(ses); err != nil {
+		return err
 	}
 	b, _ := json.Marshal(in.Config)
 	if err := os.WriteFile(v.file("vm.json"), b, 0o600); err != nil {
@@ -376,8 +416,9 @@ func qemuArgs(c *proto.VMConfig, iso *isoDrive, dir string, kvm bool) []string {
 		"-smp", fmt.Sprintf("%d,sockets=1,cores=%d,threads=1", c.Cores, c.Cores),
 		"-m", fmt.Sprint(c.MemoryMB), "-rtc", "base=" + clock + ",driftfix=slew",
 		"-pidfile", f("vm.pid"), "-qmp", "unix:" + f("qmp.sock") + ",server=on,wait=off",
-		"-display", "none", "-vnc", "unix:" + f("vnc.sock"), "-device", "VGA,vgamem_mb=32",
-		"-device", "qemu-xhci,id=usb", "-device", "usb-tablet,bus=usb.0", "-device", "usb-kbd,bus=usb.0",
+		"-qmp", "unix:" + f("input.sock") + ",server=on,wait=off",
+		"-display", "none", "-vnc", "unix:" + f("vnc.sock"),
+		"-device", "qemu-xhci,id=usb,p2=15,p3=15", "-device", "usb-tablet,bus=usb.0", "-device", "usb-kbd,bus=usb.0",
 		"-device", "virtio-balloon-pci,id=balloon0", "-device", "virtio-rng-pci",
 		"-boot", "menu=on,splash-time=2000",
 	}
@@ -453,6 +494,13 @@ func (v *vmManager) status() proto.VMStatus {
 	defer v.mu.Unlock()
 	st := v.st
 	st.LastError = v.lastError
+	if st.State != proto.VMStopped {
+		st.Unlock, st.Screen, st.Sound = v.unlock, v.onLocal, v.session.Sound
+		if v.typing != nil {
+			t := v.typing.Typing
+			st.Typing = &t
+		}
+	}
 	return st
 }
 
@@ -550,6 +598,8 @@ func (v *vmManager) poll() {
 	} else {
 		json.Unmarshal(b, &blk)
 	}
+
+	st.USB = v.usbAttached(q)
 
 	v.mu.Lock()
 	defer v.mu.Unlock()

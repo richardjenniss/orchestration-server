@@ -3,7 +3,7 @@ import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, pan
 import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
 import { bitLockerPanel } from './bitlocker.js';
-import RFB from './novnc/core/rfb.js';
+import { consoleTab } from './console.js';
 
 const HYP = 'qemu-hypervisor';
 const orchestrations = [ // id, name, explanation
@@ -13,7 +13,7 @@ const orchestrations = [ // id, name, explanation
 ];
 export const orchName = o => orchestrations.find(x => x[0] === o)?.[1] || o;
 export const jobOf = c => [c.test, c.backup].find(j => j?.state === 'running');
-const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
+export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 export function clientState(c) {
   const w = deployState(c);
@@ -68,6 +68,8 @@ export function clientBar(c, refresh) {
 
 // ---- summary ----
 
+const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode' };
+
 function notes(c, refresh) {
   const vm = vmOf(c), out = [];
   const inv = c.inventory;
@@ -82,6 +84,8 @@ function notes(c, refresh) {
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose an orchestration to continue.' : 'No orchestration is assigned to this client.'), button('Choose orchestration', () => { location.hash = `client/${c.id}/orchestration`; }, 'primary')));
   if (vm?.lastError) out.push(h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(vm.lastError))));
   if (vm && vm.state !== 'stopped' && JSON.stringify(vm.config) !== JSON.stringify(c.vm)) out.push(h('div', { class: 'note warn' }, h('span', {}, 'The VM hardware was changed after this VM started. Shut it down and start it again to use the new settings.')));
+  const u = vm?.unlock;
+  if (u && (u.state === 'refused' || u.state === 'failed')) out.push(h('div', { class: 'note warn' }, h('span', {}, `BitLocker: ${sentence(u.error)}`), button('Open console', () => { location.hash = `client/${c.id}/console`; })));
   if (c.mode === 'hypervisor' && inv && !inv.kvm) out.push(h('div', { class: 'note warn' }, h('span', {}, 'Hardware virtualization is off, so the VM will be very slow. Turn on VT-x or AMD-V in this machine\'s BIOS setup.')));
   return out;
 }
@@ -120,7 +124,8 @@ const summary = {
               : meter('Memory held on the client', `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
           list([['State', on ? clientState(c) : c.online ? 'Stopped' : 'Unknown'], on && ['Running for', duration(vm.uptimeSec)], ['Boots from', boot], ['Firmware', c.vm.firmware.toUpperCase()],
             on && vm.guestInfo && ['Swap in the VM', `${bytes(vm.swapIn)} read, ${bytes(vm.swapOut)} written`],
-            on && ['Network', `${speed(vm.netRxPs)} received, ${speed(vm.netTxPs)} sent`]])),
+            on && ['Network', `${speed(vm.netRxPs)} received, ${speed(vm.netTxPs)} sent`],
+            on && ['Client\'s monitor', c.console.noScreen ? 'Turned off' : monitor[vm.screen] || 'Not in use'], on && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
           ),
           panel('Client', h('div', { class: 'in' }, hst ? [
             meter('Processor', `${pct(hst.cpuPercent)} of ${c.inventory.threads} threads`, hst.cpuPercent / 100),
@@ -138,40 +143,6 @@ const summary = {
           at = Date.now();
           api('GET', `/clients/${id}/history`).then(d => { if (closed) return; hist = d; charts.forEach(x => x.update(d)); if (asTable) fillTable(); }).catch(() => {});
         }
-      },
-    };
-  },
-};
-
-// ---- console ----
-
-const consoleTab = {
-  flush: true,
-  open(el, { id }) {
-    const status = h('span', { class: 'muted' }), msg = h('p', {}, 'Connecting...'), screen = h('div', { class: 'screen' }, msg);
-    let rfb = null, wait = 0, closed = false, connected = false;
-    const cad = button('Send Ctrl+Alt+Del', () => { rfb?.sendCtrlAltDel(); rfb?.focus(); }, '', { disabled: true });
-    el.append(h('div', { class: 'conbar' }, cad, button('Full screen', () => screen.requestFullscreen?.()), h('span', { class: 'sp' }), status), screen);
-    const show = t => { msg.textContent = t; if (!msg.isConnected) screen.replaceChildren(msg); };
-    function connect() {
-      const box = h('div');
-      screen.replaceChildren(box);
-      status.textContent = 'Connecting...';
-      const mine = rfb = new RFB(box, `wss://${location.host}/api/clients/${id}/console`, { shared: true, wsProtocols: ['binary'] });
-      rfb.scaleViewport = true; rfb.background = '#1c1c1c';
-      rfb.addEventListener('connect', () => { connected = true; cad.disabled = false; status.textContent = 'Connected. Click the screen to type.'; mine.focus(); });
-      rfb.addEventListener('disconnect', () => {
-        if (rfb !== mine) return;
-        rfb = null; connected = false; cad.disabled = true; status.textContent = ''; wait = Date.now() + 1500;
-        if (!closed) show('The console is disconnected.');
-      });
-    }
-    return {
-      close() { closed = true; rfb?.disconnect(); rfb = null; },
-      update(_, c) {
-        const vm = vmOf(c), on = vm && vm.state !== 'stopped';
-        if (on && !rfb && Date.now() > wait) connect();
-        else if (!on && !connected) show(!c.online ? 'The client is offline.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : 'The VM is stopped. Start it to see its screen.');
       },
     };
   },

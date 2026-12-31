@@ -22,10 +22,7 @@ func CollectInventory(bootMAC string) proto.Inventory {
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		inv.Firmware = "uefi"
 	}
-	if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err == nil {
-		inv.KVM = true
-		f.Close()
-	}
+	inv.KVM = hasKVM()
 	inv.CPU, inv.Sockets, inv.Cores, inv.Threads = parseCPU(readFile("/proc/cpuinfo"))
 	for i := range inv.NICs {
 		inv.NICs[i].Boot = inv.NICs[i].MAC == bootMAC
@@ -214,4 +211,14 @@ func stablePaths() map[string]string {
 		}
 	}
 	return out
+}
+
+// hasKVM reports whether the processor can run VMs at full speed.
+func hasKVM() bool {
+	f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }

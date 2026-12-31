@@ -1,0 +1,179 @@
+package agent
+
+import (
+	"context"
+	"encoding/binary"
+	"log"
+	"os"
+	"runtime/debug"
+	"sync"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+const fbPath = "/dev/fb0"
+
+// localScreen shows the VM on the client's own monitor and lets people there
+// use it, while the web console shows the same.
+type localScreen struct {
+	tty   string
+	vnc   string
+	send  func([]any)
+	state func(string) // tells what is on the monitor
+
+	mu     sync.Mutex
+	status bool // the status screen is shown instead
+	blank  bool // nothing is shown and typed for a moment
+	redraw chan struct{}
+}
+
+// guard keeps a mistake in the local screen from taking the agent down, which
+// has the VM to look after.
+func guard(what string) {
+	if e := recover(); e != nil {
+		log.Printf("%s: %v\n%s", what, e, debug.Stack())
+	}
+}
+
+func (s *localScreen) poke() {
+	select {
+	case s.redraw <- struct{}{}:
+	default:
+	}
+}
+
+func (s *localScreen) setBlank(on bool) {
+	s.mu.Lock()
+	s.blank = on
+	s.mu.Unlock()
+	s.poke()
+}
+
+func (s *localScreen) toggle() {
+	s.mu.Lock()
+	s.status = !s.status
+	s.mu.Unlock()
+	s.poke()
+}
+
+func (s *localScreen) mode() (status, blank bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status, s.blank
+}
+
+// run shows the VM until ctx ends.
+func (s *localScreen) run(ctx context.Context) {
+	defer guard("local screen")
+	fb, err := openFramebuffer(fbPath)
+	if err != nil {
+		log.Print("local screen: ", err)
+		s.state(proto.ScreenNone)
+		return
+	}
+	defer fb.close()
+	tty, err := os.OpenFile(s.tty, os.O_RDWR, 0)
+	if err != nil {
+		log.Print("local screen: ", err)
+		s.state(proto.ScreenNone)
+		return
+	}
+	defer tty.Close()
+	defer s.state("")
+	defer ioctl(tty, kdSetMode, kdText) // Linux draws its text again
+
+	in := newLocalInput(s.send, s.toggle)
+	defer in.close()
+	go func() {
+		for ctx.Err() == nil {
+			in.scan()
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+	for ctx.Err() == nil {
+		if err := s.show(ctx, fb, tty, in); err != nil && ctx.Err() == nil {
+			log.Print("local screen: ", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, in *localInput) error {
+	v, err := dialVNC(s.vnc)
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { v.c.Close() })
+	defer stop()
+	defer v.c.Close()
+
+	var mu sync.Mutex // guards the picture and the monitor
+	var src []uint32
+	var sc scaler
+	row, buf := make([]uint32, max(fb.w, 1)), make([]byte, fb.w*4)
+	visible := false
+	size := func(w, h int) {
+		src, sc = make([]uint32, w*h), newScaler(w, h, fb.w, fb.h)
+		if visible {
+			fb.clear()
+		}
+		in.size(w, h)
+	}
+	apply := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		status, blank := s.mode()
+		visible = !status && !blank
+		in.setActive(visible)
+		if status {
+			ioctl(tty, kdSetMode, kdText)
+			s.state(proto.ScreenStatus)
+			return
+		}
+		ioctl(tty, kdSetMode, kdGraphics)
+		fb.clear()
+		if visible {
+			sc.draw(fb, src, 0, 0, sc.sw, sc.sh, row, buf)
+		}
+		s.state(proto.ScreenVM)
+	}
+	size(v.w, v.h)
+	apply()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		defer guard("local screen")
+		for {
+			select {
+			case <-done:
+				return
+			case <-s.redraw:
+				apply()
+			}
+		}
+	}()
+	return v.loop(vncEvents{
+		size: func(w, h int) { mu.Lock(); defer mu.Unlock(); size(w, h) },
+		rect: func(x, y, w, h int, points []byte) {
+			mu.Lock()
+			defer mu.Unlock()
+			for i := range h {
+				d := src[(y+i)*sc.sw+x:]
+				for j := range w {
+					d[j] = binary.LittleEndian.Uint32(points[(i*w+j)*4:]) & 0xffffff
+				}
+			}
+			if visible {
+				sc.draw(fb, src, x, y, w, h, row, buf)
+			}
+		},
+		leds: in.setLEDs,
+	})
+}

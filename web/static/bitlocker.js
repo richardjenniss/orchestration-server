@@ -30,7 +30,7 @@ export function bitLockerPanel(c, refresh) {
   const gone = c.bitLockerKeys.filter(k => !k.here);
   if (!parts.length && !gone.length) return null;
   const saved = k => [`Saved ${when(k.at)}`, h('span', { class: 'line', style: 'margin:4px 0 0' }, button('Show key', () => showKey(k.keyIds[0], k.drive)), button('Delete key', () => deleteKey(k.keyIds[0], k.drive, refresh), 'danger'))];
-  return panel('BitLocker', [h('div', { class: 'in' }, 'Windows asks for the recovery key when one of these drives starts in the VM. Keys that you save here are tested on the drive first. The server\'s boot USB holds the saved keys in readable form, so keep it somewhere safe.'),
+  return panel('BitLocker', [h('div', { class: 'in' }, 'Windows asks for the recovery key when one of these drives starts in the VM. A key saved here is typed in for you. The server\'s boot USB holds the saved keys in readable form, so keep it somewhere safe.'),
     table(['Partition', 'Key ID', 'Recovery key'], [...parts.map(([d, p]) => {
       const ids = p.bitLocker.keyIds, k = c.bitLockerKeys.find(x => x.keyIds.some(i => ids.includes(i)));
       return h('tr', {}, h('td', {}, `${p.name} on ${d.model || d.name}`), h('td', { class: 'mono' }, ids.map(i => h('div', {}, i.toUpperCase()))),

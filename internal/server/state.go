@@ -85,6 +85,7 @@ type Client struct {
 	Test          *JobRecord       `json:"test,omitempty"`   // the last hardware test
 	Backup        *JobRecord       `json:"backup,omitempty"` // the last drive backup
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
+	Console       proto.Console    `json:"console"`
 }
 
 type Storage struct {

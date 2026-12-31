@@ -194,3 +194,15 @@ fieldset.script { margin-bottom: 16px; }
 .stages li.done { color: inherit; } .stages li.done::before { background: var(--good); border-color: var(--good); }
 .stages li.now { color: inherit; font-weight: 600; } .stages li.now::before { border-color: var(--accent); background: var(--accent); }
 @media (max-width: 1000px) { .wizard { grid-template-columns: minmax(0, 1fr); } .steps { display: flex; flex-wrap: wrap; } .steps li { width: auto; } }
+
+.conwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.btn[aria-pressed=true] { background: var(--select); border-color: var(--accent); }
+.typing { display: flex; gap: 14px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.osk { flex: none; padding: 8px; border-top: 1px solid var(--line); background: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; user-select: none; -webkit-user-select: none; touch-action: none; }
+.osk .short { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; touch-action: pan-x; } .osk .short .btn { padding: 3px 10px; font-size: 13px; }
+.osk .r { display: flex; gap: 4px; max-width: 1100px; width: 100%; margin: 0 auto; }
+.osk .r button { min-width: 0; height: clamp(30px, 5vh, 40px); padding: 0 2px; overflow: hidden; display: flex; gap: 5px; align-items: center; justify-content: center; font-size: 13px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); cursor: pointer; touch-action: none; }
+.osk .r button b { font-weight: 500; } .osk .r button span, .osk .r button small { color: var(--muted); font-size: 12px; }
+.osk .r button:hover { background: var(--hover); } .osk .r button.down, .osk .r button[aria-pressed=true] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.osk .r button.down *, .osk .r button[aria-pressed=true] * { color: inherit; }
+@media (max-width: 760px) { .osk { padding: 4px; gap: 2px; } .osk .r { gap: 2px; } .osk .r button { font-size: 11px; gap: 2px; } .osk .r button span, .osk .r button small { font-size: 10px; } }
