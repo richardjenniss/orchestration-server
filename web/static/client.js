@@ -78,7 +78,7 @@ const summary = {
         const boot = c.vm.boot === 'iso' ? (c.vm.iso ? `ISO ${c.vm.iso.path}` : 'ISO, none chosen') : c.vm.disks[0] ? `Local drive ${names[c.vm.disks[0].path] || c.vm.disks[0].path}` : 'Local drive, none attached';
         swap(top, notes(c, refresh), h('div', { class: 'cols' },
           panel('Virtual machine', h('div', { class: 'in' }, on ? [
-            meter('Processor', `${pct(vm.cpuPercent)} of ${vm.config.cores} cores`, vm.cpuPercent / 100),
+            meter('Processor', `${pct(vm.cpuPercent)} of ${vm.config.cores} ${vm.config.cores === 1 ? "core" : "cores"}`, vm.cpuPercent / 100),
             vm.guestInfo ? meter('Memory', `${bytes(vm.guestTotal - vm.guestAvail)} of ${bytes(vm.guestTotal)}, ${bytes(vm.guestAvail)} available`, 1 - vm.guestAvail / vm.guestTotal)
               : meter('Memory held on the client', `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
           list([['State', on ? clientState(c) : c.online ? 'Stopped' : 'Unknown'], on && ['Running for', duration(vm.uptimeSec)], ['Boots from', boot], ['Firmware', c.vm.firmware.toUpperCase()],

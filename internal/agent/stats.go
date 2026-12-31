@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -44,8 +45,11 @@ func (r *rate) per(now uint64, t time.Time) float64 {
 }
 
 type statReader struct {
+	mu          sync.Mutex
 	idle, total uint64
 	rx, tx      map[string]*rate
+	last        proto.HostStatus
+	lastAt      time.Time
 }
 
 func newStatReader() *statReader {
@@ -53,6 +57,11 @@ func newStatReader() *statReader {
 }
 
 func (s *statReader) host() proto.HostStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if time.Since(s.lastAt) < time.Second {
+		return s.last // too short an interval gives meaningless rates
+	}
 	mi := meminfo()
 	h := proto.HostStatus{MemTotal: mi["MemTotal"], MemUsed: mi["MemTotal"] - min(mi["MemTotal"], mi["MemAvailable"]),
 		SwapTotal: mi["SwapTotal"], SwapUsed: mi["SwapTotal"] - min(mi["SwapTotal"], mi["SwapFree"]), NICs: []proto.NetRate{}}
@@ -87,5 +96,6 @@ func (s *statReader) host() proto.HostStatus {
 		h.NICs = append(h.NICs, proto.NetRate{Name: n.Name, MAC: n.MAC, Up: n.Carrier,
 			RxPS: s.rx[n.Name].per(counter(d+"rx_bytes"), now), TxPS: s.tx[n.Name].per(counter(d+"tx_bytes"), now)})
 	}
+	s.last, s.lastAt = h, now
 	return h
 }

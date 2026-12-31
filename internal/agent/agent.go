@@ -219,6 +219,11 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			if err := a.handle(ctx, m); err != nil {
 				res.Err = err.Error()
 			}
+			if strings.HasPrefix(m.Name, "vm.") {
+				// The server must know the new state by the time it gets the answer.
+				b, _ := json.Marshal(proto.Status{Host: a.stats.host(), VM: a.vm.status()})
+				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
+			}
 			wsjson.Write(ctx, ws, res)
 		}()
 	}

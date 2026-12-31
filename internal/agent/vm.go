@@ -180,14 +180,14 @@ func (v *vmManager) stop() error {
 		exec.Command("systemctl", "kill", "-s", "KILL", vmUnit+".service").Run()
 		<-q.done
 	}
-	// Wait until the drives are free, so that a start right after works.
-	for i := 0; i < 50; i++ {
-		if _, err := v.conn(); err != nil && v.pid() == 0 {
+	// Wait until everything is cleaned up, so that a start right after works.
+	for i := 0; i < 150; i++ {
+		if v.status().State == proto.VMStopped {
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return nil
+	return errors.New("the VM ended, but the client is still cleaning up")
 }
 
 func (v *vmManager) start(in *proto.StartVM) (err error) {
