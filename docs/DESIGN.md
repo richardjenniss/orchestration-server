@@ -98,6 +98,40 @@ tested on the drive first, then saved on the server under those IDs, so it is fo
 another client. The list of clients in the web interface never contains a key, only a request for that one key
 returns it. The log doesn't contain any.
 
+When a VM starts from such a drive, the client gets the key with the start command and keeps it in memory-backed
+storage only, readable by root. For ten minutes after each start or restart of the VM, the agent takes a
+screenshot every 1.5 seconds and looks for the recovery screen that shows this key's ID. It doesn't read the
+text. It looks for a line in the form of a key ID and compares its characters with each other: those that are
+equal in the ID have to look alike, the others different. That works in every language and in both styles of the
+screen. Then it types the digits with F1 to F10, which Windows accepts there on any keyboard layout, once. The
+client's own monitor is black meanwhile. If the recovery screen is still there half a minute later, the agent empties the field, and the web
+interface says so and nothing more is typed until the VM restarts.
+
+A drive that asks for a password at startup shows its recovery screen only after Esc. Press it in the console, and
+the key is typed then.
+
+## The VM's screen at the client
+
+The agent shows it, there is no graphics system on the client. It connects to QEMU's VNC server like the web
+console does and draws into the Linux framebuffer, scaled if the sizes differ. The VM starts with the monitor's
+resolution. It reads the keyboard, mouse and touchpad from `/dev/input` and sends them to QEMU. While the VM is on
+the monitor, the agent holds these devices alone, so nothing typed for the VM reaches the client's Linux.
+
+The picture has the resolution that the firmware or the kernel's driver set. There is no graphics acceleration
+and no video card passthrough. The VM's sound goes to the client's speakers or headphones through ALSA. Sound over HDMI or
+DisplayPort may stay silent, and the microphone is not connected.
+
+## Typing text
+
+Pasted text goes to the agent, which turns it into key presses for the keyboard layout that Windows uses in the VM.
+The console says before it starts which characters that layout doesn't have. The tables in `internal/keyboard` are
+generated from the X keyboard data with `gen.py`. The text may be a password, so it is never logged.
+
+## USB devices for the VM
+
+QEMU opens the device directly (`usb-host`). The drive or network adapter that the client started from, drives in
+use and hubs are refused. The hand-over ends when the VM stops or the device is pulled out.
+
 ## Windows on a client's own drive
 
 The wizard's choices are saved as they are, and `internal/unattend` makes the `autounattend.xml` from them when
@@ -159,6 +193,28 @@ arranged, it searches again, up to three more times.
 
 Commands run in Windows PowerShell as the system account.
 
+## GLPI
+
+The server talks to GLPI through its legacy REST API (`apirest.php`), the clients never do. `internal/glpi`
+writes the entries, `internal/netscan` reads network devices, `internal/winread` and `internal/regf` read Windows. They
+follow [glpi-boot-cd](https://github.com/richardjenniss/glpi-boot-cd), and what they write was compared with it.
+
+Nothing is sent without a person pressing a button. A client reads its own hardware (dmidecode, lspci, lsblk) and,
+while its drives are not in use by a VM, test, backup, restore or iSCSI, the Windows registry files on its drives. Each partition goes through a read-only
+loop device and is mounted read-only for a moment, so the drive can't change. A BitLocker drive is opened with the
+saved recovery key, or one typed for this time.
+
+An existing computer is found by its serial number or UUID, a network device by its serial number or name. The
+server looks again right before it writes, and stops if GLPI changed since the preview. An update brings parts,
+ports, volumes and software in line one by one. What GLPI has and the machine doesn't is reported and stays, unless
+you choose to remove it. An entry that GLPI refuses is reported while the rest goes through.
+
+SNMP doesn't tell what kind of socket a port has. The [NetBox device type
+library](https://github.com/netbox-community/devicetype-library) (CC0) does. The server looks a model up on GitHub and
+uses the built-in copy (`internal/netscan/library.json.gz`) when it can't be reached.
+
+`TestLive` in `internal/glpi` sends a saved record to a real GLPI server; the file says how.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual
@@ -203,5 +259,11 @@ same drive normally leaves that area alone, and the server finds its settings ag
 - BitLocker recovery keys are stored readable in the save area, because the server uses them without anyone there.
   A settings backup contains them only when it has a password, which encrypts the whole file (AES-256-GCM, with a
   key made by Argon2id). Deleting a client deletes the keys of its drives.
+- Anyone at the client can use the VM on its monitor and keyboard. Turn that off under **Monitor and sound** in the
+  client's console if they shouldn't.
 - Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
   share directly receive its password.
+- The password of the GLPI account, its application token and the SNMP communities and passwords are stored
+  readable in the save area and in backups without a password. Use a GLPI account that may only add and change
+  assets, and SNMP access that may only read. The GLPI password is sent without encryption only after you agree to
+  it. BitLocker recovery keys are never sent to GLPI.

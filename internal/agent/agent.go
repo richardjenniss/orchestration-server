@@ -80,7 +80,7 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	if b.Token == "" {
 		b.Token = readFile(filepath.Join(runDir, "token")) // a new client got it from the server
 	}
-	vm := newVMManager(runDir, b.MAC)
+	vm := newVMManager(runDir, b.MAC, screen)
 	return &Agent{boot: b, runDir: runDir, screen: screen, vm: vm, stats: newStatReader(),
 		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1),
 		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}, nil
@@ -190,7 +190,8 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		what = "iSCSI storage. The drives of this client are managed from the web interface."
 	}
 	if a.boot.Mode == proto.ModeHypervisor {
-		what = "QEMU hypervisor is ready. The VM is controlled from the web interface."
+		what = "QEMU hypervisor is ready. The VM is controlled from the web interface." +
+			"\nWhile it runs, Ctrl+Alt+F12 switches between this screen and the VM."
 		if !inv.KVM {
 			what += "\nHardware virtualization is off. Turn on VT-x or AMD-V in the BIOS setup, or the VM will be very slow."
 		}
@@ -271,7 +272,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		go func() {
 			res := proto.Message{Type: proto.MsgResult, ID: m.ID}
 			var err error
-			if m.Name == proto.CmdBackups {
+			if m.Name == proto.CmdRecord {
+				res.Data, err = a.readRecord(ctx, m.Data)
+			} else if m.Name == proto.CmdBackups {
 				res.Data, err = a.listBackups(ctx, m.Data)
 			} else {
 				err = a.handle(ctx, m)
@@ -396,7 +399,33 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return testBitLocker(ctx, in.Path, in.Key)
+		if err := testBitLocker(ctx, in.Path, in.Key); err != nil {
+			return err
+		}
+		a.vm.learnKey(in.Path, in.Key) // the VM may be waiting for it right now
+		return nil
+	case proto.CmdUnlock:
+		return a.vm.unlockNow()
+	case proto.CmdType:
+		var in proto.TypeText
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.vm.typeText(&in)
+	case proto.CmdTypeCancel:
+		return a.vm.stopTyping()
+	case proto.CmdUSB:
+		var in proto.USBAction
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.vm.usb(in.ID, in.Attach)
+	case proto.CmdConsole:
+		var in proto.Console
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.vm.setConsole(in)
 	case proto.CmdJobCancel:
 		return a.jobs.stop()
 	case proto.CmdSetDNS:

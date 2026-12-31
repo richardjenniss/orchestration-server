@@ -69,6 +69,8 @@ type Server struct {
 	winFile []byte
 	winHash string
 
+	glpi glpiState
+
 	certMu sync.Mutex
 	certPE string
 	cert   *tls.Certificate

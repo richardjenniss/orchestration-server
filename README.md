@@ -37,6 +37,15 @@ The client then starts Windows from its own drive each time, until you choose so
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
 That copy asks which drive to erase.
 
+To add machines to GLPI, open **GLPI** on the server and enter its address and an account. In GLPI, the REST API
+has to be on, with "Enable login with credentials" (both under **Setup > General > API**). Then tick the clients
+and press **Preview and send**. Stop a client's VM first, or only the hardware is sent. A GLPI outside the client
+network is reached through the router or second adapter under **Network**.
+
+The server hands out network addresses, so only connect it to a network that has no other DHCP server.
+Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD-V. Clients need at least
+2 GB of memory for the hypervisor alone, since it runs entirely from memory.
+
 ### Managing PCs that run Windows
 
 Windows that the server installs has the **Windows agent**. For other PCs on the client network, open **Software**,
@@ -46,10 +55,6 @@ updates and run your own PowerShell commands. Jobs for a PC that is off wait unt
 can install a package list at the end of the setup.
 
 Software and updates come from the internet, so set a router under **Network** first.
-
-The server hands out network addresses, so only connect it to a network that has no other DHCP server.
-Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD-V. Clients need at least
-2 GB of memory for the hypervisor alone, since it runs entirely from memory.
 
 ## What it does
 
@@ -66,14 +71,18 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
 | Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |
 | iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. |
-| BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it. |
+| BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it, and typed in for you when a VM starts Windows from that drive. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
 | Software | winget packages and package lists, installed silently on one or more PCs, with a result for each package. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
+| GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
+| Console | On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
+| At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
+| USB devices | Hand a device that is plugged into the client to the running VM, and take it back. |
 | VM hardware | Cores, memory, BIOS or UEFI, whole local drives, an ISO, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
 | Storage | For ISO files and backups: USB drive in the server, NFS or Windows share. The server can relay a share that clients can't reach. |

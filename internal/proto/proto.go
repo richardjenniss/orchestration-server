@@ -47,6 +47,11 @@ const (
 	CmdSAN        = "san.apply"
 
 	CmdBitLockerTest = "bitlocker.test"
+	CmdUnlock        = "vm.unlock"      // type the BitLocker key now
+	CmdType          = "vm.type"        // type a text into the VM
+	CmdTypeCancel    = "vm.type.cancel" // stop typing
+	CmdUSB           = "vm.usb"         // hand a USB device to the VM or take it back
+	CmdConsole       = "console.set"    // new console settings
 )
 
 // Message is the envelope for everything on the control connection.
@@ -244,6 +249,34 @@ type StartVM struct {
 	// Install makes this a temporary VM that installs an operating system on
 	// the client's own drive. It ends when the installer wants to restart.
 	Install *Install `json:"install,omitempty"`
+
+	Console Console        `json:"console"`
+	Unlock  []BitLockerKey `json:"unlock,omitempty"` // for the drives of this VM
+}
+
+// BitLockerKey is a recovery key that the client may have to type.
+type BitLockerKey struct {
+	KeyIDs []string `json:"keyIds"`
+	Key    string   `json:"key"`
+}
+
+// Console says how people use the VM of a client. The zero value is the default.
+type Console struct {
+	NoScreen bool   `json:"noScreen"` // the VM is not shown on the client's own monitor
+	NoSound  bool   `json:"noSound"`
+	Layout   string `json:"layout"` // keyboard layout set inside the VM
+}
+
+type TypeText struct {
+	Text     string `json:"text"`
+	Layout   string `json:"layout"`
+	PerSec   int    `json:"perSec"`   // characters per second
+	CapsLock bool   `json:"capsLock"` // it is on in the VM
+}
+
+type USBAction struct {
+	ID     string `json:"id"` // like Device.ID
+	Attach bool   `json:"attach"`
 }
 
 type Install struct {
@@ -412,6 +445,38 @@ type VMStatus struct {
 	NetRxPS    float64    `json:"netRxPs"`
 	NetTxPS    float64    `json:"netTxPs"`
 	Config     *VMConfig  `json:"config,omitempty"` // what the running VM was started with
+
+	USB    []string `json:"usb,omitempty"` // IDs of the client's USB devices that the VM has
+	Typing *Typing  `json:"typing,omitempty"`
+	Unlock *Unlock  `json:"unlock,omitempty"` // the last BitLocker recovery screen since the VM started
+	Screen string   `json:"screen,omitempty"` // the client's own monitor, see below
+	Sound  string   `json:"sound,omitempty"`  // name of the client's sound output that the VM uses
+}
+
+// What the client's own monitor shows while a VM runs.
+const (
+	ScreenVM     = "vm"
+	ScreenStatus = "status" // somebody at the client switched to the status screen
+	ScreenNone   = "none"   // Linux has no picture on this client, only text
+)
+
+type Typing struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
+// States of a BitLocker recovery screen.
+const (
+	UnlockTyping  = "typing"
+	UnlockDone    = "done"
+	UnlockRefused = "refused"
+	UnlockFailed  = "failed"
+)
+
+type Unlock struct {
+	State string `json:"state"`
+	KeyID string `json:"keyId"`
+	Error string `json:"error,omitempty"`
 }
 
 type DiskRate struct {

@@ -2,6 +2,7 @@
 import { h, api, toast, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
 import { softwarePage } from './winagent.js';
+import { glpiPage } from './glpi.js';
 import { clientDot, clientState, deleteClient } from './client.js';
 
 const live = draw => ({
@@ -143,7 +144,7 @@ const admin = {
       try { await api('POST', '/server/' + action); toast(label + ' requested'); } catch (e) { toast(e.message, true); }
     };
     el.replaceChildren(
-      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares and Windows answer files, and the keys of your Windows PCs, so keep it somewhere safe.'),
+      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
         form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys are left out.')], async () => {
           if (!seal.value) { h('a', { href: '/api/backup', download: '' }).click(); return; }
           const data = await api('POST', '/backup', { password: seal.value }), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
@@ -167,6 +168,6 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage },
+  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'admin', name: 'Administration', ...admin },
 ];
