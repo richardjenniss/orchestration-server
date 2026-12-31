@@ -235,7 +235,7 @@ const settings = {
             button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. If its VM is running, that is like pulling the VM\'s power plug.', 'Restart client', true)),
             button('Power off client', askAct(c, 'poweroff', refresh, 'Power off the client', 'The physical machine turns off. If its VM is running, that is like pulling the VM\'s power plug.', 'Power off client', true)),
             button('Remove from list', async () => {
-              if (!await confirmBox('Remove the client', 'Its inventory, VM hardware and settings are deleted from this server. If the machine starts from its iPXE drive again, it appears as a new client.', 'Remove', true)) return;
+              if (!await confirmBox('Remove the client', 'Its inventory, VM hardware and settings are deleted from this server. If the machine is on, or starts from its iPXE drive again, it appears as a new client.', 'Remove', true)) return;
               try { await api('DELETE', '/clients/' + c.id); location.hash = 'server/clients'; refresh(); } catch (e) { toast(e.message, true); }
             }, 'danger'))));
       },

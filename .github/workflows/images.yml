@@ -44,7 +44,7 @@ jobs:
       - name: Compress
         run: |
           cd dist
-          sudo chown -R "$USER" .
+          sudo chown -R "$(id -u):$(id -g)" .
           xz -T0 -3 *.img
           sha256sum *.xz | tee SHA256SUMS
       - uses: actions/upload-artifact@v4
