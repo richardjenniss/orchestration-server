@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -53,6 +54,15 @@ func TestLines(t *testing.T) {
 		}
 	}
 	if got := strings.Join(l, "|"); got != "a|10%|20%|done|last" {
+		t.Error(got)
+	}
+	s = bufio.NewScanner(iotest.OneByteReader(strings.NewReader("a\r\nb\r\n\r\nc")))
+	s.Split(splitLines)
+	l = nil
+	for s.Scan() {
+		l = append(l, s.Text())
+	}
+	if got := strings.Join(l, "|"); got != "a|b||c" {
 		t.Error(got)
 	}
 	for _, x := range []string{"  ██████▒▒▒  1.2 MB / 3 MB", " - ", `\`} {
