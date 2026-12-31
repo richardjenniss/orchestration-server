@@ -89,6 +89,7 @@ type Client struct {
 	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup
 	Restore       *JobRecord       `json:"restore,omitempty"` // the last drive restore
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
+	Console       proto.Console    `json:"console"`
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
 	LastStart     *LastStart       `json:"lastStart,omitempty"`
 	SAN           *SAN             `json:"san,omitempty"`

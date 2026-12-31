@@ -45,6 +45,7 @@ func linuxScript(comment, ip, fingerprint, mode, token string, extra ...string) 
 		// Never touch the client's own drives: they belong to the VM.
 		"noswap", "nopersistence", "systemd.gpt_auto=0",
 		"panic=20", "quiet",
+		"vga=792", // on BIOS machines a picture of 1024x768 instead of text, to show the VM on. UEFI has one already.
 		"orch.mode=" + mode, "orch.server=" + ip, "orch.fp=" + fingerprint,
 		"orch.uuid=${uuid}", "orch.mac=${netX/mac}",
 	}

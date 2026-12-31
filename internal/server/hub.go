@@ -292,8 +292,10 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			var st proto.Status
 			if json.Unmarshal(in.Data, &st) == nil {
 				conn.mu.Lock()
+				before := conn.status
 				conn.status = &st
 				conn.mu.Unlock()
+				s.unlockReport(cl.ID, before, &st)
 				s.hub.record(cl.ID, &st)
 				s.installReport(cl.ID, st.Install)
 				s.trackJob(cl.ID, st.Job)
@@ -367,7 +369,7 @@ func (s *Server) startVM(id int) error {
 	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
 		return fail(errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client"))
 	}
-	req := proto.StartVM{Config: c.VM}
+	req := proto.StartVM{Config: c.VM, Console: c.Console, Unlock: st.unlockKeys(c)}
 	if c.VM.Firmware == "uefi" {
 		req.NVRAM = c.NVRAM
 	}

@@ -241,6 +241,7 @@ type clientView struct {
 	SANTargets    []sanTarget      `json:"sanTargets"`
 
 	BitLockerKeys []BitLockerKeyView `json:"bitLockerKeys"`
+	Console       proto.Console      `json:"console"`
 }
 
 type storageView struct {
@@ -342,7 +343,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c)}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console}
 		if c.Deploy != nil {
 			d := *c.Deploy
 			d.Token = ""
@@ -485,6 +486,7 @@ func (s *Server) api() http.Handler {
 	s.glpiRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
+	s.consoleRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
 
@@ -712,6 +714,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"poweroff": {"Power off client", proto.CmdPowerOff},
 		"refresh":  {"Refresh hardware", proto.CmdRefresh},
 		"cancel":   {"Cancel test, backup or restore", proto.CmdJobCancel},
+		"unlock":   {"Type BitLocker key", proto.CmdUnlock},
 	}
 	var err error
 	if in.Action == "start" {
