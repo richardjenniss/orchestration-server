@@ -151,7 +151,17 @@ func parseBlock(b []byte) []lsblkDev {
 	return in.Blockdevices
 }
 
-func disks() []proto.Disk { return listDisks(blockDevices(), stablePaths()) }
+func disks() []proto.Disk {
+	l := listDisks(blockDevices(), stablePaths())
+	for _, d := range l {
+		for i := range d.Partitions {
+			if p := &d.Partitions[i]; p.FSType == "BitLocker" {
+				p.BitLocker = readBitLocker("/dev/" + p.Name)
+			}
+		}
+	}
+	return l
+}
 
 func listDisks(in []lsblkDev, stable map[string]string) []proto.Disk {
 	res := []proto.Disk{}
