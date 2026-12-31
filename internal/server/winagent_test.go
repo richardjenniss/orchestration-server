@@ -1,0 +1,252 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// fakePC is the Windows agent's side of the connection.
+type fakePC struct {
+	t   *testing.T
+	ws  *websocket.Conn
+	wel proto.WinWelcome
+}
+
+func connectPC(t *testing.T, url, token string, h proto.WinHello) *fakePC {
+	t.Helper()
+	ctx := t.Context()
+	ws, _, err := websocket.Dial(ctx, strings.Replace(url, "http", "ws", 1)+"/winagent", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.CloseNow() })
+	p := &fakePC{t: t, ws: ws}
+	b, _ := json.Marshal(h)
+	wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgHello, Data: b})
+	var m proto.Message
+	if err := wsjson.Read(ctx, ws, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Err != "" {
+		p.ws = nil
+		return p
+	}
+	json.Unmarshal(m.Data, &p.wel)
+	return p
+}
+
+func (p *fakePC) status(st proto.WinStatus) {
+	b, _ := json.Marshal(st)
+	wsjson.Write(p.t.Context(), p.ws, proto.Message{Type: proto.MsgStatus, Data: b})
+}
+
+// command waits for the next command and accepts it.
+func (p *fakePC) command(v any) string {
+	p.t.Helper()
+	ctx, cancel := context.WithTimeout(p.t.Context(), 5*time.Second)
+	defer cancel()
+	var m proto.Message
+	if err := wsjson.Read(ctx, p.ws, &m); err != nil {
+		p.t.Fatal("no command came: ", err)
+	}
+	json.Unmarshal(m.Data, v)
+	wsjson.Write(ctx, p.ws, proto.Message{Type: proto.MsgResult, ID: m.ID})
+	return m.Name
+}
+
+func until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for range 300 {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal(what)
+}
+
+const officeList = `{"packages":[{"id":"7zip.7zip","name":""},{"id":"Notepad++.Notepad++","name":"Notepad++"}],"lists":[{"id":"","name":"Office PC","packages":["7zip.7zip","Notepad++.Notepad++"]}],"commands":[{"id":"","name":"Hi","script":"'hi'"}]}`
+
+func TestWindowsAgentEnrolls(t *testing.T) {
+	s, ts := testServer(t)
+	key := s.store.Get().WinKey
+	h := proto.WinHello{Hostname: "PC1", UUID: strings.ToUpper(uuidA), MACs: []string{strings.ToUpper(macA)}, OS: "Windows 11"}
+	if p := connectPC(t, ts.URL, "", h); p.ws != nil {
+		t.Fatal("a PC without the key was let in")
+	}
+	h.EnrollKey = key
+	p := connectPC(t, ts.URL, key, h)
+	if p.wel.ClientID != 100 || !tokenRE.MatchString(p.wel.Token) {
+		t.Fatalf("%+v", p.wel)
+	}
+	// The same machine, now from its iPXE drive, is the same client.
+	r := registration{}
+	s.store.Update(func(st *State) error {
+		var err error
+		r, err = register(st, hello(uuidA, proto.ModeHypervisor, macA, macA2), st.client(100).Token, "10.77.0.100", time.Now())
+		return err
+	})
+	if c := s.store.Get().client(100); r.id != 100 || r.created || c.Windows.Hostname != "PC1" || c.VM.UUID == "" || len(c.VM.NICs) != 1 {
+		t.Errorf("%+v %+v", r, c)
+	}
+	h.EnrollKey = ""
+	if q := connectPC(t, ts.URL, p.wel.Token, h); q.wel.ClientID != 100 || q.wel.Token != "" {
+		t.Errorf("%+v", q.wel)
+	}
+	if v := do(t, s.localOnly(s.api()), "GET", "/api/state", "").Body.String(); strings.Contains(v, p.wel.Token) || strings.Contains(v, key) || !strings.Contains(v, `"PC1"`) {
+		t.Error("the state is wrong or shows a key")
+	}
+	b, _ := json.Marshal(s.store.Get())
+	if in, err := decodeState(b); err != nil || checkBackup(in) != nil {
+		t.Error("a backup can't be restored:", err, checkBackup(in))
+	}
+}
+
+func TestWindowsJobs(t *testing.T) {
+	s, ts := testServer(t)
+	api, key := s.localOnly(s.api()), s.store.Get().WinKey
+	if w := do(t, api, "PUT", "/api/windows/software", officeList); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	for _, bad := range []string{`{"packages":[{"id":"--help","name":""}]}`, `{"packages":[{"id":"a b.c","name":""}]}`, `{"packages":[{"id":"A.B","name":"","version":"-x"}]}`,
+		`{"packages":[{"id":"A.B","name":""},{"id":"a.b","name":""}]}`, `{"packages":[],"lists":[{"id":"","name":"x","packages":["A.B"]}]}`} {
+		if w := do(t, api, "PUT", "/api/windows/software", bad); w.Code != 400 {
+			t.Error("accepted: ", bad)
+		}
+	}
+	list := s.store.Get().Software.Lists[0].ID
+	p := connectPC(t, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
+	post := func(body string) int { return do(t, api, "POST", "/api/windows/jobs", body).Code }
+	for _, bad := range []string{`{"clients":[],"kind":"software","list":"` + list + `"}`, `{"clients":[100],"kind":"software","packages":["No.Such"]}`, `{"clients":[7],"kind":"command","script":"x"}`,
+		`{"clients":[100],"kind":"updates","updates":{"restart":"at","at":"3 am"}}`, `{"clients":[100],"kind":"command","script":" "}`} {
+		if post(bad) != 400 {
+			t.Error("accepted: ", bad)
+		}
+	}
+	if post(`{"clients":[100,100],"kind":"software","list":"`+list+`"}`) != 200 || post(`{"clients":[100],"kind":"updates","updates":{"restart":"auto","optional":true}}`) != 200 {
+		t.Fatal("jobs refused")
+	}
+	jobs := func() []*WinRecord { return s.store.Get().client(100).Windows.Jobs }
+	p.status(proto.WinStatus{Setup: true, UptimeSec: 100})
+	time.Sleep(50 * time.Millisecond)
+	if len(jobs()) != 2 || jobs()[0].Status.State != "waiting" {
+		t.Fatal("a job started while Windows sets itself up")
+	}
+	p.status(proto.WinStatus{UptimeSec: 100})
+	var j proto.WinJob
+	if n := p.command(&j); n != proto.CmdWinJob || len(j.Packages) != 2 || j.Packages[0].Name != "7zip.7zip" {
+		t.Fatalf("%s %+v", n, j)
+	}
+	if err := s.windowsPower(100, true, false); err == nil {
+		t.Error("restarted in the middle of a job")
+	}
+	p.status(proto.WinStatus{UptimeSec: 100, Job: &proto.WinJobStatus{ID: j.ID, Kind: j.Kind, State: "running", Step: "Installing 7-Zip"}})
+	until(t, "no live state", func() bool { v := s.winView(s.store.Get().client(100)); return v.Jobs[1].Step == "Installing 7-Zip" })
+	done := &proto.WinJobStatus{ID: j.ID, Kind: j.Kind, State: "passed", Items: []proto.WinItem{{ID: "7zip.7zip", State: "passed", Output: "x"}}}
+	p.status(proto.WinStatus{UptimeSec: 100, Job: done})
+	var u proto.WinJob
+	p.command(&u)
+	if jobs()[0].Status.State != "passed" || u.Updates == nil || !u.Updates.Optional {
+		t.Fatalf("%+v %+v", jobs()[0], u)
+	}
+	// The PC restarts by itself, so the search for more waits for that.
+	done = &proto.WinJobStatus{ID: u.ID, Kind: u.Kind, State: "passed", Restart: proto.RestartStarted, Items: []proto.WinItem{{ID: "1", State: "passed"}}}
+	p.status(proto.WinStatus{UptimeSec: 100, Job: done})
+	until(t, "no second round", func() bool { return len(jobs()) == 3 && jobs()[2].AfterStart })
+	p.status(proto.WinStatus{UptimeSec: 102, Job: done})
+	time.Sleep(50 * time.Millisecond)
+	if jobs()[2].Status.State != "waiting" {
+		t.Fatal("did not wait for the restart")
+	}
+	p.status(proto.WinStatus{UptimeSec: 0, Job: done})
+	p.command(&u)
+	if u.ID != jobs()[2].Job.ID {
+		t.Error("another job came")
+	}
+	// Canceling a job that waits needs no PC.
+	post(`{"clients":[100],"kind":"command","script":"'x'"}`)
+	c := jobs()[3]
+	if w := do(t, api, "DELETE", "/api/clients/100/windows/jobs/"+c.Job.ID, ""); w.Code != 200 || jobs()[3].Status.State != "canceled" || c.Name != "Command: 'x'" {
+		t.Error(w.Body, c.Name)
+	}
+	b, _ := json.Marshal(s.store.Get())
+	if w := do(t, api, "POST", "/api/restore", string(b)); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	for _, r := range jobs() {
+		if r.open() {
+			t.Error("a job of an old backup would still run")
+		}
+	}
+}
+
+func TestLostHandoverIsRepeated(t *testing.T) {
+	s, ts := testServer(t)
+	key := s.store.Get().WinKey
+	p := connectPC(t, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
+	s.queueWindows([]int{100}, "x", proto.WinJob{Kind: proto.WinCommand, Script: "x"})
+	id := s.store.Get().client(100).Windows.Jobs[0].Job.ID
+	// The server stopped after it noted the start, and before the PC heard of it.
+	s.updateWinJob(100, id, func(_ *WinPC, r *WinRecord) error {
+		r.Status.State, r.Started = "running", time.Now().Add(-time.Minute)
+		return nil
+	})
+	p.status(proto.WinStatus{})
+	p.status(proto.WinStatus{})
+	var j proto.WinJob
+	if p.command(&j); j.ID != id {
+		t.Errorf("%+v", j)
+	}
+}
+
+func TestWindowsInstallBringsAgentAndSoftware(t *testing.T) {
+	s := windowsServer(t)
+	s.cfg.WinAgent = t.TempDir() + "/orch-agent.exe"
+	os.WriteFile(s.cfg.WinAgent, []byte("MZ"), 0o600)
+	api := s.localOnly(s.api())
+	do(t, api, "PUT", "/api/windows/software", officeList)
+	a, list := s.store.Get().Answers[0].ID, s.store.Get().Software.Lists[0].ID
+	s.store.Update(func(st *State) error { st.Answers[0].Options.Software = list; return nil })
+	if w := do(t, api, "PUT", "/api/windows/software", `{"packages":[]}`); w.Code != 400 {
+		t.Error("a package list in use was removed")
+	}
+	if w := do(t, api, "POST", "/api/clients/100/windows", `{"answer":"`+a+`","disk":"/dev/sda"}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	c := s.store.Get().client(100)
+	if c.Deploy.Software != list || !c.Deploy.SignsIn || !tokenRE.MatchString(c.Windows.Token) || s.winView(c) != nil {
+		t.Fatalf("%+v", c.Deploy)
+	}
+	s.updateDeploy(100, c.Deploy.ID, func(_ *Client, d *Deploy) error { d.stage(DeployStarting); return nil })
+	s.deployReady(100, c.Deploy.ID)
+	c = s.store.Get().client(100)
+	if c.Deploy.Stage != DeployReady || len(c.Windows.Jobs) != 1 || len(c.Windows.Jobs[0].Job.Packages) != 2 {
+		t.Errorf("%+v %+v", c.Deploy, c.Windows)
+	}
+	s.deployReady(100, c.Deploy.ID)
+	if len(s.store.Get().client(100).Windows.Jobs) != 1 {
+		t.Error("the software is installed twice")
+	}
+	h := s.webHandler()
+	for tok, code := range map[string]int{"": 403, c.Token: 200, c.Windows.Token: 200, s.store.Get().WinKey: 200, strings.Repeat("0", 32): 403} {
+		if w := do(t, h, "GET", "/winagent/program", "", "Authorization", "Bearer "+tok); w.Code != code {
+			t.Error(tok, w.Code)
+		}
+	}
+	if w := do(t, s.plainHandler(), "GET", "/windows/agent/wrong/orch-agent.exe", ""); w.Code != 404 {
+		t.Error("handed out without the key")
+	}
+	if w := do(t, api, "GET", "/api/windows/agent", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "Get-FileHash") {
+		t.Error(w.Body)
+	}
+}

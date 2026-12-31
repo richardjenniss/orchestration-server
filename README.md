@@ -35,6 +35,16 @@ The client then starts Windows from its own drive each time, until you give it a
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
 That copy asks which drive to erase.
 
+### Managing PCs that run Windows
+
+Windows that the server installs has the **Windows agent**. For other PCs on the client network, open **Software**,
+press **Set up another PC** and run the command shown there on that PC. Under **Software** you then add winget packages,
+such as `7zip.7zip`, group them into package lists, and install them on any of these PCs. You can also install Windows
+updates and run your own PowerShell commands. Jobs for a PC that is off wait until its Windows starts. The Windows wizard
+can install a package list at the end of the setup.
+
+Software and updates come from the internet, so set a router under **Network** first.
+
 The server hands out network addresses, so only connect it to a network that has no other DHCP server.
 Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD-V. Clients need at least
 2 GB of memory for the hypervisor alone, since it runs entirely from memory.
@@ -50,6 +60,9 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a VHDX file on a USB drive, NAS or Windows share. The `qemu-img` command can be edited. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
+| Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
+| Software | winget packages and package lists, installed silently on one or more PCs, with a result for each package. |
+| Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |

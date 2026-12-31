@@ -40,6 +40,8 @@ type State struct {
 	Storages  []*Storage `json:"storages"`
 	NextID    int        `json:"nextId"`
 	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
+	WinKey    string     `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
+	Software  *Software  `json:"software,omitempty"`
 }
 
 type Settings struct {
@@ -83,6 +85,7 @@ type Client struct {
 	Test          *JobRecord       `json:"test,omitempty"`   // the last hardware test
 	Backup        *JobRecord       `json:"backup,omitempty"` // the last drive backup
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
+	Windows       *WinPC           `json:"windows,omitempty"` // when our agent runs in it
 }
 
 type Storage struct {

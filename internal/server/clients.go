@@ -61,21 +61,13 @@ type registration struct {
 	mustBoot bool // it has to restart to load its own boot file
 }
 
-// register finds or creates the client that sent h and records its hardware.
-// New clients get the default orchestration.
-func register(s *State, h *proto.Hello, token, ip string, now time.Time) (registration, error) {
-	var reg registration
-	h.UUID = strings.ToLower(h.UUID)
-	macs := helloMACs(h)
-	if len(macs) == 0 {
-		return reg, errors.New("the client reported no network adapter")
-	}
-	usable := usableUUID(h.UUID)
-	var c *Client
-	shared := false
+// findClient looks for a known machine. When only others with the same UUID
+// are known, that UUID is shared.
+func findClient(s *State, uuid string, macs []string) (c *Client, shared bool) {
+	usable := usableUUID(uuid)
 	for _, x := range s.Clients {
 		if usable {
-			if x.UUID != h.UUID {
+			if x.UUID != uuid {
 				continue
 			}
 			if overlap(x.MACs, macs) {
@@ -87,21 +79,39 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 			c = x
 		}
 	}
+	return c, shared
+}
+
+func newClient(s *State, uuid string, macs []string, shared bool, now time.Time) *Client {
+	c := &Client{ID: s.NextID, UUID: uuid, MACs: macs, BootMAC: macs[0], ByMAC: !usableUUID(uuid) || shared, FirstSeen: now, Token: randomHex(16), Orchestration: OrchDefault}
+	c.Name = fmt.Sprintf("client-%d", c.ID)
+	s.NextID++
+	s.Clients = append(s.Clients, c)
+	if shared {
+		for _, x := range s.Clients {
+			if x.UUID == uuid {
+				x.ByMAC = true
+			}
+		}
+	}
+	return c
+}
+
+// register finds or creates the client that sent h and records its hardware.
+// New clients get the default orchestration.
+func register(s *State, h *proto.Hello, token, ip string, now time.Time) (registration, error) {
+	var reg registration
+	h.UUID = strings.ToLower(h.UUID)
+	macs := helloMACs(h)
+	if len(macs) == 0 {
+		return reg, errors.New("the client reported no network adapter")
+	}
+	c, shared := findClient(s, h.UUID, macs)
 	if c == nil {
-		c = &Client{ID: s.NextID, UUID: h.UUID, ByMAC: !usable || shared, FirstSeen: now, Token: randomHex(16), Orchestration: OrchDefault}
+		c = newClient(s, h.UUID, macs, shared, now)
 		// A client that was removed from the list keeps working with its key.
 		if tokenRE.MatchString(token) && !shared {
 			c.Token = token
-		}
-		c.Name = fmt.Sprintf("client-%d", c.ID)
-		s.NextID++
-		s.Clients = append(s.Clients, c)
-		if shared {
-			for _, x := range s.Clients {
-				if x.UUID == h.UUID {
-					x.ByMAC = true
-				}
-			}
 		}
 		// The twin of another machine started from that machine's boot file. And
 		// a client that was removed while it waited can move on now.

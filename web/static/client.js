@@ -2,6 +2,7 @@
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
+import { winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
 import RFB from './novnc/core/rfb.js';
 
 const HYP = 'qemu-hypervisor';
@@ -15,6 +16,8 @@ export const jobOf = c => [c.test, c.backup].find(j => j?.state === 'running');
 const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 export function clientState(c) {
+  const win = windowsState(c);
+  if (win) return win;
   const w = deployState(c);
   if (w) return w;
   if (!c.online) return 'Offline';
@@ -27,7 +30,7 @@ export function clientState(c) {
 }
 export function clientDot(c) {
   const s = vmOf(c)?.state;
-  return h('span', { class: 'dot ' + (s === 'running' ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : ''), title: clientState(c) });
+  return h('span', { class: 'dot ' + (s === 'running' || winOnly(c) ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : ''), title: clientState(c) });
 }
 
 async function act(c, action, refresh, force) {
@@ -37,7 +40,7 @@ async function act(c, action, refresh, force) {
 export async function deleteClient(c, refresh) {
   const again = check('Also restart the machine, so that it starts fresh right away', true);
   const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'Its inventory, VM hardware and settings are deleted from this server. The machine\'s own drives are not touched.'),
-    h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
+    h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : c.windows?.online ? 'It comes back as a new client within seconds, because the agent in its Windows runs. To prevent that, remove the agent in Windows first.' : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
     c.online && vmOf(c)?.state !== 'stopped' ? h('p', {}, 'Its VM is running. Restarting the machine is like pulling the VM\'s power plug.') : null);
   if (!await confirmBox(`Delete ${c.id} (${c.name})`, text, 'Delete client', true)) return;
   try {
@@ -58,7 +61,9 @@ const askAct = (c, action, refresh, title, msg, label, danger) => async () => { 
 export function clientBar(c, refresh) {
   const vm = vmOf(c), on = vm && vm.state !== 'stopped', paused = vm?.state === 'paused', job = jobOf(c);
   const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh), cls, { disabled: !enabled, 'data-k': 'act-' + action });
-  return [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' }),
+  const head = [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' })];
+  if (winOnly(c)) return [...head, windowsBar(c, refresh)];
+  return [...head,
     b('Start', 'start', vm && !on && !job, 'primary'), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
     button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true), '', { disabled: !on }),
     button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true), 'danger', { disabled: !on }),
@@ -396,7 +401,22 @@ const settings = {
   },
 };
 
+// The machine runs either our Linux or its own Windows, and the page follows.
+const summaryTab = {
+  open(el, ctx) {
+    let cur = null, kind = null;
+    return {
+      close() { cur?.close(); },
+      update(s, c) {
+        const k = winOnly(c) ? winSummary : summary;
+        if (k !== kind) { cur?.close(); el.replaceChildren(); cur = k.open(el, ctx); kind = k; }
+        cur.update(s, c);
+      },
+    };
+  },
+};
+
 export const clientTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
+  { id: 'summary', name: 'Summary', ...summaryTab }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
   { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'windows', name: 'Windows', ...clientWindows }, { id: 'orchestration', name: 'Orchestration', ...settings },
 ];

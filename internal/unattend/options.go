@@ -76,6 +76,8 @@ type Options struct {
 	Tweaks  []string `json:"tweaks"`
 	Remove  []string `json:"remove"` // apps
 	Scripts []Script `json:"scripts"`
+
+	Software string `json:"software"` // package list that the server installs in the end
 }
 
 // Image is one edition inside an ISO.

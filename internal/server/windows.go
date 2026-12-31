@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -45,6 +46,8 @@ type Deploy struct {
 	Changed   time.Time `json:"changed"`
 	ESP       string    `json:"esp,omitempty"`
 	BIOSDrive string    `json:"biosDrive,omitempty"`
+	Software  string    `json:"software,omitempty"` // package list to install in the end
+	SignsIn   bool      `json:"signsIn,omitempty"`  // it signs in once by itself, and reports when that is done
 }
 
 func (d *Deploy) active() bool {
@@ -83,6 +86,9 @@ func saveAnswer(st *State, a *Answer) error {
 	}
 	if err := a.Options.Validate(); err != nil {
 		return err
+	}
+	if a.Options.Software != "" && st.Software.list(a.Options.Software) == nil {
+		return errors.New("the package list was removed. Choose another")
 	}
 	for _, x := range st.Answers {
 		if x.ID != a.ID && strings.EqualFold(x.Name, a.Name) {
@@ -234,7 +240,10 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
 		}
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
-			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now()}
+			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
+			Software: a.Options.Software, SignsIn: a.Options.Logon != "none"}
+		// The new Windows is another one, with a key of its own.
+		c.Windows = &WinPC{Token: randomHex(16)}
 		c.Deploy.stage(DeployWaiting)
 		return nil
 	}) {
@@ -245,6 +254,8 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		go s.startInstall(id)
 	} else if conn != nil {
 		go s.command(id, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
+	} else if s.windowsOnline(id) {
+		go s.windowsPower(id, true, true) // the hypervisor then starts and installs the new Windows
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -310,8 +321,14 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 	if err != nil {
 		return nil, err
 	}
+	var agent []byte
+	if _, _, err := s.winProgram(); err == nil && c.Windows != nil {
+		if agent, err = json.Marshal(s.winConfig(st, c.Windows.Token)); err != nil {
+			return nil, err
+		}
+	}
 	xml, err := unattend.Render(&a.Options, unattend.Target{ClientName: c.Name, Marker: c.Deploy.ID,
-		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready"})
+		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready", Agent: string(agent)})
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +336,7 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 	if c.Inventory.Firmware == "uefi" {
 		fw = "uefi" // the drive must fit the firmware of the machine itself
 	}
-	return &proto.StartVM{ISO: src, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml},
+	return &proto.StartVM{ISO: src, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil},
 		Config: proto.VMConfig{UUID: c.VM.UUID, Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
 			Firmware: fw, Boot: "iso", Disks: []proto.VMDisk{{Path: c.Deploy.Disk, Bus: "sata"}}, ISO: a.Options.ISO, NICs: []proto.VMNIC{}}}, nil
 }
@@ -379,9 +396,7 @@ func (s *Server) handleWindowsReady(w http.ResponseWriter, r *http.Request) {
 	t := r.PathValue("token")
 	for _, c := range s.store.Get().Clients {
 		if d := c.Deploy; tokenRE.MatchString(t) && d != nil && d.Token == t {
-			if d.Stage == DeployStarting && s.updateDeploy(c.ID, d.ID, func(_ *Client, d *Deploy) error { d.stage(DeployReady); return nil }) == nil {
-				s.events.add(c.ID, "Windows is ready", nil)
-			}
+			s.deployReady(c.ID, d.ID)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

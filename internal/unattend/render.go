@@ -18,6 +18,7 @@ type Target struct {
 	ClientName string // used as the computer name when the options say so
 	Marker     string // written to the new Windows once everything is copied
 	ReportURL  string // called at the first sign-in
+	Agent      string // configuration of the Windows agent, which is on the same medium
 	AskDisk    bool   // ask which drive to erase, instead of taking the only one
 }
 
@@ -410,6 +411,13 @@ func (b *builder) collect(t Target) error {
 		}
 	}
 	b.removeApps()
+	if t.Agent != "" {
+		// The service starts with the next start of Windows, still before anybody signs in.
+		b.system.add(`$agent = '` + scriptDir + proto.WinAgentFile + `';
+$config = '` + b.file("agent.json", t.Agent) + `';
+if( Test-Path -LiteralPath $agent ) { & $agent install -later -config $config; }
+Remove-Item -LiteralPath $agent, $config -Force -ErrorAction 'SilentlyContinue';`)
+	}
 	for i, s := range o.Scripts {
 		b.ownScript(i, s)
 	}
@@ -655,6 +663,10 @@ bcdboot.exe W:\Windows /s S: || call :fail "The drive could not be made bootable
 	}
 	add(`mkdir W:\Windows\Panther
 copy %XML_FILE% W:\Windows\Panther\unattend.xml || call :fail "The answer file could not be copied."`)
+	if t.Agent != "" {
+		add(`mkdir W:\Windows\Setup\Scripts
+for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\` + proto.WinAgentFile + ` copy %%d:\` + proto.WinAgentFile + ` W:\Windows\Setup\Scripts\`)
+	}
 	if o.TimeZone != "" {
 		add(`dism.exe /Image:W:\ /Set-TimeZone:"` + o.TimeZone + `"`)
 	}

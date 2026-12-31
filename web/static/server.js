@@ -1,6 +1,7 @@
 // The views of the server itself: summary, clients, storage, network, backup.
 import { h, api, toast, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
+import { softwarePage } from './winagent.js';
 import { clientDot, clientState, deleteClient, orchName } from './client.js';
 
 const live = draw => ({
@@ -18,7 +19,7 @@ const summary = live(s => {
       meter('Processor load', `${x.load.toFixed(2)} on ${x.threads} threads`, x.load / x.threads),
       x.noSave ? null : meter('Save area on the boot USB', `${bytes(x.saveSize - x.saveFree)} of ${bytes(x.saveSize)}`, (x.saveSize - x.saveFree) / x.saveSize))),
     panel('Overview', h('div', { class: 'in' }, list([
-      ['Clients', `${s.clients.length} known, ${s.clients.filter(c => c.online).length} connected`], ['Virtual machines', `${run} running`],
+      ['Clients', `${s.clients.length} known, ${s.clients.filter(c => c.online || c.windows?.online).length} connected`], ['Virtual machines', `${run} running`],
       ['Storage', `${s.storages.filter(t => t.live.online).length} of ${s.storages.length} available`], ['Running for', duration(x.uptime)],
       ['Web interface', 'https://' + s.serverIp]]))),
     panel('Machine', h('div', { class: 'in' }, list([
@@ -141,7 +142,7 @@ const admin = {
       try { await api('POST', '/server/' + action); toast(label + ' requested'); } catch (e) { toast(e.message, true); }
     };
     el.replaceChildren(
-      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares and Windows answer files, so keep it somewhere safe.'),
+      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares and Windows answer files, and the keys of your Windows PCs, so keep it somewhere safe.'),
         h('a', { class: 'btn primary', href: '/api/backup', download: '', style: 'text-decoration:none;display:inline-block' }, 'Download backup'))),
       panel('Restore', h('div', { class: 'in' }, form([field('Backup file', file, 'Replaces everything saved on this server. Your current password stays.')], async () => {
         if (!file.files[0]) throw new Error('choose a backup file first');
@@ -160,6 +161,6 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storage }, { id: 'windows', name: 'Windows', ...windowsPage },
+  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage },
   { id: 'network', name: 'Network', ...network }, { id: 'admin', name: 'Administration', ...admin },
 ];

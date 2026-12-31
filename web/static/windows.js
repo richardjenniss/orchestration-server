@@ -1,6 +1,8 @@
 // Windows: the wizard for answer files, and the installation on a client.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, field, text, number, select, check, form, confirmBox } from './ui.js';
 
+import { agentPanels } from './winagent.js';
+
 let catalog = null;
 let draft = null; // the open wizard, kept while the administrator looks at other pages
 
@@ -187,6 +189,13 @@ function stepApps(d, redraw) {
     h('div', { class: 'grid' }, catalog.apps.map(a => member(o, 'remove', a)))];
 }
 
+function stepSoftware(d) {
+  const o = d.options, lists = d.software.lists;
+  return [h('p', { class: 'lead' }, 'Optional. This server installs these programs with winget as soon as Windows is ready. The computer needs the internet for that.'),
+    field('Package list', pick(o, 'software', [['', 'None'], ...lists.map(l => [l.id, l.name])]), lists.length ? 'The list is taken as it is when Windows is ready.' : h('span', {}, 'There are no package lists yet. Make one under ', h('a', { href: '#server/software' }, 'Software'), '. This wizard stays open.')),
+    d.router ? null : h('div', { class: 'note warn' }, h('span', {}, 'No router is set, so the clients have no internet. Set one under ', h('a', { href: '#server/network' }, 'Network'), '.'))];
+}
+
 const phases = [['system', 'Before the first sign-in, as the system'], ['firstLogon', 'At the first sign-in, as an administrator'], ['userOnce', 'Once for every new user, as that user'], ['defaultUser', 'On the default user\'s registry (HKU\\DefaultUser)']];
 const types = [['ps1', 'PowerShell (.ps1)'], ['cmd', 'Batch file (.cmd)'], ['reg', 'Registry file (.reg)'], ['vbs', 'VBScript (.vbs)']];
 
@@ -212,12 +221,12 @@ function stepReview(d) {
     ['Computer name', pickName[o.nameMode]],
     ['Accounts', o.accountMode === 'local' ? o.accounts.map(a => h('div', {}, `${a.name || '(no name)'}, ${a.admin ? 'administrator' : 'standard user'}${a.password ? '' : ', no password'}`)) : 'Asked at the computer'],
     ['Wi-Fi', { skip: 'None', ask: 'Asked at the computer', profile: o.wifi.ssid }[o.wifi.mode]],
-    ['Settings', names(catalog.tweaks, o.tweaks)], ['Defender', o.noDefender ? 'Turned off' : 'On'], ['Removed apps', names(catalog.apps, o.remove)], ['Own scripts', String(o.scripts.length)]]),
+    ['Settings', names(catalog.tweaks, o.tweaks)], ['Defender', o.noDefender ? 'Turned off' : 'On'], ['Removed apps', names(catalog.apps, o.remove)], ['Package list', o.software ? nameIn(d.software.lists, o.software) : 'None'], ['Own scripts', String(o.scripts.length)]]),
   h('p', { class: 'muted' }, 'The answer file contains the passwords and the product key. Windows can\'t use them in protected form, so handle a downloaded copy with care.')];
 }
 
 const steps = [['Windows', stepWindows], ['Region and keyboard', stepRegion], ['Computer and drive', stepComputer], ['Accounts', stepAccounts], ['Network and privacy', stepNetwork],
-  ['Desktop', stepLook], ['System and security', stepSystem], ['Apps', stepApps], ['Scripts', stepScripts], ['Check and save', stepReview]];
+  ['Desktop', stepLook], ['System and security', stepSystem], ['Apps', stepApps], ['Software', stepSoftware], ['Scripts', stepScripts], ['Check and save', stepReview]];
 
 function wizard(el, refresh, close) {
   const d = draft, nav = h('ol', { class: 'steps' }), title = h('h3'), body = h('div'), err = h('p', { class: 'err', role: 'alert', hidden: true });
@@ -271,7 +280,7 @@ export const windowsPage = {
         catalog ||= await api('GET', '/windows/catalog');
         const a = src ? await api('GET', '/windows/answers/' + src.id) : { name: '', options: structuredClone(catalog.defaults) };
         const n = steps.length - 1;
-        draft = { id: copy ? undefined : a.id, name: copy ? `Copy of ${a.name}`.slice(0, 60) : a.name, options: a.options, step: 0, seen: src ? n : 0, isos: allIsos(state) };
+        draft = { id: copy ? undefined : a.id, name: copy ? `Copy of ${a.name}`.slice(0, 60) : a.name, options: a.options, step: 0, seen: src ? n : 0, isos: allIsos(state), software: state.software, router: state.settings.router };
         show();
       } catch (e) { toast(e.message, true); }
     };
@@ -285,12 +294,13 @@ export const windowsPage = {
           try { await api('DELETE', '/windows/answers/' + a.id); refresh(); } catch (e) { toast(e.message, true); }
         }, 'danger'))))), 'No answer files yet. The wizard asks what Windows Setup would ask, and more. Then Windows installs without questions.'),
     button('New answer file', () => start(), 'primary')),
-    h('p', { class: 'muted' }, 'To install Windows, open a client and choose Windows there. A downloaded autounattend.xml also works on a USB drive made from the same ISO. That copy asks which drive to erase.'));
+    h('p', { class: 'muted' }, 'To install Windows, open a client and choose Windows there. A downloaded autounattend.xml also works on a USB drive made from the same ISO. That copy asks which drive to erase, and does not install the agent or a package list.'));
     return {
       update(s) {
         const first = !state;
         state = s;
         if (first && draft) show();
+        if (draft) Object.assign(draft, { software: s.software, router: s.settings.router });
         if (wiz) wiz.isos(allIsos(s)); else draw();
       },
     };
@@ -314,8 +324,8 @@ export function deployState(c) {
 const helpFor = (c, d) => ({
   waiting: c.online ? 'The client gets ready.' : 'Turn the client on, or restart it. The installation then starts by itself.',
   installing: 'This usually takes 5 to 20 minutes. Keep the client turned on.',
-  starting: 'The client restarts a few times and shows its progress on its own screen. This server has no view of it. If the answer file lets Windows sign in by itself, this page then shows that Windows is ready.',
-  ready: 'Windows runs on the client itself, so this server shows no console or measurements for it. The client starts Windows each time until you choose another orchestration.',
+  starting: 'The client restarts a few times and shows its progress on its own screen. When its setup is done, this page shows that Windows is ready, and the package list is installed if you chose one.',
+  ready: 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose another orchestration.',
   failed: 'You can start the installation again.',
 }[d.stage]);
 
@@ -340,12 +350,12 @@ export const clientWindows = {
     let shown = '';
     return {
       update(s, c) {
-        swap(top, progress(c, refresh));
+        swap(top, agentPanels(s, c, refresh), progress(c, refresh));
         const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive);
         const key = JSON.stringify([s.answers, disks, installing(c), c.deploy?.id]);
         if (key === shown) return;
         shown = key;
-        if (!inv) return bottom.replaceChildren(h('div', { class: 'note' }, 'Available after the client\'s first start.'));
+        if (!inv) return bottom.replaceChildren(h('div', { class: 'note' }, 'Installing Windows from here becomes possible after the client has started once from its iPXE drive.'));
         if (installing(c)) return bottom.replaceChildren();
         if (!s.answers.length) return bottom.replaceChildren(h('div', { class: 'note' }, h('span', {}, 'Windows is installed with an answer file. The wizard makes one.'), button('Open the wizard', () => { location.hash = 'server/windows'; }, 'primary')));
         const prev = bottom.querySelectorAll('select');

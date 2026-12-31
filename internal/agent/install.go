@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,31 @@ func (v *vmManager) loadInstall() {
 	}
 }
 
+// fetchWinAgent gets the program that goes on the CD with the answer file.
+func (a *Agent) fetchWinAgent() error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+a.boot.Server+"/winagent/program", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.boot.Token)
+	r, err := a.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		return fmt.Errorf("the server answered %s", r.Status)
+	}
+	f, err := os.Create(a.vm.file(proto.WinAgentFile))
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, r.Body)
+	return errors.Join(err, f.Close())
+}
+
 func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 	if len(in.Config.Disks) != 1 || in.ISO == nil {
 		return errors.New("an installation needs one drive and an ISO")
@@ -92,6 +118,11 @@ func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 	defer os.RemoveAll(dir) // it holds passwords
 	if err := os.WriteFile(filepath.Join(dir, "autounattend.xml"), in.Install.Answer, 0o600); err != nil {
 		return err
+	}
+	if in.Install.WinAgent {
+		if err := os.Rename(v.file(proto.WinAgentFile), filepath.Join(dir, proto.WinAgentFile)); err != nil {
+			return err
+		}
 	}
 	if err := run(context.Background(), "genisoimage", "-quiet", "-J", "-r", "-V", "ANSWERS", "-o", v.file("answer.iso"), dir); err != nil {
 		return err
