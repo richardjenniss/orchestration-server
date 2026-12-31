@@ -279,6 +279,7 @@ type stateView struct {
 	Storages   []storageView `json:"storages"`
 	Events     []Event       `json:"events"`
 	Answers    []answerView  `json:"answers"`
+	GLPI       glpiView      `json:"glpi"`
 }
 
 func memInfo() map[string]uint64 {
@@ -331,7 +332,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}}
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, GLPI: s.glpiView(st)}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -482,6 +483,7 @@ func (s *Server) api() http.Handler {
 	})
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
 	s.windowsRoutes(mux)
+	s.glpiRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
@@ -828,6 +830,9 @@ func checkBackup(s *State) error {
 		if err := a.Options.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := s.checkGLPI(); err != nil {
+		return err
 	}
 	for _, st := range s.Storages {
 		if st == nil || !storageIDRE.MatchString(st.ID) {
