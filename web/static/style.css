@@ -78,7 +78,7 @@ dl { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 
 h2.sec { margin: 0 0 12px; }
-.sechead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 26px 0 6px; } .sechead .sp { flex: 1; } .sechead h2.sec { margin: 0; }
+.sechead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 26px 0 6px; } .sechead .sp { flex: 1; } .sechead h2.sec { margin: 0; } .sechead.first { margin: 0 0 12px; align-items: center; }
 pre.out { margin: 12px 0 0; padding: 10px 12px; border-radius: 4px; background: var(--bg); font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 
 .meter { margin-bottom: 11px; } .meter:last-child { margin: 0; }
@@ -94,6 +94,8 @@ tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; }
 tr.go { cursor: pointer; } tr.go:hover { background: var(--hover); }
 .st { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.st.fail { white-space: normal; }
+td a { white-space: nowrap; }
 
 .note { border: 1px solid var(--line); border-radius: 5px; padding: 10px 14px; margin-bottom: 14px; background: var(--panel); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .note > span { flex: 1; min-width: 200px; }

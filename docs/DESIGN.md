@@ -4,11 +4,14 @@
 
 1. The iPXE drive asks for an address. Kea answers and names the server.
 2. iPXE loads `boot.ipxe` from TFTP. That script tries `clients/uuid-<uuid>.ipxe`, then
-   `clients/mac-<mac>.ipxe`, then `inventory.ipxe`. The drive itself never needs an update.
-3. Both the inventory and the hypervisor are the same Debian image with a different `orch.mode`. The kernel
-   and file system come over HTTP and run from memory, so a client keeps running while the server restarts.
-4. `orch-agent` connects to the server and sends the inventory. The server saves it and, for a hypervisor,
-   can now send commands.
+   `clients/mac-<mac>.ipxe`, then `new-client.ipxe`. The drive itself never needs an update.
+3. A new client starts the default orchestration, the QEMU hypervisor. A client without an orchestration
+   starts the same Debian image with a different `orch.mode` and waits. The kernel and file system come over
+   HTTP and run from memory, so a client keeps running while the server restarts.
+4. `orch-agent` connects to the server and sends the hardware inventory. The server saves it, gives a new
+   client its key, and can now send commands.
+
+Deleting a client removes its record and its boot file. The machine then takes step 2 as a new client.
 
 The server rewrites the boot files whenever something changes. Some boards ship with a placeholder UUID, or
 two boards share one. Those clients are identified by MAC address instead.
@@ -21,13 +24,37 @@ server's certificate and a key for the client.
 
 QEMU runs in its own systemd unit. It survives a restart of the agent, the server or the connection.
 
+## Hardware changes
+
+The agent listens to the kernel's device events and sends a new inventory a moment after something was plugged
+in or pulled. The refresh button also makes the SATA and PCI controllers look again, for devices that don't
+announce themselves.
+
+## Hardware tests
+
+Tests and VMs exclude each other. The processor and memory tests use stress-ng, or memtester for the thorough
+memory test. Drives are only read: their health report and self-test (smartctl), then samples across the
+drive or every sector. Network adapters are checked for a link, their own self-test, damaged packets and, on
+the client network, the download speed from the server. If a client crashes during a test, the server reports
+that test as failed.
+
+## Drive backups
+
+The agent mounts the target, runs the command from the web interface in a shell, and removes the incomplete
+file if it fails or is canceled. It refuses to overwrite a file. The VM has to be stopped, because a copy of a
+drive that is being written to would be damaged.
+
+Clients mount a NAS or Windows share directly. A USB drive in the server, or a share that only the server
+reaches, is normally read-only. For the time of a backup the server makes it writable and shares it with that
+client through Samba, with a password made for this purpose.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual
 adapter that shares it. Every other adapter gets a bridge of its own when a VM uses it, and the hypervisor
 takes no address there.
 
-## ISO storage
+## ISO files
 
 USB drives are mounted read-only and shared over NFS. Some file systems, exFAT among them, can't be shared
 that way, and a NAS may be on a network the clients can't reach. In both cases the server relays the ISO over
@@ -35,13 +62,25 @@ HTTP, with a signed link for that one file, and QEMU reads from it directly.
 
 ## The server's USB drive
 
-The system partition is read-only. The last partition is the save area. It grows to fill the drive on the
-first start and holds the settings (one JSON file, replaced atomically) and the DHCP leases.
+Both images are ISO files that also start when they are written to a USB drive. An ISO can't be changed, so
+the server keeps its save area behind it: up to 1 GB that starts 2 GB into the drive, made on the first start.
+It holds the settings (one JSON file, replaced atomically) and the DHCP leases. Writing a newer ISO to the
+same drive normally leaves that area alone, and the server finds its settings again.
+
+`orch-setup` looks for a place in this order:
+
+1. Behind the ISO on the boot drive.
+2. In a file `orch-data.img`, when a tool copied the files of the ISO to a normal USB drive (Rufus calls this
+   ISO mode).
+3. On any drive with an ext4 file system named `ORCH-DATA`. This is for a server that starts from a disc.
+4. Nowhere. The server works, but says on its screen and in the web interface that it forgets everything at a
+   restart.
 
 ## Security limits
 
 - Everything rests on the client network being isolated. TFTP and the boot images are not encrypted, so
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - A VM with an adapter on the client network is on that network too.
+- An administrator can run any command as root on a client, through the backup command.
 - Passwords of Windows shares are stored readable in the save area and in backups. Clients that mount such a
   share directly receive its password.

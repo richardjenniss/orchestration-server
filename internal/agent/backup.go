@@ -63,7 +63,7 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	}
 	os.Remove(probe)
 	if _, serr := os.Lstat(file); serr == nil {
-		return fmt.Errorf("%s is already there. Choose another file name", in.File)
+		return fmt.Errorf("there is already a file %s on it. Choose another name", in.File)
 	}
 	mine = true
 

@@ -15,7 +15,7 @@ const summary = live(s => {
     panel('Status', h('div', { class: 'in' },
       meter('Memory', `${bytes(x.memUsed)} of ${bytes(x.memTotal)}`, x.memUsed / x.memTotal),
       meter('Processor load', `${x.load.toFixed(2)} on ${x.threads} threads`, x.load / x.threads),
-      meter('Save area on the boot USB', `${bytes(x.saveSize - x.saveFree)} of ${bytes(x.saveSize)}`, (x.saveSize - x.saveFree) / x.saveSize))),
+      x.noSave ? null : meter('Save area on the boot USB', `${bytes(x.saveSize - x.saveFree)} of ${bytes(x.saveSize)}`, (x.saveSize - x.saveFree) / x.saveSize))),
     panel('Overview', h('div', { class: 'in' }, list([
       ['Clients', `${s.clients.length} known, ${s.clients.filter(c => c.online).length} connected`], ['Virtual machines', `${run} running`],
       ['Storage', `${s.storages.filter(t => t.live.online).length} of ${s.storages.length} available`], ['Running for', duration(x.uptime)],

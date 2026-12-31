@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds both USB images into dist/. Run as root on Debian or Ubuntu; see
+# Builds both ISO images into dist/. Run as root on Debian or Ubuntu; see
 # docs/BUILDING.md for the packages it needs.
 . "$(dirname "$0")/common.sh"
 pids=()

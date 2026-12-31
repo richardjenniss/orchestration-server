@@ -95,8 +95,12 @@ func specs(v *stateView) string {
 	if name == "" {
 		name = "unknown"
 	}
-	return fmt.Sprintf("Machine:    %s\nProcessor:  %s (%d threads)\nMemory:     %.1f GB\nSave area:  %.1f GB free of %.1f GB",
-		name, h.CPU, h.Threads, float64(h.MemTotal)/(1<<30), float64(h.SaveFree)/(1<<30), float64(h.SaveSize)/(1<<30))
+	save := "none"
+	if !h.NoSave {
+		save = fmt.Sprintf("%.1f GB free of %.1f GB", float64(h.SaveFree)/(1<<30), float64(h.SaveSize)/(1<<30))
+	}
+	return fmt.Sprintf("Machine:    %s\nProcessor:  %s (%d threads)\nMemory:     %.1f GB\nSave area:  %s",
+		name, h.CPU, h.Threads, float64(h.MemTotal)/(1<<30), save)
 }
 
 func nicLabel(v *stateView, mac string) string {

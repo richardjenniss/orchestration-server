@@ -7,8 +7,8 @@ build is done.
 To build on your own Debian 13 or Ubuntu 24.04 machine, with about 5 GB of free space:
 
 ```sh
-sudo apt install mmdebstrap debian-archive-keyring squashfs-tools mtools dosfstools fdisk e2fsprogs \
-  syslinux syslinux-common grub-pc-bin grub-common liblzma-dev build-essential curl xz-utils golang
+sudo apt install mmdebstrap debian-archive-keyring squashfs-tools mtools dosfstools xorriso \
+  grub-pc-bin grub-common liblzma-dev build-essential curl xz-utils golang
 sudo image/build.sh      # results in dist/
 ```
 
@@ -18,10 +18,10 @@ Go must be at least the version named in `go.mod`. After changing only the Go co
 | Path | Content |
 |---|---|
 | `cmd/orchd`, `internal/server` | The server: web interface, API, DHCP/DNS/TFTP configuration, console dialog |
-| `cmd/orch-agent`, `internal/agent` | The client's agent: inventory, status, QEMU |
+| `cmd/orch-agent`, `internal/agent` | The client's agent: hardware list, status, QEMU, hardware tests, backup |
 | `internal/proto` | Messages between the two |
 | `web/static` | The web interface, plain JavaScript without a build step |
-| `image` | The scripts and files that make the two USB images |
+| `image` | The scripts and files that make the two ISO images |
 
 `go test ./...` runs the tests. To run the server without changing your machine:
 

@@ -1,26 +1,71 @@
-#!/bin/sh
-# Prepares the save area on the boot USB. On the first start it grows to fill
-# the whole drive.
-set -eu
+#!/bin/bash
+# Finds or makes the save area and mounts it. The system itself is a read-only
+# ISO, so the save area is in the unused space behind it on the boot drive. It
+# starts at a fixed place, which a newer ISO written to the same drive leaves
+# alone. /run/orch-save says where the settings are kept.
+set -u
 DATA=/var/lib/orchestration
-sys=$(findmnt -n -o SOURCE /run/live/medium)
-disk=/dev/$(lsblk -n -o PKNAME "$sys" | head -1)
-case "$disk" in *[0-9]) part=${disk}p4 ;; *) part=${disk}4 ;; esac
-num() { cat "/sys/class/block/$(basename "$1")/$2"; }
-free=$(( $(num "$disk" size) - $(num "$part" start) - $(num "$part" size) ))
-if [ "$free" -gt 131072 ]; then # more than 64 MB unused behind it
-  echo ", +" | sfdisk --quiet --no-reread --force -N 4 "$disk" || echo "could not grow the save area"
-  partx --update --nr 4 "$disk" || true
-  udevadm settle
-fi
-rc=0; e2fsck -p "$part" || rc=$?
-[ "$rc" -lt 4 ] || e2fsck -y "$part" || true
-resize2fs "$part" || true
-mkdir -p "$DATA"
-mountpoint -q "$DATA" || mount -o noatime,nosuid,nodev,noexec "$part" "$DATA"
-chmod 755 "$DATA"
+OFFSET=2048 MIN=64 MAX=1024 # MB
+medium=/run/live/medium
+sys=$(findmnt -n -o SOURCE $medium)
+
+ready() { # device: check and mount it
+  local rc=0
+  e2fsck -p "$1" || rc=$?
+  [ "$rc" -lt 4 ] || e2fsck -y "$1"
+  mkdir -p $DATA
+  mount -o noatime,nosuid,nodev,noexec "$1" $DATA && [ -w $DATA ]
+}
+
+behind() { # the ISO was written to the drive byte by byte
+  [ "$(findmnt -n -o FSTYPE $medium)" = iso9660 ] || return 1
+  local disk p end=0 size dev
+  disk=$(lsblk -n -d -o PKNAME "$sys"); disk=${disk:-$(basename "$sys")}
+  [ "$(lsblk -n -d -o TYPE "/dev/$disk")" = disk ] && [ "$(cat "/sys/class/block/$disk/ro")" = 0 ] || return 1
+  size=$(( $(cat "/sys/class/block/$disk/size") / 2048 - OFFSET ))
+  for p in "/sys/class/block/$disk/$disk"*/; do # someone may have made more partitions
+    [ -e "$p/start" ] || continue
+    end=$(( $(cat "$p/start") + $(cat "$p/size") ))
+    if [ "$end" -gt $((OFFSET * 2048)) ]; then
+      p=$(( $(cat "$p/start") / 2048 - OFFSET ))
+      [ "$p" -ge "$size" ] || size=$p
+    fi
+  done
+  [ "$size" -ge $MIN ] || return 1
+  [ "$size" -le $MAX ] || size=$MAX
+  dev=$(losetup --find --show --offset ${OFFSET}M --sizelimit "${size}M" "/dev/$disk") || return 1
+  if [ "$(blkid -p -o value -s LABEL "$dev")" != ORCH-DATA ]; then
+    echo "making a new save area of $size MB on /dev/$disk"
+    mkfs.ext4 -q -F -L ORCH-DATA -m 1 "$dev" || return 1
+  fi
+  ready "$dev"
+}
+
+beside() { # the files of the ISO were copied to a normal drive
+  case "$(findmnt -n -o FSTYPE $medium)" in vfat|exfat|ntfs*|fuseblk) ;; *) return 1 ;; esac
+  local f=$medium/orch-data.img
+  mount -o remount,rw $medium || return 1
+  if [ ! -f $f ]; then
+    rm -f $f.new
+    dd if=/dev/zero of=$f.new bs=1M count=256 conv=fsync status=none && mkfs.ext4 -q -F -L ORCH-DATA -m 1 $f.new && mv $f.new $f || { rm -f $f.new; return 1; }
+    sync -f $medium
+  fi
+  ready "$(losetup --find --show $f)"
+}
+
+elsewhere() { # a drive that was prepared for it, for example when the ISO is on a disc
+  local dev; dev=$(blkid -L ORCH-DATA) && ready "$dev"
+}
+
+save=none
+if behind; then save=drive; elif beside; then save=file; elif elsewhere; then save=other; fi
+echo $save > /run/orch-save
+echo "save area: $save"
+
+mkdir -p $DATA
+chmod 755 $DATA
 # DHCP leases survive a restart too, so that no address is given out twice.
-mkdir -p "$DATA/kea" "$DATA/server" /var/lib/kea /srv/storage
-chmod 700 "$DATA/server"
-chown _kea:_kea "$DATA/kea"; chmod 750 "$DATA/kea"
-mountpoint -q /var/lib/kea || mount --bind "$DATA/kea" /var/lib/kea
+mkdir -p $DATA/kea $DATA/server /var/lib/kea /srv/storage
+chmod 700 $DATA/server
+chown _kea:_kea $DATA/kea; chmod 750 $DATA/kea
+mountpoint -q /var/lib/kea || mount --bind $DATA/kea /var/lib/kea

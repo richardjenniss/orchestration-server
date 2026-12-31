@@ -123,17 +123,17 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 }
 
 func (s *Server) logJob(id int, r *JobRecord) {
-	what := "Hardware test finished"
+	what := "Hardware test"
 	if r.Kind == proto.JobBackup {
-		what = "Backup of " + r.Drive + " finished"
+		what = "Backup of " + r.Drive
 	}
 	switch r.State {
 	case proto.JobCanceled:
-		s.events.add(id, strings.Replace(what, "finished", "canceled", 1), nil)
+		s.events.add(id, what+" canceled", nil)
 	case proto.JobFailed:
 		s.events.add(id, what, errors.New(r.Error))
 	default:
-		s.events.add(id, what, nil)
+		s.events.add(id, what+" finished", nil)
 	}
 }
 
