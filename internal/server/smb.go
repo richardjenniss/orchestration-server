@@ -112,6 +112,15 @@ func (s *Server) closeShare(client int) {
 	s.storage.Kick() // shows the new free space
 }
 
+// adopt remembers a share that was opened before this program restarted.
+func (x *smbShares) adopt(client int, id string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.open[client] == "" {
+		x.open[client] = id
+	}
+}
+
 func (x *smbShares) ids() []string {
 	return slices.Compact(slices.Sorted(maps.Values(x.open)))
 }

@@ -78,7 +78,7 @@ func TestJobRecords(t *testing.T) {
 	s, id := jobServer(t)
 	set := func() {
 		s.store.Update(func(st *State) error {
-			st.client(id).Test = &JobRecord{JobStatus: proto.JobStatus{ID: "j1", Kind: proto.JobTest, State: proto.JobRunning}, At: time.Now()}
+			st.client(id).Test = &JobRecord{JobStatus: proto.JobStatus{ID: "j1", Kind: proto.JobTest, State: proto.JobRunning}, At: time.Now().Add(-time.Minute)}
 			return nil
 		})
 	}
