@@ -258,7 +258,12 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 		go func() {
 			res := proto.Message{Type: proto.MsgResult, ID: m.ID}
-			err := a.handle(ctx, m)
+			var err error
+			if m.Name == proto.CmdBackups {
+				res.Data, err = a.listBackups(ctx, m.Data)
+			} else {
+				err = a.handle(ctx, m)
+			}
 			if m.Name == proto.CmdRefresh && err == nil {
 				err = sendInventory(ctx)
 			}
@@ -345,6 +350,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
 			func(ctx context.Context, j *job) error { return a.backup(ctx, j, &in) })
+	case proto.CmdRestore:
+		var in proto.StartRestore
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
+			func(ctx context.Context, j *job) error { return a.restore(ctx, j, &in) })
 	case proto.CmdBitLockerTest:
 		var in proto.BitLockerTest
 		if err := json.Unmarshal(m.Data, &in); err != nil {
