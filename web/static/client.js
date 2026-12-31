@@ -2,22 +2,16 @@
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
+import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton } from './boot.js';
 import { backup } from './backup.js';
 import { bitLockerPanel } from './bitlocker.js';
 import RFB from './novnc/core/rfb.js';
 
-const HYP = 'qemu-hypervisor';
-const orchestrations = [ // id, name, explanation
-  [HYP, 'QEMU hypervisor', 'Debian 13 with kernel 7'],
-  ['windows', 'Windows on its own drive', 'installed under Windows, without the hypervisor'],
-  ['', 'None', 'only collect the hardware and wait'],
-];
-export const orchName = o => orchestrations.find(x => x[0] === o)?.[1] || o;
 export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running');
 const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 export function clientState(c) {
-  const w = deployState(c);
+  const w = deployState(c) || bootState(c);
   if (w) return w;
   if (!c.online) return 'Offline';
   const job = jobOf(c);
@@ -59,12 +53,13 @@ const askAct = (c, action, refresh, title, msg, label, danger) => async () => { 
 
 export function clientBar(c, refresh) {
   const vm = vmOf(c), on = vm && vm.state !== 'stopped', paused = vm?.state === 'paused', job = jobOf(c);
-  const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh), cls, { disabled: !enabled, 'data-k': 'act-' + action });
-  return [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' }),
+  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : null;
+  const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh), cls, { disabled: !enabled, title: why, 'data-k': 'act-' + action });
+  return [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' }), c.online ? null : wakeButton(c, refresh),
     b('Start', 'start', vm && !on && !job, 'primary'), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
-    button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true), '', { disabled: !on }),
-    button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true), 'danger', { disabled: !on }),
-    button('Console', () => { location.hash = `client/${c.id}/console`; }, '', { disabled: !on })];
+    button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true), '', { disabled: !on, title: why }),
+    button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true), 'danger', { disabled: !on, title: why }),
+    button('Console', () => { location.hash = `client/${c.id}/console`; }, '', { disabled: !on, title: why })];
 }
 
 // ---- summary ----
@@ -75,12 +70,14 @@ function notes(c, refresh) {
   if (installing(c)) {
     return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/windows`; }, 'primary'))];
   }
-  if (c.needsReboot) out.push(h('div', { class: 'note warn' }, h('span', {}, `Restart this client so that it starts ${c.orchestration ? 'the ' + orchName(c.orchestration) : 'without an orchestration'}.`),
+  out.push(...bootNotes(c, refresh));
+  if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
     button('Restart client', vm && vm.state !== 'stopped' ? askAct(c, 'reboot', refresh, 'Restart the client', 'The VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
   if (job) out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.` }[job.kind], ` The VM can start when it is finished. ${Math.floor(job.percent)}% done.`),
     button('Show', () => { location.hash = `client/${c.id}/${job.kind === 'test' ? 'tests' : 'backup'}`; })));
-  if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose an orchestration to continue.' : 'No orchestration is assigned to this client.'), button('Choose orchestration', () => { location.hash = `client/${c.id}/orchestration`; }, 'primary')));
+  if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
+  if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset, Stop and Console are off.'), button('Show targets', () => { location.hash = `client/${c.id}/san`; })));
   if (vm?.lastError) out.push(h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(vm.lastError))));
   if (vm && vm.state !== 'stopped' && JSON.stringify(vm.config) !== JSON.stringify(c.vm)) out.push(h('div', { class: 'note warn' }, h('span', {}, 'The VM hardware was changed after this VM started. Shut it down and start it again to use the new settings.')));
   if (c.mode === 'hypervisor' && inv && !inv.kvm) out.push(h('div', { class: 'note warn' }, h('span', {}, 'Hardware virtualization is off, so the VM will be very slow. Turn on VT-x or AMD-V in this machine\'s BIOS setup.')));
@@ -127,7 +124,7 @@ const summary = {
             meter('Processor', `${pct(hst.cpuPercent)} of ${c.inventory.threads} threads`, hst.cpuPercent / 100),
             meter('Memory', `${bytes(hst.memUsed)} of ${bytes(hst.memTotal)}, ${bytes(hst.memTotal - hst.memUsed)} available`, hst.memUsed / hst.memTotal),
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
-          list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ['Orchestration', orchName(c.orchestration)],
+          list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
             c.test && ['Hardware test', h('a', { href: `#client/${c.id}/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/backup` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
           refreshButton(c, refresh), button('Delete client', () => deleteClient(c, refresh), 'danger'))),
         on && vm.disks.length ? panel('VM drives', table(['Drive', 'Type', '#Size', '#Reading', '#Writing', '#Read in total', '#Written in total'], vm.disks.map((d, i) => h('tr', {},
@@ -172,7 +169,7 @@ const consoleTab = {
       update(_, c) {
         const vm = vmOf(c), on = vm && vm.state !== 'stopped';
         if (on && !rfb && Date.now() > wait) connect();
-        else if (!on && !connected) show(!c.online ? 'The client is offline.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : 'The VM is stopped. Start it to see its screen.');
+        else if (!on && !connected) show(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : 'The VM is stopped. Start it to see its screen.');
       },
     };
   },
@@ -311,26 +308,25 @@ const tests = {
   },
 };
 
-// ---- orchestration, name, DNS ----
+// ---- name, DNS, power ----
 
 const settings = {
   open(el, { refresh }) {
     let shown = '';
     return {
       update(s, c) {
-        const key = JSON.stringify([c.name, c.orchestration, c.dns, c.bootFiles, !!c.inventory, c.deploy?.stage]);
+        const key = JSON.stringify([c.name, c.dns, c.online]);
         if (key === shown || (shown && el.querySelector('[data-dirty]'))) return;
         shown = key;
         const patch = async (f, body, msg) => { await api('PATCH', '/clients/' + c.id, body); delete f.dataset.dirty; shown = ''; toast(msg); refresh(); };
-        const orch = select(c.orchestration, orchestrations.filter(x => x[0] !== 'windows' || c.orchestration === 'windows' || ['starting', 'ready'].includes(c.deploy?.stage)).map(([id, name, what]) => [id, `${name}: ${what}`]), { disabled: !c.inventory });
         const name = text(c.name), search = text(c.dns.search, { placeholder: s.settings.domain }), servers = text((c.dns.servers || []).join(', '), { placeholder: s.serverIp });
-        const f1 = form([field('What to boot', orch, c.inventory ? 'Takes effect the next time the client starts. New clients get the QEMU hypervisor.' : 'Available once the hardware inventory is saved.'), field('Boot file', h('div', { class: 'mono' }, c.bootFiles.map(b => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + b))))], () => patch(f1, { orchestration: orch.value }, 'Orchestration saved'));
         const f2 = form([field('Name', name, `Also its DNS name: ${c.name}.${s.settings.domain}`)], () => patch(f2, { name: name.value }, 'Name saved'));
         const f3 = form([field('Search domain', search), field('DNS servers', servers, 'Up to three, separated by commas. Used by the client and by VM adapters on the client network. Leave empty to use this server.')], () => patch(f3, { dns: { search: search.value, servers: servers.value.split(/[\s,]+/).filter(Boolean) } }, 'DNS saved'));
-        for (const f of [f1, f2, f3]) f.addEventListener('input', () => { f.dataset.dirty = 1; });
-        el.replaceChildren(panel('Orchestration', h('div', { class: 'in' }, f1)), panel('Name', h('div', { class: 'in' }, f2)), panel('DNS', h('div', { class: 'in' }, f3)),
+        for (const f of [f2, f3]) f.addEventListener('input', () => { f.dataset.dirty = 1; });
+        el.replaceChildren(panel('Name', h('div', { class: 'in' }, f2)), panel('DNS', h('div', { class: 'in' }, f3)),
           panel('Client machine', h('div', { class: 'in actions', style: 'margin:0' },
-            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. If its VM is running, that is like pulling the VM\'s power plug. A running test, backup or restore ends.', 'Restart client', true)),
+            wakeButton(c, refresh),
+            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. If its VM is running, that is like pulling the VM\'s power plug. A running test, backup or restore ends, and so do iSCSI connections.', 'Restart client', true)),
             button('Power off client', askAct(c, 'poweroff', refresh, 'Power off the client', 'The physical machine turns off. If its VM is running, that is like pulling the VM\'s power plug.', 'Power off client', true)),
             button('Delete client', () => deleteClient(c, refresh), 'danger'))));
       },
@@ -339,6 +335,6 @@ const settings = {
 };
 
 export const clientTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
-  { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'windows', name: 'Windows', ...clientWindows }, { id: 'orchestration', name: 'Orchestration', ...settings },
+  { id: 'summary', name: 'Summary', ...summary }, { id: 'boot', name: 'Boot menu', ...bootMenu }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
+  { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'windows', name: 'Windows', ...clientWindows }, { id: 'san', name: 'iSCSI', ...sanTab }, { id: 'settings', name: 'Settings', ...settings },
 ];

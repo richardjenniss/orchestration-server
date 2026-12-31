@@ -222,6 +222,9 @@ func (a *Agent) listBackups(ctx context.Context, data []byte) (json.RawMessage, 
 	if err := a.jobs.busy(); err != nil {
 		return nil, err
 	}
+	if err := a.san.busy(); err != nil {
+		return nil, err
+	}
 	const dir = "/mnt/orch-look"
 	if err := openStore(ctx, nil, in.Device, dir, "ro"); err != nil {
 		return nil, err

@@ -21,6 +21,7 @@ func CollectInventory(bootMAC string) proto.Inventory {
 		Board: strings.TrimSpace(dmi("board_vendor") + " " + dmi("board_name")), Modules: memoryModules(), Devices: devices()}
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		inv.Firmware = "uefi"
+		inv.BootEntries = bootEntries()
 	}
 	if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err == nil {
 		inv.KVM = true
@@ -102,7 +103,7 @@ func physicalNICs() []proto.NIC {
 		if _, err := os.Stat(d + "/wireless"); err == nil {
 			continue // Wi-Fi can't be bridged to a VM
 		}
-		n := proto.NIC{Name: e.Name(), MAC: readFile(d + "/address"), Carrier: readFile(d+"/carrier") == "1"}
+		n := proto.NIC{Name: e.Name(), MAC: readFile(d + "/address"), Carrier: readFile(d+"/carrier") == "1", Wake: canWake(e.Name())}
 		fmt.Sscan(readFile(d+"/speed"), &n.SpeedMb)
 		if l, err := os.Readlink(d + "/device/driver"); err == nil {
 			n.Driver = filepath.Base(l)
@@ -132,11 +133,15 @@ type lsblkDev struct {
 	Rota     bool       `json:"rota"`
 	FSType   string     `json:"fstype"`
 	Label    string     `json:"label"`
+	PTType   string     `json:"pttype"`
+	PTUUID   string     `json:"ptuuid"`
+	PartType string     `json:"parttype"`
+	PartUUID string     `json:"partuuid"`
 	Children []lsblkDev `json:"children"`
 }
 
 func blockDevices() []lsblkDev {
-	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,FSTYPE,LABEL").Output()
+	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,FSTYPE,LABEL,PTTYPE,PTUUID,PARTTYPE,PARTUUID").Output()
 	if err != nil {
 		return nil
 	}
@@ -153,6 +158,10 @@ func parseBlock(b []byte) []lsblkDev {
 
 func disks() []proto.Disk {
 	l := listDisks(blockDevices(), stablePaths())
+	for i := range l {
+		sys, _ := filepath.EvalSymlinks("/sys/class/block/" + l[i].Name)
+		l[i].BIOSBoot, l[i].BIOSDrive = biosBoot("/dev/"+l[i].Name, sys)
+	}
 	for _, d := range l {
 		for i := range d.Partitions {
 			if p := &d.Partitions[i]; p.FSType == "BitLocker" {
@@ -176,14 +185,16 @@ func listDisks(in []lsblkDev, stable map[string]string) []proto.Disk {
 			continue
 		}
 		x := proto.Disk{Name: d.Name, Path: path(d.Name), Model: strings.TrimSpace(d.Model), Serial: d.Serial,
-			SizeBytes: d.Size, Transport: d.Tran, Rotational: d.Rota, BootDrive: d.Label == "ORCH-IPXE", Partitions: []proto.Partition{}}
+			SizeBytes: d.Size, Transport: d.Tran, Rotational: d.Rota, BootDrive: d.Label == "ORCH-IPXE", Partitions: []proto.Partition{},
+			Table: d.PTType, TableID: strings.ToLower(d.PTUUID)}
 		parts := d.Children
 		if len(parts) == 0 && d.FSType != "" {
 			parts = []lsblkDev{d} // a file system without a partition table
 		}
 		for _, p := range parts {
 			x.BootDrive = x.BootDrive || p.Label == "ORCH-IPXE"
-			x.Partitions = append(x.Partitions, proto.Partition{Name: p.Name, Path: path(p.Name), SizeBytes: p.Size, FSType: p.FSType, Label: p.Label})
+			x.Partitions = append(x.Partitions, proto.Partition{Name: p.Name, Path: path(p.Name), SizeBytes: p.Size, FSType: p.FSType, Label: p.Label,
+				Type: strings.ToLower(p.PartType), ID: strings.ToLower(p.PartUUID)})
 		}
 		res = append(res, x)
 	}

@@ -1,0 +1,111 @@
+--- a/arch/x86/interface/pcbios/int13.c
++++ b/arch/x86/interface/pcbios/int13.c
+@@ -33,6 +33,7 @@
+ #include <ipxe/blockdev.h>
+ #include <ipxe/io.h>
+ #include <ipxe/acpi.h>
++#include <ipxe/uuid.h>
+ #include <ipxe/sanboot.h>
+ #include <ipxe/device.h>
+ #include <ipxe/pci.h>
+@@ -1508,6 +1509,52 @@
+ }
+ 
+ /**
++ * Check if an INT 13 drive has an identifier (orchestration server addition)
++ *
++ * @v drive		Drive number
++ * @v uuid		Disk GUID of a GPT, or the disk signature of an MBR in
++ *			the first four bytes of an otherwise empty GUID
++ * @ret rc		Return status code
++ */
++static int int13_match ( unsigned int drive, const union uuid *uuid ) {
++	const struct master_boot_record *mbr = phys_to_virt ( 0x7c00 );
++	const uint8_t *gpt = phys_to_virt ( 0x7c00 );
++	struct segoff address;
++	union uuid id;
++	uint16_t status;
++	int rc;
++
++	/* An MBR is always there, also in front of a GPT */
++	if ( ( rc = int13_load_mbr ( drive, &address ) ) != 0 )
++		return rc;
++	memset ( &id, 0, sizeof ( id ) );
++	id.canonical.a = cpu_to_be32 ( le32_to_cpu ( mbr->signature ) );
++
++	/* Use INT 13, 42 to read the GPT header, if there is one */
++	eltorito_address.bufsize =
++		offsetof ( typeof ( eltorito_address ), buffer_phys );
++	eltorito_address.count = 1;
++	eltorito_address.buffer = address;
++	eltorito_address.lba = 1;
++	__asm__ __volatile__ ( REAL_CODE ( "stc\n\t"
++					   "sti\n\t"
++					   "int $0x13\n\t"
++					   "sti\n\t" /* BIOS bugs */
++					   "jc 1f\n\t"
++					   "xorw %%ax, %%ax\n\t"
++					   "\n1:\n\t" )
++			       : "=a" ( status )
++			       : "a" ( 0x4200 ), "d" ( drive ),
++				 "S" ( __from_data16 ( &eltorito_address ) ) );
++	if ( ( status == 0 ) && ( memcmp ( gpt, "EFI PART", 8 ) == 0 ) ) {
++		memcpy ( &id, ( gpt + 56 ), sizeof ( id ) );
++		uuid_mangle ( &id );
++	}
++
++	return ( memcmp ( &id, uuid, sizeof ( id ) ) ? -ENOENT : 0 );
++}
++
++/**
+  * Attempt to boot from an INT 13 drive
+  *
+  * @v drive		Drive number
+@@ -1522,11 +1569,21 @@
+  * Note that this function can never return success, by definition.
+  */
+ static int int13_boot ( unsigned int drive,
+-			struct san_boot_config *config __unused ) {
++			struct san_boot_config *config ) {
+ 	struct memory_map memmap;
+ 	struct segoff address;
+ 	int rc;
+ 
++	/* Look for the drive with this identifier, if there is one */
++	if ( config->uuid ) {
++		for ( drive = 0x80 ; drive < 0xa0 ; drive++ ) {
++			if ( int13_match ( drive, config->uuid ) == 0 )
++				break;
++		}
++		if ( drive == 0xa0 )
++			return -ENOENT;
++	}
++
+ 	/* Look for a usable boot sector */
+ 	if ( ( ( rc = int13_load_mbr ( drive, &address ) ) != 0 ) &&
+ 	     ( ( rc = int13_load_eltorito ( drive, &address ) ) != 0 ) )
+--- a/interface/efi/efi_path.c
++++ b/interface/efi/efi_path.c
+@@ -216,8 +216,21 @@
+ 		if ( path->SubType != MEDIA_HARDDRIVE_DP )
+ 			continue;
+ 
+-		/* Skip non-GUID signatures */
++		/* An MBR partition has no GUID. Make one from the disk
++		 * signature and the partition number (orchestration
++		 * server addition).
++		 */
+ 		hd = container_of ( path, HARDDRIVE_DEVICE_PATH, Header );
++		if ( hd->SignatureType == SIGNATURE_TYPE_MBR ) {
++			memset ( guid, 0, sizeof ( *guid ) );
++			guid->canonical.a = cpu_to_be32 (
++				le32_to_cpu ( *( ( uint32_t * ) hd->Signature ) ) );
++			guid->canonical.b = cpu_to_be16 ( hd->PartitionNumber );
++			rc = 0;
++			continue;
++		}
++
++		/* Skip non-GUID signatures */
+ 		if ( hd->SignatureType != SIGNATURE_TYPE_GUID )
+ 			continue;
+ 
