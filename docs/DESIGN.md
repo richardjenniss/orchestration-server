@@ -61,7 +61,8 @@ An installation has two halves:
 1. **Copying.** The client runs as a hypervisor and starts Windows Setup in a temporary VM. The VM has the chosen
    drive, the ISO and a small CD with the answer file, and no network. Setup's first phase runs a script that
    partitions the drive, applies the edition with DISM and writes the boot files. Nothing in this phase depends on
-   the machine, so Setup needs no network or storage drivers for it. When Setup restarts the VM, QEMU ends. The
+   the machine, so Setup needs no network or storage drivers for it. The script then
+   turns the VM off, and a restart ends QEMU too: a second start from the ISO would erase the drive again. The
    agent checks a marker file on the drive, because only that proves that all went well.
 2. **Finishing.** The server changes the client's boot file so that iPXE starts the drive, and restarts the
    client. Windows now finds the real hardware and finishes its setup. If the answer file signs in once by

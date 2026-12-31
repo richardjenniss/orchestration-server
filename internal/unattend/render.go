@@ -670,9 +670,16 @@ reg.exe UNLOAD HKLM\mount`)
 		add(`>W:\` + strings.ReplaceAll(MarkerFile, "/", `\`) + ` echo:` + t.Marker + `
 if not exist W:\` + strings.ReplaceAll(MarkerFile, "/", `\`) + ` call :fail "The drive can not be written."`)
 	}
-	add(`call :print "Done. The computer restarts now."
-wpeutil.exe reboot
-goto :eof
+	if t.Marker != "" {
+		// This is the temporary VM on the client. It must end here. If it
+		// started again from the ISO, it would erase the drive again.
+		add(`call :print "Done."
+wpeutil.exe shutdown`)
+	} else {
+		add(`call :print "Done. The computer restarts now."
+wpeutil.exe reboot`)
+	}
+	add(`goto :eof
 :fail
 echo:
 echo:Windows was not installed: %~1

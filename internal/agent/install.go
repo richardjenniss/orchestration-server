@@ -177,6 +177,7 @@ func (v *vmManager) pressKey() {
 		if read > 24<<20 {
 			if _, err := q.call("set-action", map[string]any{"reboot": "shutdown"}); err != nil {
 				log.Print("install: ", err)
+				continue
 			}
 			return
 		}

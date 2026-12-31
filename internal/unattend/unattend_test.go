@@ -96,6 +96,19 @@ func TestRender(t *testing.T) {
 	}
 }
 
+// The temporary VM must not start from the ISO again, which would erase the
+// drive again. A computer that runs the file by itself must restart.
+func TestPEEnd(t *testing.T) {
+	o := everything()
+	b := &builder{o: &o}
+	for marker, want := range map[string]string{"0123abcd": "wpeutil.exe shutdown", "": "wpeutil.exe reboot"} {
+		all := strings.Join(b.peLines(Target{Marker: marker}), "\n")
+		if !strings.Contains(all, want+"\ngoto :eof") || strings.Contains(all, "wpeutil.exe reboot") == (marker != "") {
+			t.Errorf("marker %q: wrong end", marker)
+		}
+	}
+}
+
 // The commands for Windows PE must recreate the script line by line.
 func TestPEScript(t *testing.T) {
 	o := everything()
