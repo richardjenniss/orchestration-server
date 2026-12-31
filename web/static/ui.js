@@ -64,7 +64,7 @@ export const meter = (label, value, frac) => h('div', { class: 'meter' },
 
 let ids = 0;
 export function field(label, input, hint) {
-  const target = input.matches?.('input,select') ? input : null;
+  const target = input.matches?.('input,select,textarea') ? input : null;
   if (target && !target.id) target.id = 'f' + (++ids);
   return h('div', { class: 'row' }, h(target ? 'label' : 'div', { class: 'lab', for: target?.id }, label),
     h('div', {}, input, hint ? h('div', { class: 'hint' }, hint) : null));
