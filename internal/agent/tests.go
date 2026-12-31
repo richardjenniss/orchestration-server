@@ -168,7 +168,7 @@ func testCPU(ctx context.Context, progress func(float64), thorough bool) (string
 	err := tool(ctx, "/run", func(l string) {
 		out.add(l, false)
 		if m := stressCPURE.FindStringSubmatch(l); m != nil {
-			speed = m[1]
+			speed = strings.SplitN(m[1], ".", 2)[0]
 		}
 	}, "stress-ng", "--cpu", "0", "--cpu-method", "all", "--verify", "--metrics-brief", "--timeout", fmt.Sprintf("%ds", int(d.Seconds())))
 	stop()
@@ -178,7 +178,7 @@ func testCPU(ctx context.Context, progress func(float64), thorough bool) (string
 	}
 	detail := "All cores calculated correctly"
 	if speed != "" {
-		detail += ", speed " + speed
+		detail += ", score " + speed + " to compare machines with"
 	}
 	if hot > 0 {
 		detail += fmt.Sprintf(", up to %.0f °C", hot)
@@ -367,8 +367,8 @@ func (s *smartJSON) judge() smart {
 		}
 		notes = append(notes, fmt.Sprintf("%d%% of its rated life used", n.Used))
 	}
-	if s.Hours.Hours > 0 {
-		notes = append(notes, fmt.Sprintf("%d hours in use", s.Hours.Hours))
+	if n := s.Hours.Hours; n > 1 {
+		notes = append(notes, fmt.Sprintf("%d hours in use", n))
 	}
 	if s.Temperature.Current > 0 {
 		notes = append(notes, fmt.Sprintf("%d °C", s.Temperature.Current))

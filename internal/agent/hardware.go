@@ -55,6 +55,14 @@ var usbClasses = map[string]string{
 	"0f": "Health", "10": "Audio and video", "dc": "Diagnostic", "e0": "Wireless", "ef": "Other", "fe": "Other", "ff": "Vendor specific",
 }
 
+// withMaker puts the maker's name before the product's, unless that has it already.
+func withMaker(maker, product string) string {
+	if strings.HasPrefix(strings.ToLower(product), strings.ToLower(maker)) {
+		return product
+	}
+	return strings.TrimSpace(maker + " " + product)
+}
+
 func usbDevices(dir string) []proto.Device {
 	out := []proto.Device{}
 	names := usbNames()
@@ -66,7 +74,7 @@ func usbDevices(dir string) []proto.Device {
 			continue
 		}
 		x := proto.Device{Bus: "usb", ID: e.Name(), Class: usbClasses[readFile(d+"/bDeviceClass")],
-			Name: strings.TrimSpace(readFile(d+"/manufacturer") + " " + readFile(d+"/product"))}
+			Name: withMaker(readFile(d+"/manufacturer"), readFile(d+"/product"))}
 		if readFile(d+"/product") == "" {
 			if n := names[vid+":"+pid]; n != "" {
 				x.Name = n

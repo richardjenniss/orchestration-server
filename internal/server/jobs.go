@@ -95,6 +95,8 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 				continue
 			}
 			end.JobStatus = *j
+		} else if time.Since(r.At) < 10*time.Second {
+			continue // this status is from just before the start
 		} else {
 			// The client started again and knows nothing of it.
 			end.State, end.Error = proto.JobFailed, "the client restarted before this was finished"
@@ -118,29 +120,36 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			continue // the next status message tries again
 		}
 		s.logJob(id, &end)
-		if kind == proto.JobBackup {
+		if end.Storage != "" {
+			s.shares.adopt(id, end.Storage)
 			go s.closeShare(id)
 		}
 	}
 }
 
 func (s *Server) logJob(id int, r *JobRecord) {
-	what := "Hardware test finished"
+	what := "Hardware test"
 	if r.Kind == proto.JobBackup {
-		what = "Backup of " + r.Drive + " finished"
+		what = "Backup of " + r.Drive
 	}
 	switch r.State {
 	case proto.JobCanceled:
-		s.events.add(id, strings.Replace(what, "finished", "canceled", 1), nil)
+		s.events.add(id, what+" canceled", nil)
 	case proto.JobFailed:
 		s.events.add(id, what, errors.New(r.Error))
 	default:
-		s.events.add(id, what, nil)
+		s.events.add(id, what+" finished", nil)
 	}
 }
 
-// keepJob saves how far a job was when the connection ended.
+// keepJob saves how far a job was when the connection ended. A client that
+// stays away doesn't need its writable storage any more.
 func (s *Server) keepJob(id int, j *proto.JobStatus) {
+	time.AfterFunc(15*time.Minute, func() {
+		if s.hub.get(id) == nil {
+			s.closeShare(id)
+		}
+	})
 	s.store.Update(func(st *State) error {
 		if c := st.client(id); c != nil {
 			if r := *c.job(j.Kind); r != nil && r.ID == j.ID && r.State == proto.JobRunning {

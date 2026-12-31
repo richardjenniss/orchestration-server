@@ -5,7 +5,10 @@ r=${1:?}
 echo orchestration > "$r/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 orchestration\n' > "$r/etc/hosts"
 : > "$r/etc/exports"; mkdir -p "$r/srv/tftp" "$r/srv/storage"
+# The account that clients write backups with. Its password is set when needed.
+chroot "$r" useradd --system --no-create-home --shell /usr/sbin/nologin orchbackup
+chroot "$r" systemctl --quiet disable smbd nmbd 2>/dev/null || true
 # DHCP and DNS start only when the orchestration server has configured them.
 chroot "$r" systemctl --quiet disable kea-dhcp4-server named 2>/dev/null || true
-chroot "$r" systemctl --quiet mask systemd-networkd-wait-online.service getty@tty1.service nfs-blkmap.service named-resolvconf.service
+chroot "$r" systemctl --quiet mask systemd-networkd-wait-online.service getty@tty1.service nfs-blkmap.service nmbd.service named-resolvconf.service
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-setup orchd orch-console tftpd-hpa nfs-server

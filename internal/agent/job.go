@@ -160,11 +160,13 @@ func tool(ctx context.Context, dir string, onLine func(string), name string, arg
 	return err
 }
 
+// splitLines passes on one line at a time. A line that the program is about to
+// overwrite, such as a progress display, ends in \r.
 func splitLines(r io.Reader, onLine func(string)) {
 	var line []byte
-	flush := func() {
+	flush := func(end string) {
 		if s := strings.TrimSpace(string(line)); s != "" {
-			onLine(s)
+			onLine(s + end)
 		}
 		line = line[:0]
 	}
@@ -173,8 +175,10 @@ func splitLines(r io.Reader, onLine func(string)) {
 		n, err := r.Read(buf)
 		for _, b := range buf[:n] {
 			switch {
-			case b == '\n' || b == '\r':
-				flush()
+			case b == '\n':
+				flush("")
+			case b == '\r':
+				flush("\r")
 			case b == '\b':
 				if len(line) > 0 {
 					line = line[:len(line)-1]
@@ -184,7 +188,7 @@ func splitLines(r io.Reader, onLine func(string)) {
 			}
 		}
 		if err != nil {
-			flush()
+			flush("")
 			return
 		}
 	}
@@ -200,11 +204,12 @@ type tail struct {
 func (t *tail) add(s string, progress bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if progress && t.redo {
+	redo := t.redo
+	t.redo = progress
+	if redo {
 		t.lines[len(t.lines)-1] = s
 		return
 	}
-	t.redo = progress
 	t.lines = append(t.lines, s)
 	if len(t.lines) > 30 {
 		t.lines = append([]string{}, t.lines[len(t.lines)-30:]...)
