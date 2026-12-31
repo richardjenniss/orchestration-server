@@ -233,6 +233,7 @@ type clientView struct {
 	Deploy        *Deploy          `json:"deploy"`
 	Test          *JobRecord       `json:"test"`
 	Backup        *JobRecord       `json:"backup"`
+	Restore       *JobRecord       `json:"restore"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
 	Boot          bootView         `json:"boot"`
@@ -339,7 +340,7 @@ func (s *Server) view() stateView {
 	for _, c := range st.Clients {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
-			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, BackupPlan: c.BackupPlan,
+			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c)}
 		if c.Deploy != nil {
 			d := *c.Deploy
@@ -356,7 +357,7 @@ func (s *Server) view() stateView {
 			cv.Status = a.status
 			a.mu.Unlock()
 			if cv.Status != nil {
-				cv.Test, cv.Backup = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job)
+				cv.Test, cv.Backup, cv.Restore = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job)
 			}
 		}
 		v.Clients = append(v.Clients, cv)
@@ -483,7 +484,7 @@ func (s *Server) api() http.Handler {
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
-	mux.HandleFunc("POST /api/clients/{id}/backup", s.handleBackup)
+	s.backupRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
@@ -708,7 +709,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"reboot":   {"Restart client", proto.CmdReboot},
 		"poweroff": {"Power off client", proto.CmdPowerOff},
 		"refresh":  {"Refresh hardware", proto.CmdRefresh},
-		"cancel":   {"Cancel test or backup", proto.CmdJobCancel},
+		"cancel":   {"Cancel test, backup or restore", proto.CmdJobCancel},
 	}
 	var err error
 	if in.Action == "start" {

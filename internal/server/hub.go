@@ -122,34 +122,40 @@ var errOffline = errors.New("the client is not connected")
 
 // call sends a command and waits for the client's answer.
 func (c *agentConn) call(ctx context.Context, name string, data any) error {
+	_, err := c.ask(ctx, name, data)
+	return err
+}
+
+// ask is call for a command that is answered with data.
+func (c *agentConn) ask(ctx context.Context, name string, data any) (json.RawMessage, error) {
 	b, err := json.Marshal(data)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id := randomHex(8)
 	ch := make(chan proto.Message, 1)
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		return errOffline
+		return nil, errOffline
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
 	if err := wsjson.Write(ctx, c.ws, proto.Message{Type: proto.MsgCommand, ID: id, Name: name, Data: b}); err != nil {
-		return errOffline
+		return nil, errOffline
 	}
 	select {
 	case r, ok := <-ch:
 		if !ok {
-			return errors.New("the client disconnected before it answered")
+			return nil, errors.New("the client disconnected before it answered")
 		}
 		if r.Err != "" {
-			return errors.New(r.Err)
+			return nil, errors.New(r.Err)
 		}
-		return nil
+		return r.Data, nil
 	case <-ctx.Done():
-		return errors.New("the client did not answer in time")
+		return nil, errors.New("the client did not answer in time")
 	}
 }
 

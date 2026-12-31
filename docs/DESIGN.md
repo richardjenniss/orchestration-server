@@ -70,12 +70,26 @@ that test as failed.
 ## Drive backups
 
 The agent mounts the target, runs the command from the web interface in a shell, and removes the incomplete
-file if it fails or is canceled. It refuses to overwrite a file. The VM has to be stopped, because a copy of a
-drive that is being written to would be damaged.
+backup if it fails or is canceled. It refuses to overwrite a file. The VM has to be stopped, because a copy of a
+drive that is being written to would be damaged. The progress comes from the command's own output.
+
+The standard partclone command calls `drive-image`, which is the agent's program under another name. It makes a
+folder with `partitions.sfdisk` (the partition table), `start.bin` (the boot code before the first partition), one
+file per partition and `drive.json`, which describes them and is written last. partclone reads the file systems it
+knows. Anything else, such as BitLocker, LUKS, LVM and file systems that were not closed cleanly, is copied in
+full, and swap is only noted down. The other two methods get a description next to the file, `<name>.json`. A VHDX
+file works without one, because its own header tells the drive's size and its first block how the drive starts.
+
+A restore checks the size and the sector size, and that the drive is still the one that was confirmed, before
+anything is written. After qemu-img or dd wrote to a larger drive, the second copy of the GPT is moved to its end.
 
 Clients mount a NAS or Windows share directly. A USB drive in the server, or a share that only the server
 reaches, is normally read-only. For the time of a backup the server makes it writable and shares it with that
-client through Samba, with a password made for this purpose.
+client through Samba, with a password made for this purpose. For a restore the share is read-only.
+
+Windows refuses to attach a VHDX file with the sparse flag. The client therefore mounts Windows shares with
+`nosparse`, and writes to NTFS drives with the kernel's own driver and `disable_sparse`, because ntfs-3g sets the
+flag on growing files.
 
 ## BitLocker keys
 
@@ -151,7 +165,7 @@ same drive normally leaves that area alone, and the server finds its settings ag
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
 - A VM with an adapter on the client network is on that network too.
-- An administrator can run any command as root on a client, through the backup command.
+- An administrator can run any command as root on a client, through the backup and restore commands.
 - Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are
   stored readable in the save area and in backups, and Windows itself needs them that way in the file. The script
   that ends the setup removes the file from the new computer.

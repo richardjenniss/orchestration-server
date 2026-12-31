@@ -20,12 +20,18 @@ import (
 // Storages on this server are mounted read-only and clients read them over NFS
 // or HTTP. For the time of a backup, the one it goes to is made writable and
 // shared with Samba, which works with every file system a USB drive may have.
+// A restore gets the same share, but read-only.
 
 const smbUser = "orchbackup" // made by the image build
 
 type smbShares struct {
 	mu   sync.Mutex
-	open map[int]string // client id to storage id
+	open map[int]shareUse // by client id
+}
+
+type shareUse struct {
+	id    string // of the storage
+	write bool   // for a backup. A restore only reads
 }
 
 func smbPassword(secret []byte) string {
@@ -34,7 +40,7 @@ func smbPassword(secret []byte) string {
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-func smbConfig(c Settings, base string, ids []string) string {
+func smbConfig(c Settings, base string, ids, writable []string) string {
 	p, err := netip.ParsePrefix(c.Address)
 	if err != nil {
 		return ""
@@ -56,43 +62,48 @@ func smbConfig(c Settings, base string, ids []string) string {
 	log level = 0
 `, p)
 	for _, id := range ids {
-		fmt.Fprintf(&b, "\n[%s]\n\tpath = %s\n\tread only = no\n\tvalid users = %s\n\tforce user = root\n", id, filepath.Join(base, id), smbUser)
+		ro := "yes"
+		if slices.Contains(writable, id) {
+			ro = "no"
+		}
+		fmt.Fprintf(&b, "\n[%s]\n\tpath = %s\n\tread only = %s\n\tvalid users = %s\n\tforce user = root\n", id, filepath.Join(base, id), ro, smbUser)
 	}
 	return b.String()
 }
 
-// openShare lets a client write to a storage of this server.
-func (s *Server) openShare(client int, id string) (*proto.ISOSource, error) {
+// openShare lets a client use a storage of this server.
+func (s *Server) openShare(client int, id string, write bool) (*proto.ISOSource, error) {
 	st := s.store.Get()
 	if l := s.storage.Live(id); !l.Online {
 		return nil, fmt.Errorf("the storage is not available: %s", l.Error)
 	}
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
-	before := s.shares.ids()
-	s.shares.open[client] = id
+	before := s.shares.uses()
+	s.shares.open[client] = shareUse{id, write}
 	if err := s.applyShares(st, before); err != nil {
+		tried := s.shares.uses()
 		delete(s.shares.open, client)
-		s.applyShares(st, []string{id})
+		s.applyShares(st, tried)
 		return nil, err
 	}
 	return &proto.ISOSource{Kind: "cifs", Server: st.Settings.IP(), Share: id, User: smbUser, Password: smbPassword(st.Secret)}, nil
 }
 
-var errWriting = errors.New("a client is writing a backup to this storage. Wait for it or cancel it first")
+var errWriting = errors.New("a client is using this storage for a backup or a restore. Wait for it or cancel it first")
 
 func (s *Server) shareOpen(id string) bool {
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
-	return id != "" && slices.Contains(s.shares.ids(), id)
+	return id != "" && slices.Contains(s.shares.uses().ids(), id)
 }
 
-func (s *Server) reopenShare(client int, id string) {
+func (s *Server) reopenShare(client int, id string, write bool) {
 	s.shares.mu.Lock()
-	known := s.shares.open[client] == id
+	known := s.shares.open[client] == shareUse{id, write}
 	s.shares.mu.Unlock()
 	if !known {
-		if _, err := s.openShare(client, id); err != nil {
+		if _, err := s.openShare(client, id, write); err != nil {
 			s.events.add(client, "Open the backup storage again", err)
 		}
 	}
@@ -104,7 +115,7 @@ func (s *Server) closeShare(client int) {
 	if _, ok := s.shares.open[client]; !ok {
 		return
 	}
-	before := s.shares.ids()
+	before := s.shares.uses()
 	delete(s.shares.open, client)
 	if err := s.applyShares(s.store.Get(), before); err != nil {
 		s.events.add(0, "Close the backup storage", err)
@@ -113,28 +124,44 @@ func (s *Server) closeShare(client int) {
 }
 
 // adopt remembers a share that was opened before this program restarted.
-func (x *smbShares) adopt(client int, id string) {
+func (x *smbShares) adopt(client int, id string, write bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.open[client] == "" {
-		x.open[client] = id
+	if x.open[client].id == "" {
+		x.open[client] = shareUse{id, write}
 	}
 }
 
-func (x *smbShares) ids() []string {
-	return slices.Compact(slices.Sorted(maps.Values(x.open)))
+// shareUses is what is shared at one moment.
+type shareUses []shareUse
+
+func (x *smbShares) uses() shareUses { return slices.Collect(maps.Values(x.open)) }
+
+func (l shareUses) ids() []string {
+	var out []string
+	for _, u := range l {
+		out = append(out, u.id)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
-func (s *Server) applyShares(st *State, before []string) error {
-	now := s.shares.ids()
-	for _, id := range now {
-		if !slices.Contains(before, id) {
+func (l shareUses) writable() []string {
+	return shareUses(slices.DeleteFunc(slices.Clone(l), func(u shareUse) bool { return !u.write })).ids()
+}
+
+func (s *Server) applyShares(st *State, was shareUses) error {
+	uses := s.shares.uses()
+	now, before := uses.ids(), was.ids()
+	rw, rwBefore := uses.writable(), was.writable()
+	for _, id := range rw {
+		if !slices.Contains(rwBefore, id) {
 			if _, err := s.sys.run("mount", "-o", "remount,rw", filepath.Join(s.cfg.StorageDir, id)); err != nil {
 				return errors.New("this server can't write to the storage. If the drive came from a Windows machine, shut that down fully and try again")
 			}
 		}
 	}
-	if _, err := s.sys.put("/etc/samba/smb.conf", smbConfig(st.Settings, s.cfg.StorageDir, now), 0o644); err != nil {
+	if _, err := s.sys.put("/etc/samba/smb.conf", smbConfig(st.Settings, s.cfg.StorageDir, now, rw), 0o644); err != nil {
 		return err
 	}
 	if len(now) == 0 {
@@ -156,8 +183,12 @@ func (s *Server) applyShares(st *State, before []string) error {
 	}
 	for _, id := range before {
 		if !slices.Contains(now, id) {
-			dir := filepath.Join(s.cfg.StorageDir, id)
 			s.sys.run("smbcontrol", "smbd", "close-share", id)
+		}
+	}
+	for _, id := range rwBefore {
+		if !slices.Contains(rw, id) {
+			dir := filepath.Join(s.cfg.StorageDir, id)
 			s.sys.run("sync", "-f", dir)
 			if _, err := s.sys.run("mount", "-o", "remount,ro", dir); err != nil {
 				return err

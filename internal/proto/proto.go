@@ -2,7 +2,10 @@
 // agent exchange.
 package proto
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Boot modes, passed to the client on the kernel command line.
 const (
@@ -38,6 +41,8 @@ const (
 	CmdRefresh    = "inventory.refresh"
 	CmdTest       = "job.test"
 	CmdBackup     = "job.backup"
+	CmdRestore    = "job.restore"
+	CmdBackups    = "backup.list" // answers with a list of image.Found
 	CmdJobCancel  = "job.cancel"
 	CmdSAN        = "san.apply"
 
@@ -279,8 +284,9 @@ type Status struct {
 
 // Kinds of jobs. A client does one at a time, and never while its VM runs.
 const (
-	JobTest   = "test"
-	JobBackup = "backup"
+	JobTest    = "test"
+	JobBackup  = "backup"
+	JobRestore = "restore"
 )
 
 // States of a job and of each test in it.
@@ -302,8 +308,11 @@ type JobStatus struct {
 	Step    string       `json:"step,omitempty"`
 	Error   string       `json:"error,omitempty"`
 	Tests   []TestResult `json:"tests,omitempty"`
-	Output  string       `json:"output,omitempty"` // last lines of the backup command
-	Bytes   uint64       `json:"bytes,omitempty"`  // size of the finished backup file
+	Output  string       `json:"output,omitempty"` // last lines of the backup or restore command
+	Bytes   uint64       `json:"bytes,omitempty"`  // size of the finished backup
+	Rate    float64      `json:"rate,omitempty"`   // backup and restore: bytes per second
+	Left    int64        `json:"left,omitempty"`   // and the seconds that are left, 0 when unknown
+	Boot    string       `json:"boot,omitempty"`   // finished backup: uefi or bios, how its drive starts
 }
 
 func (j *JobStatus) Running() bool { return j != nil && j.State == JobRunning }
@@ -331,8 +340,30 @@ type StartBackup struct {
 	Share   *ISOSource `json:"share,omitempty"`  // target: a share
 	Device  string     `json:"device,omitempty"` // or a file system on the client's own drives
 	Dir     string     `json:"dir"`              // where the target is mounted, /mnt/<name>
-	File    string     `json:"file"`             // name of the backup file in Dir
+	File    string     `json:"file"`             // name of the backup file, or folder, in Dir
 	Command string     `json:"command"`
+
+	// For the description that is saved with the backup.
+	Method string    `json:"method"`
+	Client string    `json:"client"`
+	Drive  string    `json:"drive"`
+	Time   time.Time `json:"time"`
+}
+
+// StartRestore writes a backup to a drive, with a command like StartBackup's.
+type StartRestore struct {
+	ID        string     `json:"id"`
+	Target    string     `json:"target"`      // the drive that is erased
+	TargetLen uint64     `json:"targetBytes"` // its size, as the administrator confirmed it
+	Share     *ISOSource `json:"share,omitempty"`
+	Device    string     `json:"device,omitempty"`
+	Dir       string     `json:"dir"`
+	File      string     `json:"file"` // below Dir, can be in a folder
+	Command   string     `json:"command"`
+}
+
+type ListBackups struct {
+	Device string `json:"device"` // a file system on the client's own drives
 }
 
 type HostStatus struct {
