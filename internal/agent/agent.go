@@ -180,7 +180,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
 		for {
-			st := proto.Status{Host: a.stats.host(), VM: a.vm.status()}
+			st := proto.Status{Host: a.stats.host(), VM: a.vm.status(), Install: a.vm.installStatus()}
 			b, _ := json.Marshal(st)
 			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 			err := wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -221,7 +221,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			}
 			if strings.HasPrefix(m.Name, "vm.") {
 				// The server must know the new state by the time it gets the answer.
-				b, _ := json.Marshal(proto.Status{Host: a.stats.host(), VM: a.vm.status()})
+				b, _ := json.Marshal(proto.Status{Host: a.stats.host(), VM: a.vm.status(), Install: a.vm.installStatus()})
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
 			}
 			wsjson.Write(ctx, ws, res)

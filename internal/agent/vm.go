@@ -44,6 +44,7 @@ type vmManager struct {
 	nvram     []byte // last copy the server has
 	nvramNew  []byte // waiting to be sent
 	rates     map[string]*rate
+	inst      *installation // the running or last installation
 }
 
 func newVMManager(dir, bootMAC string) *vmManager {
@@ -72,8 +73,10 @@ func (v *vmManager) recover() {
 		return
 	}
 	v.nvram, _ = os.ReadFile(v.file("nvram.fd"))
+	v.loadInstall()
 	if err := v.attach(&cfg); err != nil {
 		v.cleanup()
+		v.endInstall()
 	}
 }
 
@@ -107,6 +110,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		if mine {
 			v.saveNVRAM()
 			v.cleanup()
+			v.endInstall()
 			v.mu.Lock()
 			v.cfg, v.st = nil, proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}
 			v.mu.Unlock()
@@ -218,6 +222,16 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 			return err
 		}
 	}
+	if in.Install != nil {
+		if err := v.prepareInstall(in); err != nil {
+			return err
+		}
+		defer func() {
+			if err != nil {
+				v.setInstall(nil)
+			}
+		}()
+	}
 	var iso *isoDrive
 	if in.ISO != nil {
 		if iso, err = v.openISO(ctx, in.ISO); err != nil {
@@ -255,6 +269,9 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		kvm = true
 	}
 	args := qemuArgs(&in.Config, iso, v.dir, kvm)
+	if in.Install != nil {
+		args = append(args, installArgs(v.dir)...)
+	}
 	b, _ := json.Marshal(in.Config)
 	if err := os.WriteFile(v.file("vm.json"), b, 0o600); err != nil {
 		return err
@@ -278,6 +295,9 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	v.poll()
+	if in.Install != nil {
+		go v.pressKey()
+	}
 	return nil
 }
 
@@ -373,9 +393,12 @@ func qemuArgs(c *proto.VMConfig, iso *isoDrive, dir string, kvm bool) []string {
 		a = append(a, "-blockdev", jsonArg(obj{"driver": "raw", "node-name": id + "n", "discard": "unmap",
 			"cache": obj{"direct": true}, "file": obj{"driver": "host_device", "filename": d.Path, "cache": obj{"direct": true}, "discard": "unmap"}}))
 		dev := obj{"id": id, "drive": id + "n", "bootindex": diskBase + i}
-		if d.Bus == "virtio" {
+		switch d.Bus {
+		case "virtio":
 			dev["driver"] = "virtio-blk-pci"
-		} else {
+		case "nvme": // the only type that Windows Setup knows with 4096-byte sectors
+			dev["driver"], dev["serial"], dev["logical_block_size"], dev["physical_block_size"] = "nvme", id, 4096, 4096
+		default:
 			dev["driver"], dev["bus"] = "ide-hd", fmt.Sprintf("ide.%d", port)
 			port++
 		}
@@ -435,7 +458,7 @@ func (v *vmManager) status() proto.VMStatus {
 func (v *vmManager) saveNVRAM() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.cfg == nil || v.cfg.Firmware != "uefi" {
+	if v.cfg == nil || v.cfg.Firmware != "uefi" || v.inst != nil && v.inst.State == proto.InstallRunning {
 		return
 	}
 	b, err := os.ReadFile(v.file("nvram.fd"))

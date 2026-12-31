@@ -152,6 +152,13 @@ func (c *agentConn) call(ctx context.Context, name string, data any) error {
 	}
 }
 
+// busy says whether a VM is on the client, running or paused.
+func (c *agentConn) busy() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.status != nil && c.status.VM.State != proto.VMStopped
+}
+
 func bearer(r *http.Request) string {
 	t, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return t
@@ -251,6 +258,8 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	go s.keepAlive(ctx, cancel, ws)
 	if reg.mustBoot {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
+	} else if cl.Deploy.active() {
+		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
 	} else if hello.Mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && cl.Orchestration == OrchHypervisor {
 		go s.startVM(cl.ID)
 	}
@@ -268,6 +277,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				conn.status = &st
 				conn.mu.Unlock()
 				s.hub.record(cl.ID, &st)
+				s.installReport(cl.ID, st.Install)
 			}
 		case proto.MsgNVRAM:
 			var nv []byte

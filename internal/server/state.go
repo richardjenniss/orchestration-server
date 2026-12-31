@@ -21,6 +21,7 @@ const stateVersion = 1
 const (
 	OrchNone       = ""
 	OrchHypervisor = "qemu-hypervisor"
+	OrchWindows    = "windows" // start from the client's own drive, once Windows is on it
 )
 
 // State is everything that is saved on the server's boot USB.
@@ -34,6 +35,7 @@ type State struct {
 	Clients   []*Client  `json:"clients"`
 	Storages  []*Storage `json:"storages"`
 	NextID    int        `json:"nextId"`
+	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
 }
 
 type Settings struct {
@@ -73,6 +75,7 @@ type Client struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
+	Deploy        *Deploy          `json:"deploy,omitempty"`
 }
 
 type Storage struct {

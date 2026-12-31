@@ -62,6 +62,49 @@ boot
 `, comment, ip, strings.Join(args, " "), ip)
 }
 
+// localScript starts the client from its own drive.
+func localScript(comment string, d *Deploy) string {
+	esp, first := "", "0x81"
+	if d != nil && d.ESP != "" {
+		esp = " --uuid " + d.ESP
+	}
+	if d != nil && d.BIOSDrive != "" {
+		first = d.BIOSDrive
+	}
+	other := "0x80" // the iPXE drive itself, unless the BIOS started it as a CD
+	if first == other {
+		other = "0x81"
+	}
+	return fmt.Sprintf(`#!ipxe
+# Written by the orchestration server. Do not edit: it is regenerated.
+# %s
+imgfree
+echo Starting from this computer's own drive...
+iseq ${platform} efi && goto efi ||
+sanboot --no-describe --drive %s ||
+sanboot --no-describe --drive %s ||
+goto failed
+:efi
+sanboot --no-describe --drive 0%s --filename \EFI\Microsoft\Boot\bootmgfw.efi ||
+:failed
+echo Windows could not be started from this computer's own drive.
+echo To start the QEMU hypervisor instead, choose it for this client on the orchestration server.
+sleep 20
+reboot
+`, comment, first, other, esp)
+}
+
+// bootMode says what a client starts: one of proto's modes, or "" for its own drive.
+func bootMode(c *Client) string {
+	switch {
+	case c.Orchestration == OrchHypervisor, c.Deploy.active():
+		return proto.ModeHypervisor
+	case c.Orchestration == OrchWindows:
+		return ""
+	}
+	return proto.ModeInventory
+}
+
 func bootFileNames(c *Client) []string {
 	if !c.ByMAC && usableUUID(c.UUID) {
 		return []string{"uuid-" + c.UUID + ".ipxe"}
@@ -83,11 +126,13 @@ func bootFiles(s *State, fingerprint string) map[string]string {
 		"inventory.ipxe": linuxScript("Unknown client: collect its hardware inventory.", ip, fingerprint, proto.ModeInventory, ""),
 	}
 	for _, c := range s.Clients {
-		mode, what := proto.ModeInventory, "no orchestration assigned, wait"
-		if c.Orchestration == OrchHypervisor {
-			mode, what = proto.ModeHypervisor, "QEMU hypervisor"
+		mode := bootMode(c)
+		what := map[string]string{proto.ModeInventory: "no orchestration assigned, wait", proto.ModeHypervisor: "QEMU hypervisor", "": "Windows on its own drive"}[mode]
+		what = fmt.Sprintf("Client %d: %s", c.ID, what)
+		body := linuxScript(what, ip, fingerprint, mode, c.Token)
+		if mode == "" {
+			body = localScript(what, c.Deploy)
 		}
-		body := linuxScript(fmt.Sprintf("Client %d: %s", c.ID, what), ip, fingerprint, mode, c.Token)
 		for _, n := range bootFileNames(c) {
 			out["clients/"+n] = body
 		}

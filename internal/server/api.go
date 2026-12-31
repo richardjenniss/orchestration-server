@@ -230,6 +230,7 @@ type clientView struct {
 	Kernel        string           `json:"kernel"`
 	NeedsReboot   bool             `json:"needsReboot"` // it runs something other than its orchestration
 	Status        *proto.Status    `json:"status"`
+	Deploy        *Deploy          `json:"deploy"`
 }
 
 type storageView struct {
@@ -265,6 +266,7 @@ type stateView struct {
 	Clients    []clientView  `json:"clients"`
 	Storages   []storageView `json:"storages"`
 	Events     []Event       `json:"events"`
+	Answers    []answerView  `json:"answers"`
 }
 
 func memInfo() map[string]uint64 {
@@ -316,7 +318,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list()}
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -327,12 +329,17 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP}
+		if c.Deploy != nil {
+			d := *c.Deploy
+			d.Token = ""
+			cv.Deploy = &d
+		}
 		if c.Inventory != nil {
 			cv.MaxMemoryMB = maxVMMemory(c.Inventory)
 		}
 		if a := s.hub.get(c.ID); a != nil {
 			cv.Online, cv.Mode, cv.Kernel = true, a.mode, a.kernel
-			cv.NeedsReboot = (c.Orchestration == OrchHypervisor) != (a.mode == proto.ModeHypervisor)
+			cv.NeedsReboot = bootMode(c) != a.mode
 			a.mu.Lock()
 			cv.Status = a.status
 			a.mu.Unlock()
@@ -343,6 +350,9 @@ func (s *Server) view() stateView {
 		sv := storageView{Storage: *x, HasPassword: x.Password != "", Live: s.storage.Live(x.ID)}
 		sv.Password = ""
 		v.Storages = append(v.Storages, sv)
+	}
+	for _, a := range st.Answers {
+		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, Updated: a.Updated})
 	}
 	return v
 }
@@ -449,6 +459,7 @@ func (s *Server) api() http.Handler {
 		}
 	})
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
+	s.windowsRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
@@ -508,6 +519,11 @@ func (s *Server) api() http.Handler {
 			for _, c := range st.Clients {
 				if c.VM.ISO != nil && c.VM.ISO.Storage == id {
 					return fmt.Errorf("%s still uses an ISO from this storage", c.Name)
+				}
+			}
+			for _, a := range st.Answers {
+				if a.Options.ISO.Storage == id {
+					return fmt.Errorf("the answer file %q still uses an ISO from this storage", a.Name)
 				}
 			}
 			st.Storages = slices.DeleteFunc(st.Storages, func(x *Storage) bool { return x.ID == id })
@@ -581,14 +597,20 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Orchestration != nil {
 			o := *in.Orchestration
-			if o != OrchNone && o != OrchHypervisor {
+			if o != OrchNone && o != OrchHypervisor && o != OrchWindows {
 				return errors.New("unknown orchestration")
+			}
+			if o == OrchWindows && (c.Deploy == nil || c.Deploy.Stage != DeployStarting && c.Deploy.Stage != DeployReady) {
+				return errors.New("install Windows on this client first, under Windows")
+			}
+			if c.Deploy.active() {
+				return errors.New("Windows is being installed on this client")
 			}
 			if o != OrchNone && c.Inventory == nil {
 				return errors.New("orchestrations become available once the client's hardware inventory is saved")
 			}
 			c.Orchestration = o
-			what = append(what, "Orchestration set to "+map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor"}[o])
+			what = append(what, "Orchestration set to "+map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor", OrchWindows: "Windows on its own drive"}[o])
 		}
 		if in.DNS != nil {
 			in.DNS.Search = strings.ToLower(strings.Trim(in.DNS.Search, ". "))
@@ -737,6 +759,17 @@ func checkBackup(s *State) error {
 			return errors.New("its client list is damaged")
 		}
 		if err := validateDNS(c.DNS); err != nil {
+			return err
+		}
+		if d := c.Deploy; d != nil && (d.ESP != "" && !partUUIDRE.MatchString(d.ESP) || d.BIOSDrive != "" && !biosDriveRE.MatchString(d.BIOSDrive)) {
+			return errors.New("its client list is damaged")
+		}
+	}
+	for _, a := range s.Answers {
+		if a == nil || !answerIDRE.MatchString(a.ID) {
+			return errors.New("its list of answer files is damaged")
+		}
+		if err := a.Options.Validate(); err != nil {
 			return err
 		}
 	}
