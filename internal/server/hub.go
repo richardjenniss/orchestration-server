@@ -119,13 +119,13 @@ func (h *hub) record(id int, st *proto.Status) {
 
 var errOffline = errors.New("the client is not connected")
 
-// call sends a command and waits until the client has done it.
+// call sends a command and waits for the client's answer.
 func (c *agentConn) call(ctx context.Context, name string, data any) error {
 	_, err := c.ask(ctx, name, data)
 	return err
 }
 
-// ask sends a command and returns the client's answer.
+// ask is call for a command that is answered with data.
 func (c *agentConn) ask(ctx context.Context, name string, data any) (json.RawMessage, error) {
 	b, err := json.Marshal(data)
 	if err != nil {

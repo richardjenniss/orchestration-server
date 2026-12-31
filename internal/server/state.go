@@ -41,6 +41,8 @@ type State struct {
 	NextID    int        `json:"nextId"`
 	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
 
+	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
+
 	GLPI       *GLPISettings `json:"glpi,omitempty"`
 	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
 }

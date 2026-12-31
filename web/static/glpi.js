@@ -138,8 +138,8 @@ function clientCard(c, changed) {
     body.replaceChildren(h('form', { onsubmit: e => e.preventDefault() },
       match ? h('div', { class: 'note' }, h('span', {}, 'GLPI already has this computer, found by its ', match.by, ': ', link(match.url, match.name || 'without a name'))) : null,
       r.notes.map(n => h('div', { class: 'note warn' }, h('span', {}, n))),
-      locked.length ? h('div', { class: 'note warn' }, h('span', {}, `${locked.map(v => v.path).join(' and ')} ${locked.length > 1 ? 'are' : 'is'} locked with BitLocker, so Windows was not read from there. The recovery key only unlocks the drive for reading. It is not saved and not sent to GLPI.`,
-        locked.some(v => v.keyIds?.length) ? h('div', {}, 'Key ID: ', h('span', { class: 'mono' }, locked.flatMap(v => v.keyIds || []).join(', '))) : null,
+      locked.length ? h('div', { class: 'note warn' }, h('span', {}, `${locked.map(v => v.path).join(' and ')} ${locked.length > 1 ? 'are' : 'is'} locked with BitLocker, so Windows was not read from there. The recovery key only unlocks the drive for reading. It is not saved and not sent to GLPI. To use it every time, save it on the client's Hardware page.`,
+        locked.some(v => v.keyIds?.length) ? h('div', {}, 'Key ID: ', h('span', { class: 'mono' }, locked.flatMap(v => v.keyIds || []).join(', ').toUpperCase())) : null,
         h('div', { class: 'line', style: 'margin:8px 0 0' }, bl, button('Unlock and read again', () => { if (bl.value.trim()) read(bl.value.trim()); })))) : null,
       field('What to do', what), nameRow, winRow, keyRow, pruneRow, info));
     bl.setAttribute('aria-label', 'BitLocker recovery key');

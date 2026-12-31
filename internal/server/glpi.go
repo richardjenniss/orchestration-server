@@ -261,7 +261,19 @@ func same(m *glpi.Match, old int) error {
 // ---- clients ----
 
 // recoveryKeys returns the saved BitLocker keys of a client's drives.
-func (s *State) recoveryKeys(c *Client) []string { return nil }
+func (s *State) recoveryKeys(c *Client) (keys []string) {
+	if c.Inventory == nil {
+		return nil
+	}
+	for _, d := range c.Inventory.Disks {
+		for _, p := range d.Partitions {
+			if k := s.bitLockerKey(p); k != nil {
+				keys = append(keys, k.Key)
+			}
+		}
+	}
+	return keys
+}
 
 // readRecord asks a client for its details. The keys unlock its drives for
 // reading and go nowhere else.

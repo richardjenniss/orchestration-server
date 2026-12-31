@@ -321,6 +321,12 @@ func certProblem(host string, err error) error {
 	return nil
 }
 
+type movedError struct{ to string }
+
+func (e *movedError) Error() string {
+	return "this address leads on to " + e.to + ". If that is your GLPI server, enter it instead"
+}
+
 // probe returns the address of the API if one answers at base.
 func (c *Client) probe(ctx context.Context, base string, hops int) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -336,6 +342,9 @@ func (c *Client) probe(ctx context.Context, base string, hops int) (string, erro
 		to, err := from.Parse(head.Get("Location"))
 		if err != nil || hops == 0 {
 			return "", nil
+		}
+		if !strings.EqualFold(to.Hostname(), from.Hostname()) { // the password only goes to the server that was named
+			return "", &movedError{to.Scheme + "://" + to.Host}
 		}
 		to.RawQuery, to.Fragment = "", ""
 		if next, ok := strings.CutSuffix(strings.TrimRight(to.String(), "/"), "/initSession"); ok {
@@ -364,6 +373,9 @@ func (c *Client) locate(ctx context.Context, l *Login) error {
 				}
 				if ce := certProblem(u.Hostname(), err); ce != nil {
 					return ce // never fall back to HTTP after this
+				}
+				if me := (*movedError)(nil); errors.As(err, &me) {
+					return me
 				}
 				if last == nil {
 					last = err

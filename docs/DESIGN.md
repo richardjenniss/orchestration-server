@@ -48,6 +48,13 @@ Clients mount a NAS or Windows share directly. A USB drive in the server, or a s
 reaches, is normally read-only. For the time of a backup the server makes it writable and shares it with that
 client through Samba, with a password made for this purpose.
 
+## BitLocker keys
+
+A client reads the IDs of a BitLocker drive's recovery keys with `cryptsetup`. A recovery key that you enter is
+tested on the drive first, then saved on the server under those IDs, so it is found again when the drive moves to
+another client. The list of clients in the web interface never contains a key, only a request for that one key
+returns it. The log doesn't contain any.
+
 ## Windows on a client's own drive
 
 The wizard's choices are saved as they are, and `internal/unattend` makes the `autounattend.xml` from them when
@@ -81,6 +88,28 @@ Limits:
   driver for them on its ISO. Turn VMD off in the BIOS setup.
 - The script replaces Setup's own pages, so Microsoft's hardware requirements (TPM, processor) are not checked.
 - While Windows runs, the server has no status, console or measurements for that client.
+
+## GLPI
+
+The server talks to GLPI through its legacy REST API (`apirest.php`), the clients never do. `internal/glpi`
+writes the entries, `internal/netscan` reads network devices, `internal/winread` and `internal/regf` read Windows. They
+follow [glpi-boot-cd](https://github.com/richardjenniss/glpi-boot-cd), and what they write was compared with it.
+
+Nothing is sent without a person pressing a button. A client reads its own hardware (dmidecode, lspci, lsblk) and,
+while no VM, test or backup runs, the Windows registry files on its drives. Each partition goes through a read-only
+loop device and is mounted read-only for a moment, so the drive can't change. A BitLocker drive is opened with the
+saved recovery key, or one typed for this time.
+
+An existing computer is found by its serial number or UUID, a network device by its serial number or name. The
+server looks again right before it writes, and stops if GLPI changed since the preview. An update brings parts,
+ports, volumes and software in line one by one. What GLPI has and the machine doesn't is reported and stays, unless
+you choose to remove it. An entry that GLPI refuses is reported while the rest goes through.
+
+SNMP doesn't tell what kind of socket a port has. The [NetBox device type
+library](https://github.com/netbox-community/devicetype-library) (CC0) does. The server looks a model up on GitHub and
+uses the built-in copy (`internal/netscan/library.json.gz`) when it can't be reached.
+
+`TestLive` in `internal/glpi` sends a saved record to a real GLPI server; the file says how.
 
 ## Networking on the client
 
@@ -119,5 +148,12 @@ same drive normally leaves that area alone, and the server finds its settings ag
 - Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are
   stored readable in the save area and in backups, and Windows itself needs them that way in the file. The script
   that ends the setup removes the file from the new computer.
-- Passwords of Windows shares are stored readable in the save area and in backups. Clients that mount such a
+- BitLocker recovery keys are stored readable in the save area, because the server uses them without anyone there.
+  A settings backup contains them only when it has a password, which encrypts the whole file (AES-256-GCM, with a
+  key made by Argon2id). Deleting a client deletes the keys of its drives.
+- Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
   share directly receive its password.
+- The password of the GLPI account, its application token and the SNMP communities and passwords are stored
+  readable in the save area and in backups without a password. Use a GLPI account that may only add and change
+  assets, and SNMP access that may only read. The GLPI password is sent without encryption only after you agree to
+  it. BitLocker recovery keys are never sent to GLPI.

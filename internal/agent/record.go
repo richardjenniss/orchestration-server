@@ -357,9 +357,9 @@ func readVolume(ctx context.Context, r *proto.Record, v *proto.WinVolume, keys [
 	}
 	defer run(bg, "losetup", "-d", dev)
 	if v.FSType == "BitLocker" {
-		dump := output(ctx, "cryptsetup", "bitlkDump", dev)
-		v.KeyIDs = recoveryIDs(dump)
-		if strings.Contains(dump, "protected with clear key") {
+		info := readBitLocker(dev)
+		v.KeyIDs = info.KeyIDs
+		if info.ClearKey {
 			// Protection is suspended, so any key might open it.
 			keys = append([]string{"none"}, keys...)
 			defer func() {
@@ -414,27 +414,7 @@ func readVolume(ctx context.Context, r *proto.Record, v *proto.WinVolume, keys [
 	return nil
 }
 
-var (
-	vmkRE    = regexp.MustCompile(`(?m)^\s*\d+:\s*VMK`)
-	vmkIDRE  = regexp.MustCompile(`GUID:\s*([0-9a-fA-F-]{36})`)
-	notDigit = regexp.MustCompile(`\D`)
-)
-
-// recoveryIDs finds the IDs under which the recovery keys were filed.
-func recoveryIDs(dump string) (ids []string) {
-	at := vmkRE.FindAllStringIndex(dump, -1)
-	for i, a := range at {
-		end := len(dump)
-		if i+1 < len(at) {
-			end = at[i+1][0]
-		}
-		blk := dump[a[0]:end]
-		if m := vmkIDRE.FindStringSubmatch(blk); m != nil && strings.Contains(strings.ToLower(blk), "recovery") {
-			ids = append(ids, strings.ToUpper(m[1]))
-		}
-	}
-	return ids
-}
+var notDigit = regexp.MustCompile(`\D`)
 
 // bitlockerKey brings a recovery key into the form that cryptsetup expects.
 // Anything else is taken as a password.
@@ -457,8 +437,8 @@ func unlock(ctx context.Context, dev, name string, keys []string) bool {
 		if k == "" || strings.ContainsAny(k, "\r\n") {
 			continue
 		}
-		cmd := exec.CommandContext(ctx, "cryptsetup", "open", "--type", "bitlk", "--readonly", dev, name)
-		cmd.Stdin = strings.NewReader(k + "\n")
+		cmd := exec.CommandContext(ctx, "cryptsetup", "open", "--type", "bitlk", "--readonly", "--key-file", "-", dev, name)
+		cmd.Stdin = strings.NewReader(k)
 		if cmd.Run() == nil {
 			run(ctx, "udevadm", "settle", "--timeout=10")
 			return true
