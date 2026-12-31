@@ -96,6 +96,12 @@ A paused VM's memory is not saved to disk. See
 
 Open **Backup** on the client. The VM must be stopped.
 
+On a PC that runs Windows with the agent, this works too: the server restarts it into the hypervisor, starts the
+backup or restore, and restarts it into Windows when that is done. People who are signed in have one minute to save
+their work. The PC must start from the network or its iPXE drive first. If a restore is not finished, the PC stays in
+the hypervisor, so that you can try again. The backup can't be on a drive in the PC itself when you start a restore
+this way.
+
 | Method | Result | Good for |
 |---|---|---|
 | `qemu-img` | One VHDX file without the empty space | Windows PCs, and drives you want to open in Windows or Hyper-V. Preselected for drives with Windows partitions. |

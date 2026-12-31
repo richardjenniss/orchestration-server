@@ -91,6 +91,8 @@ type Client struct {
 	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup
 	Restore       *JobRecord       `json:"restore,omitempty"` // the last drive restore
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
+	Waiting       *WaitingJob      `json:"waiting,omitempty"` // a backup or restore, until the PC has left Windows
+	Back          *WayBack         `json:"back,omitempty"`    // what it returns to after that
 	Windows       *WinPC           `json:"windows,omitempty"` // when our agent runs in it
 	Console       proto.Console    `json:"console"`
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start

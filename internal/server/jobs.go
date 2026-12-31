@@ -103,7 +103,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			continue // this status is from just before the start
 		} else {
 			// The client started again and knows nothing of it.
-			end.State, end.Error = proto.JobFailed, "the client restarted before this was finished"
+			end.State, end.Error, end.Untouched = proto.JobFailed, "the client restarted before this was finished", false
 			for i := range end.Tests {
 				t := &end.Tests[i]
 				switch t.State {
@@ -127,6 +127,9 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 		if end.Storage != "" {
 			s.shares.adopt(id, end.Storage, kind == proto.JobBackup)
 			go s.closeShare(id)
+		}
+		if kind != proto.JobTest {
+			go s.goBack(id, &end)
 		}
 	}
 }

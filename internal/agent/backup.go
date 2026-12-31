@@ -127,6 +127,7 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 	if !backupDirRE.MatchString(in.Dir) || !filepath.IsLocal(in.File) {
 		return errors.New("the place of the backup is not valid")
 	}
+	j.update(func(st *proto.JobStatus) { st.Untouched = true })
 	i := slices.IndexFunc(disks(), func(d proto.Disk) bool {
 		return d.Path == in.Target && !d.BootDrive && d.SizeBytes == in.TargetLen
 	})
@@ -179,6 +180,7 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 	}
 	a.step(j, "Copying")
 	started = true
+	j.update(func(st *proto.JobStatus) { st.Untouched = false })
 	if err := runCopy(ctx, j, in.Dir, in.Command, total); err != nil {
 		return err
 	}

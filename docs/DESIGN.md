@@ -91,6 +91,19 @@ Windows refuses to attach a VHDX file with the sparse flag. The client therefore
 `nosparse`, and writes to NTFS drives with the kernel's own driver and `disable_sparse`, because ntfs-3g sets the
 flag on growing files.
 
+### From Windows and back
+
+A backup or restore for a PC that runs Windows is checked right away, saved with the client (`Waiting`), and the next
+start is set to the hypervisor. Then the Windows agent restarts the PC. When it connects as the hypervisor, the request
+is checked again against the hardware that is there now, and started. The server gives up when Windows comes back
+instead, when Windows is still running after ten minutes, or after an hour, because Windows may install updates while
+it restarts. A settings backup never brings a waiting request back.
+
+What the PC ran before is remembered too (`Back`). After the job the server restarts the PC into it. After a restore
+it first asks for the hardware again, because the boot file names the partitions, and those are new. When a
+restore ended after it began to write, the PC stays in the hypervisor until a restore succeeds or somebody
+restarts it.
+
 ## BitLocker keys
 
 A client reads the IDs of a BitLocker drive's recovery keys with `cryptsetup`. A recovery key that you enter is

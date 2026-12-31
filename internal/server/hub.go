@@ -276,6 +276,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
 	} else if cl.Deploy.active() {
 		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
+	} else if s.driveJobOnConnect(cl, &hello) {
 	} else if mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && !hello.Fallback && (cl.Orchestration == OrchHypervisor || hello.Once) {
 		go s.startVM(cl.ID)
 	} else if mode == proto.ModeStorage {

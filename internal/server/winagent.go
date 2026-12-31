@@ -310,6 +310,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			if s.hub.get(id) == nil { // otherwise Windows runs in the client's own VM
 				s.hub.record(id, &proto.Status{Host: proto.HostStatus{CPUPercent: st.CPUPercent, MemUsed: st.MemUsed}, VM: proto.VMStatus{State: proto.VMStopped}})
 			}
+			s.windowsSeen(id, time.Duration(st.UptimeSec)*time.Second)
 			s.winDeployed(id, conn)
 			s.trackWinJob(id, conn, st.Job)
 			go s.pumpWindows(id)
@@ -511,6 +512,9 @@ func (s *Server) pumpWindows(id int) {
 	}
 	if d := c.Deploy; d != nil && d.Stage == DeployStarting {
 		return // the first sign-in still sets things up
+	}
+	if c.Waiting != nil {
+		return // the PC is about to restart
 	}
 	started := time.Now().Add(-time.Duration(st.UptimeSec) * time.Second)
 	i := slices.IndexFunc(c.Windows.Jobs, func(r *WinRecord) bool {

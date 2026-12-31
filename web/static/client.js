@@ -4,15 +4,16 @@ import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
 import { winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
 import { sendClients } from './glpi.js';
-import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton } from './boot.js';
+import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton, waiting } from './boot.js';
 import { backup } from './backup.js';
 import { bitLockerPanel } from './bitlocker.js';
 import { consoleTab } from './console.js';
 
-export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running');
+export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 export function clientState(c) {
+  if (waiting(c)) return `Restarting for a ${waiting(c).kind}`;
   const w = windowsState(c) || deployState(c) || bootState(c);
   if (w) return w;
   if (!c.online) return 'Offline';
@@ -80,7 +81,7 @@ function notes(c, refresh) {
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
     button('Restart client', vm && vm.state !== 'stopped' ? askAct(c, 'reboot', refresh, 'Restart the client', 'The VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
-  if (job) out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.` }[job.kind], ` The VM can start when it is finished. ${Math.floor(job.percent)}% done.`),
+  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.` }[job.kind], ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
     button('Show', () => { location.hash = `client/${c.id}/${job.kind === 'test' ? 'tests' : 'backup'}`; })));
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
   if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset, Stop and Console are off.'), button('Show targets', () => { location.hash = `client/${c.id}/san`; })));

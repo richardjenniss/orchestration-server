@@ -725,6 +725,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		err = s.startVM(id)
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
 		err = s.windowsPower(id, in.Action == "reboot", in.Force)
+	} else if in.Action == "cancel" && s.cancelWaiting(id) {
+		// It had not reached the client yet.
 	} else if c, known := cmds[in.Action]; known {
 		if (in.Action == "reboot" || in.Action == "poweroff") && !in.Force {
 			if err := s.busy(id); err != nil {
@@ -772,6 +774,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 			in.WinKey = st.WinKey
 		}
 		restoreWindows(in)
+		forgetWaiting(in, "the server's settings were restored from a backup in the meantime")
 		nics := serverNICs()
 		has := func(mac string) bool {
 			return slices.ContainsFunc(nics, func(n proto.NIC) bool { return n.MAC == mac })

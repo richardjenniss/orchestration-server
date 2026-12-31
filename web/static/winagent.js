@@ -9,7 +9,7 @@ const go = to => () => { location.hash = to; };
 export const winOnly = c => !c.online && !!c.windows?.online;
 const openJob = c => c.windows?.jobs.find(j => j.state === 'running');
 const doing = { software: 'Installing software', updates: 'Windows updates', command: 'Running a command' };
-const usersOf = c => c.windows?.status?.users || [];
+export const usersOf = c => c.windows?.status?.users || [];
 
 export function windowsState(c) {
   if (!winOnly(c)) return null;

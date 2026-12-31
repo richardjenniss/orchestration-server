@@ -112,91 +112,85 @@ func (s *Server) backupTargets(st *State, c *Client) []BackupTarget {
 
 var backupFileRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,150}$`)
 
+type backupRequest struct {
+	Drive   string `json:"drive"`
+	Target  string `json:"target"` // a BackupTarget
+	File    string `json:"file"`
+	Method  string `json:"method"`
+	Command string `json:"command"`
+}
+
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 	id, found := s.pathClient(w, r)
 	if !found {
 		return
 	}
-	var in struct {
-		Drive   string `json:"drive"`
-		Target  string `json:"target"`
-		File    string `json:"file"`
-		Method  string `json:"method"`
-		Command string `json:"command"`
-	}
+	var in backupRequest
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.startBackup(id, in.Drive, in.Target, in.File, in.Method, strings.TrimSpace(in.Command)); err != nil {
+	if err := s.startDriveJob(id, driveRequest{Backup: &in}); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (s *Server) startBackup(id int, drive, target, file, method, command string) error {
-	st := s.store.Get()
+// planBackup checks a request and turns it into a job for the client.
+func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
+	st, command := s.store.Get(), strings.TrimSpace(in.Command)
 	c := st.client(id)
 	if c == nil || c.Inventory == nil {
-		return errors.New("this client has no hardware inventory yet")
+		return nil, errors.New("this client has no hardware inventory yet")
 	}
-	i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == drive && !d.BootDrive })
+	i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Drive && !d.BootDrive })
 	if i < 0 {
-		return errors.New("choose a drive to back up. Refresh the hardware if it is missing")
+		return nil, errors.New("choose a drive to back up. Refresh the hardware if it is missing")
 	}
-	disk := c.Inventory.Disks[i]
+	name := diskName(c.Inventory.Disks[i])
 	targets := s.backupTargets(st, c)
-	k := slices.IndexFunc(targets, func(t BackupTarget) bool { return t.ID == target })
+	k := slices.IndexFunc(targets, func(t BackupTarget) bool { return t.ID == in.Target })
 	if k < 0 {
-		return errors.New("choose where to write the backup")
+		return nil, errors.New("choose where to write the backup")
 	}
 	t := targets[k]
 	switch {
-	case t.Drive == drive:
-		return errors.New("a drive can't be backed up to itself")
-	case !backupFileRE.MatchString(file):
-		return errors.New("the file name can use letters, digits, dots, dashes and underscores")
-	case !image.Known(method):
-		return errors.New("choose how to copy the drive")
+	case t.Drive == in.Drive:
+		return nil, errors.New("a drive can't be backed up to itself")
+	case !backupFileRE.MatchString(in.File):
+		return nil, errors.New("the file name can use letters, digits, dots, dashes and underscores")
+	case !image.Known(in.Method):
+		return nil, errors.New("choose how to copy the drive")
 	case command == "" || len(command) > 4000:
-		return errors.New("enter the backup command")
+		return nil, errors.New("enter the backup command")
 	}
-	if s.hub.get(id) == nil {
-		return errOffline
+	req := proto.StartBackup{ID: randomHex(8), Source: in.Drive, Device: t.device, Dir: t.Dir, File: in.File, Command: command,
+		Method: in.Method, Client: c.Name, Drive: name, Time: time.Now()}
+	return &driveJob{cmd: proto.CmdBackup, what: "Start backup of " + name, storage: t.storage, write: true,
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+		data: func(share *proto.ISOSource) any { req.Share = share; return req },
+		plan: strings.ReplaceAll(strings.ReplaceAll(command, t.Dir+"/"+in.File, "{target}"), in.Drive, "{source}")}, nil
+}
+
+// rememberBackup keeps the choices for the next time.
+func (s *Server) rememberBackup(id int, in *backupRequest, tmpl string) {
+	if !strings.Contains(tmpl, "{target}") || !strings.Contains(tmpl, "{source}") {
+		return
 	}
-	if err := s.busy(id); err != nil {
-		return fmt.Errorf("%w. A backup needs the drive to itself", err)
-	}
-	req := proto.StartBackup{ID: randomHex(8), Source: drive, Device: t.device, Dir: t.Dir, File: file, Command: command,
-		Method: method, Client: c.Name, Drive: diskName(disk), Time: time.Now()}
-	name := diskName(disk)
-	rec := &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, Drive: name, Target: t.Name, File: file, Method: method}
-	var err error
-	if req.Share, rec.Storage, err = s.shareFor(id, t.storage, true); err != nil {
-		return err
-	}
-	if err := s.startJob(id, proto.CmdBackup, "Start backup of "+name, req, rec); err != nil {
-		s.closeShare(id)
-		return err
-	}
-	tmpl := strings.ReplaceAll(strings.ReplaceAll(command, t.Dir+"/"+file, "{target}"), drive, "{source}")
-	if strings.Contains(tmpl, "{target}") && strings.Contains(tmpl, "{source}") {
-		s.store.Update(func(st *State) error {
-			if c := st.client(id); c != nil {
-				p := &BackupPlan{Drive: drive, Target: target, Method: method, Commands: map[string]string{}}
-				if old := c.BackupPlan; old != nil {
-					if old.Command != "" {
-						p.Commands[image.QemuImg] = old.Command
-					}
-					maps.Copy(p.Commands, old.Commands)
+	s.store.Update(func(st *State) error {
+		if c := st.client(id); c != nil {
+			p := &BackupPlan{Drive: in.Drive, Target: in.Target, Method: in.Method, Commands: map[string]string{}}
+			if old := c.BackupPlan; old != nil {
+				if old.Command != "" {
+					p.Commands[image.QemuImg] = old.Command
 				}
-				p.Commands[method] = tmpl
-				c.BackupPlan = p
+				maps.Copy(p.Commands, old.Commands)
 			}
-			return nil
-		})
-	}
-	return nil
+			p.Commands[in.Method] = tmpl
+			c.BackupPlan = p
+		}
+		return nil
+	})
 }
 
 // shareFor lets a client reach a storage. The second result is the storage's ID
@@ -259,7 +253,9 @@ func (s *Server) findBackups(id int, t BackupTarget) ([]image.Found, error) {
 		var r result
 		if t.storage != nil {
 			r.l, r.err = image.List(filepath.Join(s.cfg.StorageDir, t.storage.ID))
-		} else if a := s.hub.get(id); a == nil {
+		} else if a := s.hub.get(id); a == nil && s.windowsOnline(id) {
+			r.err = errors.New("the PC runs Windows now, so its own drives can't be searched. Choose another storage, or restart the PC into the hypervisor")
+		} else if a == nil {
 			r.err = errOffline
 		} else {
 			ctx, cancel := context.WithTimeout(s.ctx, 40*time.Second)
@@ -298,59 +294,47 @@ func (s *Server) handleRestoreDrive(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.startRestore(id, in); err != nil {
+	if err := s.startDriveJob(id, driveRequest{Restore: &in}); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (s *Server) startRestore(id int, in restoreRequest) error {
-	in.Command = strings.TrimSpace(in.Command)
-	st := s.store.Get()
+// planRestore checks a request and turns it into a job for the client.
+func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
+	st, command := s.store.Get(), strings.TrimSpace(in.Command)
 	c := st.client(id)
 	if c == nil || c.Inventory == nil {
-		return errors.New("this client has no hardware inventory yet")
+		return nil, errors.New("this client has no hardware inventory yet")
 	}
 	i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Drive && !d.BootDrive })
 	if i < 0 {
-		return errors.New("choose the drive to restore to. Refresh the hardware if it is missing")
+		return nil, errors.New("choose the drive to restore to. Refresh the hardware if it is missing")
 	}
 	disk := c.Inventory.Disks[i]
 	if disk.SizeBytes != in.DriveBytes || disk.Model != in.DriveModel {
-		return errors.New("another drive is connected in that place now. Choose the drive again")
+		return nil, errors.New("another drive is connected in that place now. Choose the drive again")
 	}
 	targets := s.backupTargets(st, c)
 	k := slices.IndexFunc(targets, func(t BackupTarget) bool { return t.ID == in.From })
 	if k < 0 {
-		return errors.New("choose where the backup is")
+		return nil, errors.New("choose where the backup is")
 	}
 	t := targets[k]
 	switch {
 	case t.Drive == in.Drive:
-		return errors.New("the backup is on that drive itself. Choose another drive to restore to")
+		return nil, errors.New("the backup is on that drive itself. Choose another drive to restore to")
 	case !filepath.IsLocal(in.File) || len(in.File) > 1000 || strings.ContainsAny(in.File, "\n\r\x00"):
-		return errors.New("choose a backup")
+		return nil, errors.New("choose a backup")
 	case !image.Known(in.Method):
-		return errors.New("the kind of backup is unknown")
-	case in.Command == "" || len(in.Command) > 4000:
-		return errors.New("enter the restore command")
+		return nil, errors.New("the kind of backup is unknown")
+	case command == "" || len(command) > 4000:
+		return nil, errors.New("enter the restore command")
 	}
-	if s.hub.get(id) == nil {
-		return errOffline
-	}
-	if err := s.busy(id); err != nil {
-		return fmt.Errorf("%w. A restore needs the drive to itself", err)
-	}
-	req := proto.StartRestore{ID: randomHex(8), Target: in.Drive, TargetLen: in.DriveBytes, Device: t.device, Dir: t.Dir, File: in.File, Command: in.Command}
-	rec := &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, Drive: diskName(disk), Target: t.Name, File: in.File, Method: in.Method}
-	var err error
-	if req.Share, rec.Storage, err = s.shareFor(id, t.storage, false); err != nil {
-		return err
-	}
-	if err := s.startJob(id, proto.CmdRestore, "Start restore of "+in.File+" to "+rec.Drive, req, rec); err != nil {
-		s.closeShare(id)
-		return err
-	}
-	return nil
+	req := proto.StartRestore{ID: randomHex(8), Target: in.Drive, TargetLen: in.DriveBytes, Device: t.device, Dir: t.Dir, File: in.File, Command: command}
+	name := diskName(disk)
+	return &driveJob{cmd: proto.CmdRestore, what: "Start restore of " + in.File + " to " + name, storage: t.storage,
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+		data: func(share *proto.ISOSource) any { req.Share = share; return req }}, nil
 }
