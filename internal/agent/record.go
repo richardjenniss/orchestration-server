@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -389,7 +390,8 @@ func readVolume(ctx context.Context, r *proto.Record, v *proto.WinVolume, keys [
 	err = run(ctx, "mount", "-t", "ntfs-3g", "-o", "ro", dev, dir)
 	if err != nil {
 		if run(ctx, "mount", "-t", "ntfs3", "-o", "ro", dev, dir) != nil {
-			return err
+			log.Print("reading ", v.Path, ": ", err)
+			return errors.New("its file system is damaged or not known. Checking the drive in Windows with chkdsk may help")
 		}
 	}
 	defer func() {
