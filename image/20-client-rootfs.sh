@@ -1,5 +1,10 @@
 #!/bin/bash
-# Debian 13 with the backports kernel, QEMU and the tools the agent uses.
+# Debian 13 with the backports kernel, QEMU and the tools the agent uses. The
+# excluded files are graphics drivers that stress-ng could test but never does here.
 . "$(dirname "$0")/common.sh"
 mmrootfs "$WORK/client-base" \
-  "$BASE,$FIRMWARE,linux-image-amd64/trixie-backports,qemu-system-x86,qemu-block-extra,qemu-utils,ovmf,seabios,systemd-zram-generator"
+  "$BASE,$FIRMWARE,linux-image-amd64/trixie-backports,qemu-system-x86,qemu-block-extra,qemu-utils,ovmf,seabios,systemd-zram-generator,stress-ng,memtester,smartmontools" \
+  --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libLLVM*' \
+  --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libgallium*' \
+  --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libz3*' \
+  --dpkgopt='path-exclude=/usr/bin/qemu-system-i386'

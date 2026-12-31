@@ -18,6 +18,8 @@ const (
 	MsgNVRAM   = "nvram"   // agent -> server, UEFI variables changed
 	MsgCommand = "command" // server -> agent
 	MsgResult  = "result"  // agent -> server
+
+	MsgInventory = "inventory" // agent -> server, the hardware changed
 )
 
 // Commands the server sends.
@@ -32,6 +34,10 @@ const (
 	CmdSetDNS     = "dns.set"
 	CmdReboot     = "host.reboot"
 	CmdPowerOff   = "host.poweroff"
+	CmdRefresh    = "inventory.refresh"
+	CmdTest       = "job.test"
+	CmdBackup     = "job.backup"
+	CmdJobCancel  = "job.cancel"
 )
 
 // Message is the envelope for everything on the control connection.
@@ -59,6 +65,9 @@ type Welcome struct {
 	ClientID int    `json:"clientId"`
 	Name     string `json:"name"`
 	DNS      DNS    `json:"dns"`
+	// Token is the key of a client that was not known before. Its boot file
+	// did not have one yet.
+	Token string `json:"token,omitempty"`
 }
 
 type Inventory struct {
@@ -76,6 +85,29 @@ type Inventory struct {
 	Disks       []Disk   `json:"disks"`
 	NICs        []NIC    `json:"nics"`
 	GPUs        []string `json:"gpus"`
+
+	// The rest is only shown, so that the administrator sees everything.
+	Board   string         `json:"board"`
+	Modules []MemoryModule `json:"modules"`
+	Devices []Device       `json:"devices"`
+}
+
+type MemoryModule struct {
+	Slot      string `json:"slot"`
+	SizeBytes uint64 `json:"sizeBytes"` // 0 for an empty slot
+	Type      string `json:"type"`      // DDR4
+	SpeedMT   int    `json:"speedMt"`
+	Maker     string `json:"maker"`
+	Part      string `json:"part"`
+}
+
+// Device is any piece of hardware that Linux found.
+type Device struct {
+	Bus    string `json:"bus"` // pci, usb or other
+	ID     string `json:"id"`  // address on the bus, unique together with Bus
+	Class  string `json:"class"`
+	Name   string `json:"name"`
+	Driver string `json:"driver"`
 }
 
 type Disk struct {
@@ -90,8 +122,11 @@ type Disk struct {
 	Partitions []Partition `json:"partitions"`
 }
 
+// Partition is a file system. A drive without partitions that holds a file
+// system directly has one with the drive's own name.
 type Partition struct {
 	Name      string `json:"name"`
+	Path      string `json:"path"` // stable, like Disk.Path
 	SizeBytes uint64 `json:"sizeBytes"`
 	FSType    string `json:"fsType"`
 	Label     string `json:"label"`
@@ -168,6 +203,65 @@ type VNCOpen struct {
 type Status struct {
 	Host HostStatus `json:"host"`
 	VM   VMStatus   `json:"vm"`
+	Job  *JobStatus `json:"job,omitempty"` // the running job, or the last one since the client started
+}
+
+// Kinds of jobs. A client does one at a time, and never while its VM runs.
+const (
+	JobTest   = "test"
+	JobBackup = "backup"
+)
+
+// States of a job and of each test in it.
+const (
+	JobWaiting  = "waiting" // tests only
+	JobRunning  = "running"
+	JobPassed   = "passed"
+	JobFailed   = "failed"
+	JobSkipped  = "skipped" // tests only
+	JobCanceled = "canceled"
+)
+
+type JobStatus struct {
+	ID      string       `json:"id"`
+	Kind    string       `json:"kind"`
+	State   string       `json:"state"`
+	Seconds int64        `json:"seconds"`
+	Percent float64      `json:"percent"`
+	Step    string       `json:"step,omitempty"`
+	Error   string       `json:"error,omitempty"`
+	Tests   []TestResult `json:"tests,omitempty"`
+	Output  string       `json:"output,omitempty"` // last lines of the backup command
+	Bytes   uint64       `json:"bytes,omitempty"`  // size of the finished backup file
+}
+
+func (j *JobStatus) Running() bool { return j != nil && j.State == JobRunning }
+
+type TestResult struct {
+	ID      string  `json:"id"` // cpu, memory, log, disk:<path> or net:<mac>
+	Name    string  `json:"name"`
+	State   string  `json:"state"`
+	Percent float64 `json:"percent"`
+	Seconds int64   `json:"seconds"`
+	Detail  string  `json:"detail"`
+}
+
+type StartTest struct {
+	ID       string   `json:"id"`
+	Tests    []string `json:"tests"`
+	Thorough bool     `json:"thorough"`
+}
+
+// StartBackup copies a drive with a command that the administrator can edit.
+// The client mounts the target first and runs the command in a shell.
+type StartBackup struct {
+	ID      string     `json:"id"`
+	Source  string     `json:"source"`           // the drive, checked before the command runs
+	Share   *ISOSource `json:"share,omitempty"`  // target: a share
+	Device  string     `json:"device,omitempty"` // or a file system on the client's own drives
+	Dir     string     `json:"dir"`              // where the target is mounted, /mnt/<name>
+	File    string     `json:"file"`             // name of the backup file in Dir
+	Command string     `json:"command"`
 }
 
 type HostStatus struct {

@@ -16,12 +16,16 @@ func TestParseCmdline(t *testing.T) {
 }
 
 func TestParseDisks(t *testing.T) {
-	d := parseDisks([]byte(`{"blockdevices":[
+	d := listDisks(parseBlock([]byte(`{"blockdevices":[
 	 {"name":"sda","type":"disk","size":500,"model":"WD  ","rota":true,"tran":"sata","children":[{"name":"sda1","type":"part","size":400,"fstype":"ntfs","label":"Windows"}]},
 	 {"name":"sdb","type":"disk","size":60,"tran":"usb","children":[{"name":"sdb1","label":"ORCH-IPXE","fstype":"vfat"}]},
-	 {"name":"zram0","type":"disk","size":60},{"name":"loop0","type":"loop","size":9},{"name":"sr0","type":"rom","size":9}]}`),
-		map[string]string{"sda": "/dev/disk/by-id/ata-WD"})
-	if len(d) != 2 || d[0].Path != "/dev/disk/by-id/ata-WD" || d[0].BootDrive || d[0].Model != "WD" || !d[1].BootDrive || d[1].Path != "/dev/sdb" {
+	 {"name":"zram0","type":"disk","size":60},{"name":"loop0","type":"loop","size":9},{"name":"sr0","type":"rom","size":9},
+	 {"name":"sdc","type":"disk","size":70,"fstype":"exfat","label":"BIG"}]}`)),
+		map[string]string{"sda": "/dev/disk/by-id/ata-WD", "sda1": "/dev/disk/by-id/ata-WD-part1"})
+	if len(d) != 3 || d[0].Partitions[0].Path != "/dev/disk/by-id/ata-WD-part1" || len(d[2].Partitions) != 1 || d[2].Partitions[0].Path != "/dev/sdc" {
+		t.Fatalf("%+v", d)
+	}
+	if d[0].Path != "/dev/disk/by-id/ata-WD" || d[0].BootDrive || d[0].Model != "WD" || !d[1].BootDrive || d[1].Path != "/dev/sdb" {
 		t.Errorf("%+v", d)
 	}
 }

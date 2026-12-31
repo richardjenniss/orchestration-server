@@ -21,7 +21,11 @@ const stateVersion = 1
 const (
 	OrchNone       = ""
 	OrchHypervisor = "qemu-hypervisor"
+
+	OrchDefault = OrchHypervisor // for new clients
 )
+
+var orchNames = map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor"}
 
 // State is everything that is saved on the server's boot USB.
 type State struct {
@@ -73,6 +77,9 @@ type Client struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
+	Test          *JobRecord       `json:"test,omitempty"`   // the last hardware test
+	Backup        *JobRecord       `json:"backup,omitempty"` // the last drive backup
+	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 }
 
 type Storage struct {
@@ -244,6 +251,8 @@ type Store struct {
 	path string
 	mu   sync.Mutex
 	cur  atomic.Pointer[State]
+
+	erased bool
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -278,11 +287,26 @@ func decodeState(b []byte) (*State, error) {
 
 func (s *Store) Get() *State { return s.cur.Load() }
 
+// Erase removes the saved state. Nothing is saved any more until the restart
+// that must follow.
+func (s *Store) Erase() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.Remove(s.path); err != nil {
+		return err
+	}
+	s.erased = true
+	return nil
+}
+
 // Update applies fn to a copy of the state, saves it and makes it current.
 // When fn or the save fails, nothing changes.
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.erased {
+		return errors.New("the settings were erased and the server is about to restart")
+	}
 	b, err := json.Marshal(s.cur.Load())
 	if err != nil {
 		return err

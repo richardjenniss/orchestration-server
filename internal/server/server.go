@@ -51,6 +51,7 @@ type Server struct {
 	storage *storageManager
 	events  *eventLog
 	auth    *sessions
+	shares  smbShares
 
 	applyKick chan struct{}
 	applyMu   sync.Mutex
@@ -69,7 +70,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
-		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(),
+		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[int]string{}},
 		applyKick: make(chan struct{}, 1)}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {

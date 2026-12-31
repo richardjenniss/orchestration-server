@@ -25,14 +25,14 @@ var placeholderUUIDs = map[string]bool{
 func usableUUID(u string) bool { return uuidRE.MatchString(u) && !placeholderUUIDs[u] }
 
 // entryScript is what every client's iPXE drive loads first. It tries the
-// client's own boot file by UUID, then by MAC address for older machines, and
-// otherwise starts the inventory.
+// client's own boot file by UUID, then by MAC address for older machines. A
+// machine that has neither is new and starts the default orchestration.
 const entryScript = `#!ipxe
 # Written by the orchestration server. Do not edit: it is regenerated.
 echo Orchestration server ${next-server} found.
 isset ${uuid} && chain --autofree tftp://${next-server}/clients/uuid-${uuid}.ipxe ||
 chain --autofree tftp://${next-server}/clients/mac-${netX/mac:hexhyp}.ipxe ||
-chain --autofree tftp://${next-server}/inventory.ipxe
+chain --autofree tftp://${next-server}/new-client.ipxe
 `
 
 func linuxScript(comment, ip, fingerprint, mode, token string) string {
@@ -62,6 +62,13 @@ boot
 `, comment, ip, strings.Join(args, " "), ip)
 }
 
+func bootMode(orchestration string) string {
+	if orchestration == OrchHypervisor {
+		return proto.ModeHypervisor
+	}
+	return proto.ModeInventory
+}
+
 func bootFileNames(c *Client) []string {
 	if !c.ByMAC && usableUUID(c.UUID) {
 		return []string{"uuid-" + c.UUID + ".ipxe"}
@@ -79,15 +86,11 @@ func bootFileNames(c *Client) []string {
 func bootFiles(s *State, fingerprint string) map[string]string {
 	ip := s.Settings.IP()
 	out := map[string]string{
-		"boot.ipxe":      entryScript,
-		"inventory.ipxe": linuxScript("Unknown client: collect its hardware inventory.", ip, fingerprint, proto.ModeInventory, ""),
+		"boot.ipxe":       entryScript,
+		"new-client.ipxe": linuxScript("New client: "+orchNames[OrchDefault], ip, fingerprint, bootMode(OrchDefault), ""),
 	}
 	for _, c := range s.Clients {
-		mode, what := proto.ModeInventory, "no orchestration assigned, wait"
-		if c.Orchestration == OrchHypervisor {
-			mode, what = proto.ModeHypervisor, "QEMU hypervisor"
-		}
-		body := linuxScript(fmt.Sprintf("Client %d: %s", c.ID, what), ip, fingerprint, mode, c.Token)
+		body := linuxScript(fmt.Sprintf("Client %d: %s", c.ID, orchNames[c.Orchestration]), ip, fingerprint, bootMode(c.Orchestration), c.Token)
 		for _, n := range bootFileNames(c) {
 			out["clients/"+n] = body
 		}

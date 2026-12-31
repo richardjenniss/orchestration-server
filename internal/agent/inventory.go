@@ -17,7 +17,8 @@ func CollectInventory(bootMAC string) proto.Inventory {
 	dmi := func(n string) string { return readFile("/sys/class/dmi/id/" + n) }
 	inv := proto.Inventory{Vendor: dmi("sys_vendor"), Product: dmi("product_name"), Serial: dmi("product_serial"),
 		BIOS: strings.TrimSpace(dmi("bios_vendor") + " " + dmi("bios_version")), Firmware: "bios",
-		MemoryBytes: meminfo()["MemTotal"], Disks: disks(), NICs: physicalNICs(), GPUs: []string{}}
+		MemoryBytes: meminfo()["MemTotal"], Disks: disks(), NICs: physicalNICs(), GPUs: []string{},
+		Board: strings.TrimSpace(dmi("board_vendor") + " " + dmi("board_name")), Modules: memoryModules(), Devices: devices()}
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		inv.Firmware = "uefi"
 	}
@@ -134,34 +135,45 @@ type lsblkDev struct {
 	Children []lsblkDev `json:"children"`
 }
 
-func disks() []proto.Disk {
+func blockDevices() []lsblkDev {
 	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,SERIAL,TRAN,ROTA,FSTYPE,LABEL").Output()
 	if err != nil {
-		return []proto.Disk{}
+		return nil
 	}
-	return parseDisks(out, stablePaths())
+	return parseBlock(out)
 }
 
-func parseDisks(b []byte, stable map[string]string) []proto.Disk {
-	res := []proto.Disk{}
+func parseBlock(b []byte) []lsblkDev {
 	var in struct {
 		Blockdevices []lsblkDev `json:"blockdevices"`
 	}
-	if json.Unmarshal(b, &in) != nil {
-		return res
+	json.Unmarshal(b, &in)
+	return in.Blockdevices
+}
+
+func disks() []proto.Disk { return listDisks(blockDevices(), stablePaths()) }
+
+func listDisks(in []lsblkDev, stable map[string]string) []proto.Disk {
+	res := []proto.Disk{}
+	path := func(name string) string {
+		if p := stable[name]; p != "" {
+			return p
+		}
+		return "/dev/" + name
 	}
-	for _, d := range in.Blockdevices {
+	for _, d := range in {
 		if d.Type != "disk" || d.Size == 0 || strings.HasPrefix(d.Name, "zram") || strings.HasPrefix(d.Name, "nbd") || strings.HasPrefix(d.Name, "fd") {
 			continue
 		}
-		x := proto.Disk{Name: d.Name, Path: stable[d.Name], Model: strings.TrimSpace(d.Model), Serial: d.Serial,
+		x := proto.Disk{Name: d.Name, Path: path(d.Name), Model: strings.TrimSpace(d.Model), Serial: d.Serial,
 			SizeBytes: d.Size, Transport: d.Tran, Rotational: d.Rota, BootDrive: d.Label == "ORCH-IPXE", Partitions: []proto.Partition{}}
-		if x.Path == "" {
-			x.Path = "/dev/" + d.Name
+		parts := d.Children
+		if len(parts) == 0 && d.FSType != "" {
+			parts = []lsblkDev{d} // a file system without a partition table
 		}
-		for _, p := range d.Children {
+		for _, p := range parts {
 			x.BootDrive = x.BootDrive || p.Label == "ORCH-IPXE"
-			x.Partitions = append(x.Partitions, proto.Partition{Name: p.Name, SizeBytes: p.Size, FSType: p.FSType, Label: p.Label})
+			x.Partitions = append(x.Partitions, proto.Partition{Name: p.Name, Path: path(p.Name), SizeBytes: p.Size, FSType: p.FSType, Label: p.Label})
 		}
 		res = append(res, x)
 	}
