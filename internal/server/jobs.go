@@ -20,6 +20,7 @@ type JobRecord struct {
 	File     string    `json:"file,omitempty"`
 	Method   string    `json:"method,omitempty"`
 	Storage  string    `json:"storage,omitempty"` // through this server: the storage it uses
+	VMDisk   bool      `json:"vmDisk,omitempty"`  // Drive is a disk of the VM that is a file or block storage
 }
 
 // live is the record with the client's current numbers.
@@ -46,8 +47,20 @@ func (c *Client) job(kind string) **JobRecord {
 	return &c.Test
 }
 
+// usesVMDisk tells that a job works with a disk of the VM while the VM is off.
+func (c *Client) usesVMDisk() bool {
+	for _, r := range []*JobRecord{c.Backup, c.Restore} {
+		if r != nil && r.VMDisk && r.State == proto.JobRunning {
+			return true
+		}
+	}
+	return false
+}
+
 // busy says why a client should not be restarted now.
-func (s *Server) busy(id int) error {
+func (s *Server) busy(id int) error { return s.busyWith(id, true) }
+
+func (s *Server) busyWith(id int, vm bool) error {
 	a := s.hub.get(id)
 	if a == nil {
 		return nil
@@ -59,7 +72,7 @@ func (s *Server) busy(id int) error {
 		return nil
 	case a.status.Install != nil && a.status.Install.State == proto.InstallRunning:
 		return errors.New("Windows is being installed on this client")
-	case a.status.VM.State != proto.VMStopped:
+	case vm && a.status.VM.State != proto.VMStopped:
 		return errors.New("the VM is still running on this client")
 	case a.status.SAN.Connected() > 0:
 		return errors.New("other computers are connected to this client's drives over iSCSI")

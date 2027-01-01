@@ -53,12 +53,13 @@ function edit(s, x, kind, refresh) {
   const rows = [field('Name', name)];
   let body = () => ({});
   if (x.kind === 'drives') {
-    const pick = targetPicker(s, x.targets), drives = select(x.drives, [['all', 'All internal drives'], ['system', 'Only the drives with an operating system']]), method = select(x.method, Object.entries(methods));
+    const pick = targetPicker(s, x.targets), drives = select(x.drives, [['all', 'All internal drives'], ['system', 'Only the drives with an operating system'], ['none', 'None, only disks of VMs']]), method = select(x.method, Object.entries(methods));
+    const vms = check('Also back up the disks of VMs that are files or on a NAS or SAN', x.vmDisks);
     const wake = check('Turn on clients that are off, and turn them off again afterwards', x.wake), hours = number(x.signedHours, { min: 0, max: 72 }), par = number(x.parallel, { min: 1, max: 50 });
-    rows.push(field('Clients', pick.el), field('Drives', drives, 'USB drives are never included.'), field('Method', method), field('If a client is off', wake),
+    rows.push(field('Clients', pick.el), field('Drives', drives, 'USB drives are never included. A VM on the client is shut down while its drives are copied, and started again.'), field('Disks of VMs', vms, 'The VM keeps running. The copy shows the disk as it was when the backup began, as after a power cut. The automatic method makes a VHDX file of it.'), field('Method', method), field('If a client is off', wake),
       field('Wait for people to sign out (hours)', hours, 'A PC that runs Windows or Linux restarts into the hypervisor for the backup and back afterwards, but only while nobody is signed in. If somebody still is after this time, the backup of that PC fails.'),
       field('Clients at the same time', par));
-    body = () => ({ targets: pick.value, drives: drives.value, method: method.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) });
+    body = () => ({ targets: pick.value, drives: drives.value, vmDisks: vms.input.checked, method: method.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) });
   } else if (x.kind === 'scan') {
     const sc = scanFields(s, x);
     rows.push(...sc.rows); body = () => sc.value;

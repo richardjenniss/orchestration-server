@@ -384,7 +384,11 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
+		start := a.startJob
+		if in.VMDisk != nil {
+			start = a.startDiskJob
+		}
+		return start(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
 			func(ctx context.Context, j *job) error { return a.backup(ctx, j, &in) })
 	case proto.CmdScan:
 		var in proto.StartScan

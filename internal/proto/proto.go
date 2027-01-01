@@ -421,6 +421,8 @@ type StartBackup struct {
 	Check    bool   `json:"check,omitempty"`
 	ClientID int    `json:"clientId,omitempty"`
 	Schedule string `json:"schedule,omitempty"`
+
+	VMDisk *VMDiskJob `json:"vmDisk,omitempty"` // in place of a drive. Then Source is VMDiskDevice
 }
 
 // StartRestore writes a backup to a drive, with a command like StartBackup's.
@@ -433,7 +435,17 @@ type StartRestore struct {
 	Dir       string     `json:"dir"`
 	File      string     `json:"file"` // below Dir, can be in a folder
 	Command   string     `json:"command"`
+	VMDisk    *VMDiskJob `json:"vmDisk,omitempty"` // in place of a drive
 }
+
+// VMDiskJob is a disk of the VM that a backup reads or a restore writes.
+type VMDiskJob struct {
+	Disk   VMDisk      `json:"disk"`
+	Source *DiskSource `json:"source,omitempty"` // nil while the VM runs
+}
+
+// VMDiskDevice is where the client shows such a disk for the time of the job.
+const VMDiskDevice = "/dev/nbd0"
 
 type ListBackups struct {
 	Device string `json:"device"` // a file system on the client's own drives

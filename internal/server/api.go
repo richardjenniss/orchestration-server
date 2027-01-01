@@ -240,6 +240,7 @@ type clientView struct {
 	Backup        *JobRecord       `json:"backup"`
 	Restore       *JobRecord       `json:"restore"`
 	Health        *healthView      `json:"health"`
+	VMDisks       []vmDiskView     `json:"vmDisks"` // that can be backed up, besides the drives
 	Scan          *JobRecord       `json:"scan"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
@@ -417,6 +418,7 @@ func (s *Server) view() stateView {
 				cv.Test, cv.Backup, cv.Restore, cv.Scan = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job), c.Scan.live(cv.Status.Job)
 			}
 		}
+		cv.VMDisks = s.vmDiskViews(st, c)
 		cv.Health = s.healthView(c.Health, c.ID)
 		cv.Health.Job = c.FirmwareJob
 		if cv.Status != nil {

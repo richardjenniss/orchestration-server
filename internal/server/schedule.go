@@ -26,10 +26,11 @@ type Schedule struct {
 	When    When    `json:"when"`
 	Targets Targets `json:"targets"` // of the kinds that visit clients
 
-	Drives      string `json:"drives"`      // DrivesAll or DrivesSystem
-	Wake        bool   `json:"wake"`        // turn clients on that are off
-	SignedHours int    `json:"signedHours"` // how long to wait for people to sign out
-	Parallel    int    `json:"parallel"`    // clients at the same time
+	Drives      string `json:"drives"`            // DrivesAll or DrivesSystem
+	VMDisks     bool   `json:"vmDisks,omitempty"` // also the disks of VMs that are files or block storage
+	Wake        bool   `json:"wake"`              // turn clients on that are off
+	SignedHours int    `json:"signedHours"`       // how long to wait for people to sign out
+	Parallel    int    `json:"parallel"`          // clients at the same time
 
 	// Backups.
 	Storage  string `json:"storage,omitempty"`
@@ -56,6 +57,7 @@ const (
 const (
 	DrivesAll    = "all"
 	DrivesSystem = "system"
+	DrivesNone   = "none" // only disks of VMs
 )
 
 // When is a time that comes again, by the clock of State.zone.
@@ -211,11 +213,12 @@ func (x *Schedule) validate(st *State) error {
 				return err
 			}
 		}
+		x.VMDisks = false
 		x.Targets, x.Method, x.Drives, x.Wake, x.Engine, x.Thorough = Targets{}, "", "", false, "", false
 		return nil
 	}
 	x.Password, x.Engine, x.Thorough = "", "", false
-	if x.Drives != DrivesAll && x.Drives != DrivesSystem {
+	if x.Drives != DrivesAll && x.Drives != DrivesSystem && (x.Drives != DrivesNone || !x.VMDisks) {
 		return errors.New("choose the drives")
 	}
 	if x.Method != "" && !image.Known(x.Method) {
@@ -228,7 +231,7 @@ func (x *Schedule) validateScan(st *State) error {
 	if x.Engine != EngineClam && x.Engine != EngineDefender {
 		return errors.New("choose the virus scanner")
 	}
-	x.Storage, x.Method, x.Keep, x.Password, x.Drives, x.Act = "", "", 0, "", "", ""
+	x.Storage, x.Method, x.Keep, x.Password, x.Drives, x.Act, x.VMDisks = "", "", 0, "", "", "", false
 	return x.validateVisit(st)
 }
 
@@ -594,7 +597,7 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 		return
 	}
 	v := *r.Visits[client]
-	save := func() { s.updateRun(run, func(r *Run) { y := v; r.Visits[client] = &y }) }
+	saveVisit := func() { s.updateRun(run, func(r *Run) { y := v; r.Visits[client] = &y }) }
 	note := func(t string) {
 		if r := s.store.Get().run(run); r != nil && slices.ContainsFunc(r.Items, func(i *RunItem) bool { return i.Client == client && i.open() && i.Note != t }) {
 			s.updateRun(run, func(r *Run) {
@@ -637,7 +640,7 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 		if s.ctx.Err() != nil {
 			return
 		}
-		s.giveBack(client, &v, save)
+		s.giveBack(client, &v, saveVisit)
 		for _, i := range made { // the client needn't wait for this
 			if err := s.prune(x, &i); err != nil {
 				s.events.add(client, "Delete old backups", err)
@@ -647,12 +650,21 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 	if running := slices.ContainsFunc(r.Items, func(i *RunItem) bool { return i.Client == client && i.Job != "" && i.open() }); !running {
 		o := visitOptions{wake: x.Wake, signed: time.Duration(x.SignedHours) * time.Hour, note: note}
 		visit := s.arrive
+		if x.VMDisks {
+			visit = s.reach // the VM can run while its own disks are copied
+		}
 		if x.Engine == EngineDefender {
 			visit = s.wakeWindows
 		}
-		if err := visit(ctx, client, &v, save, o); err != nil {
+		if err := visit(ctx, client, &v, saveVisit, o); err != nil {
 			fail(err)
 			return
+		}
+		if x.VMDisks && v.Woke { // nobody uses the VM that started with the client
+			if err := s.freeDrives(ctx, client, &v, saveVisit, o); err != nil {
+				fail(err)
+				return
+			}
 		}
 		note("")
 		if x.Kind == SchedDrives {
@@ -678,6 +690,17 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 				case x.Kind == schedAct:
 					return s.actItem(ctx, x, i)
 				}
+				if x.VMDisks && i.Job == "" {
+					var err error
+					if strings.HasPrefix(i.Drive, vmDiskPrefix) {
+						err = s.awaitIdle(ctx, client, visitOptions{note: note})
+					} else {
+						err = s.freeDrives(ctx, client, &v, saveVisit, visitOptions{signed: time.Duration(x.SignedHours) * time.Hour, note: note})
+					}
+					if err != nil {
+						return err
+					}
+				}
 				return s.backupDrive(ctx, x, i, save)
 			})
 			if x.Kind != SchedDrives {
@@ -702,10 +725,18 @@ func (s *Server) listDrives(run string, client int, x *Schedule) error {
 			return nil
 		}
 		var l []*RunItem
+		if x.VMDisks { // first, because the VM may be shut down for the drives
+			for _, d := range s.vmDiskViews(st, c) {
+				l = append(l, &RunItem{Client: client, ClientName: c.Name, Drive: d.Path, Name: d.Label, State: proto.JobWaiting})
+			}
+		}
 		for _, d := range c.drivesOf(x.Drives) {
 			l = append(l, &RunItem{Client: client, ClientName: c.Name, Drive: d.Path, Name: diskName(d), State: proto.JobWaiting})
 		}
 		if len(l) == 0 {
+			if x.Drives == DrivesNone {
+				return errors.New("the VM of this client has no disks of its own, only drives of the client or none")
+			}
 			return errors.New("no drive with data was found on the client")
 		}
 		r.Items[n] = l[0]
@@ -758,13 +789,21 @@ func (s *Server) startDriveBackup(x *Schedule, i *RunItem) error {
 	if c == nil {
 		return errors.New("the client was deleted")
 	}
-	d := c.disk(i.Drive)
-	if d == nil {
-		return errors.New("the drive is not in this client any more")
-	}
-	method := x.Method
-	if method == "" {
-		method = autoMethod(*d)
+	method, name, source := x.Method, "", i.Drive
+	if id, ok := strings.CutPrefix(i.Drive, vmDiskPrefix); ok {
+		name, source = "vm-"+id, proto.VMDiskDevice
+		if method == "" {
+			method = image.QemuImg
+		}
+	} else {
+		d := c.disk(i.Drive)
+		if d == nil {
+			return errors.New("the drive is not in this client any more")
+		}
+		name = d.Name
+		if method == "" {
+			method = autoMethod(*d)
+		}
 	}
 	targets := s.backupTargets(st, c)
 	k := slices.IndexFunc(targets, func(t BackupTarget) bool { return t.ID == "storage:"+x.Storage })
@@ -781,10 +820,10 @@ func (s *Server) startDriveBackup(x *Schedule, i *RunItem) error {
 		}
 		return fmt.Errorf("storage %q has too little space: %s are free, and the last backup of this drive had %s", t.Name, sizeText(t.Free), sizeText(need))
 	}
-	file := fmt.Sprintf("%s-%s-%s", c.Name, d.Name, time.Now().In(st.zone()).Format("20060102-1504"))
+	file := fmt.Sprintf("%s-%s-%s", c.Name, name, time.Now().In(st.zone()).Format("20060102-1504"))
 	_, ext := standardBackup(method, "", "")
 	file += ext
-	command, _ := standardBackup(method, i.Drive, t.Dir+"/"+file)
+	command, _ := standardBackup(method, source, t.Dir+"/"+file)
 	in := &backupRequest{Drive: i.Drive, Target: t.ID, File: file, Method: method, Command: command, schedule: x.ID}
 	j, err := s.planBackup(i.Client, in)
 	if err != nil {

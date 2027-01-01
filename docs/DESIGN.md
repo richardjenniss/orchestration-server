@@ -105,6 +105,18 @@ Windows refuses to attach a VHDX file with the sparse flag. The client therefore
 `nosparse`, and writes to NTFS drives with the kernel's own driver and `disable_sparse`, because ntfs-3g sets the
 flag on growing files.
 
+### Disks of the VM
+
+A disk of the VM that is a file or on a SAN (`vm:disk0` in a request) is attached as `/dev/nbd0` with `qemu-nbd` for the
+time of a backup or restore, so the same commands and methods work (`internal/agent/diskcopy.go`). While the VM is
+off, the server reserves the disk as for a start of the VM, so that nobody else writes to it.
+
+A backup also works while the VM runs. The agent asks QEMU to keep what the VM overwrites (`blockdev-backup` with
+`sync=none` into a temporary QCOW2 file beside the backup), and reads the state of that moment from QEMU over
+NBD. It is like the disk after a power cut: file systems with a journal recover, but what programs had only in memory is missing.
+If QEMU drops that job, because the VM ended or the target is full, newer data would show through, so the backup fails. A
+whole drive of the client still needs the VM to be off.
+
 ### From Windows and back
 
 A backup or restore for a PC that runs Windows is checked right away, saved with the client (`Waiting`), and the next
@@ -367,7 +379,8 @@ is reported instead of made up for, because a late start would shut down VMs whi
 `visit.go` borrows a client and gives it back. It turns the client on, or restarts it from its own system into the
 hypervisor once nobody is signed in, waits for other jobs, and shuts the VM down properly. It never forces
 anything. What it did is kept in `Visit`, and undone in the end: off again, back into its own system, or the VM started
-again. While it lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
+again. Disks of the VM that are files or on a SAN come first, while the VM runs, and it is shut down only if drives of the
+client follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
 
 A scheduled backup is read again before it counts. The client drops the file from its memory first, so that it
 comes from the storage. VHDX and dd files are compared with the drive, and the partition

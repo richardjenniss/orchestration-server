@@ -28,7 +28,8 @@ type driveJob struct {
 	write     bool
 	rec       *JobRecord
 	data      func(share *proto.ISOSource) any
-	plan      string // of a backup: the command to offer again
+	vmDisk    *proto.VMDiskJob // a disk of the VM in place of a drive
+	plan      string           // of a backup: the command to offer again
 }
 
 // WaitingJob is a request that waits for the PC to restart.
@@ -84,8 +85,22 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	if s.hub.get(id) == nil {
 		return errOffline
 	}
-	if err := s.busy(id); err != nil {
+	live := j.vmDisk != nil && j.rec.Kind == proto.JobBackup // the VM can go on
+	if err := s.busyWith(id, !live); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
+	}
+	if a := s.hub.get(id); j.vmDisk != nil && a != nil && !a.vmRuns() {
+		if c := s.store.Get().client(id); c != nil && !c.hasDisk(&j.vmDisk.Disk) {
+			return errors.New("this disk is made when the VM starts for the first time. Start it once")
+		}
+		// Reserves the disk, so that no other VM writes to it.
+		s.setStarting(id, true)
+		defer s.setStarting(id, false)
+		src, err := s.openDisks(id, &proto.VMConfig{Disks: []proto.VMDisk{j.vmDisk.Disk}})
+		if err != nil {
+			return err
+		}
+		j.vmDisk.Source = src[j.vmDisk.Disk.ID]
 	}
 	share, storage, err := s.shareFor(id, j.storage, j.write)
 	if err != nil {

@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
+	"github.com/coder/websocket/wsjson"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -225,4 +227,107 @@ func TestSettingsSchedule(t *testing.T) {
 	if b, _ := json.Marshal(s.store.Get().schedulesView()); strings.Contains(string(b), "long password") {
 		t.Error("the password is shown")
 	}
+}
+
+// The disk of a VM that is a file is copied while the VM runs, and the drives
+// after the VM was shut down.
+func TestScheduledVMDisks(t *testing.T) {
+	s, url, dir, id := schedServer(t)
+	h := s.localOnly(s.api())
+	body := `{"name":"VMs","kind":"drives","when":{"every":"day","at":"02:00"},"targets":{"clients":[100]},"drives":"none","vmDisks":%v,"parallel":1,"keep":1,"storage":"s00000001"}`
+	if w := do(t, h, "PUT", "/api/schedules/"+id, fmt.Sprintf(body, false)); w.Code == 200 {
+		t.Error("a schedule without drives was accepted")
+	}
+	disk := proto.VMDisk{ID: "disk1", Kind: proto.DiskLocal, Bus: "sata", Path: "/dev/sdx1", File: "a.qcow2", Format: "qcow2"}
+	s.store.Update(func(st *State) error {
+		c := st.client(100)
+		c.VM.AutoStart = false
+		c.VM.Disks = append(c.VM.Disks, disk, proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskLocal, File: "x.iso"})
+		st.schedule(id).VMDisks, st.schedule(id).Method = true, image.DD
+		return nil
+	})
+	writeBackup(t, dir, "old.img.zst", image.Info{Format: 1, Method: image.DD, Made: time.Now().Add(-time.Hour), Schedule: id, ClientID: 100, Source: "vm:disk1"})
+	s.store.Update(func(st *State) error { st.schedule(id).Keep = 1; return nil })
+
+	c := s.store.Get().client(100)
+	if l := c.drivesOf(DrivesNone); len(l) != 0 || len(c.drivesOf(DrivesAll)) == 0 {
+		t.Errorf("drives of a schedule for VM disks only: %v", l)
+	}
+	pc := connectClient(t, s, url, false, false)
+	cfg := s.store.Get().client(100).VM
+	report := func(state string, j *proto.JobStatus) {
+		b, _ := json.Marshal(proto.Status{VM: proto.VMStatus{State: state, Config: &cfg}, Job: j})
+		wsjson.Write(t.Context(), pc.ws, proto.Message{Type: proto.MsgStatus, Data: b})
+	}
+	report(proto.VMRunning, &proto.JobStatus{})
+	until(t, "not running", func() bool { return s.hub.get(100).vmRuns() })
+	run, err := s.newRun(id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in proto.StartBackup
+	if n := pc.command(&in); n != proto.CmdBackup || in.VMDisk == nil || in.VMDisk.Disk.ID != "disk1" || in.VMDisk.Source != nil || in.Source != proto.VMDiskDevice ||
+		in.Method != image.DD || !strings.Contains(in.Command, proto.VMDiskDevice) || !strings.Contains(in.File, "-vm-disk1-") {
+		t.Fatalf("%s %+v", n, in)
+	}
+	until(t, "not started", func() bool { b := s.store.Get().client(100).Backup; return b != nil && b.State == proto.JobRunning })
+	writeBackup(t, dir, in.File, image.Info{Format: 1, Method: image.DD, Made: time.Now(), Schedule: id, ClientID: 100, Source: "vm:disk1"})
+	report(proto.VMRunning, &proto.JobStatus{ID: in.ID, Kind: proto.JobBackup, State: proto.JobPassed, Bytes: 5})
+	if n := pc.command(&struct{}{}); n != proto.CmdVMShutdown {
+		t.Fatal(n)
+	}
+	report(proto.VMStopped, &proto.JobStatus{ID: in.ID, Kind: proto.JobBackup, State: proto.JobPassed, Bytes: 5})
+	var in2 proto.StartBackup
+	if n := pc.command(&in2); n != proto.CmdBackup || in2.VMDisk != nil || in2.Source == proto.VMDiskDevice {
+		t.Fatalf("%s %+v", n, in2)
+	}
+	until(t, "not started", func() bool { return s.store.Get().client(100).Backup.ID == in2.ID })
+	writeBackup(t, dir, in2.File, image.Info{Format: 1, Method: in2.Method, Made: time.Now(), Schedule: id, ClientID: 100, Source: in2.Source})
+	s.store.Update(func(st *State) error { c := st.client(100); c.VM.Disks = c.VM.Disks[:1]; return nil }) // the made-up one can't start
+	report(proto.VMStopped, &proto.JobStatus{ID: in2.ID, Kind: proto.JobBackup, State: proto.JobPassed, Bytes: 5})
+	if n := pc.command(&struct{}{}); n != proto.CmdVMStart {
+		t.Fatal(n)
+	}
+	until(t, "not finished", func() bool { return s.store.Get().run(run).State == proto.JobPassed })
+	until(t, "the old one is still there", func() bool { _, err := os.Stat(filepath.Join(dir, "old.img.zst")); return os.IsNotExist(err) })
+}
+
+// While the VM is off, its disk is reserved until the backup ends.
+func TestVMDiskReserved(t *testing.T) {
+	s, url, _, _ := schedServer(t)
+	s.store.Update(func(st *State) error {
+		st.client(100).VM.AutoStart = false
+		st.client(100).VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s00000001", File: "a.qcow2", Format: "qcow2"}}
+		return nil
+	})
+	pc := connectClient(t, s, url, false, false)
+	pc.report(proto.JobStatus{})
+	until(t, "no status", func() bool { a := s.hub.get(100); a.mu.Lock(); defer a.mu.Unlock(); return a.status != nil })
+	views := s.vmDiskViews(s.store.Get(), s.store.Get().client(100))
+	if len(views) != 1 || views[0].Path != "vm:disk0" {
+		t.Fatalf("%+v", views)
+	}
+	r := driveRequest{Restore: &restoreRequest{From: "storage:s00000001", File: "a.vhdx", Method: image.QemuImg, Drive: "vm:disk0", DriveModel: "another", Command: "x"}}
+	if err := s.startDriveJob(100, r); err == nil {
+		t.Error("restored to another disk")
+	}
+	r.Restore.DriveModel = views[0].Label
+	done := make(chan error, 1)
+	go func() { done <- s.startDriveJob(100, r) }()
+	var in proto.StartRestore
+	if n := pc.command(&in); n != proto.CmdRestore || in.VMDisk == nil || in.VMDisk.Source == nil || in.Target != proto.VMDiskDevice {
+		t.Fatalf("%s %+v", n, in)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	pc.report(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore, State: proto.JobRunning})
+	time.Sleep(50 * time.Millisecond)
+	if len(s.store.Get().client(100).Uses) != 1 {
+		t.Error("the disk is free during the restore")
+	}
+	pc.report(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore, State: proto.JobPassed})
+	until(t, "not finished", func() bool { return s.store.Get().client(100).Restore.State == proto.JobPassed })
+	pc.report(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore, State: proto.JobPassed})
+	until(t, "the disk stays reserved", func() bool { return len(s.store.Get().client(100).Uses) == 0 })
 }

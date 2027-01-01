@@ -126,6 +126,35 @@ func durationText(d time.Duration) string {
 // arrive brings a client into our Linux with no VM running. It can be called
 // again after a restart of this server. save keeps v.
 func (s *Server) arrive(ctx context.Context, id int, v *Visit, save func(), o visitOptions) error {
+	if err := s.reach(ctx, id, v, save, o); err != nil {
+		return err
+	}
+	return s.freeDrives(ctx, id, v, save, o)
+}
+
+// awaitIdle waits for other work on the client. Its VM can run.
+func (s *Server) awaitIdle(ctx context.Context, id int, o visitOptions) error {
+	return s.wait(ctx, visitBusy, errors.New("the client was busy for hours"), func() (bool, error) {
+		a := s.hub.get(id)
+		if a == nil {
+			return false, nil
+		}
+		a.mu.Lock()
+		known := a.status != nil
+		a.mu.Unlock()
+		if a.mode == proto.ModeStorage {
+			return false, errors.New("the client runs as iSCSI storage, so it has no VM")
+		}
+		err := s.busyWith(id, false)
+		if err != nil {
+			o.note("Waits, because " + err.Error())
+		}
+		return known && err == nil, nil
+	})
+}
+
+// reach brings a client into our Linux. Its VM goes on if it runs there.
+func (s *Server) reach(ctx context.Context, id int, v *Visit, save func(), o visitOptions) error {
 	c := s.store.Get().client(id)
 	if c == nil {
 		return errors.New("the client was deleted")
@@ -150,7 +179,7 @@ func (s *Server) arrive(ctx context.Context, id int, v *Visit, save func(), o vi
 			return err
 		}
 	}
-	return s.freeDrives(ctx, id, v, save, o)
+	return s.awaitIdle(ctx, id, o)
 }
 
 func (s *Server) wakeIntoHypervisor(ctx context.Context, id int, v *Visit, save func(), o visitOptions) error {
@@ -351,7 +380,7 @@ func (s *Server) giveBack(id int, v *Visit, save func()) {
 
 // drivesOf lists a client's own drives that a scheduled job is for.
 func (c *Client) drivesOf(which string) []proto.Disk {
-	if c.Inventory == nil {
+	if c.Inventory == nil || which == DrivesNone {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(c.Inventory.Disks), func(d proto.Disk) bool {
