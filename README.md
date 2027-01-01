@@ -68,10 +68,21 @@ to the server and opens no port. To remove it later, run `sudo orch-linux-agent 
 Windows that the server installs has the **Windows agent**. For other PCs on the client network, open **Software**,
 press **Set up another PC** and run the command shown there on that PC. Under **Software** you then add winget packages,
 such as `7zip.7zip`, group them into package lists, and install them on any of these PCs. You can also install Windows
-updates and run your own PowerShell commands. Jobs for a PC that is off wait until its Windows starts. The Windows wizard
-can install a package list at the end of the setup.
+updates and run your own PowerShell commands. Jobs for a PC that is off wait until its Windows starts.
 
-Software and updates come from the internet, so set a router under **Network** first.
+winget packages and Windows Update need the internet, so set a router under **Network** first. A package can also be a
+**file from a storage**: a downloaded Windows update (`.msu`, `.cab`) or an installer (`.msi`, `.exe`). The PC loads it
+from this server, so a big update is downloaded from Microsoft only once. If Microsoft's
+update catalog offers several files for one update, put them all into one package, the oldest first. For an `.exe` you type the option that makes it silent, such as `/S`.
+
+The step **Updates and software** of the Windows wizard installs update files, then Windows updates (with optional
+updates and drivers if you want them), then a package list, all by itself once Windows is ready.
+
+Under **Saved commands** the server comes with commands that harden Windows 10 and 11 on a stand-alone PC along the lines
+of CIS Level 1. They can also only check, they list each setting, and each has a command that undoes it. Try them on one
+PC first. They leave out Secure Boot, BitLocker, TPM and what would stop the agent, winget or Windows Update. The
+sign-in rules (passwords of 14 characters, lockout, screen lock) are a command of their own. They are not made or checked
+by the Center for Internet Security, and are no proof of compliance.
 
 ## What it does
 
@@ -92,7 +103,8 @@ Software and updates come from the internet, so set a router under **Network** f
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Linux | The server installs Debian Server 13 with CIS Level 1 hardening on a client's own drive over the network, without questions, with an agent for restart, shut down, usage and commands. |
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
-| Software | winget packages and package lists, installed silently on one or more PCs, with a result for each package. |
+| Software | winget packages, files from a storage (`.msu`, `.cab`, `.msi`, `.exe`) and package lists, installed silently on one or more PCs, with a result for each package. |
+| Hardening | Ready-made commands that check, apply and undo up to 270 Windows settings along the lines of CIS Level 1. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
 | GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |

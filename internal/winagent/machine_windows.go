@@ -257,14 +257,32 @@ func (w *windowsPC) userApps() map[string]bool {
 // run puts the program and everything it starts into a job object, so that
 // all of it can be ended.
 func (w *windowsPC) run(ctx context.Context, env []string, line func(string), name string, args ...string) (int, error) {
+	return runCommand(ctx, env, line, exec.Command(name, args...))
+}
+
+func (w *windowsPC) runLine(ctx context.Context, line func(string), name, args string) (int, error) {
+	cmd := exec.Command(name)
+	cmd.Dir = filepath.Dir(name)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: strings.TrimSpace(syscall.EscapeArg(name) + " " + args)}
+	return runCommand(ctx, nil, line, cmd)
+}
+
+func (w *windowsPC) build() int {
+	n, _ := strconv.Atoi(regString(`SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "CurrentBuild"))
+	return n
+}
+
+func runCommand(ctx context.Context, env []string, line func(string), cmd *exec.Cmd) (int, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer windows.CloseHandle(job)
-	cmd := exec.Command(name, args...)
 	cmd.Env = append(os.Environ(), env...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow, cmd.SysProcAttr.CreationFlags = true, windows.CREATE_NO_WINDOW|windows.CREATE_SUSPENDED
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	cmd.WaitDelay = 5 * time.Second // a program it left behind may still hold the output

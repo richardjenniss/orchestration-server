@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ type winConn struct {
 	pump   sync.Mutex // one job is handed over at a time
 	status *proto.WinStatus
 	setup  time.Time // when Windows was first seen without its setup running
+	old    bool      // the agent is another version and replaces itself now
 }
 
 type winHub struct {
@@ -275,7 +277,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := wel.ClientID
-	conn := &winConn{agentConn: &agentConn{ws: ws, mode: "windows", ip: ip, version: hello.Version, since: time.Now(), pending: map[string]chan proto.Message{}}}
+	conn := &winConn{old: hello.SHA256 != "" && wel.SHA256 != "" && hello.SHA256 != wel.SHA256, agentConn: &agentConn{ws: ws, mode: "windows", ip: ip, version: hello.Version, since: time.Now(), pending: map[string]chan proto.Message{}}}
 	s.win.mu.Lock()
 	old := s.win.m[id]
 	s.win.m[id] = conn
@@ -337,6 +339,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			s.windowsSeen(id, time.Duration(st.UptimeSec)*time.Second)
 			s.winDeployed(id, conn)
 			s.trackWinJob(id, conn, st.Job)
+			s.settleDeploy(id)
 			go s.pumpWindows(id)
 		case proto.MsgResult:
 			conn.mu.Lock()
@@ -411,9 +414,10 @@ func (s *Server) winDeployed(id int, conn *winConn) {
 	s.deployReady(id, c.Deploy.ID)
 }
 
-// deployReady marks the installation as finished and starts with the software.
+// deployReady notes that Windows has set itself up, and puts the updates and
+// the software in line.
 func (s *Server) deployReady(id int, deploy string) {
-	var missing error
+	var problem error
 	err := s.updateDeploy(id, deploy, func(c *Client, d *Deploy) error {
 		if d.Stage != DeployStarting {
 			return errors.New("not starting")
@@ -425,28 +429,130 @@ func (s *Server) deployReady(id int, deploy string) {
 		return
 	}
 	s.events.add(id, s.store.Get().client(id).Deploy.system()+" is ready", nil)
-	err = s.store.Update(func(st *State) error {
-		c := st.client(id)
-		if c == nil || c.Deploy == nil || c.Deploy.Software == "" {
+	sw := s.store.Get().Software
+	err = s.updateDeploy(id, deploy, func(c *Client, d *Deploy) error {
+		var jobs []*WinRecord
+		if jobs, problem = d.jobs(sw); len(jobs) == 0 {
 			return nil
 		}
-		l := st.Software.list(c.Deploy.Software)
-		if l == nil || c.Windows == nil {
-			missing = errors.New("the package list was removed, or the agent is missing")
+		if c.Windows == nil {
+			problem = errors.New("the agent is missing")
 			return nil
 		}
-		j := &WinRecord{Job: proto.WinJob{Kind: proto.WinSoftware, Packages: st.Software.packages(l.Packages)}, Name: "Package list " + l.Name}
-		if len(j.Job.Packages) == 0 {
-			return nil
+		for _, j := range jobs {
+			j.Deploy = d.ID
+			c.Windows.add(j)
 		}
-		c.Windows.add(j)
+		d.stage(DeployFinishing)
 		return nil
 	})
-	if err = errors.Join(err, missing); err != nil {
-		s.events.add(id, "Install the package list", err)
-		return
+	if err = errors.Join(err, problem); err != nil {
+		s.events.add(id, "Install updates and software", err)
 	}
 	go s.pumpWindows(id)
+}
+
+// jobs are what a new Windows gets, in this order: updates from files, so that
+// Windows Update doesn't load them again, then Windows Update, then software.
+func (d *Deploy) jobs(sw *Software) ([]*WinRecord, error) {
+	var out []*WinRecord
+	var err error
+	files := sw.updateFiles(d.UpdateFiles)
+	var rest []proto.WinPackage
+	name := ""
+	if d.Software != "" {
+		if l := sw.list(d.Software); l == nil {
+			err = errors.New("the package list was removed")
+		} else {
+			name = "Package list " + l.Name
+			for _, p := range sw.packages(l.Packages) {
+				if !p.IsUpdate() {
+					rest = append(rest, p)
+				} else if !slices.ContainsFunc(files, func(x proto.WinPackage) bool { return x.ID == p.ID }) {
+					files = append(files, p)
+				}
+			}
+		}
+	}
+	if len(files) > 0 {
+		out = append(out, &WinRecord{Name: "Update files", Job: proto.WinJob{Kind: proto.WinSoftware, Packages: files, Restart: proto.RestartAlways}})
+	}
+	if d.Updates != nil {
+		out = append(out, &WinRecord{Name: "Windows updates", Job: proto.WinJob{Kind: proto.WinUpdates, Updates: d.Updates}})
+	}
+	if len(rest) > 0 {
+		out = append(out, &WinRecord{Name: name, Job: proto.WinJob{Kind: proto.WinSoftware, Packages: rest, Restart: proto.RestartAuto}})
+	}
+	return out, err
+}
+
+// settleDeploy ends an installation when its updates and software are done.
+func (s *Server) settleDeploy(id int) {
+	done := func(c *Client) bool {
+		return c != nil && c.Deploy != nil && c.Deploy.Stage == DeployFinishing && (c.Windows == nil ||
+			!slices.ContainsFunc(c.Windows.Jobs, func(r *WinRecord) bool { return r.Deploy == c.Deploy.ID && r.open() }))
+	}
+	c := s.store.Get().client(id)
+	if !done(c) {
+		return
+	}
+	if s.updateDeploy(id, c.Deploy.ID, func(c *Client, d *Deploy) error {
+		if !done(c) {
+			return errors.New("not done")
+		}
+		d.stage(DeployReady)
+		return nil
+	}) == nil {
+		s.events.add(id, "Updates and software of the new Windows are done", nil)
+	}
+}
+
+// handleWinFile hands out a file that belongs to the PC's running job.
+func (s *Server) handleWinFile(w http.ResponseWriter, r *http.Request) {
+	t, st := bearer(r), s.store.Get()
+	f := proto.WinFile{Storage: r.PathValue("storage"), Path: r.PathValue("path")}
+	i := slices.IndexFunc(st.Clients, func(c *Client) bool {
+		if c.Windows == nil || !tokenRE.MatchString(t) || c.Windows.Token != t {
+			return false
+		}
+		j := c.Windows.running()
+		return j != nil && slices.ContainsFunc(j.Job.Packages, func(p proto.WinPackage) bool { return slices.Contains(p.Files, f) })
+	})
+	if i < 0 {
+		http.Error(w, "this PC has no job that needs the file", http.StatusForbidden)
+		return
+	}
+	x := st.storage(f.Storage)
+	if x == nil {
+		http.Error(w, "the storage was removed from the server", http.StatusNotFound)
+		return
+	}
+	if l := s.storage.Live(x.ID); !l.Online {
+		http.Error(w, fmt.Sprintf("storage %q is not available: %s", x.Name, l.Error), http.StatusServiceUnavailable)
+		return
+	}
+	root, err := os.OpenRoot(filepath.Join(s.cfg.StorageDir, x.ID))
+	if err != nil {
+		http.Error(w, "the storage can't be read", http.StatusServiceUnavailable)
+		return
+	}
+	defer root.Close()
+	file, err := root.Open(f.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		http.Error(w, fmt.Sprintf("it is not on storage %q any more", x.Name), http.StatusNotFound)
+		return
+	}
+	var fi os.FileInfo
+	if err == nil {
+		defer file.Close()
+		fi, err = file.Stat()
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		http.Error(w, "the file can't be read", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeContent(w, r, "", fi.ModTime(), file)
 }
 
 // ---- jobs ----
@@ -459,6 +565,7 @@ type WinRecord struct {
 	Created  time.Time          `json:"created"`
 	Started  time.Time          `json:"started"`
 	Finished time.Time          `json:"finished"`
+	Deploy   string             `json:"deploy,omitempty"` // part of this installation
 	// AfterStart lets the job wait for a start of Windows after Created.
 	AfterStart bool `json:"afterStart,omitempty"`
 	Linux      bool `json:"linux,omitempty"` // for a client with two systems: the one it was made for
@@ -469,6 +576,7 @@ const (
 	keepWinJobs   = 20
 	maxWinWaiting = 10
 	maxRounds     = 4 // searches for updates after a restart
+	setupRounds   = 8 // the same in a new Windows
 )
 
 func (p *WinPC) running() *WinRecord {
@@ -517,6 +625,12 @@ func (p *WinPC) add(r *WinRecord) {
 	}
 }
 
+// moveAfter takes r out of line and puts it right behind another one.
+func (p *WinPC) moveAfter(r, other *WinRecord) {
+	p.Jobs = slices.DeleteFunc(p.Jobs, func(x *WinRecord) bool { return x == r })
+	p.Jobs = slices.Insert(p.Jobs, slices.Index(p.Jobs, other)+1, r)
+}
+
 // updateWinJob changes one record.
 func (s *Server) updateWinJob(id int, job string, fn func(*WinPC, *WinRecord) error) error {
 	return s.store.Update(func(st *State) error {
@@ -549,7 +663,15 @@ func (s *Server) pumpWindows(id int) {
 	if c.Waiting != nil {
 		return // the PC is about to restart
 	}
+	if conn.old && time.Since(conn.since) < 10*time.Minute {
+		return // the newer agent takes the job, as this one may not know all of it
+	}
 	started := time.Now().Add(-time.Duration(st.UptimeSec) * time.Second)
+	if slices.ContainsFunc(c.Windows.Jobs, func(r *WinRecord) bool {
+		return r.Status.Restart == proto.RestartStarted && r.Finished.After(started) && time.Since(r.Finished) < 10*time.Minute
+	}) {
+		return // it restarts any moment
+	}
 	i := slices.IndexFunc(c.Windows.Jobs, func(r *WinRecord) bool {
 		return r.Status.State == proto.JobWaiting && r.Linux == c.Windows.Linux && !(r.AfterStart && started.Before(r.Created))
 	})
@@ -566,7 +688,16 @@ func (s *Server) pumpWindows(id int) {
 	}) != nil {
 		return
 	}
-	err := s.winCommand(id, proto.CmdWinJob, r.Job)
+	job := r.Job
+	var err error
+	if job.Builtin != "" {
+		if job.Script = builtinScript(job.Builtin, job.CheckOnly); job.Script == "" {
+			err = errors.New("this server does not have this command any more")
+		}
+	}
+	if err == nil {
+		err = s.winCommand(id, proto.CmdWinJob, job)
+	}
 	s.events.add(id, "Start: "+r.Name, err)
 	if err == nil {
 		return
@@ -609,10 +740,22 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 		}
 		r.Status, r.Finished = *j, time.Now()
 		done := slices.ContainsFunc(j.Items, func(x proto.WinItem) bool { return x.State == proto.JobPassed })
-		if u := r.Job.Updates; u != nil && j.Restart == proto.RestartStarted && done && r.Round < maxRounds-1 {
-			// Some updates only show up after others were installed.
-			again = true
-			p.add(&WinRecord{Job: proto.WinJob{Kind: r.Job.Kind, Updates: u}, Name: "Windows updates after the restart", AfterStart: true, Round: r.Round + 1})
+		// Some updates only show up after others were installed.
+		restarts := j.Restart == proto.RestartStarted
+		if u := r.Job.Updates; u != nil && j.State != proto.JobCanceled {
+			next := &WinRecord{Job: proto.WinJob{Kind: r.Job.Kind, Updates: u}, Name: "Windows updates, next round", AfterStart: restarts, Round: r.Round + 1, Deploy: r.Deploy}
+			if restarts {
+				next.Name = "Windows updates after the restart"
+			}
+			if r.Deploy == "" {
+				again = restarts && done && next.Round < maxRounds
+			} else {
+				again = (restarts || done) && next.Round < setupRounds
+			}
+			if again {
+				p.add(next)
+				p.moveAfter(next, r)
+			}
 		}
 		return nil
 	})
@@ -628,7 +771,25 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 		s.events.add(id, r.Name, errors.New(j.Error))
 	}
 	if again {
-		s.events.add(id, "Windows restarts, and then looks for more updates", nil)
+		what := "Windows looks for more updates"
+		if j.Restart == proto.RestartStarted {
+			what = "Windows restarts, and then looks for more updates"
+		}
+		s.events.add(id, what, nil)
+	}
+	if r.Deploy != "" && j.State == proto.JobFailed {
+		s.updateDeploy(id, r.Deploy, func(_ *Client, d *Deploy) error {
+			n := len(d.Notes)
+			for _, x := range j.Items {
+				if x.State == proto.JobFailed && x.Detail != "" {
+					d.Notes = append(d.Notes, x.Name+": "+x.Detail)
+				}
+			}
+			if len(d.Notes) == n {
+				d.Notes = append(d.Notes, r.Name+": "+j.Error)
+			}
+			return nil
+		})
 	}
 }
 
@@ -687,6 +848,7 @@ func (s *Server) cancelWinJob(id int, job string) error {
 	if r.Status.State == proto.JobRunning {
 		return s.winCommand(id, proto.CmdWinCancel, proto.WinCancel{ID: job})
 	}
+	defer s.settleDeploy(id)
 	return s.updateWinJob(id, job, func(_ *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobWaiting {
 			return errors.New("this job has just started. Cancel it again")
@@ -710,6 +872,7 @@ type winJobView struct {
 	Seconds  int64          `json:"seconds"`
 	Counts   map[string]int `json:"counts"` // items by state
 	AfterRun bool           `json:"afterStart"`
+	Deploy   string         `json:"deploy"`
 }
 
 type winView struct {
@@ -755,7 +918,7 @@ func (s *Server) winView(c *Client) *winView {
 	for _, r := range slices.Backward(p.Jobs) {
 		r = r.live(conn)
 		j := winJobView{ID: r.Job.ID, Kind: r.Job.Kind, Name: r.Name, State: r.Status.State, Step: r.Status.Step, Error: r.Status.Error, Restart: r.Status.Restart,
-			Created: r.Created, Seconds: r.Status.Seconds, Counts: map[string]int{}, AfterRun: r.AfterStart}
+			Created: r.Created, Seconds: r.Status.Seconds, Counts: map[string]int{}, AfterRun: r.AfterStart, Deploy: r.Deploy}
 		for _, i := range r.Status.Items {
 			j.Counts[i.State]++
 		}

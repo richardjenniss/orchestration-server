@@ -247,7 +247,40 @@ could use it. In that case the package counts as failed. Packages that only inst
 **Windows updates** go through the Windows Update Agent, one update at a time. After a restart that the server
 arranged, it searches again, up to three more times.
 
+**Files from a storage** reach the PC through this server, which needs no access of the PC to the storage. The agent asks
+for them over its usual connection's address and key, and the server hands out only the files of the job that this PC
+runs now. A broken download goes on where it stopped. An `.msi` runs through `msiexec` for the whole PC, an `.exe` with the
+options from the administrator. Updates go through DISM, or `wusa` before Windows 11, which can't take an `.msu` there.
+All updates of one package are put into one folder and installed in their order, as newer ones can build on a checkpoint
+update. Windows says "done" for an update that it has already or that is for another PC, so the agent looks at the name and
+compares the list of installed updates.
+
+**After an installation** the server puts up to three jobs in line: update files, Windows Update, software. Here it
+searches again after each round, up to eight times, and restarts without asking. What fails is noted on the client's page,
+and the next step still runs. An agent of another version first replaces itself, before it gets any of this.
+
 Commands run in Windows PowerShell as the system account.
+
+### Hardening
+
+`internal/server/data/harden.ps1` is the script, and `harden-main.txt` and `harden-signin.txt` are its lists. They come
+from the server, so a PC always gets the current ones. Registry keys and values were taken from
+[HardeningKitty](https://github.com/scipag/HardeningKitty) (MIT License, see `data/LICENSE-HardeningKitty.txt`) and the
+levels from [Windows-11-CIS](https://github.com/ansible-lockdown/Windows-11-CIS) (MIT License). The CIS Benchmark itself
+may not be copied into a product, so names and texts are our own, and nothing claims compliance.
+
+- Before it changes anything, the script writes the old values to a file in the agent's folder, which only
+  administrators can read. Run twice, the first old value counts. Undo puts a value back only if it is still the one the
+  script set, and then removes the file.
+- Settings of users go into every profile on the PC and into the default one, for users to come.
+- Left out on purpose, and listed so in each result: Secure Boot, TPM, Credential Guard, BitLocker, turning winget or
+  optional updates off, the proxy discovery service, encryption for every file share, and new names for the built-in
+  accounts.
+- Left alone if they are in use: optional services such as SSH or the web server, and Microsoft accounts.
+
+The choice of settings was compared with the titles of the CIS benchmark for stand-alone Windows 11, version 5.0.1, Level 1
+([list at Tenable](https://www.tenable.com/audits/CIS_Microsoft_Windows_11_Stand-alone_v5.0.1_L1)). That version has no
+settings for Microsoft Defender Antivirus, so these lists have none either.
 
 ## GLPI
 
@@ -312,6 +345,8 @@ same drive normally leaves that area alone, and the server finds its settings ag
 - An administrator can also run anything on a PC with the Windows agent. The saved keys in the state and in backups let
   their holder connect as such a PC, and the enrollment key lets a machine register as one. The program for other PCs
   contains that key. It is loaded without encryption, but the command that loads it checks its checksum.
+- Update files and installers from a storage run as the system account on the PCs. Who can write to the storage can
+  therefore run anything there. Windows checks the signature of updates, but nobody checks installers.
 - Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are
   stored readable in the save area and in backups, and Windows itself needs them that way in the file. The script
   that ends the setup removes the file from the new computer.

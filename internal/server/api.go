@@ -288,18 +288,19 @@ type hostView struct {
 }
 
 type stateView struct {
-	SetupDone  bool          `json:"setupDone"`
-	Settings   Settings      `json:"settings"`
-	ServerIP   string        `json:"serverIp"`
-	ApplyError string        `json:"applyError"`
-	Host       hostView      `json:"host"`
-	Clients    []clientView  `json:"clients"`
-	Storages   []storageView `json:"storages"`
-	Events     []Event       `json:"events"`
-	Answers    []answerView  `json:"answers"`
-	Software   Software      `json:"software"`
-	GLPI       glpiView      `json:"glpi"`
-	Linux      linuxView     `json:"linux"`
+	SetupDone  bool             `json:"setupDone"`
+	Settings   Settings         `json:"settings"`
+	ServerIP   string           `json:"serverIp"`
+	ApplyError string           `json:"applyError"`
+	Host       hostView         `json:"host"`
+	Clients    []clientView     `json:"clients"`
+	Storages   []storageView    `json:"storages"`
+	Events     []Event          `json:"events"`
+	Answers    []answerView     `json:"answers"`
+	Software   Software         `json:"software"`
+	Builtins   []BuiltinCommand `json:"builtinCommands"`
+	GLPI       glpiView         `json:"glpi"`
+	Linux      linuxView        `json:"linux"`
 }
 
 func memInfo() map[string]uint64 {
@@ -352,7 +353,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view()}
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {

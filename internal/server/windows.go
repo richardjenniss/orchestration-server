@@ -27,6 +27,7 @@ const (
 	DeployWaiting    = "waiting"    // starts when the client connects as a hypervisor
 	DeployInstalling = "installing" // Setup copies Windows, in the VM
 	DeployStarting   = "starting"   // the client starts from its own drive and Windows finishes
+	DeployFinishing  = "finishing"  // Windows runs, and gets its updates and software
 	DeployReady      = "ready"      // somebody, or the automatic sign-in, reached the desktop
 	DeployFailed     = "failed"
 )
@@ -47,13 +48,23 @@ type Deploy struct {
 	ESP       string    `json:"esp,omitempty"`
 	BIOSDrive string    `json:"biosDrive,omitempty"`
 	Software  string    `json:"software,omitempty"` // package list to install in the end
-	SignsIn   bool      `json:"signsIn,omitempty"`  // it signs in once by itself, and reports when that is done
+	// UpdateFiles are packages with updates from a storage. They come first,
+	// then Windows Update if Updates is set, then the software.
+	UpdateFiles []string                `json:"updateFiles,omitempty"`
+	Updates     *proto.WinUpdateOptions `json:"updates,omitempty"`
+	Notes       []string                `json:"notes,omitempty"`   // what went wrong with updates and software
+	SignsIn     bool                    `json:"signsIn,omitempty"` // it signs in once by itself, and reports when that is done
 
 	Linux *LinuxInstall `json:"linux,omitempty"` // it installs Linux, see linux.go
 }
 
 func (d *Deploy) active() bool {
 	return d != nil && (d.Stage == DeployWaiting || d.Stage == DeployInstalling)
+}
+
+// installed says whether this Windows is on the drive.
+func (d *Deploy) installed() bool {
+	return d != nil && (d.Stage == DeployStarting || d.Stage == DeployFinishing || d.Stage == DeployReady)
 }
 
 func (d *Deploy) stage(s string) { d.Stage, d.Error, d.Changed = s, "", time.Now() }
@@ -93,6 +104,9 @@ func saveAnswer(st *State, a *Answer) error {
 	}
 	if a.Options.Software != "" && st.Software.list(a.Options.Software) == nil {
 		return errors.New("the package list was removed. Choose another")
+	}
+	if l := a.Options.UpdateFiles; len(st.Software.updateFiles(l)) != len(l) {
+		return errors.New("an update file was removed from the packages. Choose again")
 	}
 	for _, x := range st.Answers {
 		if x.ID != a.ID && strings.EqualFold(x.Name, a.Name) {
@@ -245,7 +259,10 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
 			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
-			Software: a.Options.Software, SignsIn: a.Options.Logon != "none"}
+			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none"}
+		if u := a.Options.Updates; u.Install {
+			c.Deploy.Updates = &proto.WinUpdateOptions{Optional: u.Optional, Drivers: u.Drivers, Restart: proto.RestartAlways}
+		}
 		// The new Windows is another one, with a key of its own.
 		c.Windows = &WinPC{Token: randomHex(16)}
 		c.Deploy.stage(DeployWaiting)

@@ -219,5 +219,8 @@ label.check .hint { margin-top: 1px; }
 .beside { display: flex; gap: 4px 32px; flex-wrap: wrap; align-items: flex-start; }
 .btn.link { border: 0; background: none; padding: 0; color: var(--accent); white-space: normal; text-align: left; } .btn.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 .crumbs { margin: 4px 0 8px; } .files td .btn + .btn { margin-left: 8px; } .files .scroll { max-height: 50vh; overflow: auto; }
+.filelist { margin: 0 0 8px; padding-left: 20px; } .filelist .line { display: flex; gap: 8px; align-items: center; margin: 4px 0; } .filelist .grow { flex: 1; overflow-wrap: anywhere; }
+.indent { margin-left: 23px; }
+details.settings { margin: 10px 0; } details.settings > summary { cursor: pointer; font-weight: 500; }
 tr.sub td:first-child { padding-left: 34px; }
 .st.ok { color: inherit; }

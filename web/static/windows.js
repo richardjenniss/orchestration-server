@@ -1,7 +1,7 @@
 // Windows: the wizard for answer files, and the installation on a client.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, field, text, number, select, check, form, confirmBox } from './ui.js';
 
-import { agentPanels } from './winagent.js';
+import { agentPanels, isUpdate } from './winagent.js';
 
 let catalog = null;
 let draft = null; // the open wizard, kept while the administrator looks at other pages
@@ -189,11 +189,18 @@ function stepApps(d, redraw) {
     h('div', { class: 'grid' }, catalog.apps.map(a => member(o, 'remove', a)))];
 }
 
-function stepSoftware(d) {
-  const o = d.options, lists = d.software.lists;
-  return [h('p', { class: 'lead' }, 'Optional. This server installs these programs with winget as soon as Windows is ready. The computer needs the internet for that.'),
-    field('Package list', pick(o, 'software', [['', 'None'], ...lists.map(l => [l.id, l.name])]), lists.length ? 'The list is taken as it is when Windows is ready.' : h('span', {}, 'There are no package lists yet. Make one under ', h('a', { href: '#server/software' }, 'Software'), '. This wizard stays open.')),
-    d.router ? null : h('div', { class: 'note warn' }, h('span', {}, 'No router is set, so the clients have no internet. Set one under ', h('a', { href: '#server/network' }, 'Network'), '.'))];
+function stepSoftware(d, redraw) {
+  const o = d.options, lists = d.software.lists, u = o.updates, files = d.software.packages.filter(isUpdate);
+  o.updateFiles ||= [];
+  const software = h('a', { href: '#server/software' }, 'Software');
+  return [h('p', { class: 'lead' }, 'Optional. This server starts all of this as soon as Windows is ready, in this order. The computer restarts by itself in between.'),
+    checks('1. Update files from a storage', [files.length ? files.map(p => member(o, 'updateFiles', p)) : h('div', { class: 'muted plain' }, 'There are none yet. Add a downloaded update under ', software, ' as a package of the type "File from storage". This wizard stays open.'),
+      h('div', { class: 'hint' }, 'They come from this server\'s network, so Windows Update does not download them again.')]),
+    checks('2. Windows Update', [flag(u, 'install', 'Install Windows updates', 'Looks for updates, installs them, restarts and looks again until there are none.', redraw),
+      u.install ? h('div', { class: 'indent' }, flag(u, 'optional', 'Optional updates'), flag(u, 'drivers', 'Drivers')) : null]),
+    checks('3. Software', [field('Package list', pick(o, 'software', [['', 'None'], ...lists.map(l => [l.id, l.name])]), lists.length ? 'The list is taken as it is when Windows is ready. Update files in it are installed in the first step.' : h('span', {}, 'There are no package lists yet. Make one under ', h('a', { href: '#server/software' }, 'Software'), '. This wizard stays open.'))]),
+    h('p', { class: 'muted' }, 'If something can\'t be installed, the client\'s page says so and the rest still goes on.'),
+    d.router ? null : h('div', { class: 'note warn' }, h('span', {}, 'No router is set, so the clients have no internet. Windows Update and winget packages need it. Set one under ', h('a', { href: '#server/network' }, 'Network'), '.'))];
 }
 
 const phases = [['system', 'Before the first sign-in, as the system'], ['firstLogon', 'At the first sign-in, as an administrator'], ['userOnce', 'Once for every new user, as that user'], ['defaultUser', 'On the default user\'s registry (HKU\\DefaultUser)']];
@@ -221,12 +228,12 @@ function stepReview(d) {
     ['Computer name', pickName[o.nameMode]],
     ['Accounts', o.accountMode === 'local' ? o.accounts.map(a => h('div', {}, `${a.name || '(no name)'}, ${a.admin ? 'administrator' : 'standard user'}${a.password ? '' : ', no password'}`)) : 'Asked at the computer'],
     ['Wi-Fi', { skip: 'None', ask: 'Asked at the computer', profile: o.wifi.ssid }[o.wifi.mode]],
-    ['Settings', names(catalog.tweaks, o.tweaks)], ['Defender', o.noDefender ? 'Turned off' : 'On'], ['Removed apps', names(catalog.apps, o.remove)], ['Package list', o.software ? nameIn(d.software.lists, o.software) : 'None'], ['Own scripts', String(o.scripts.length)]]),
+    ['Settings', names(catalog.tweaks, o.tweaks)], ['Defender', o.noDefender ? 'Turned off' : 'On'], ['Removed apps', names(catalog.apps, o.remove)], ['Update files', names(d.software.packages, o.updateFiles || [])], ['Windows updates', o.updates.install ? ['Yes', o.updates.optional && 'with optional updates', o.updates.drivers && 'with drivers'].filter(Boolean).join(', ') : 'No'], ['Package list', o.software ? nameIn(d.software.lists, o.software) : 'None'], ['Own scripts', String(o.scripts.length)]]),
   h('p', { class: 'muted' }, 'The answer file contains the passwords and the product key. Windows can\'t use them in protected form, so handle a downloaded copy with care.')];
 }
 
 const steps = [['Windows', stepWindows], ['Region and keyboard', stepRegion], ['Computer and drive', stepComputer], ['Accounts', stepAccounts], ['Network and privacy', stepNetwork],
-  ['Desktop', stepLook], ['System and security', stepSystem], ['Apps', stepApps], ['Software', stepSoftware], ['Scripts', stepScripts], ['Check and save', stepReview]];
+  ['Desktop', stepLook], ['System and security', stepSystem], ['Apps', stepApps], ['Updates and software', stepSoftware], ['Scripts', stepScripts], ['Check and save', stepReview]];
 
 function wizard(el, refresh, close) {
   const d = draft, nav = h('ol', { class: 'steps' }), title = h('h3'), body = h('div'), err = h('p', { class: 'err', role: 'alert', hidden: true });
@@ -294,7 +301,7 @@ export const windowsPage = {
           try { await api('DELETE', '/windows/answers/' + a.id); refresh(); } catch (e) { toast(e.message, true); }
         }, 'danger'))))), 'No answer files yet. The wizard asks what Windows Setup would ask, and more. Then Windows installs without questions.'),
     button('New answer file', () => start(), 'primary')),
-    h('p', { class: 'muted' }, 'To install Windows, open a client and choose Windows there. A downloaded autounattend.xml also works on a USB drive made from the same ISO. That copy asks which drive to erase, and does not install the agent or a package list.'));
+    h('p', { class: 'muted' }, 'To install Windows, open a client and choose Windows there. A downloaded autounattend.xml also works on a USB drive made from the same ISO. That copy asks which drive to erase, and does not install the agent, updates or software.'));
     return {
       update(s) {
         const first = !state;
@@ -309,7 +316,7 @@ export const windowsPage = {
 
 // ---- a client's Windows page ----
 
-const stages = [['waiting', 'Start the client as a hypervisor'], ['installing', 'Copy Windows to the drive'], ['starting', 'Start Windows from the drive and finish the setup'], ['ready', 'Windows is ready']];
+const stages = [['waiting', 'Start the client as a hypervisor'], ['installing', 'Copy Windows to the drive'], ['starting', 'Start Windows from the drive and finish the setup'], ['finishing', 'Install updates and software'], ['ready', 'Windows is ready']];
 export const installing = c => !!c.deploy && ['waiting', 'installing'].includes(c.deploy.stage);
 
 // deployState is the client's state in a few words, or null when Windows has no part in it.
@@ -325,10 +332,18 @@ export function deployState(c) {
 const helpFor = (c, d) => ({
   waiting: c.online ? 'The client gets ready.' : 'Turn the client on, or restart it. The installation then starts by itself.',
   installing: 'This usually takes 5 to 20 minutes. Keep the client turned on.',
-  starting: 'The client restarts a few times and shows its progress on its own screen. When its setup is done, this page shows that Windows is ready, and the package list is installed if you chose one.',
+  starting: 'The client restarts a few times and shows its progress on its own screen. When its setup is done, it goes on with the updates and software you chose.',
+  finishing: 'Windows can be used already. It restarts by itself when updates need it. You can cancel a step under Jobs.',
   ready: 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose something else in its boot menu.',
   failed: 'You can start the installation again.',
 }[d.stage]);
+
+// finishing says which of the updates and programs is being installed now.
+function finishing(c) {
+  const jobs = (c.windows?.jobs || []).filter(j => j.deploy === c.deploy.id), now = jobs.find(j => j.state === 'running') || jobs.findLast(j => j.state === 'waiting');
+  if (!now) return null;
+  return h('p', {}, h('b', {}, now.name), `: ${now.state === 'running' ? now.step || 'running' : c.windows.online ? 'starts soon' : 'waits until Windows is back'}`);
+}
 
 function progress(c, refresh) {
   const d = c.deploy;
@@ -337,7 +352,9 @@ function progress(c, refresh) {
   return panel('Installation', h('div', { class: 'in' },
     d.stage === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The installation did not finish: ' + sentence(d.error)))
       : h('ol', { class: 'stages' }, stages.map(([, name], i) => h('li', { class: i < at || d.stage === 'ready' ? 'done' : i === at ? 'now' : '', 'aria-current': i === at ? 'step' : null }, name))),
+    d.stage === 'finishing' ? finishing(c) : null,
     h('p', {}, helpFor(c, d)),
+    d.notes?.length ? h('div', { class: 'note warn' }, h('div', {}, h('b', {}, 'Not everything worked. The rest went on.'), h('ul', {}, d.notes.map(n => h('li', {}, sentence(n)))))) : null,
     list([['Windows', d.edition], ['Answer file', d.name], ['Drive', d.diskName], ['Requested', when(d.started)], ['Last change', when(d.changed)]]),
     installing(c) ? h('div', { class: 'actions' }, d.stage === 'waiting' ? button('Cancel installation', async () => {
       try { await api('DELETE', `/clients/${c.id}/windows`); refresh(); } catch (e) { toast(e.message, true); }

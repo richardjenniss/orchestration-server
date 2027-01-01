@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,7 @@ type jobRunner struct {
 	dir     string
 	m       machine
 	changed chan struct{}
+	open    func(ctx context.Context, f proto.WinFile, from int64) (io.ReadCloser, int64, error) // a file on the server
 
 	mu      sync.Mutex
 	cur     *savedJob
@@ -282,6 +285,10 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 	defer cancel()
 	out := &tail{max: jobOutput}
 	line := func(l string) {
+		if x := settingLine(l); j.Settings && x != nil {
+			r.set(false, func(s *proto.WinJobStatus) { s.Items = append(s.Items, *x) })
+			return
+		}
 		out.add(l)
 		r.set(false, func(s *proto.WinJobStatus) { s.Output = out.String() })
 	}
@@ -290,7 +297,8 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 	if m, ok := r.m.(scripter); ok {
 		code, err = m.script(tctx, j.Script, line)
 	} else {
-		code, err = r.powershell(tctx, nil, j.Script, line)
+		// A script can keep files in this folder. Only administrators can read it.
+		code, err = r.powershell(tctx, []string{"ORCH_DIR=" + r.m.tempDir()}, j.Script, line)
 	}
 	if ctx.Err() == nil && tctx.Err() != nil {
 		return fmt.Errorf("the command was stopped, because it took longer than %d minutes", j.Minutes)
@@ -299,8 +307,48 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 		return err
 	}
 	r.set(false, func(s *proto.WinJobStatus) { s.ExitCode = &code })
+	if j.Settings && code == 0 {
+		return settingsResult(r.status().Items)
+	}
 	if code != 0 {
 		return fmt.Errorf("the command ended with exit code %d", code)
+	}
+	return nil
+}
+
+// ---- commands that report single settings ----
+
+var settingRE = regexp.MustCompile(`^\[(changed|ok|differs|skipped|failed)\] (.+?)(?: \| (.*))?$`)
+
+// settingLine reads a line such as "[changed] Guest account | Was on, is off".
+func settingLine(l string) *proto.WinItem {
+	m := settingRE.FindStringSubmatch(strings.TrimSpace(l))
+	if m == nil {
+		return nil
+	}
+	x := &proto.WinItem{ID: m[2], Name: m[2], Detail: m[3]}
+	switch m[1] {
+	case "changed", "ok":
+		x.State = proto.JobPassed
+	case "differs":
+		x.State = proto.ItemDiffers
+	case "skipped":
+		x.State = proto.JobSkipped
+	case "failed":
+		x.State = proto.JobFailed
+	}
+	return x
+}
+
+func settingsResult(l []proto.WinItem) error {
+	failed := 0
+	for _, x := range l {
+		if x.State == proto.JobFailed {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d settings could not be changed", failed, len(l))
 	}
 	return nil
 }

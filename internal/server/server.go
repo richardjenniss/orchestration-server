@@ -290,6 +290,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
 	mux.HandleFunc("POST /linux/report", s.handleLinuxReport)
+	mux.HandleFunc("GET /winagent/files/{storage}/{path...}", s.handleWinFile)
 	mux.Handle("/api/", s.requireLogin(s.api()))
 	sub, err := fs.Sub(web.Static, "static")
 	if err != nil {

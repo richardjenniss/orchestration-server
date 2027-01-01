@@ -29,6 +29,10 @@ type machine interface {
 	status() proto.WinStatus // without the job
 	// run starts a program and waits for it. Every line it prints goes to line.
 	run(ctx context.Context, env []string, line func(string), name string, args ...string) (code int, err error)
+	// runLine does the same with arguments exactly as somebody typed them,
+	// because installers have their own rules about quotes.
+	runLine(ctx context.Context, line func(string), name, args string) (code int, err error)
+	build() int // of Windows, such as 26200
 	power(restart bool, delay time.Duration, why string) error
 	wingetPath() (exe string, path []string) // the newest winget, and folders with the libraries it needs
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
@@ -53,7 +57,9 @@ func newAgent(dir, exe string, m machine) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{dir: dir, exe: exe, cfg: *c, m: m, jobs: newJobRunner(dir, m), http: h}, nil
+	a := &Agent{dir: dir, exe: exe, cfg: *c, m: m, jobs: newJobRunner(dir, m), http: h}
+	a.jobs.open = a.openFile
+	return a, nil
 }
 
 // PinnedClient talks to one server only. Its certificate is self-signed, and
@@ -69,7 +75,7 @@ func PinnedClient(fingerprint string) (*http.Client, error) {
 		}
 		return nil
 	}}
-	return &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext}}, nil
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, ResponseHeaderTimeout: time.Minute}}, nil
 }
 
 // errUpdated ends the agent, and Windows then starts the new version.

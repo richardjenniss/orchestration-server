@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -96,11 +99,12 @@ func TestUpdateCriteria(t *testing.T) {
 
 // fake is a PC where each call of a program is answered by do.
 type fake struct {
-	dir   string
-	users []string
-	apps  map[string]bool
-	power []string
-	do    func(ctx context.Context, line func(string), name string, args []string) int
+	dir     string
+	users   []string
+	apps    map[string]bool
+	power   []string
+	version int
+	do      func(ctx context.Context, line func(string), name string, args []string) int
 }
 
 func (f *fake) hello() proto.WinHello { return proto.WinHello{} }
@@ -110,6 +114,10 @@ func (f *fake) status() proto.WinStatus {
 func (f *fake) run(ctx context.Context, _ []string, line func(string), name string, args ...string) (int, error) {
 	return f.do(ctx, line, name, args), nil
 }
+func (f *fake) runLine(ctx context.Context, line func(string), name, args string) (int, error) {
+	return f.do(ctx, line, name, []string{args}), nil
+}
+func (f *fake) build() int                     { return f.version }
 func (f *fake) wingetPath() (string, []string) { return "winget.exe", []string{"libs"} }
 func (f *fake) userApps() map[string]bool {
 	out := map[string]bool{}
@@ -295,5 +303,131 @@ func TestUpdates(t *testing.T) {
 	}
 	if s := run("5", proto.RestartAt); s.Restart != proto.RestartScheduled || len(f.power) != 1 {
 		t.Error(s.Restart, f.power)
+	}
+}
+
+func TestPackagesFromFiles(t *testing.T) {
+	retryWait = time.Millisecond
+	f := &fake{dir: t.TempDir(), version: 26200}
+	pc := powerFake{f}
+	r := newJobRunner(t.TempDir(), pc)
+	files := map[string]string{"up/a.msu": "first", "up/b.msu": "second", "x/setup.exe": "program", "x/options.ini": "i", "x/y.msi": "m"}
+	opens := 0
+	r.open = func(_ context.Context, w proto.WinFile, from int64) (io.ReadCloser, int64, error) {
+		b, ok := files[w.Path]
+		if !ok {
+			return nil, 0, errRefused("there is no such file")
+		}
+		if opens++; opens%2 == 1 { // every other connection breaks
+			return io.NopCloser(io.MultiReader(strings.NewReader(b[from:from+1]), iotest.ErrReader(errors.New("reset")))), int64(len(b)), nil
+		}
+		return io.NopCloser(strings.NewReader(b[from:])), int64(len(b)), nil
+	}
+	var calls []string
+	code, list := map[string]int{}, 0
+	f.do = func(_ context.Context, line func(string), name string, args []string) int {
+		all := filepath.Base(name) + " " + strings.Join(args, " ")
+		if has(args, "/Get-Packages") {
+			list++
+			line("list")
+			if code["same"] == 0 {
+				line(strconv.Itoa(list))
+			}
+			return 0
+		}
+		for p, b := range files {
+			if i := strings.Index(all, filepath.Base(p)); i >= 0 && strings.Contains(all, "job-") {
+				dir := strings.Trim(all[strings.Index(all, f.dir):i], `"`)
+				if got, err := os.ReadFile(dir + filepath.Base(p)); err != nil || string(got) != b {
+					t.Errorf("%s: %q %v", p, got, err)
+				}
+				if p == "x/setup.exe" {
+					if _, err := os.Stat(dir + "options.ini"); err != nil {
+						t.Error(err)
+					}
+				}
+				all = strings.ReplaceAll(all, dir, "")
+				calls = append(calls, all)
+				return code[filepath.Base(p)]
+			}
+		}
+		calls = append(calls, all)
+		return 0
+	}
+	n := 0
+	do := func(p ...proto.WinPackage) proto.WinJobStatus {
+		t.Helper()
+		n++
+		calls = nil
+		if err := r.start(proto.WinJob{ID: strconv.Itoa(n), Kind: proto.WinSoftware, Packages: p, Restart: proto.RestartAuto}); err != nil {
+			t.Fatal(err)
+		}
+		return wait(t, r)
+	}
+	up := proto.WinPackage{ID: "f1", Name: "KB", Files: []proto.WinFile{{Path: "up/a.msu"}, {Path: "up/b.msu"}}}
+	s := do(up)
+	if s.State != "passed" || s.Items[0].Detail != "Installed" || s.Restart != "" || len(calls) != 2 || !strings.HasSuffix(calls[0], "a.msu") || !strings.HasPrefix(calls[1], "dism.exe /Online") {
+		t.Errorf("%+v %q", s, calls)
+	}
+	code["same"] = 1
+	if s = do(up); !strings.HasPrefix(s.Items[0].Detail, "Nothing to install") {
+		t.Errorf("%+v", s)
+	}
+	// An earlier update that does not fit any more is no problem, the last one is.
+	code["a.msu"], code["b.msu"] = 0x800F081E, 3010
+	if s = do(up); s.State != "passed" || s.Restart != proto.RestartStarted || len(f.power) != 1 {
+		t.Errorf("%+v %v", s, f.power)
+	}
+	f.users = []string{"Rich"}
+	if s = do(up); s.Restart != proto.RestartNeeded || len(f.power) != 1 {
+		t.Errorf("%+v %v", s, f.power)
+	}
+	code["b.msu"] = 0x800F081E
+	if s = do(up); s.State != "failed" || s.Items[0].Detail != errNotFitting.Error() {
+		t.Errorf("%+v", s)
+	}
+	f.version = 19045
+	code["a.msu"], code["b.msu"] = updateInstalled, updateInstalled
+	if s = do(up); s.State != "passed" || !strings.HasPrefix(calls[0], "wusa.exe a.msu /quiet") || !strings.HasPrefix(s.Items[0].Detail, "Nothing") {
+		t.Errorf("%+v %q", s, calls)
+	}
+	s = do(proto.WinPackage{ID: "f2", Name: "S", Files: []proto.WinFile{{Path: "x/setup.exe"}, {Path: "x/options.ini"}}, Args: `/S /D=C:\A b`}, proto.WinPackage{ID: "f3", Name: "M", Files: []proto.WinFile{{Path: "x/y.msi"}}, Args: "A=1"},
+		proto.WinPackage{ID: "f4", Name: "Gone", Files: []proto.WinFile{{Path: "gone.exe"}}})
+	if calls[0] != `setup.exe /S /D=C:\A b` || calls[1] != `msiexec.exe /i "y.msi" /qn /norestart ALLUSERS=1 A=1` || s.State != "failed" || s.Items[1].State != "passed" || !strings.Contains(s.Items[2].Detail, "no such file") {
+		t.Errorf("%+v %q", s, calls)
+	}
+	if l, _ := filepath.Glob(f.dir + "/job-*"); len(l) != 0 {
+		t.Error("left behind", l)
+	}
+}
+
+func TestSettingsBecomeItems(t *testing.T) {
+	f := &fake{dir: t.TempDir()}
+	r := newJobRunner(t.TempDir(), powerFake{f})
+	f.do = func(_ context.Context, line func(string), _ string, _ []string) int {
+		for _, l := range []string{"Windows 11 Pro", "[changed] Guest account | Was on, is off", "[ok] Firewall", "[differs] A | Is 0, not 1", "[skipped] B | needs a TPM", "[failed] C | no"} {
+			line(l)
+		}
+		return 0
+	}
+	r.start(proto.WinJob{ID: "1", Kind: proto.WinCommand, Script: "x", Settings: true})
+	s := wait(t, r)
+	got := ""
+	for _, x := range s.Items {
+		got += x.Name + "=" + x.State + ":" + x.Detail + ";"
+	}
+	if got != "Guest account=passed:Was on, is off;Firewall=passed:;A=differs:Is 0, not 1;B=skipped:needs a TPM;C=failed:no;" || s.State != "failed" || !strings.Contains(s.Error, "1 of 5") || s.Output != "Windows 11 Pro\n" {
+		t.Errorf("%q %+v", got, s)
+	}
+}
+
+func TestUpdateNames(t *testing.T) {
+	for name, fits := range map[string]bool{"windows11.0-kb5143579-x64_16114f.msu": true, "windows11.0-kb5126052-arm64-ndp481_5678.msu": false, "windows10.0-kb5031539-x64_de23.msu": false, "Windows11.0-KB1-x86.msu": false, "update.cab": true, "kb5143579.msu": true} {
+		if nameFits(name, "amd64", 26200) != fits {
+			t.Error(name)
+		}
+	}
+	if !nameFits("windows10.0-kb5031539-x64.msu", "amd64", 19045) || nameFits("windows11.0-kb5031539-x64.msu", "amd64", 19045) {
+		t.Error("Windows 10")
 	}
 }

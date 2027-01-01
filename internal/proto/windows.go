@@ -1,5 +1,10 @@
 package proto
 
+import (
+	"path"
+	"strings"
+)
+
 // Messages between the server and the agent that runs inside Windows. They
 // use the same envelope as those of the Linux client, on their own address.
 
@@ -65,13 +70,62 @@ type WinJob struct {
 	Updates  *WinUpdateOptions `json:"updates,omitempty"`
 	Script   string            `json:"script,omitempty"`  // PowerShell
 	Minutes  int               `json:"minutes,omitempty"` // time limit of a command
+	// Builtin names a command that comes with the server. The script is only
+	// filled in when the PC gets the job.
+	Builtin   string `json:"builtin,omitempty"`
+	CheckOnly bool   `json:"checkOnly,omitempty"` // of a built-in command
+	// Settings means that the command reports single settings, as lines such
+	// as "[changed] Name | detail". They become the job's items.
+	Settings bool `json:"settings,omitempty"`
+	// Restart is what to do when packages from files need a restart.
+	Restart string `json:"restart,omitempty"`
 }
 
+// WinPackage is something to install: a winget package, or files from a storage.
 type WinPackage struct {
-	ID      string `json:"id"` // winget's, such as 7zip.7zip
+	ID      string `json:"id"` // winget's, such as 7zip.7zip, or one that the server made for files
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"` // empty for the newest
+	// Files are updates in the order of their installation, or an installer
+	// followed by other files that it needs next to it.
+	Files []WinFile `json:"files,omitempty"`
+	Args  string    `json:"args,omitempty"` // for the installer
 }
+
+type WinFile struct {
+	Storage string `json:"storage"`
+	Path    string `json:"path"`
+}
+
+func (f WinFile) Name() string { return path.Base(f.Path) }
+
+// Kinds of files that Windows can install.
+const (
+	FileUpdate = "update" // .msu or .cab, for Windows itself
+	FileMSI    = "msi"
+	FileEXE    = "exe"
+)
+
+// FileKind is empty for files that can't be installed.
+func FileKind(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".msu", ".cab":
+		return FileUpdate
+	case ".msi":
+		return FileMSI
+	case ".exe":
+		return FileEXE
+	}
+	return ""
+}
+
+// IsUpdate says whether the package is an update for Windows.
+func (p WinPackage) IsUpdate() bool {
+	return len(p.Files) > 0 && FileKind(p.Files[0].Path) == FileUpdate
+}
+
+// ItemDiffers is the state of a setting that a check found to be different.
+const ItemDiffers = "differs"
 
 // What to do when updates need a restart.
 const (

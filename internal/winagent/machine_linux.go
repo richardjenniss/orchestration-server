@@ -163,7 +163,11 @@ func (l *linuxPC) power(restart bool, delay time.Duration, why string) error {
 	return nil
 }
 
-// There is no winget here, and the server never asks for it.
+// The server asks Linux only for commands, so the rest of machine has no use here.
+func (l *linuxPC) build() int { return 0 }
+func (l *linuxPC) runLine(context.Context, func(string), string, string) (int, error) {
+	return 0, errors.New("this agent can't install files")
+}
 func (l *linuxPC) wingetPath() (string, []string) { return "", nil }
 func (l *linuxPC) userApps() map[string]bool      { return nil }
 
