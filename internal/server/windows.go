@@ -55,6 +55,12 @@ type Deploy struct {
 	Notes       []string                `json:"notes,omitempty"`   // what went wrong with updates and software
 	SignsIn     bool                    `json:"signsIn,omitempty"` // it signs in once by itself, and reports when that is done
 
+	VirtIO      bool                 `json:"virtio,omitempty"`      // it gets the VirtIO drivers, so a VM can use its drive that way
+	Paused      bool                 `json:"paused,omitempty"`      // Setup waits before it erases the drive
+	MoreDrivers []unattend.DriverSet `json:"moreDrivers,omitempty"` // chosen in the pause
+	VMD         []string             `json:"vmd,omitempty"`         // Intel controllers that the drivers of the answer file know
+	Drivers     int                  `json:"drivers,omitempty"`     // how many were added
+
 	Linux *LinuxInstall `json:"linux,omitempty"` // it installs Linux, see linux.go
 }
 
@@ -102,6 +108,11 @@ func saveAnswer(st *State, a *Answer) error {
 	if err := a.Options.Validate(); err != nil {
 		return err
 	}
+	for _, d := range a.Options.Drivers {
+		if st.storage(d.ISO.Storage) == nil {
+			return errors.New("the storage with the driver ISO was removed. Choose the ISO again")
+		}
+	}
 	if a.Options.Software != "" && st.Software.list(a.Options.Software) == nil {
 		return errors.New("the package list was removed. Choose another")
 	}
@@ -127,7 +138,15 @@ func saveAnswer(st *State, a *Answer) error {
 	return nil
 }
 
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
 func (s *Server) windowsRoutes(mux *http.ServeMux) {
+	s.driverRoutes(mux)
 	ok := map[string]bool{"ok": true}
 	mux.HandleFunc("GET /api/windows/catalog", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -235,6 +254,17 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
+	var vmd []string
+	if a := s.store.Get().answer(in.Answer); a != nil {
+		picks, err := s.driverPicks(&a.Options)
+		if err == nil {
+			vmd, err = s.checkDrivers(picks)
+		}
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
 	if !s.save(w, func(st *State) error {
 		c, a := st.client(id), st.answer(in.Answer)
 		if c == nil || c.Inventory == nil {
@@ -259,7 +289,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
 			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
-			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none"}
+			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none", VirtIO: a.Options.VirtIO, Paused: a.Options.Pause, VMD: vmd}
 		if u := a.Options.Updates; u.Install {
 			c.Deploy.Updates = &proto.WinUpdateOptions{Optional: u.Optional, Drivers: u.Drivers, Restart: proto.RestartAlways}
 		}
@@ -350,7 +380,8 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 		}
 	}
 	xml, err := unattend.Render(&a.Options, unattend.Target{ClientName: c.Name, Marker: c.Deploy.ID,
-		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready", Agent: string(agent)})
+		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready", Agent: string(agent),
+		Drivers: a.Options.VirtIO || len(a.Options.Drivers) > 0, Pause: a.Options.Pause})
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +389,8 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 	if c.Inventory.Firmware == "uefi" {
 		fw = "uefi" // the drive must fit the firmware of the machine itself
 	}
-	return &proto.StartVM{ISO: src, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil},
+	return &proto.StartVM{ISO: src, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil,
+		Drivers: a.Options.VirtIO || len(a.Options.Drivers) > 0, Pause: a.Options.Pause, VMD: c.Deploy.VMD},
 		Config: proto.VMConfig{UUID: c.VM.UUID, Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
 			Firmware: fw, Boot: "iso", Disks: []proto.VMDisk{{Path: c.Deploy.Disk, Bus: "sata"}}, ISO: a.Options.ISO, NICs: []proto.VMNIC{}}}, nil
 }
@@ -375,6 +407,13 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 			return nil
 		}
 		d.stage(DeployStarting)
+		d.Drivers, d.Paused = in.DriversAdded, false
+		if l := in.DriversFailed; len(l) > 0 {
+			d.Notes = append(d.Notes, "Windows did not accept "+plural(len(l), "driver")+": "+clip(strings.Join(l, ", "), 500))
+			if slices.ContainsFunc(l, func(f string) bool { return strings.EqualFold(f, "viostor.inf") }) {
+				d.VirtIO = false
+			}
+		}
 		if partUUIDRE.MatchString(in.ESP) {
 			d.ESP = in.ESP
 		}

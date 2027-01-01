@@ -19,6 +19,8 @@ type Target struct {
 	Marker     string // written to the new Windows once everything is copied
 	ReportURL  string // called at the first sign-in
 	Agent      string // configuration of the Windows agent, which is on the same medium
+	Drivers    bool   // drivers are on the same medium
+	Pause      bool   // wait for the continue file before the drive is erased
 	AskDisk    bool   // ask which drive to erase, instead of taking the only one
 }
 
@@ -639,6 +641,18 @@ echo:
 set "TARGET_DISK="
 set /p "TARGET_DISK=Number of the disk to ERASE and install Windows on: " || goto :choice`)
 	}
+	if t.Pause {
+		add(`call :print "Setup is paused. Nothing has been erased yet."
+echo:Choose drivers in the web interface of the orchestration server,
+echo:on the Windows page of this client, and press Continue there.
+echo:
+echo:Shift+F10 opens a command prompt.
+:wait
+ping.exe -n 4 127.0.0.1 >nul
+set "GO="
+for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\` + proto.ContinueFile + ` set "GO=1"
+if not defined GO goto :wait`)
+	}
 	for _, gpt := range []bool{true, false} {
 		name := map[bool]string{true: "GPT", false: "MBR"}[gpt]
 		l = append(l, `>X:\`+name+`.txt (`)
@@ -660,6 +674,20 @@ call :print "Copying Windows to the drive"`)
 bcdboot.exe W:\Windows /s S: || call :fail "The drive could not be made bootable."`)
 	if o.RecoveryMB == 0 {
 		add(`del W:\Windows\System32\Recovery\winre.wim`)
+	}
+	if t.Drivers || t.Pause {
+		// A driver that Windows refuses is reported, and doesn't stop the installation.
+		add(`mkdir W:\Windows\Panther
+mkdir W:\orch-tmp
+set "DRIVERS="
+for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\` + proto.DriverDir + ` set "DRIVERS=%%d:\` + proto.DriverDir + `"
+if not defined DRIVERS goto :nodrivers
+call :print "Adding drivers"
+set "LOG=W:\` + strings.ReplaceAll(proto.DriverLog, "/", `\`) + `"
+dism.exe /English /Image:W:\ /ScratchDir:W:\orch-tmp /Add-Driver /Driver:%DRIVERS% /Recurse >%LOG%
+type %LOG%
+:nodrivers
+rmdir /s /q W:\orch-tmp`)
 	}
 	add(`mkdir W:\Windows\Panther
 copy %XML_FILE% W:\Windows\Panther\unattend.xml || call :fail "The answer file could not be copied."`)

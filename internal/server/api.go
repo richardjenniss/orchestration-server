@@ -301,6 +301,7 @@ type stateView struct {
 	Builtins   []BuiltinCommand `json:"builtinCommands"`
 	GLPI       glpiView         `json:"glpi"`
 	Linux      linuxView        `json:"linux"`
+	VirtIO     VirtIOView       `json:"virtio"`
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
 	Groups     []*Group         `json:"groups"`
@@ -364,6 +365,8 @@ func (s *Server) view() stateView {
 		v.ApplyError = s.bootErr
 	}
 	s.applyMu.Unlock()
+	v.VirtIO.ISO, v.VirtIO.Version = s.virtio()
+	v.VirtIO.Download = s.virtioGet.view()
 	for _, c := range st.Clients {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,

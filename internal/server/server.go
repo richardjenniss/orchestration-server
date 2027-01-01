@@ -71,6 +71,7 @@ type Server struct {
 
 	linuxRuns linuxProgress
 	linuxGet  linuxFetch
+	virtioGet linuxFetch
 	mountISO  func(iso, dir string) error
 
 	glpi glpiState
@@ -288,7 +289,9 @@ func (s *Server) webHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /agent", s.handleAgent)
 	mux.HandleFunc("GET /agent/tunnel", s.handleTunnel)
+	mux.HandleFunc("GET /agent/drivers", s.handleInstallDrivers)
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
+	mux.HandleFunc("GET /winagent/virtio", s.handleWinVirtIO)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
 	mux.HandleFunc("POST /linux/report", s.handleLinuxReport)
 	mux.HandleFunc("GET /winagent/files/{storage}/{path...}", s.handleWinFile)

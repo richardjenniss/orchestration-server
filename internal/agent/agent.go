@@ -332,7 +332,23 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 				return fmt.Errorf("the Windows agent could not be loaded from the server: %w", err)
 			}
 		}
+		if in.Install != nil && in.Install.Drivers {
+			if err := a.fetchDrivers("id=" + in.Install.ID); err != nil {
+				return err
+			}
+		}
 		return a.vm.start(&in)
+	case proto.CmdInstallContinue:
+		var in proto.InstallContinue
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		if in.Drivers {
+			if err := a.fetchDrivers("more=1&id=" + in.ID); err != nil {
+				return err
+			}
+		}
+		return a.vm.continueInstall(&in)
 	case proto.CmdVMShutdown:
 		return a.vm.shutdown()
 	case proto.CmdVMStop:

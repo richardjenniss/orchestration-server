@@ -537,7 +537,7 @@ func (s *Server) watchLinux() {
 func (s *Server) withISO(ref proto.ISORef, fn func(dir string) error) error {
 	l := s.storage.Live(ref.Storage)
 	if !slices.ContainsFunc(l.ISOs, func(f ISOFile) bool { return f.Path == ref.Path }) { // also keeps out paths that lead elsewhere
-		return errors.New("the installer ISO is not available now. Check the storage that holds it")
+		return errors.New("the ISO " + path.Base(ref.Path) + " is not available now. Check the storage that holds it")
 	}
 	dir, err := os.MkdirTemp("", "orch-iso-")
 	if err != nil {
@@ -553,7 +553,7 @@ func (s *Server) withISO(ref proto.ISORef, fn func(dir string) error) error {
 }
 
 func mountISO(iso, dir string) error {
-	if out, err := exec.Command("mount", "-t", "iso9660", "-o", "ro,loop,nosuid,nodev,noexec", "--", iso, dir).CombinedOutput(); err != nil {
+	if out, err := exec.Command("mount", "-t", "udf,iso9660", "-o", "ro,loop,nosuid,nodev,noexec", "--", iso, dir).CombinedOutput(); err != nil {
 		return fmt.Errorf("the ISO %s can't be opened: %s", path.Base(iso), strings.TrimSpace(string(out)))
 	}
 	return nil

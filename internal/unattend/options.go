@@ -73,6 +73,10 @@ type Options struct {
 	NumLock      string   `json:"numLock"`      // default, on or off
 	CapsLock     string   `json:"capsLock"`     // default or ignore
 
+	VirtIO  bool        `json:"virtio"`          // add the VirtIO drivers, for running this Windows in a VM
+	Pause   bool        `json:"pauseForDrivers"` // wait for the administrator before the drive is erased
+	Drivers []DriverSet `json:"drivers"`
+
 	Tweaks  []string `json:"tweaks"`
 	Remove  []string `json:"remove"` // apps
 	Scripts []Script `json:"scripts"`
@@ -87,6 +91,34 @@ type Updates struct {
 	Install  bool `json:"install"`
 	Optional bool `json:"optional"`
 	Drivers  bool `json:"drivers"`
+}
+
+// DriverSet is an ISO with drivers and the folders to take from it.
+type DriverSet struct {
+	ISO     *proto.ISORef `json:"iso"`
+	Folders []string      `json:"folders"` // none means all drivers on the ISO
+}
+
+// CheckDrivers checks a choice of drivers.
+func CheckDrivers(l []DriverSet) error {
+	if len(l) > 5 {
+		return errors.New("at most five ISOs with drivers are supported")
+	}
+	for i := range l {
+		d := &l[i]
+		if d.ISO == nil || d.ISO.Storage == "" || !fs.ValidPath(d.ISO.Path) || d.ISO.Path == "." {
+			return errors.New("choose the ISO with the drivers")
+		}
+		if d.Folders == nil {
+			d.Folders = []string{}
+		}
+		for _, f := range d.Folders {
+			if !fs.ValidPath(f) {
+				return errors.New("a folder with drivers has an unusable name")
+			}
+		}
+	}
+	return nil
 }
 
 // Image is one edition inside an ISO.
@@ -145,7 +177,7 @@ func Defaults() Options {
 		LockoutMode: "default", LockoutTries: 10, LockoutMin: 10,
 		Privacy: "off", Wifi: Wifi{Mode: "skip", Security: "wpa2"},
 		Hidden: "hide", Search: "box", Effects: "default", Theme: Theme{Transparency: true, Accent: "#0078d4"},
-		NumLock: "default", CapsLock: "default", Tweaks: []string{}, Remove: []string{}, Scripts: []Script{}, UpdateFiles: []string{},
+		VirtIO: true, Drivers: []DriverSet{}, NumLock: "default", CapsLock: "default", Tweaks: []string{}, Remove: []string{}, Scripts: []Script{}, UpdateFiles: []string{},
 	}
 }
 
@@ -307,6 +339,12 @@ func (o *Options) Validate() error {
 	if o.RecoveryMB != 0 && (o.RecoveryMB < 500 || o.RecoveryMB > 100000) {
 		return errors.New("the recovery partition must have at least 500 MB")
 	}
+	if o.Drivers == nil {
+		o.Drivers = []DriverSet{}
+	}
+	if err := CheckDrivers(o.Drivers); err != nil {
+		return err
+	}
 	if err := o.validateAccounts(); err != nil {
 		return err
 	}
@@ -366,6 +404,9 @@ func (o *Options) Validate() error {
 	}
 	return nil
 }
+
+// IsServer says whether the chosen edition is a Windows Server.
+func (o *Options) IsServer() bool { return strings.HasPrefix(o.Image.Edition, "Server") }
 
 func (o *Options) validateAccounts() error {
 	if o.AccountMode != "local" {

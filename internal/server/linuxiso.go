@@ -95,13 +95,20 @@ func fetch(ctx context.Context, url string) (*http.Response, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("GitHub can't be reached. This server needs the internet for this, through the router under Network or a second adapter (%w)", err)
+		return nil, fmt.Errorf("%s can't be reached. This server needs the internet for this, through the router under Network or a second adapter (%w)", siteName(req.URL.Host), err)
 	}
 	if r.StatusCode != http.StatusOK {
 		r.Body.Close()
-		return nil, fmt.Errorf("GitHub answered %s for %s", r.Status, path.Base(req.URL.Path))
+		return nil, fmt.Errorf("%s answered %s for %s", siteName(req.URL.Host), r.Status, path.Base(req.URL.Path))
 	}
 	return r, nil
+}
+
+func siteName(host string) string {
+	if strings.Contains(host, "github") {
+		return "GitHub"
+	}
+	return host
 }
 
 type githubAsset struct {
@@ -167,21 +174,25 @@ func readSum(ctx context.Context, a githubAsset, iso string) (string, error) {
 
 // startLinuxDownload begins in the background. One at a time is enough.
 func (s *Server) startLinuxDownload(x *linuxSystem, storage string) error {
-	st := s.store.Get().storage(storage)
-	if st == nil {
+	return s.startDownload(&s.linuxGet, linuxDownload{System: x.ID, Storage: storage}, "Download "+x.Short,
+		func(ctx context.Context) (string, error) { return s.downloadLinux(ctx, x, storage) })
+}
+
+func (s *Server) startDownload(f *linuxFetch, d linuxDownload, what string, get func(context.Context) (string, error)) error {
+	if s.store.Get().storage(d.Storage) == nil {
 		return errors.New("choose the storage for the ISO")
 	}
-	f := &s.linuxGet
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.cur != nil && f.cur.State == "running" {
 		return errors.New("a download is already running")
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	f.cur, f.stop = &linuxDownload{System: x.ID, Storage: storage, State: "running", At: time.Now()}, cancel
+	d.State, d.At = "running", time.Now()
+	f.cur, f.stop = &d, cancel
 	go func() {
 		defer cancel()
-		note, err := s.downloadLinux(ctx, x, storage)
+		note, err := get(ctx)
 		if err != nil && ctx.Err() != nil {
 			err = errors.New("canceled")
 		}
@@ -191,9 +202,17 @@ func (s *Server) startLinuxDownload(x *linuxSystem, storage string) error {
 				d.State, d.Error = "failed", err.Error()
 			}
 		})
-		s.events.add(0, "Download "+x.Short, err)
+		s.events.add(0, what, err)
 	}()
 	return nil
+}
+
+func (f *linuxFetch) cancel() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stop != nil {
+		f.stop()
+	}
 }
 
 func (s *Server) downloadLinux(ctx context.Context, x *linuxSystem, storage string) (string, error) {
@@ -265,11 +284,7 @@ func (s *Server) linuxISORoutes(mux *http.ServeMux) {
 		writeJSON(w, ok)
 	})
 	mux.HandleFunc("DELETE /api/linux/download", func(w http.ResponseWriter, r *http.Request) {
-		s.linuxGet.mu.Lock()
-		if s.linuxGet.stop != nil {
-			s.linuxGet.stop()
-		}
-		s.linuxGet.mu.Unlock()
+		s.linuxGet.cancel()
 		writeJSON(w, ok)
 	})
 }

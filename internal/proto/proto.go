@@ -54,6 +54,8 @@ const (
 	CmdTypeCancel    = "vm.type.cancel" // stop typing
 	CmdUSB           = "vm.usb"         // hand a USB device to the VM or take it back
 	CmdConsole       = "console.set"    // new console settings
+
+	CmdInstallContinue = "install.continue" // InstallContinue
 )
 
 // Message is the envelope for everything on the control connection.
@@ -308,7 +310,30 @@ type Install struct {
 	// WinAgent asks for the Windows agent next to the answer file. The client
 	// gets that program from the server itself.
 	WinAgent bool `json:"winAgent,omitempty"`
+	// Drivers asks for the chosen drivers on the same CD. The client gets them
+	// from the server as a zip file.
+	Drivers bool `json:"drivers,omitempty"`
+	// Pause means that Setup waits for CmdInstallContinue before it erases the drive.
+	Pause bool `json:"pause,omitempty"`
+	// VMD lists the Intel VMD controllers that the drivers know, by PCI device ID.
+	VMD []string `json:"vmd,omitempty"`
 }
+
+// InstallContinue ends the pause of an installation.
+type InstallContinue struct {
+	ID      string   `json:"id"`
+	Drivers bool     `json:"drivers"` // more drivers were chosen meanwhile
+	VMD     []string `json:"vmd"`
+}
+
+// Names on the CD with the answer file.
+const (
+	DriverDir    = "drivers"      // folders with .inf files
+	ContinueFile = "continue.txt" // Setup waits for it
+)
+
+// DriverLog is on the Windows partition: what DISM said about the drivers.
+const DriverLog = `Windows/Panther/orch-drivers.log`
 
 // InstallMarker is a file on the Windows partition. The answer file has the
 // installation's ID written there once everything is copied.
@@ -327,6 +352,9 @@ type InstallStatus struct {
 	Error     string `json:"error,omitempty"`
 	ESP       string `json:"esp,omitempty"`       // partition UUID of the new EFI system partition
 	BIOSDrive string `json:"biosDrive,omitempty"` // the drive's number in the BIOS, such as 0x81
+
+	DriversAdded  int      `json:"driversAdded,omitempty"`
+	DriversFailed []string `json:"driversFailed,omitempty"`
 }
 
 type VNCOpen struct {
