@@ -1,6 +1,6 @@
 // The VM's console: screen, on-screen keyboard, pasting text, USB devices.
 import { h, api, toast, sentence, button, table, meter, field, select, check, form, modal } from './ui.js';
-import { vmOf } from './client.js';
+import { vmOf, nameOfVM } from './client.js';
 import { isStorage } from './boot.js';
 import RFB from './novnc/core/rfb.js';
 import { keyboardPanel, loadKeyboards } from './keyboard.js';
@@ -31,7 +31,7 @@ async function pasteText(c, rfb) {
   box.focus();
 }
 
-function settings(c, refresh) {
+export function consoleSettings(c, refresh) {
   loadKeyboards().then(kb => {
     const local = check('Show the VM on the client\'s own monitor', !c.console.noScreen), sound = check('Play the VM\'s sound on the client', !c.console.noSound);
     const layout = select(c.console.layout || 'us', kb.layouts.map(l => [l.id, l.name]));
@@ -46,7 +46,7 @@ function settings(c, refresh) {
 
 export const consoleTab = {
   flush: true,
-  open(el, { id, refresh, swap }) {
+  open(el, { id, vm: vmId, refresh, swap }) {
     const status = h('span', { class: 'muted' }), msg = h('p', {}, 'Connecting...'), screen = h('div', { class: 'screen' }, msg), typing = h('div'), keys = h('div', { hidden: true });
     let rfb = null, wait = 0, closed = false, connected = false, c = null, kb = null, kbLayout = '', usbList = null;
     const need = [];
@@ -75,7 +75,7 @@ export const consoleTab = {
     }, '', { 'aria-pressed': String(actual), title: 'Shows the screen without scaling. Scroll to see the rest.' });
     const wrap = h('div', { class: 'conwrap' });
     wrap.append(h('div', { class: 'conbar' }, live('Send Ctrl+Alt+Del', () => { rfb?.sendCtrlAltDel(); rfb?.focus(); }), kbButton, live('Paste text', () => pasteText(c, rfb)), live('USB devices', () => openUSB()), unlock, sizeButton,
-      button('Settings', () => settings(c, refresh)), button('Full screen', () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen?.())), h('span', { class: 'sp' }), status), typing, screen, keys);
+      button('Settings', () => consoleSettings(c, refresh)), button('Full screen', () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen?.())), h('span', { class: 'sp' }), status), typing, screen, keys);
     el.append(wrap);
     const show = t => { msg.textContent = t; if (!msg.isConnected) screen.replaceChildren(msg); };
 
@@ -113,9 +113,10 @@ export const consoleTab = {
       close() { closed = true; rfb?.disconnect(); rfb = null; },
       update(_, next) {
         c = next;
-        const vm = vmOf(c), on = vm && vm.state !== 'stopped', u = vm?.unlock;
+        const vm = vmOf(c), runs = vm && vm.state !== 'stopped', on = runs && (vm.vmId || '') === vmId, u = vm?.unlock;
         if (on && !rfb && Date.now() > wait) connect();
-        else if (!on && !connected) show(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : 'The VM is stopped. Start it to see its screen.');
+        else if (!on && connected) rfb.disconnect(); // another VM runs now
+        else if (!on) show(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : runs ? `This VM is stopped. ${nameOfVM(c, vm.vmId || '')} runs now.` : 'The VM is stopped. Start it to see its screen.');
         const parts = (c.inventory?.disks || []).filter(d => vm?.config?.disks?.some(x => x.path === d.path)).flatMap(d => d.partitions).flatMap(p => p.bitLocker?.keyIds || []);
         unlock.hidden = !on || !c.bitLockerKeys.some(k => k.keyIds.some(i => parts.includes(i)));
         unlock.disabled = !!vm?.typing;

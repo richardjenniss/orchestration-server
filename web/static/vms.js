@@ -49,24 +49,6 @@ export function vmFields(v, o) {
 export const diskBox = files => files ? check('Also delete its disk files on the storages and its copies of root images. This can\'t be undone.', false) : null;
 const hasFiles = v => v.disks.some(d => (d.kind === 'file' || d.kind === 'clone') && !d.cdrom);
 
-export function addVM(c, refresh, done) {
-  const name = text('', { required: true, maxlength: 40, placeholder: 'Linux' }), from = select('-', [['-', 'New hardware, without a drive'], ...c.vms.map(v => [v.id, `A copy of ${v.name}, with the same drives`])]);
-  const d = modal('Add a VM', form([h('p', { class: 'lead' }, 'The client runs one of its VMs at a time. Each has its own hardware and its own line in the boot menu.'), field('Name', name), field('Start with', from)], async () => {
-    const r = await api('POST', `/clients/${c.id}/vms`, { name: name.value, from: from.value });
-    d.close(); toast('VM added'); done(r.id); refresh();
-  }, 'Add VM', [button('Cancel', () => d.close())]));
-  name.focus();
-}
-
-export function renameVM(c, v, refresh) {
-  const name = text(v.name, { required: true, maxlength: 40 });
-  const d = modal('Rename the VM', form([field('Name', name)], async () => {
-    await api('PUT', `/clients/${c.id}/vms/${v.id}`, { name: name.value });
-    d.close(); toast('Name saved'); refresh();
-  }, 'Save', [button('Cancel', () => d.close())]));
-  name.focus();
-}
-
 export async function deleteVM(c, v, refresh, done) {
   const box = diskBox(hasFiles(v.config));
   if (!await confirmBox(v.profile ? `Take ${v.name} off this client` : `Delete the VM ${v.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, v.profile ? 'The VM profile itself and the other clients that have it stay as they are.' : 'Its hardware settings are deleted. Whole drives of the client are not touched.'), box), v.profile ? 'Take off' : 'Delete VM', true)) return;

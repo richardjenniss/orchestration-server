@@ -35,7 +35,7 @@ export function uploadDialog(storages, { storage, folder = '', accept, one, titl
   return new Promise(resolve => {
     const out = [], places = usable(storages);
     let job = null, stopped = false, busy = false;
-    if (!places.length) { toast('No storage for files is available. Add one under Server, Storage', true); resolve(out); return; }
+    if (!places.length) { toast('No storage for files is available. Add one on the server, under Storage and devices', true); resolve(out); return; }
     const file = h('input', { type: 'file', multiple: !one, required: true, accept: accept?.join(',') });
     const place = select(places.some(t => t.id === storage) ? storage : places[0].id, places.map(t => [t.id, `${t.name} (${bytes(t.live.free)} free)`]));
     const dir = text(folder, { maxlength: 200, placeholder: 'Top folder' });
@@ -117,7 +117,7 @@ function browser(storages, { storage, accept, pick, remove, note }) {
     }
   }
   el.append(...[note && h('p', { class: 'lead' }, note), place && h('div', { class: 'line' }, place), body].filter(Boolean));
-  if (id) load(); else body.append(h('p', { class: 'muted' }, 'No storage for files is available. Add one under Server, Storage.'));
+  if (id) load(); else body.append(h('p', { class: 'muted' }, 'No storage for files is available. Add one on the server, under Storage and devices.'));
   return { el, load, at: () => ({ storage: id, folder }) };
 }
 

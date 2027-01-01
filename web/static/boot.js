@@ -61,6 +61,10 @@ function mainDrive(c, refresh) {
   }, 'Save', [button('Cancel', () => d.close())]));
 }
 
+// deployments are installations on a drive of the client. Each has a page of its own.
+const deployments = c => h('div', { class: 'deploy' }, h('div', {}, 'Deployments', h('div', { class: 'hint' }, 'Erase a drive of this client and install a system on it. Afterwards the client starts that drive by itself.')),
+  button('Install Windows', () => { location.hash = `client/${c.id}/boot/windows`; }), button('Install Linux', () => { location.hash = `client/${c.id}/boot/linux`; }));
+
 // localMenu is the setting for the menu that the client shows on its own monitor.
 function localMenu(c, refresh) {
   const on = check('Show a menu on the client\'s own monitor', c.menu.on), secs = number(c.menu.seconds || 15, { min: 3, max: 600, style: 'max-width:110px' });
@@ -101,13 +105,13 @@ export const bootMenu = {
         const auto = Object.fromEntries(c.vms.map(v => [v.choice, check('Start the VM when this client starts', v.config.autoStart)]));
         const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return auto[x.id] ? h('div', { class: 'beside' }, r, auto[x.id]) : r; };
         const groups = [...new Set(b.choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
-          b.choices.filter(x => x.group === g).map(row)));
+          b.choices.filter(x => x.group === g).map(row), g === 'Orchestrations' ? deployments(c) : null));
         const hours = h('fieldset', { class: 'choices' }, h('legend', {}, 'When'), radio('when', 'every', 'Every start', '', true), radio('when', 'next', 'Next start only', 'The start after that is the usual one again.'));
         let now = false;
         const f = form([groups, hours, h('p', { class: 'muted' }, 'If a drive can\'t be started, the client starts the hypervisor, so that you can still reach it. The client\'s BIOS must start from the network or the iPXE drive first.')], async () => {
           const choice = f.elements.choice.value, once = f.elements.when.value === 'next', go = now;
           now = false;
-          if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/san`; return toast('Choose the drives to export first'); }
+          if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/boot/iscsi`; return toast('Choose the drives to export first'); }
           await api('POST', `/clients/${c.id}/boot`, { choice, once, autoStarts: Object.fromEntries(Object.entries(auto).map(([k, x]) => [k, x.input.checked])) });
           delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
           if (go) await restart(c, refresh); else refresh();
