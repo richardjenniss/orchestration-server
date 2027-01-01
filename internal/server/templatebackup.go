@@ -98,7 +98,7 @@ func (s *Server) backupTemplate(ctx context.Context, x *Schedule, i *RunItem, no
 	src := filepath.Join(s.cfg.StorageDir, t.Storage, t.File)
 	fi, err := os.Stat(src)
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("the file of the template is missing. Put it back from a backup, on the Containers page of the server")
+		return errors.New("the file of the template is missing. Put it back from a backup, on the page LXC containers of the server")
 	} else if err != nil {
 		return err
 	}

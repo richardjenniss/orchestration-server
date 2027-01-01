@@ -2,7 +2,7 @@
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 
 import { agentPanels, isUpdate } from './winagent.js';
-import { stagesPart, notesPart, stepButtons, finishing, confirmErase, driveName, installsPanel } from './deploy.js';
+import { stagesPart, notesPart, stepButtons, finishing, confirmErase, driveName } from './deploy.js';
 import { pickDrivers, cleanDrivers, virtioBox, virtioPanel, virtioPC, pausePanel } from './drivers.js';
 import { stepServerNetwork, stepDomain, stepRoles, stepFeatures, serverReview, askFor, serverPanel } from './winserver.js';
 
@@ -12,6 +12,7 @@ export const loadCatalog = async () => (catalog ||= await api('GET', '/windows/c
 // Wizards that were started here and not finished. They stay while the
 // administrator looks at other pages, and the list of answer files shows them.
 const unfinished = [];
+let showNext = null; // the one to show when its page opens
 const content = d => JSON.stringify([d.name, d.options]);
 const touched = d => content(d) !== d.base;
 
@@ -93,8 +94,8 @@ async function switchKind(d, server, redraw) {
   const next = structuredClone(server ? catalog.serverDefaults : catalog.defaults);
   for (const k of ['iso', 'language', 'locales', 'country', 'timeZone']) next[k] = o[k];
   d.options = tidy(next); d.seen = 0; d.featureView = null;
-  if (next.iso) readImages(d, redraw);
-  redraw();
+  showNext = d; // it goes on, on the page of its new kind
+  location.hash = server ? 'server/windows-server' : 'server/windows';
 }
 
 // tidy adds the lists that older answer files do not have.
@@ -153,7 +154,7 @@ function stepDrivers(d, redraw) {
     checks('VirtIO', [flag(o, 'virtio', 'Include the VirtIO drivers', 'For Windows that also runs in a VM on the client. Its drive and network can then be set to VirtIO.', redraw), o.virtio && !d.virtio.iso ? h('div', { class: 'indent' }, virtioBox(d.virtio, d.storages, d.router, d.refresh)) : null]),
     checks('Other drivers', [h('div', { class: 'hint' }, 'From an ISO on a storage, such as the driver pack of the PC\'s maker. Needed when Windows has no driver for the storage controller or the network adapter.'), o.drivers.map((x, i) => pickDrivers(x, d.isos, redraw, () => { o.drivers.splice(i, 1); redraw(); })),
       o.drivers.length < 5 ? button('Add drivers from an ISO', () => { o.drivers.push({ iso: null, folders: [] }); redraw(); }) : null]),
-    checks('Pause', [flag(o, 'pauseForDrivers', 'Wait before the drive is erased', 'Setup then waits until you press Continue on the client\'s Windows page. There you can choose more drivers.')])];
+    checks('Pause', [flag(o, 'pauseForDrivers', 'Wait before the drive is erased', 'Setup then waits until you press Continue on the client\'s page for the installation. There you can choose more drivers.')])];
 }
 
 function stepAccounts(d, redraw) {
@@ -294,7 +295,7 @@ function wizard(el, d, refresh, close) {
       return;
     }
     const m = modal('Close the wizard', [h('p', { style: 'margin-top:0' }, 'This answer file is not finished. You can keep what you entered as a draft and go on later.'), h('div', { class: 'actions' },
-      button('Back to the wizard', () => m.close()), button('Discard', () => { m.close(); end(); }, 'danger'), button('Save as draft', () => { m.close(); saveDraft(); }, 'primary'))]);
+      button('Back to the wizard', () => m.close()), button('Discard', () => { m.close(); end(); }, 'danger'), button('Save as draft', () => { m.close(); saveDraft(); }, 'primary'))], { question: true });
   }
   const frm = h('form', { class: 'wide-form', onsubmit: e => { e.preventDefault(); d.step === steps.length - 1 ? save() : go(d.step + 1); } }, body, err,
     h('div', { class: 'actions' }, button('Cancel', cancel), finished ? null : button('Save as draft', saveDraft), h('span', { class: 'sp' }), back, next));
@@ -336,21 +337,20 @@ function wizard(el, d, refresh, close) {
   return { d, update() { const k = live(); if (k === seen) return; seen = k; if (d.step === 0 || steps[d.step][1] === stepDrivers) draw(); } };
 }
 
-// ---- the server's Windows page ----
+// ---- the server's pages for answer files ----
 
 const allIsos = s => s.storages.flatMap(t => t.live.isos.map(i => [t.id, t.name, i.path]));
 
-// answersPage lists the answer files: for Windows Server (true), for Windows 10
-// and 11 (false), or all of them.
-export const answersPage = server => ({
+// answersPage is the page of one kind: for Windows Server, or for Windows 10 and 11.
+const answersPage = server => ({
   open(el, { refresh, swap }) {
     let wiz = null, state = null;
-    const fits = o => server === undefined || !!o.server === server;
+    const system = server ? 'Windows Server' : 'Windows 10 and 11', fits = o => !!o.server === server;
     const live = () => ({ isos: allIsos(state), virtio: state.virtio, storages: state.storages, software: state.software, router: state.settings.router, settings: state.settings });
-    const start = async (src, copy, forServer) => {
+    const start = async (src, copy) => {
       try {
         await loadCatalog();
-        const a = src ? await api('GET', '/windows/answers/' + src.id) : { name: '', options: structuredClone(forServer ? catalog.serverDefaults : catalog.defaults) };
+        const a = src ? await api('GET', '/windows/answers/' + src.id) : { name: '', options: structuredClone(server ? catalog.serverDefaults : catalog.defaults) };
         const d = { id: copy ? undefined : a.id, draft: !copy && a.draft, name: copy ? `Copy of ${a.name}`.slice(0, 60) : a.name, options: tidy(a.options), step: 0, seen: src && !a.draft ? stepsOf(a.options).length - 1 : 0, refresh, features: catalog.features, ...live() };
         d.base = copy ? '' : content(d);
         unfinished.push(d);
@@ -372,27 +372,28 @@ export const answersPage = server => ({
     const row = (name, edition, iso, at, ...b) => h('tr', {}, h('td', {}, name), h('td', {}, edition), isoCell(iso), h('td', { class: 'num' }, at), h('td', {}, h('div', { class: 'actions tight' }, b)));
     const draw = () => {
       const mine = unfinished.filter(d => fits(d.options)), rows = [
-        ...mine.map((d, i) => row([d.name || 'No name yet', tag(d.id && !d.draft ? 'changes not saved' : 'not finished')], d.options.image?.name || (d.options.server ? 'Windows Server' : 'Windows 10 or 11'), d.options.iso, 'In this browser', button('Continue', () => show(d), 'primary', { 'data-k': 'go-' + i }), button('Discard', () => discard(d), 'danger', { 'data-k': 'no-' + i }))),
-        ...state.answers.filter(a => fits(a) && !mine.some(d => d.id === a.id)).map(a => a.draft ? row([a.name, tag('draft')], a.edition || (a.server ? 'Windows Server' : 'Windows 10 or 11'), a.iso, when(a.updated), button('Continue', () => start(a), 'primary', { 'data-k': 'edit-' + a.id }), button('Remove', () => remove(a), 'danger', { 'data-k': 'rm-' + a.id }))
+        ...mine.map((d, i) => row([d.name || 'No name yet', tag(d.id && !d.draft ? 'changes not saved' : 'not finished')], d.options.image?.name || system, d.options.iso, 'In this browser', button('Continue', () => show(d), 'primary', { 'data-k': 'go-' + i }), button('Discard', () => discard(d), 'danger', { 'data-k': 'no-' + i }))),
+        ...state.answers.filter(a => fits(a) && !mine.some(d => d.id === a.id)).map(a => a.draft ? row([a.name, tag('draft')], a.edition || system, a.iso, when(a.updated), button('Continue', () => start(a), 'primary', { 'data-k': 'edit-' + a.id }), button('Remove', () => remove(a), 'danger', { 'data-k': 'rm-' + a.id }))
           : row(a.name, a.edition, a.iso, when(a.updated), button('Edit', () => start(a), '', { 'data-k': 'edit-' + a.id }), button('Copy', () => start(a, true), '', { 'data-k': 'copy-' + a.id }),
             h('a', { class: 'btn', href: `/api/windows/answers/${a.id}/autounattend.xml`, download: 'autounattend.xml' }, 'Download'), button('Remove', () => remove(a), 'danger', { 'data-k': 'rm-' + a.id })))];
-      swap(el, installsPanel(state, false, refresh), panel(server === undefined ? 'Windows answer files' : server ? 'Answer files for Windows Server' : 'Answer files for Windows 10 and 11', table(['Name', 'Windows', 'ISO', 'Changed', ''], rows, 'No answer files yet. The wizard asks what Windows Setup would ask, and more. Then Windows installs without questions.'),
-        server === true ? null : button('New for Windows 10 or 11', () => start(null, false, false), 'primary', { 'data-k': 'new' }), server === false ? null : button('New for Windows Server', () => start(null, false, true), 'primary', { 'data-k': 'new-server' })), virtioPanel(state, refresh),
-      h('p', { class: 'muted' }, 'To install Windows, open a client and choose Windows there, or a deployment in its boot menu. A downloaded autounattend.xml also works on a USB drive made from the same ISO. That copy asks which drive to erase, and does not install drivers, the agent, updates or software.'));
+      swap(el, panel(`Answer files for ${system}`, table(['Name', 'Windows', 'ISO', 'Changed', ''], rows, 'No answer files yet. The wizard asks what Windows Setup would ask, and more. Then Windows installs without questions.'),
+        button('New answer file', () => start(), 'primary', { 'data-k': 'new' })), virtioPanel(state, refresh),
+      h('p', { class: 'muted' }, 'To install Windows, open the Boot menu of a client, under Settings, and choose Windows under Deployments. A downloaded autounattend.xml also works on a USB drive made from the same ISO. That copy asks which drive to erase, and does not install drivers, the agent, updates or software.'));
     };
     return {
-      close() { if (wiz) { wiz.d.shown = false; if (!touched(wiz.d)) unfinished.splice(unfinished.indexOf(wiz.d), 1); } },
+      close() { if (wiz && wiz.d !== showNext) { wiz.d.shown = false; if (!touched(wiz.d)) unfinished.splice(unfinished.indexOf(wiz.d), 1); } },
       update(s) {
         state = s;
         for (const d of unfinished) Object.assign(d, live());
+        if (showNext && fits(showNext.options)) { const d = showNext; showNext = null; show(d); }
         if (wiz) wiz.update(); else draw();
       },
     };
   },
 });
-export const windowsPage = answersPage();
+export const windowsPage = answersPage(false), windowsServerPage = answersPage(true);
 
-// ---- a client's Windows page ----
+// ---- Windows on a client ----
 
 export const installing = c => !!c.deploy && ['waiting', 'installing'].includes(c.deploy.stage);
 
@@ -447,7 +448,7 @@ export function windowsInstall(s, c, refresh, keep = {}) {
   };
   ans.addEventListener('change', about); about();
   const f = form([
-    field('Answer file', ans, [h('span', {}, 'Made with the wizard under ', h('a', { href: '#server/windows' }, 'Windows'), ' on the server.'), productKey]),
+    field('Answer file', ans, [h('span', {}, 'Made with the wizards on the server, for ', h('a', { href: '#server/windows' }, 'Windows 11'), ' and ', h('a', { href: '#server/windows-server' }, 'Server'), '.'), productKey]),
     field('Drive', disk, 'Everything on this drive is erased. It needs at least 32 GB.'),
     field('Windows then runs', where, 'For the VM, its hardware is set up for this drive, and it starts together with the client. You can change that later.'), extra], async () => {
     const d = disks.find(x => x.path === disk.value), a = answers.find(x => x.id === ans.value);
@@ -460,7 +461,15 @@ export function windowsInstall(s, c, refresh, keep = {}) {
   return f;
 }
 
-export const clientWindows = {
+// windowsPC is the page of a PC or VM whose Windows has our agent.
+export const windowsPC = {
+  open(el, { refresh, swap }) {
+    return { update(s, c) { swap(el, agentPanels(s, c, refresh) || h('div', { class: 'note' }, 'No agent has connected from this client yet.'), serverPanel(s, c, refresh), virtioPC(s, c, refresh), ['ready', 'canceled'].includes(c.deploy?.stage) ? null : progress(c, refresh)); } };
+  },
+};
+
+// deployWindows installs Windows on a drive of the client and shows how that goes.
+export const deployWindows = {
   open(el, { refresh, swap }) {
     const top = h('div'), bottom = h('div'), pause = pausePanel(refresh), keep = {};
     el.append(pause.el, top, bottom);
@@ -468,7 +477,7 @@ export const clientWindows = {
     return {
       update(s, c) {
         pause.update(s, c);
-        swap(top, c.windows?.linux ? null : agentPanels(s, c, refresh), serverPanel(s, c, refresh), virtioPC(s, c, refresh), progress(c, refresh, () => bottom.querySelector('form')?.requestSubmit()));
+        swap(top, progress(c, refresh, () => bottom.querySelector('form')?.requestSubmit()));
         const key = JSON.stringify(windowsKeys(s, c));
         if (key === shown) return;
         shown = key;

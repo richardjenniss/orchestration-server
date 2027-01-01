@@ -1,4 +1,4 @@
-// The drives of a client's VM: the list on the Hardware page and its dialogs.
+// The drives of a client's VM: the list on the VM's Hardware page and its dialogs.
 import { h, api, toast, sentence, bytes, button, panel, field, text, number, select, form, modal, table, confirmBox } from './ui.js';
 import { pickFile, uploadButton } from './storage.js';
 import { cloneFields, readyImages } from './images.js';
@@ -121,7 +121,7 @@ export function addDrive(s, c, used, fileName, ct) {
         out = { ...base, ...at, file: p, format: format.value, ...(later ? { bytes: b } : {}) };
       }
       d.close();
-    }, ct ? 'Use this disk' : 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, (c ? 'This client has no drive that can be used, and no' : 'No') + ' storage or connection is set up. Add one under Server, Storage.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+    }, ct ? 'Use this disk' : 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, (c ? 'This client has no drive that can be used, and no' : 'No') + ' storage or connection is set up. Add one on the server, under Storage and devices.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
     d.addEventListener('close', () => resolve(out));
   });
 }

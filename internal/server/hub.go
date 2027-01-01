@@ -458,7 +458,7 @@ func (s *Server) startVMByID(id int, vm string) error {
 		req.NVRAM = *ref.NVRAM
 	}
 	if !slices.ContainsFunc(ref.Config.Disks, func(d proto.VMDisk) bool { return !d.Empty() }) {
-		return fail(errors.New("the VM has nothing to start from. Add a drive or insert a disc, under Hardware"))
+		return fail(errors.New("the VM has nothing to start from. Add a drive or insert a disc, under Hardware of the VM"))
 	}
 	if a := s.hub.get(id); a == nil {
 		return fail(errOffline)

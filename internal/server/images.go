@@ -343,7 +343,7 @@ func (s *Server) prepareCopies(id int, vm string) (later bool, err error) {
 func (s *Server) makeCopy(st *State, c *Client, vm string, d proto.VMDisk) (later bool, err error) {
 	x := st.image(d.Image)
 	if x == nil {
-		return false, errors.New("the root image of a drive was deleted. Change the drive under Hardware")
+		return false, errors.New("the root image of a drive was deleted. Change the drive under Hardware of the VM")
 	}
 	v := x.newest()
 	if v == nil {

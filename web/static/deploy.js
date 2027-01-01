@@ -88,7 +88,7 @@ export function installsPanel(s, linux, refresh) {
   const l = s.clients.filter(c => underWay(c) && !!c.deploy.linux === linux);
   if (!l.length) return null;
   return panel('Installations under way', table(['Client', 'System', 'Step', 'Drive', ''], l.map(c => h('tr', {},
-    h('td', {}, h('a', { href: `#client/${c.id}/${linux ? 'linux' : 'windows'}` }, `${c.id} (${c.name})`)), h('td', {}, c.deploy.edition || c.deploy.name),
+    h('td', {}, h('a', { href: `#client/${c.id}/boot/${linux ? 'linux' : 'windows'}` }, `${c.id} (${c.name})`)), h('td', {}, c.deploy.edition || c.deploy.name),
     h('td', {}, stepName(c.deploy) + (linux && c.deploy.stage === 'installing' ? `, ${c.deploy.linux.percent || 0}%` : c.deploy.paused ? ', paused' : '')), h('td', {}, c.deploy.diskName),
     h('td', {}, h('div', { class: 'actions tight', style: 'justify-content:flex-end' }, button('Cancel', () => cancelOne(c, refresh), 'danger', { 'data-k': 'cancel-' + c.id, 'aria-label': `Cancel the installation on ${c.name}` }))))), ''),
   l.length > 1 ? button('Cancel several', () => cancelSeveral(l, refresh), '', { 'data-k': 'cancel-more' }) : null);

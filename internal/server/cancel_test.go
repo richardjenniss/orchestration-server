@@ -310,7 +310,10 @@ func TestLinuxPCs(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	list := s.store.Get().LinuxSoftware.Lists[0].ID
-	s.store.Update(func(st *State) error { st.client(100).Windows = &WinPC{Token: strings.Repeat("b", 32), Linux: true}; return nil })
+	s.store.Update(func(st *State) error {
+		st.client(100).Windows = &WinPC{Token: strings.Repeat("b", 32), Linux: true}
+		return nil
+	})
 	pc := connectPC(t, s, hs.URL, strings.Repeat("b", 32), proto.WinHello{Hostname: "deb", OS: "Debian", UUID: uuidA, MACs: []string{macA}, Linux: true})
 	pc.status(proto.WinStatus{})
 	job := func(extra string) int {

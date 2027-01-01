@@ -328,7 +328,7 @@ func newerVersion(a, b string) bool {
 var (
 	virtioURL    = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
 	driverFolder = "drivers" // on the storage
-	errNoVirtIO  = errors.New("this server does not have the VirtIO drivers yet. Get them under Windows, on the server")
+	errNoVirtIO  = errors.New("this server does not have the VirtIO drivers yet. Get them under Deployments, Windows 11, on the server")
 )
 
 // downloadVirtIO gets the ISO from the project that makes the drivers. It has

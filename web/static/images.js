@@ -21,7 +21,7 @@ export function cloneFields(s, d = {}) {
   const via = select(d.via || 'iscsi', [['iscsi', 'iSCSI'], ['nvme', 'NVMe over TCP']]);
   const answer = select(d.answer || '', [['', 'None: Windows asks its questions at the first start'], ...s.answers.map(a => [a.id, a.name])]);
   const computer = text(d.computer || 'PC-{client}', { maxlength: 40, class: 'mono' });
-  const rows = { via: field('Connection', via), answer: field('Windows answers', answer, 'Accounts, language and the other choices of the saved Windows answers. What belongs to the installation itself is skipped. Make them under Server, Windows.'), computer: field('Computer name', computer, 'Up to 15 characters. {client} is the client\'s number, {name} its name, {serial} its serial number.') };
+  const rows = { via: field('Connection', via), answer: field('Windows answers', answer, 'Accounts, language and the other choices of the saved Windows answers. What belongs to the installation itself is skipped. Make them on the server, under Deployments, Windows.'), computer: field('Computer name', computer, 'Up to 15 characters. {client} is the client\'s number, {name} its name, {serial} its serial number.') };
   const sync = () => {
     const v = ver();
     if (!v) return;
@@ -45,7 +45,7 @@ const command = 'C:\\Windows\\System32\\Sysprep\\sysprep.exe /generalize /oobe /
 // makeImage asks how to make a root image from a VM. v is an entry of c.vms.
 export function makeImage(s, c, v, refresh) {
   const disks = v.config.disks.filter(d => !d.cdrom), where = places(s);
-  if (!disks.length || !where.length) { toast(disks.length ? 'Add a storage first, under Server, Storage' : 'This VM has no drive', true); return; }
+  if (!disks.length || !where.length) { toast(disks.length ? 'Add a storage on the server first, under Storage and devices' : 'This VM has no drive', true); return; }
   const runs = c.status?.vm && c.status.vm.state !== 'stopped' && (c.status.vm.vmId || '') === v.id;
   const agent = runs && s.clients.find(x => x.uuid === v.config.uuid && x.windows?.online && !x.windows.linux);
   const image = select('', [['', 'A new root image'], ...s.images.map(x => [x.id, `New version of ${x.name}`])]), name = text('', { maxlength: 60, placeholder: 'Windows 11 Office' });
@@ -66,7 +66,7 @@ export function makeImage(s, c, v, refresh) {
     h('p', { class: 'lead' }, 'The disk of this VM is copied, and VMs on many clients can start from copies of it. Sysprep removes what makes this Windows unique. The VM itself stays, and asks the first questions of Windows again at its next start.'),
     field('Root image', image), nameRow, disks.length > 1 ? field('Drive', disk) : null, field('Windows', h('div', {}, how, hint)), field('Keep it on', place, 'Copies in the same place need the least space and are ready at once. In this server, LVM thin storage on a fast SSD is the best choice for many clients.')], async () => {
     await api('POST', '/images', { image: image.value, name: name.value, client: c.id, vm: v.id, disk: disk.value, place: place.value, sysprep: how.value !== 'none', run: how.value === 'agent' });
-    d.close(); toast('The progress is under Server, Root images'); refresh();
+    d.close(); toast('The progress is on the server, under Deployments, Windows, Root images'); refresh();
   }, 'Make root image', [button('Cancel', () => d.close())]));
   if (!image.value) name.focus();
 }
@@ -161,7 +161,7 @@ export const imagesPage = {
         });
         const auto = select(s.newClients, [['', 'Nothing: they wait for your choice'], ...s.profiles.map(p => [p.id, `The VM ${p.name}, and starts it`])], { 'aria-label': 'New clients get', onchange: () => call('PUT', '/new-clients', { profile: auto.value })() });
         swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'Install Windows in the VM of one client, and make a root image from it. VMs on many clients then start from copies, and each copy saves only what is different. A new version is used for new copies, and the others stay on theirs until you start them fresh. Every copy of Windows needs a license.'),
-          panel('Root images', table(['Name', 'System', 'Kept on', 'State', '#Copies', ''], images, 'No root images yet. Open the Hardware page of a client and press Make root image.')),
+          panel('Root images', table(['Name', 'System', 'Kept on', 'State', '#Copies', ''], images, 'No root images yet. Open Hypervisor on a client, then Settings and Boot menu of its VM, and press Make root image.')),
           s.copies.length ? panel('Copies', table(['Client', 'Root image', 'Kept on', 'State', 'Made', ''], copies, '')) : null,
           panel('New clients', h('div', { class: 'in' }, field('A new client gets', auto, 'For replacing many PCs quickly. It counts for every computer that starts from this server for the first time, so leave it off otherwise. Their own drives are not touched.'))));
       },

@@ -1,6 +1,9 @@
 // What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
 import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, number, select, check, form, modal, confirmBox } from './ui.js';
 import { winOnly, windowsPower } from './winagent.js';
+import { underWay, deployLine } from './deploy.js';
+import { windowsInstall } from './windows.js';
+import { linuxInstall } from './linux.js';
 import { displayPanel, rdpBusy } from './rdp.js';
 import { ctRunning, ctNames } from './containers.js';
 
@@ -76,16 +79,17 @@ function localMenu(c, refresh) {
 export const bootMenu = {
   open(el, { refresh, swap }) {
     const top = h('div'), box = h('div'), local = h('div'), display = h('div');
-    let shown = '', menuShown = '', displayShown = '';
+    let now0 = null, shown = '', menuShown = '', displayShown = '';
     el.append(top, box, local, display);
     return {
       update(s, c) {
         const b = c.boot;
+        now0 = { s, c };
         const mk = JSON.stringify(c.menu);
         if (c.inventory && mk !== menuShown && !(menuShown && local.querySelector('form')?.dataset.dirty)) { menuShown = mk; local.replaceChildren(localMenu(c, refresh)); }
         const dk = c.desktops.length ? JSON.stringify(c.display) : '';
         if (dk !== displayShown && !(dk && displayShown && display.querySelector('form')?.dataset.dirty)) { displayShown = dk; display.replaceChildren(...(dk ? [displayPanel(c, refresh)] : [])); }
-        swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
+        swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([deployLine(c) && ['Deployment', h('div', {}, deployLine(c), button('Show', () => { location.hash = `client/${c.id}/boot/${c.deploy.linux ? 'linux' : 'windows'}`; }, '', { 'data-k': 'deploy' }))], ['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
           try { await api('DELETE', `/clients/${c.id}/boot/next`); } catch (e) { toast(e.message, true); }
           refresh();
         }, '', { 'data-k': 'unset' })) : 'Not set'], ...bootFacts(c).slice(2),
@@ -93,7 +97,7 @@ export const bootMenu = {
           button('Change', () => mainDrive(c, refresh), '', { 'data-k': 'main' }))],
         ['Boot file', h('div', { class: 'mono' }, c.bootFiles.map(f => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + f)))]])),
         up(c) ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
-        const key = JSON.stringify([b.choices, c.orchestration, c.vms.map(v => v.config.autoStart), !!c.san, up(c), !!c.inventory]);
+        const key = JSON.stringify([b.choices, c.orchestration, c.vms.map(v => v.config.autoStart), !!c.san, up(c), !!c.inventory, c.deploy?.id, c.deploy?.stage]);
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
@@ -102,18 +106,33 @@ export const bootMenu = {
         const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return auto[x.id] ? h('div', { class: 'beside' }, r, auto[x.id]) : r; };
         const groups = [...new Set(b.choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
           b.choices.filter(x => x.group === g).map(row)));
+        // Deployments install a system on a drive. They have a form of their own, below this one.
+        const busy = underWay(c) && ['waiting', 'installing'].includes(c.deploy.stage);
+        const at = b.choices.findLastIndex(x => x.group === 'Orchestrations'), deploys = h('fieldset', { class: 'choices' }, h('legend', {}, 'Deployments'), busy ? h('p', { class: 'muted', style: 'margin:0' }, 'An installation is under way. The choice changes by itself.')
+          : [radio('choice', 'deploy:windows', 'Windows', 'Installs Windows 10, 11 or Server on a drive of this client.'), radio('choice', 'deploy:linux', 'Linux', 'Installs Debian 13 CIS Level 1 on a drive of this client.')]);
+        groups.splice([...new Set(b.choices.slice(0, at + 1).map(x => x.group))].indexOf('Orchestrations') + 1, 0, deploys);
         const hours = h('fieldset', { class: 'choices' }, h('legend', {}, 'When'), radio('when', 'every', 'Every start', '', true), radio('when', 'next', 'Next start only', 'The start after that is the usual one again.'));
         let now = false;
-        const f = form([groups, hours, h('p', { class: 'muted' }, 'If a drive can\'t be started, the client starts the hypervisor, so that you can still reach it. The client\'s BIOS must start from the network or the iPXE drive first.')], async () => {
+        const after = h('p', { class: 'muted' }, 'If a drive can\'t be started, the client starts the hypervisor, so that you can still reach it. The client\'s BIOS must start from the network or the iPXE drive first.'), install = h('div');
+        const f = form([groups, hours, after], async () => {
           const choice = f.elements.choice.value, once = f.elements.when.value === 'next', go = now;
           now = false;
-          if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/san`; return toast('Choose the drives to export first'); }
+          if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/boot/iscsi`; return toast('Choose the drives to export first'); }
           await api('POST', `/clients/${c.id}/boot`, { choice, once, autoStarts: Object.fromEntries(Object.entries(auto).map(([k, x]) => [k, x.input.checked])) });
           delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
           if (go) await restart(c, refresh); else refresh();
         }, 'Save', up(c) ? [button('Save and restart client', () => { now = true; f.requestSubmit(); })] : []);
+        const pick = () => {
+          const what = f.elements.choice.value, on = what.startsWith('deploy:');
+          for (const x of [hours, after, ...f.querySelectorAll(':scope > .actions')]) x.hidden = on;
+          if (!on) return install.replaceChildren();
+          const go = () => { delete f.dataset.dirty; shown = ''; if (location.hash === `#client/${c.id}/boot`) location.hash = `client/${c.id}/boot/${what.slice(7)}`; refresh(); };
+          const g = what === 'deploy:windows' ? windowsInstall(now0.s, now0.c, go) : linuxInstall(now0.s, now0.c, now0.s.linux.systems[0], go);
+          install.replaceChildren(panel(what === 'deploy:windows' ? 'Install Windows' : 'Install Linux', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'The installation starts at once. When the system is on the drive, the boot setting changes to that drive by itself, so that the installation goes on.'), g)));
+        };
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
-        box.replaceChildren(panel('What to boot', h('div', { class: 'in' }, f)));
+        f.addEventListener('change', e => { if (e.target.name === 'choice') pick(); });
+        box.replaceChildren(panel('What to boot', h('div', { class: 'in' }, f)), install);
       },
     };
   },
