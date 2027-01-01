@@ -82,7 +82,19 @@ func (f *linuxFetch) set(fn func(*linuxDownload)) {
 
 var githubAPI = "https://api.github.com" // tests use another
 
-var downloadClient = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 20 * time.Second}}
+var downloadClient = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second, TLSHandshakeTimeout: 20 * time.Second}, CheckRedirect: staySecure}
+
+// staySecure keeps a download encrypted when the site redirects to plain HTTP,
+// as the one with the VirtIO drivers does.
+func staySecure(r *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("too many redirects")
+	}
+	if via[0].URL.Scheme == "https" {
+		r.URL.Scheme = "https"
+	}
+	return nil
+}
 
 func fetch(ctx context.Context, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)

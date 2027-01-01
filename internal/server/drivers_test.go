@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -162,5 +164,28 @@ func TestInstallationNeedsItsDrivers(t *testing.T) {
 	w := do(t, s.localOnly(s.api()), "POST", "/api/clients/100/windows", `{"answer":"`+s.store.Get().Answers[0].ID+`","disk":"/dev/sda"}`)
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "VirtIO") || s.store.Get().client(100).Deploy != nil {
 		t.Error(w.Code, w.Body)
+	}
+}
+
+// A site that redirects to plain HTTP must not make a download readable or changeable on the way.
+func TestDownloadsStaySecure(t *testing.T) {
+	var ts *httptest.Server
+	ts = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/a" {
+			http.Redirect(w, r, "http://"+r.Host+"/b", http.StatusMovedPermanently)
+			return
+		}
+		io.WriteString(w, "file")
+	}))
+	defer ts.Close()
+	c := ts.Client()
+	c.CheckRedirect = downloadClient.CheckRedirect
+	r, err := c.Get(ts.URL + "/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	if b, _ := io.ReadAll(r.Body); r.Request.URL.Scheme != "https" || string(b) != "file" {
+		t.Error(r.Request.URL, string(b))
 	}
 }
