@@ -136,16 +136,24 @@ var stages = map[string]stage{
 var (
 	itemRE   = regexp.MustCompile(`main-menu\[\d+\]: .*Menu item '([^']+)' selected`)
 	failedRE = regexp.MustCompile(`main-menu\[\d+\]: .*Configuring '([^']+)' failed with error code (\d+)`)
+	// Without anyone there, a step only goes back when it is stuck.
+	backRE = regexp.MustCompile(`main-menu\[\d+\]: .*Menu item '([^']+)' succeeded but requested to be left unconfigured`)
 )
 
 // Line takes in the next line of the log.
 func (p *Progress) Line(l string) {
-	if m := failedRE.FindStringSubmatch(l); m != nil {
-		what := m[1]
-		if s, ok := stages[what]; ok {
-			what = s.text
+	what := func(item string) string {
+		if s, ok := stages[item]; ok {
+			return s.text
 		}
-		p.Failed = fmt.Sprintf("the Debian installer failed at this step: %s (error %s)", what, m[2])
+		return item
+	}
+	if m := failedRE.FindStringSubmatch(l); m != nil {
+		p.Failed = fmt.Sprintf("the Debian installer failed at this step: %s (error %s)", what(m[1]), m[2])
+		return
+	}
+	if m := backRE.FindStringSubmatch(l); m != nil {
+		p.Failed = "the Debian installer could not go on after this step: " + what(m[1])
 		return
 	}
 	if m := itemRE.FindStringSubmatch(l); m != nil {

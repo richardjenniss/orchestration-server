@@ -123,6 +123,8 @@ func preseed(disc string, o *Options) (string, error) {
 		{"partman-lvm/confirm_nooverwrite", "boolean", "true"},
 		{"partman-efi/non_efi_system", "boolean", "true"},
 		{"cdrom-detect/eject", "boolean", "false"},
+		// The disc is a directory, so it can't be unmounted and mounted elsewhere.
+		{"cdrom-detect/hybrid", "boolean", "true"},
 		{"preseed/early_command", "string", "sh /orch/early.sh"},
 		{"preseed/late_command", "string", "sh /orch/late.sh"},
 	}
@@ -152,6 +154,10 @@ const earlySh = `#!/bin/sh
 /orch/` + proto.LinuxAgentFile + ` installer watch >/dev/null 2>/var/log/orch.log </dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
 set -e
 sh /cdrom/cis/early.sh
+# The installer finds the disc in place and skips its search, and with that
+# these two parts, which make the disc a source of packages.
+anna-install apt-mirror-setup
+anna-install apt-cdrom-setup
 cp /orch/disk.sh /lib/partman/init.d/00orch_disk
 chmod 755 /lib/partman/init.d/00orch_disk
 `

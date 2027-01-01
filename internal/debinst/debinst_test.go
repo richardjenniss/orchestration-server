@@ -149,3 +149,32 @@ func TestParseDisk(t *testing.T) {
 		t.Error("an empty drive was accepted")
 	}
 }
+
+// Lines as the installer writes them.
+func TestProgress(t *testing.T) {
+	p := Progress{}
+	at := "Jan  1 03:17:08 main-menu[2260]: INFO: "
+	p.Line(at + "Menu item 'bootstrap-base' selected")
+	if p.Step != "Installing the base system" || p.Percent != 12 {
+		t.Errorf("%+v", p)
+	}
+	for range 5000 {
+		p.Line("Jan  1 03:18:08 debootstrap: unpacking")
+	}
+	if p.Percent != 39 {
+		t.Error("ran past its stage:", p.Percent)
+	}
+	p.Line(at + "Menu item 'apt-setup-udeb' selected")
+	if p.Percent != 40 || p.Failed != "" {
+		t.Errorf("%+v", p)
+	}
+	p.Line(at + "Menu item 'apt-setup-udeb' succeeded but requested to be left unconfigured.")
+	if !strings.Contains(p.Failed, "Setting up the package manager") {
+		t.Error(p.Failed)
+	}
+	p = Progress{}
+	p.Line("Jan  1 03:18:08 main-menu[1]: WARNING **: Configuring 'grub-installer' failed with error code 1")
+	if !strings.Contains(p.Failed, "boot loader") {
+		t.Error(p.Failed)
+	}
+}
