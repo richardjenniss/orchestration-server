@@ -78,7 +78,7 @@ dl { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 
 h2.sec { margin: 0 0 12px; }
-.sechead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 26px 0 6px; } .sechead .sp { flex: 1; } .sechead h2.sec { margin: 0; } .sechead select { width: auto; max-width: 300px; } .sechead.first { margin: 0 0 12px; align-items: center; }
+.sechead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 26px 0 6px; } .sechead .sp { flex: 1; } .sechead h2.sec { margin: 0; } .sechead select, .bar select { width: auto; max-width: 300px; } .sechead.first { margin: 0 0 12px; align-items: center; }
 pre.out { margin: 12px 0 0; padding: 10px 12px; border-radius: 4px; background: var(--bg); font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 
 .meter { margin-bottom: 11px; } .meter:last-child { margin: 0; }
