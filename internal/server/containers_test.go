@@ -156,7 +156,24 @@ func TestTemplateDownload(t *testing.T) {
 	defer func() { lxcImages, downloadClient = oldURL, oldClient }()
 
 	s, _ := ctServer(t)
-	l, err := s.catalog(context.Background(), fromLXC)
+	proxmox := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/aplinfo-pve-10.dat" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, "Package: debian-14-standard\nVersion: 1\nType: lxc\nOS: debian-14\nSection: system\nArchitecture: amd64\nsha512sum: %s\n", strings.Repeat("cd", 64))
+	}))
+	defer proxmox.Close()
+	oldProxmox := proxmoxImages
+	proxmoxImages = proxmox.URL + "/"
+	downloadClient = proxmox.Client()
+	l, err := s.catalog(context.Background(), fromProxmox)
+	if err != nil || len(l) != 1 {
+		t.Error("the newest list of Proxmox was not found:", l, err)
+	}
+	proxmoxImages, downloadClient = oldProxmox, site.Client()
+
+	l, err = s.catalog(context.Background(), fromLXC)
 	if err != nil || len(l) != 2 {
 		t.Fatal(l, err)
 	}
