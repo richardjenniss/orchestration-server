@@ -1,5 +1,6 @@
 // The server's own machine: the Summary and Hardware pages.
 import { h, api, toast, bytes, speed, pct, duration, when, button, panel, list, table, meter } from './ui.js';
+import { runningVMs } from './client.js';
 import { chart } from './chart.js';
 import { reachRows } from './reach.js';
 import { sendServer } from './glpi.js';
@@ -47,7 +48,7 @@ export const hostSummary = {
     return {
       close() { closed = true; },
       update(s) {
-        const x = s.host, now = x.status, d = x.drive, run = s.clients.filter(c => c.status?.vm.state === 'running').length;
+        const x = s.host, now = x.status, d = x.drive, run = s.clients.reduce((n, c) => n + runningVMs(c).filter(v => v.state === 'running').length, 0);
         const nics = Object.fromEntries((x.inventory?.nics || []).map(n => [n.mac, n]));
         swap(top, notes(s), h('div', { class: 'cols' },
           panel('Server', h('div', { class: 'in' },

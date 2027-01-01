@@ -47,6 +47,16 @@ echo "== remote desktop"
 [ "$(ls "$WORK/client-rdp/usr/lib/modules")" = "$(ls "$WORK/client-base/usr/lib/modules")" ] || { echo "two different kernels"; exit 1; }
 rsync -a --no-times --checksum --mkpath --prune-empty-dirs --exclude='/share/doc/*/changelog*' \
   --compare-dest="$WORK/client-base/usr/" "$WORK/client-rdp/usr/" "$A/remote-desktop/usr/"
+# The graphics drivers are also in packs of their own, which a client loads to
+# find out the best size of its monitor.
+pack() { # name, then files and folders below /usr/lib
+  local g=$A/graphics/$1 x; shift
+  for x; do mkdir -p "$g/lib/$(dirname "$x")"; cp -al "$A/remote-desktop/usr/lib/$x" "$g/lib/$x"; done
+  mksquashfs "$g" "$A/client-boot/graphics-${g##*/}.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
+}
+D=modules/$(ls "$WORK/client-base/usr/lib/modules")/kernel/drivers/gpu/drm
+pack intel "$D/i915" "$D/xe" firmware/i915 firmware/xe
+pack amd "$D/amd" "$D/radeon" firmware/amdgpu firmware/radeon
 mksquashfs "$A/remote-desktop" "$A/client-boot/remote-desktop.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
 
 echo "== ISO image"

@@ -41,8 +41,8 @@ func (a *Agent) record(ctx context.Context, in *proto.ReadRecord) (*proto.Record
 	r := &proto.Record{Hardware: collectHardware(ctx), Volumes: []proto.WinVolume{}, Windows: []proto.Windows{}, Notes: []string{}}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if _, err := a.vm.conn(); err == nil {
-		r.Notes = append(r.Notes, "The VM is running, so Windows was not read from the drives. Shut the VM down to include it.")
+	if a.vms.off() != nil {
+		r.Notes = append(r.Notes, "A VM is running, so Windows was not read from the drives. Shut down all VMs to include it.")
 		return r, nil
 	}
 	if a.jobs.busy() != nil {

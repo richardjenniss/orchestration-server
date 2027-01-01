@@ -89,7 +89,7 @@ func TestTerminalFrames(t *testing.T) {
 }
 
 func TestFront(t *testing.T) {
-	m := newCTManager(newVMManager(t.TempDir(), "", ""), "")
+	m := newCTManager(newVMSet(newVMManager(t.TempDir(), "", "")), "")
 	now := time.Now()
 	add := func(id, state string, hidden bool, ago time.Duration) {
 		m.list[id] = &container{in: proto.StartCT{ID: id, Config: proto.CTConfig{NoScreen: hidden}}, state: state, since: now.Add(-ago)}
@@ -111,7 +111,7 @@ func TestFront(t *testing.T) {
 }
 
 func TestSignInHidesContainers(t *testing.T) {
-	m := newCTManager(newVMManager(t.TempDir(), "", ""), "")
+	m := newCTManager(newVMSet(newVMManager(t.TempDir(), "", "")), "")
 	mon := &monitor{}
 	m.tty, m.signing, m.hold, mon.arrange = "/dev/null", mon.signing, mon.signing, m.arrange
 	m.list["a"] = &container{in: proto.StartCT{ID: "a"}, state: proto.CTRunning}

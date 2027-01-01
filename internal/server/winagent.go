@@ -41,6 +41,7 @@ type winConn struct {
 	*agentConn
 	pump   sync.Mutex // one job is handed over at a time
 	status *proto.WinStatus
+	uuid   string    // of the PC or VM that it runs in
 	setup  time.Time // when Windows was first seen without its setup running
 	old    bool      // the agent is another version and replaces itself now
 }
@@ -233,6 +234,23 @@ func (c *Client) vmByUUID(uuid string) *vmRef {
 	return nil
 }
 
+// otherAgent refuses the agent of a second VM of the same client, because a
+// client has one Windows or Linux with an agent. That in the main VM goes first.
+func (s *Server) otherAgent(st *State, h *proto.WinHello) error {
+	c := vmClient(st, h.UUID)
+	if c == nil {
+		return nil
+	}
+	have := s.win.get(c.ID)
+	if have == nil || strings.EqualFold(have.uuid, h.UUID) || strings.EqualFold(c.usualVM().Config.UUID, h.UUID) {
+		return nil
+	}
+	if r := c.vmByUUID(have.uuid); r != nil && s.hub.get(c.ID).runs(r.ID) != nil {
+		return fmt.Errorf("the agent in the VM %s of %s is connected already", r.Name, c.Name)
+	}
+	return nil
+}
+
 // vmClient finds the client one of whose VMs has this UUID: somebody installed that
 // system inside the VM, and set up the agent there.
 func vmClient(st *State, uuid string) *Client {
@@ -283,6 +301,9 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 	var wel proto.WinWelcome
 	created := false
 	err = s.store.Update(func(st *State) error {
+		if err := s.otherAgent(st, &hello); err != nil {
+			return err
+		}
 		c, isNew, err := enroll(st, &hello, token, ip)
 		if err != nil {
 			return err
@@ -309,7 +330,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := wel.ClientID
-	conn := &winConn{old: hello.SHA256 != "" && wel.SHA256 != "" && hello.SHA256 != wel.SHA256, agentConn: &agentConn{ws: ws, mode: "windows", ip: ip, version: hello.Version, since: time.Now(), pending: map[string]chan proto.Message{}}}
+	conn := &winConn{uuid: strings.ToLower(hello.UUID), old: hello.SHA256 != "" && wel.SHA256 != "" && hello.SHA256 != wel.SHA256, agentConn: &agentConn{ws: ws, mode: "windows", ip: ip, version: hello.Version, since: time.Now(), pending: map[string]chan proto.Message{}}}
 	s.win.mu.Lock()
 	old := s.win.m[id]
 	s.win.m[id] = conn

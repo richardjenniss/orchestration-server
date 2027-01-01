@@ -294,8 +294,8 @@ func (a *Agent) listBackups(ctx context.Context, data []byte) (json.RawMessage, 
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if _, err := a.vm.conn(); err == nil {
-		return nil, errors.New("the VM is running. Shut it down first")
+	if err := a.vms.off(); err != nil {
+		return nil, err
 	}
 	if err := a.jobs.busy(); err != nil {
 		return nil, err
@@ -429,6 +429,13 @@ func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode st
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if share == nil {
+		// A running VM can have files on the same drive.
+		if old := ownMount(device); old != "" {
+			if mode == "rw" && !mountedWritable(old) {
+				return errors.New("the drive is in use on this client, only for reading")
+			}
+			return run(ctx, "mount", "--bind", old, dir)
+		}
 		if err := checkFree(device); err != nil {
 			return err
 		}
@@ -470,7 +477,8 @@ func mountDevice(ctx context.Context, device, dir, mode string) error {
 func closeStore(dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	err := exec.CommandContext(ctx, "umount", dir).Run()
+	// If a VM has files there too, umount alone doesn't wait for the data.
+	err := errors.Join(exec.CommandContext(ctx, "sync", "-f", dir).Run(), exec.CommandContext(ctx, "umount", dir).Run())
 	if err != nil && isMounted(dir) {
 		run(context.Background(), "umount", "-l", dir)
 	} else {

@@ -4,8 +4,6 @@ package proto
 
 import (
 	"encoding/json"
-	"fmt"
-	"slices"
 	"time"
 )
 
@@ -33,7 +31,7 @@ const (
 // Commands the server sends.
 const (
 	CmdVMStart     = "vm.start"
-	CmdVMShutdown  = "vm.shutdown"
+	CmdVMShutdown  = "vm.shutdown" // VMAction, like the next ones
 	CmdVMStop      = "vm.stop"
 	CmdVMReset     = "vm.reset"
 	CmdVMPause     = "vm.pause"
@@ -53,9 +51,9 @@ const (
 	CmdSAN         = "san.apply"
 
 	CmdBitLockerTest = "bitlocker.test"
-	CmdUnlock        = "vm.unlock"      // type the BitLocker key now
+	CmdUnlock        = "vm.unlock"      // VMAction: type the BitLocker key now
 	CmdType          = "vm.type"        // type a text into the VM
-	CmdTypeCancel    = "vm.type.cancel" // stop typing
+	CmdTypeCancel    = "vm.type.cancel" // VMAction: stop typing
 	CmdUSB           = "vm.usb"         // hand a USB device to the VM or take it back
 	CmdConsole       = "console.set"    // new console settings
 
@@ -98,6 +96,8 @@ type Welcome struct {
 	ClientID int    `json:"clientId"`
 	Name     string `json:"name"`
 	DNS      DNS    `json:"dns"`
+	// Display says whether the client may use the driver of its graphics chip.
+	Display Display `json:"display"`
 	// Token is the key of a client that was not known before. Its boot file
 	// did not have one yet.
 	Token string `json:"token,omitempty"`
@@ -118,6 +118,8 @@ type Inventory struct {
 	Disks       []Disk   `json:"disks"`
 	NICs        []NIC    `json:"nics"`
 	GPUs        []string `json:"gpus"`
+	// Monitors are those that are connected now. The first one shows the VMs.
+	Monitors []Monitor `json:"monitors,omitempty"`
 
 	// The rest is only shown, so that the administrator sees everything.
 	Board   string         `json:"board"`
@@ -225,7 +227,7 @@ type DNS struct {
 	Servers []string `json:"servers"`
 }
 
-// VMConfig is the one virtual machine of a client.
+// VMConfig is a virtual machine of a client.
 type VMConfig struct {
 	UUID      string   `json:"uuid"`
 	Cores     int      `json:"cores"`
@@ -235,28 +237,12 @@ type VMConfig struct {
 	NICs      []VMNIC  `json:"nics"`
 	LocalTime bool     `json:"localTime"` // clock in local time, as Windows expects
 	AutoStart bool     `json:"autoStart"`
-	Screen    string   `json:"screen"` // one of ScreenSizes
+	Screen    string   `json:"screen"` // one of ScreenSizes, ScreenAuto or ScreenFull
 	USB       []USBRef `json:"usb,omitempty"`
 
 	// Only in settings from before CD/DVD drives were part of Disks, see Migrate.
 	OldBoot string  `json:"boot,omitempty"`
 	OldISO  *ISORef `json:"iso,omitempty"`
-}
-
-// ScreenSizes are what the VM's screen can be set to.
-var ScreenSizes = []string{"640x480", "800x600", "1024x768", "1280x720", "1280x768", "1280x800", "1280x1024",
-	"1366x768", "1440x900", "1400x1050", "1680x1050", "1920x1080"}
-
-const DefaultScreen = "1280x1024"
-
-// ScreenSize returns the points of a screen, those of the default one if c has none.
-func (c *VMConfig) ScreenSize() (w, h int) {
-	s := c.Screen
-	if !slices.Contains(ScreenSizes, s) {
-		s = DefaultScreen
-	}
-	fmt.Sscanf(s, "%dx%d", &w, &h)
-	return w, h
 }
 
 type ISORef struct {
@@ -292,6 +278,11 @@ type StartVM struct {
 	// Install makes this a temporary VM that installs an operating system on
 	// the client's own drive. It ends when the installer wants to restart.
 	Install *Install `json:"install,omitempty"`
+	// Several allows it while other VMs run on this client.
+	Several bool `json:"several,omitempty"`
+	// Monitor is the size of the monitor that the client had last, such as
+	// 1920x1080. It counts for an automatic screen size when it has none now.
+	Monitor string `json:"monitor,omitempty"`
 
 	Console Console        `json:"console"`
 	Unlock  []BitLockerKey `json:"unlock,omitempty"` // for the drives of this VM
@@ -327,9 +318,18 @@ type Console struct {
 	NoScreen bool   `json:"noScreen"` // the VM is not shown on the client's own monitor
 	NoSound  bool   `json:"noSound"`
 	Layout   string `json:"layout"` // keyboard layout set inside the VM
+	// Monitor is the VM for the client's own monitor when several run. If it
+	// does not run, the one that runs longest is shown.
+	Monitor string `json:"monitor,omitempty"`
+}
+
+// VMAction is what a command for a VM needs to know: which one.
+type VMAction struct {
+	VM string `json:"vm,omitempty"` // StartVM.VMID
 }
 
 type TypeText struct {
+	VM       string `json:"vm,omitempty"`
 	Text     string `json:"text"`
 	Layout   string `json:"layout"`
 	PerSec   int    `json:"perSec"`   // characters per second
@@ -337,6 +337,7 @@ type TypeText struct {
 }
 
 type USBAction struct {
+	VM     string `json:"vm,omitempty"`
 	ID     string `json:"id"` // like Device.ID
 	Attach bool   `json:"attach"`
 }
@@ -395,12 +396,15 @@ type InstallStatus struct {
 }
 
 type VNCOpen struct {
+	VM     string `json:"vm,omitempty"`
 	Tunnel string `json:"tunnel"`
 }
 
 type Status struct {
-	Host    HostStatus     `json:"host"`
-	VM      VMStatus       `json:"vm"`
+	Host HostStatus `json:"host"`
+	VM   VMStatus   `json:"vm"` // the one on the monitor, or else the one that runs longest
+	// VMs are all that run, and those whose last start failed.
+	VMs     []VMStatus     `json:"vms,omitempty"`
 	Install *InstallStatus `json:"install,omitempty"` // the last installation since the client started
 	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
 	SAN     *SANStatus     `json:"san,omitempty"`
@@ -409,7 +413,35 @@ type Status struct {
 	Containers []CTStatus `json:"containers,omitempty"`
 }
 
-// Kinds of jobs. A client does one at a time, and never while its VM runs.
+// Running lists the VMs that run.
+func (s *Status) Running() []VMStatus {
+	if s == nil {
+		return nil
+	}
+	l := s.VMs
+	if len(l) == 0 {
+		l = []VMStatus{s.VM}
+	}
+	var out []VMStatus
+	for _, v := range l {
+		if v.State != VMStopped && v.State != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// RunsVM returns the state of a VM that runs, or nil.
+func (s *Status) RunsVM(id string) *VMStatus {
+	for _, v := range s.Running() {
+		if v.VMID == id {
+			return &v
+		}
+	}
+	return nil
+}
+
+// Kinds of jobs. A client does one at a time, and never while its VMs run.
 const (
 	JobTest    = "test"
 	JobBackup  = "backup"
@@ -505,6 +537,7 @@ type StartRestore struct {
 
 // VMDiskJob is a disk of the VM that a backup reads or a restore writes.
 type VMDiskJob struct {
+	VM     string      `json:"vm,omitempty"`
 	Drive  string      `json:"drive"` // how requests and backups name it
 	Disk   VMDisk      `json:"disk"`
 	Source *DiskSource `json:"source,omitempty"` // nil while the VM runs
@@ -532,7 +565,8 @@ type HostStatus struct {
 
 // ScreenRequest asks for a small picture of a screen.
 type ScreenRequest struct {
-	Width int `json:"width"`
+	VM    *string `json:"vm,omitempty"` // left out, whatever is on the monitor
+	Width int     `json:"width"`
 }
 
 // ScreenPicture is a JPEG, or the reason why there is nothing to see.
@@ -674,5 +708,6 @@ func (s *SANStatus) Connected() int {
 // VMTestDrive adds or removes a small empty VirtIO drive while the VM runs, so
 // that its Windows can try the driver.
 type VMTestDrive struct {
-	On bool `json:"on"`
+	VM string `json:"vm,omitempty"`
+	On bool   `json:"on"`
 }

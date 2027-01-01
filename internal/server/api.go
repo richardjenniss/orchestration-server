@@ -232,6 +232,9 @@ type clientView struct {
 	// VM is the one that runs, or else the usual one. All of them are in VMs.
 	VMID          string         `json:"vmId"`
 	VMs           []vmView       `json:"vms"`
+	Several       bool           `json:"several"`     // VMs may run at the same time
+	MonitorVM     string         `json:"monitorVm"`   // see Client
+	LastMonitor   string         `json:"lastMonitor"` // size
 	Containers    []ctView       `json:"containers"`
 	Menu          LocalMenu      `json:"menu"`
 	Online        bool           `json:"online"`
@@ -433,6 +436,7 @@ func (s *Server) view() stateView {
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
+		cv.Several, cv.MonitorVM, cv.LastMonitor = c.Several, c.MonitorVM, c.LastMonitor
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
@@ -548,6 +552,10 @@ func (s *Server) api() http.Handler {
 	// ---- clients ----
 	mux.HandleFunc("GET /api/clients/{id}/history", func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := s.pathClient(w, r); ok {
+			if q := r.URL.Query(); q.Has("vm") {
+				writeJSON(w, s.hub.vmHistory(id, q.Get("vm")))
+				return
+			}
 			writeJSON(w, s.hub.historyOf(id))
 		}
 	})
@@ -612,6 +620,7 @@ func (s *Server) api() http.Handler {
 	s.connectionRoutes(mux)
 	s.diskRoutes(mux)
 	s.profileRoutes(mux)
+	s.severalRoutes(mux)
 	s.desktopRoutes(mux)
 	s.templateRoutes(mux)
 	s.containerRoutes(mux)
@@ -881,7 +890,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action string `json:"action"`
 		Force  bool   `json:"force"`
-		// VM is the one to start. Left out, it is the usual one.
+		// VM is the one that is meant. Left out, it is the usual one for a start,
+		// and otherwise the one that is shown.
 		VM *string `json:"vm"`
 	}
 	if !readJSON(w, r, &in) {
@@ -904,9 +914,15 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if in.Action == "start" {
 		if in.VM == nil {
-			err = s.startVM(id)
-		} else {
-			err = s.startVMByID(id, *in.VM)
+			vm := s.store.Get().client(id).usualVM().ID
+			in.VM = &vm
+		}
+		err = s.startVMAnyway(id, *in.VM, in.Force)
+		if errors.As(err, new(memoryError)) { // the page asks whether to start it anyway
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "force": true})
+			return
 		}
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
 		err = s.windowsPower(id, in.Action == "reboot", in.Force)
@@ -919,7 +935,13 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		err = s.command(id, c.what, c.name, nil, 30*time.Second)
+		if !strings.HasPrefix(c.name, "vm.") && c.name != proto.CmdUnlock {
+			err = s.command(id, c.what, c.name, nil, 30*time.Second)
+		} else if in.VM != nil {
+			err = s.vmCommand(id, *in.VM, c.what, c.name)
+		} else {
+			err = s.vmCommand(id, s.pickVM(id, r), c.what, c.name)
+		}
 	} else {
 		err = errors.New("unknown action")
 	}

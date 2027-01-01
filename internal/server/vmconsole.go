@@ -35,15 +35,20 @@ func (s *State) unlockKeys(c *Client, vm *proto.VMConfig) []proto.BitLockerKey {
 
 // unlockReport logs what happened at a BitLocker recovery screen.
 func (s *Server) unlockReport(id int, before, now *proto.Status) {
-	u := now.VM.Unlock
-	if u == nil || u.State == proto.UnlockTyping || before == nil || before.VM.Unlock != nil && *before.VM.Unlock == *u {
-		return
+	for _, x := range now.Running() {
+		u := x.Unlock
+		if u == nil || u.State == proto.UnlockTyping || before == nil {
+			continue
+		}
+		if b := before.RunsVM(x.VMID); b != nil && b.Unlock != nil && *b.Unlock == *u {
+			continue
+		}
+		var err error
+		if u.State != proto.UnlockDone {
+			err = errors.New(u.Error)
+		}
+		s.events.add(id, s.store.Get().client(id).vmTask("BitLocker key typed at the recovery screen", x.VMID), err)
 	}
-	var err error
-	if u.State != proto.UnlockDone {
-		err = errors.New(u.Error)
-	}
-	s.events.add(id, "BitLocker key typed at the recovery screen", err)
 }
 
 func (s *Server) consoleRoutes(mux *http.ServeMux) {
@@ -72,17 +77,16 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 			if c == nil {
 				return errors.New("no such client")
 			}
+			in.Monitor = ""
 			c.Console = in
 			return nil
 		}) {
 			return
 		}
 		s.events.add(id, "Console settings changed", nil)
-		if a := s.hub.get(id); a != nil && a.mode == proto.ModeHypervisor {
-			if err := s.command(id, "Apply console settings", proto.CmdConsole, in, 20*time.Second); err != nil {
-				httpError(w, http.StatusConflict, fmt.Errorf("the settings are saved, but the client could not apply them: %w", err))
-				return
-			}
+		if err := s.sendConsole(id); err != nil {
+			httpError(w, http.StatusConflict, fmt.Errorf("the settings are saved, but the client could not apply them: %w", err))
+			return
 		}
 		writeJSON(w, ok)
 	})
@@ -119,6 +123,7 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusBadRequest, err)
 			return
 		}
+		in.VM = s.pickVM(id, r)
 		// The text can be a password, so neither it nor its length goes to the log.
 		if err := s.command(id, "Type text into the VM", proto.CmdType, in, 20*time.Second); err != nil {
 			httpError(w, http.StatusConflict, err)
@@ -128,7 +133,7 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("DELETE /api/clients/{id}/type", func(w http.ResponseWriter, r *http.Request) {
 		if id, found := s.pathClient(w, r); found {
-			if err := s.command(id, "Stop typing", proto.CmdTypeCancel, nil, 20*time.Second); err != nil {
+			if err := s.command(id, "Stop typing", proto.CmdTypeCancel, proto.VMAction{VM: s.pickVM(id, r)}, 20*time.Second); err != nil {
 				httpError(w, http.StatusConflict, err)
 				return
 			}
@@ -153,7 +158,14 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 				}
 			}
 		}
+		in.VM = s.pickVM(id, r)
 		if st := s.store.Get(); in.Attach {
+			for _, x := range s.hub.get(id).running() {
+				if x.VMID != in.VM && slices.Contains(x.USB, in.ID) {
+					httpError(w, http.StatusConflict, fmt.Errorf("%s has this device", st.usbUser(id, x.VMID)))
+					return
+				}
+			}
 			if err := s.usbTaken(st, usbPort{id, in.ID}); err != nil {
 				httpError(w, http.StatusConflict, err)
 				return

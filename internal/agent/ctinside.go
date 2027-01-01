@@ -3,6 +3,7 @@ package agent
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/binary"
@@ -68,7 +69,7 @@ func (c *container) prepareRoot(fresh bool) error {
 		return err
 	}
 	if c.in.Config.Desktop {
-		if err := put("etc/orch-desktop.conf", fmt.Sprintf("SIZE=%s\nLAYOUT='%s'\n", screenOf(c.in.Config.Screen), xLayout(c.in.Layout))); err != nil {
+		if err := put("etc/orch-desktop.conf", fmt.Sprintf("SIZE=%s\nLAYOUT='%s'\n", c.screenSize(), xLayout(c.in.Layout))); err != nil {
 			return err
 		}
 	}
@@ -99,8 +100,12 @@ func xLayout(id string) string {
 	return id
 }
 
-func screenOf(s string) string {
-	w, h := (&proto.VMConfig{Screen: s}).ScreenSize()
+func (c *container) screenSize() string {
+	size := c.in.Monitor
+	if f := c.disks.monitorSize; f != nil {
+		size = cmp.Or(f(), size)
+	}
+	w, h := proto.ScreenSize(c.in.Config.Screen, size)
 	return fmt.Sprintf("%dx%d", w, h)
 }
 

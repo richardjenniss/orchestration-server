@@ -1,5 +1,6 @@
 // USB devices that VMs and containers on other clients use, and shared printers.
 import { h, api, toast, sentence, bytes, when, button, panel, field, text, select, form, modal, table, confirmBox } from './ui.js';
+import { runningVM } from './client.js';
 
 const nameOf = (s, id) => id === 0 ? 'The server' : s.clients.find(c => c.id === id)?.name || 'A deleted client';
 // The same rule is in internal/proto.
@@ -36,7 +37,7 @@ export function usbEditor(c, state, mark, vm) {
   let list = structuredClone(vm.config.usb || []);
   const what = vm.ct ? 'container' : 'VM', owner = vm.ct ? 'ct:' + vm.id : vm.id;
   const saved = JSON.stringify(list), box = h('div', { class: 'disks' });
-  const on = () => { const x = state().clients.find(y => y.id === c?.id); if (vm.ct) return !!x?.online && x.status?.containers?.find(y => y.id === vm.id)?.state === 'running'; return !!x?.online && x.status?.vm && x.status.vm.state !== 'stopped' && (x.status.vm.vmId || '') === vm.id; };
+  const on = () => { const x = state().clients.find(y => y.id === c?.id); if (vm.ct) return !!x?.online && x.status?.containers?.find(y => y.id === vm.id)?.state === 'running'; return !!x && !!runningVM(x, vm.id); };
   let shown = '';
   const draw = () => {
     const s = state(), dirty = JSON.stringify(list) !== saved;
@@ -69,7 +70,7 @@ function usedBy(s, d) {
     const l = s.clients.flatMap(c => usersOf(c).filter(v => v.config.usb?.some(x => same(x, d))).map(v => h('div', {}, link(c, v), ' (not connected now)')));
     return l.length ? l : h('span', { class: 'muted' }, 'Nothing');
   }
-  const c = s.clients.find(x => x.id === d.client), v = usersOf(c).find(x => x.name === d.vm);
+  const c = s.clients.find(x => x.id === d.client), v = usersOf(c).find(x => x.owner === (d.user || ''));
   return [v ? link(c, v) : `${nameOf(s, d.client)}${d.vm ? `, ${d.vm}` : ''}`, d.up ? null : ' (connecting)'];
 }
 
@@ -104,7 +105,7 @@ async function takeOff(s, d, refresh) {
   if (users.some(v => v.profile)) { toast(`It belongs to the profile ${users.find(v => v.profile).name}. Remove it there`, true); return; }
   if (!await confirmBox(`Take ${d.name} away from ${c.name}`, 'This is like pulling the plug. Close programs there that use the device first.', 'Take away', true)) return;
   try {
-    if (d.from === d.client && !users.some(v => v.ct && v.name === d.vm)) await api('POST', `/clients/${c.id}/usb`, { id: d.port, attach: false });
+    if (d.from === d.client && !d.user?.startsWith('ct:')) await api('POST', `/clients/${c.id}/usb?vm=${d.user || ''}`, { id: d.port, attach: false });
     for (const v of users) await saveUSB(c, v, v.config.usb.filter(x => !same(x, d)));
     toast('USB device taken back');
   } catch (e) { toast(e.message, true); }

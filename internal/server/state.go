@@ -146,12 +146,15 @@ type Client struct {
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
 	LastStart     *LastStart       `json:"lastStart,omitempty"`
 	SAN           *SAN             `json:"san,omitempty"`
-	StorageKey    string           `json:"storageKey"`          // what {id} stands for, see connections.go
-	Uses          []DiskUse        `json:"uses,omitempty"`      // the disks of its running VM and containers
-	MadeDisks     []string         `json:"madeDisks,omitempty"` // disk files that were made for it, see made
-	MainDrive     string           `json:"mainDrive,omitempty"` // the boot choice for its own system, empty to find it
-	Desktops      []DesktopRef     `json:"desktops,omitempty"`  // that it may use, see followDesktops
-	Display       proto.Display    `json:"display"`             // for remote desktops
+	StorageKey    string           `json:"storageKey"`            // what {id} stands for, see connections.go
+	Uses          []DiskUse        `json:"uses,omitempty"`        // the disks of its running VM and containers
+	MadeDisks     []string         `json:"madeDisks,omitempty"`   // disk files that were made for it, see made
+	MainDrive     string           `json:"mainDrive,omitempty"`   // the boot choice for its own system, empty to find it
+	Several       bool             `json:"several,omitempty"`     // several VMs may run at the same time
+	MonitorVM     string           `json:"monitorVm,omitempty"`   // boot choice of the VM for its own monitor, empty for the main one
+	LastMonitor   string           `json:"lastMonitor,omitempty"` // best size of the monitor that was connected last
+	Desktops      []DesktopRef     `json:"desktops,omitempty"`    // that it may use, see followDesktops
+	Display       proto.Display    `json:"display"`               // for remote desktops
 }
 
 type Storage struct {

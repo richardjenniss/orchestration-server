@@ -16,12 +16,26 @@ func (a *Agent) screenPicture(data json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(data, &in); err != nil {
 		return nil, err
 	}
-	a.vm.picMu.Lock() // all of them use the same file
-	defer a.vm.picMu.Unlock()
-	if u := a.vm.status().Unlock; u != nil && u.State == proto.UnlockTyping {
+	v := a.vms.first
+	if in.VM != nil {
+		var err error
+		if v, err = a.vms.get(*in.VM); err != nil {
+			return nil, err
+		}
+	} else if l := a.vms.running(); len(l) > 0 {
+		if v = a.vms.onMonitor(); v == nil {
+			v = l[0]
+		}
+	}
+	v.picMu.Lock() // all of them use the same file
+	defer v.picMu.Unlock()
+	if u := v.status().Unlock; u != nil && u.State == proto.UnlockTyping {
 		return json.Marshal(proto.ScreenPicture{Note: "The BitLocker key is being typed"}) // the digits are on the screen
 	}
-	q, err := a.vm.conn()
+	q, err := v.conn()
+	if err != nil && in.VM != nil {
+		return nil, err
+	}
 	if err != nil {
 		p, err := a.ct.picture(in.Width)
 		if err != nil {
@@ -29,7 +43,7 @@ func (a *Agent) screenPicture(data json.RawMessage) (json.RawMessage, error) {
 		}
 		return json.Marshal(p)
 	}
-	f := a.vm.file("tile.ppm")
+	f := v.file("tile.ppm")
 	if err := os.WriteFile(f, nil, 0o600); err != nil {
 		return nil, err
 	}
@@ -37,7 +51,7 @@ func (a *Agent) screenPicture(data json.RawMessage) (json.RawMessage, error) {
 	if _, err := q.call("screendump", obj{"filename": f}); err != nil {
 		return nil, err
 	}
-	if u := a.vm.status().Unlock; u != nil && u.State == proto.UnlockTyping {
+	if u := v.status().Unlock; u != nil && u.State == proto.UnlockTyping {
 		return json.Marshal(proto.ScreenPicture{Note: "The BitLocker key is being typed"}) // it began meanwhile
 	}
 	b, err := os.ReadFile(f)

@@ -169,17 +169,13 @@ func (a *Agent) freeForCT(p proto.USBPort) error {
 	if name := a.ct.usbHolder(p.Port); name != "" {
 		return fmt.Errorf("the container %s has this device", name)
 	}
-	var drives []string
-	if q, err := a.vm.conn(); err == nil {
-		if slices.Contains(a.vm.usbAttached(q), p.Port) {
-			return errors.New("the VM has this device")
-		}
-		drives = a.vm.drives()
+	if a.vms.hasUSB(p.Port) {
+		return errors.New("a VM has this device")
 	}
 	if err := usbForCT(dir); err != nil {
 		return err
 	}
-	return usbFree(dir, []string{a.boot.MAC}, drives)
+	return usbFree(dir, []string{a.boot.MAC}, a.vms.drives())
 }
 
 // useUSBInCT is useUSB for a container.

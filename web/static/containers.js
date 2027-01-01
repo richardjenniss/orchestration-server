@@ -2,7 +2,8 @@
 // the profiles and templates on the server.
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { addDrive, diskText, diskKind } from './disks.js';
-import { screenSlider, adapters, diskBox } from './vms.js';
+import { screenPicker, ownScreen, adapters, diskBox } from './vms.js';
+import { runningVMs } from './client.js';
 import { targetPicker, label, count } from './groups.js';
 import { usbEditor, usbText } from './usb.js';
 import { send } from './storage.js';
@@ -60,7 +61,7 @@ function editContainer(state, c, x, refresh, lead) {
   };
   v.nics.forEach(nicRow);
 
-  const desk = check('With desktop: a light desktop (XFCE) on a screen of its own', v.desktop), size = screenSlider(v.screen), user = text(v.user, { maxlength: 31 });
+  const desk = check('With desktop: a light desktop (XFCE) on a screen of its own', v.desktop), size = screenPicker(v.screen, c), user = text(v.user, { maxlength: 31 });
   const pkgs = text(v.packages, { maxlength: 2000, placeholder: 'firefox-esr, nginx' }), local = check('Show it on the client\'s own monitor when no VM runs', !v.noScreen);
   const sizeRow = field('Screen size', size.el), userRow = field('User of the desktop', user, 'Is signed in by itself.');
   const only = h('p', { class: 'muted' }, 'A desktop and extra packages need a template with Debian or Ubuntu.'), pkgRow = field('Extra packages', pkgs, 'Names of packages of its distribution, installed at the start. Needs the internet, and a disk, or the installation runs again at each start.');
@@ -100,8 +101,7 @@ function editContainer(state, c, x, refresh, lead) {
 // reservedMB is the memory that the running VM and containers may use. Without
 // a limit, what a container uses now counts.
 function reservedMB(c) {
-  const vm = c.status?.vm;
-  return ctRunning(c).reduce((n, x) => { const l = liveOf(c, x.id); return n + (l.config?.memoryMb || l.memory / MB); }, vm && vm.state !== 'stopped' ? vm.config.memoryMb : 0);
+  return ctRunning(c).reduce((n, x) => { const l = liveOf(c, x.id); return n + (l.config?.memoryMb || l.memory / MB); }, runningVMs(c).reduce((n, v) => n + (v.config?.memoryMb || 0), 0));
 }
 
 const states = { starting: 'Starting', running: 'Running', stopping: 'Stopping', stopped: 'Stopped' };
@@ -115,6 +115,11 @@ async function start(c, x, refresh) {
   const have = reservedMB(c), more = x.config.memoryMb;
   if (have + more > c.maxMemoryMb && !await confirmBox('Not enough memory', `The running VM and containers may already use ${bytes(have * MB)}. With ${x.name} that would be ${bytes((have + more) * MB)}, and this client has ${bytes(c.maxMemoryMb * MB)} for them. If all of them really use that much, Linux ends a program to free memory, which can be the VM.`, 'Start anyway')) return;
   await act(c, x.id, 'start', refresh)();
+}
+
+// screenDialog lets this client differ from the screen size of a container profile.
+function screenDialog(c, x, p, refresh) {
+  const d = modal(`Screen of ${x.name}`, [ownScreen(c, `containers/${x.id}`, x.ownScreen, p?.config.screen || '1280x1024', () => { d.close(); refresh(); }), h('div', { class: 'actions' }, button('Cancel', () => d.close()))]);
 }
 
 async function remove(c, x, refresh) {
@@ -156,6 +161,7 @@ function card(s, c, x, refresh, latest) {
       ['Template', t?.name || h('span', { class: 'fail' }, 'Missing')], ['Disk', x.config.disk.kind ? x.diskName : 'None, changes are lost at the stop'], ['Name on the network', x.host],
       (x.config.usb || []).length && ['USB devices', x.config.usb.map(d => h('div', {}, d.name, h('div', { class: 'hint' }, usbText(s, c, 'ct:' + x.id, d, run, 'container'))))], x.config.autoStart && ['Starts', 'With the client'], x.config.privileged && ['Privileged', 'Yes'], x.profile && ['Comes from', h('a', { href: '#server/containers' }, 'A container profile')]]),
     h('div', { class: 'actions', style: 'flex-wrap:wrap' },
+      x.profile && x.config.desktop ? button('Screen size', now((c2, y) => screenDialog(c2, y, latest().state.ctProfiles.find(p => p.id === y.id), refresh)), '', key('size')) : null,
       x.profile ? null : button('Edit', now((c2, y) => editContainer(() => latest().state, c2, y, refresh)), '', key('edit')),
       run && !x.config.noScreen ? button(l.front ? 'On the client\'s monitor' : 'Show on the client\'s monitor', act(c, x.id, 'front', refresh), '', { disabled: l.front, ...key('front') }) : null,
       on ? null : button('Save as template', now((c2, y) => saveAs(latest().state, c2, y, refresh)), '', { disabled: !can || !x.config.disk.kind, title: x.config.disk.kind ? null : 'Without a disk, a stopped container has nothing to save', ...key('save') }),
@@ -175,7 +181,7 @@ function listView(el, { refresh, swap }) {
     update(s, c) {
       state = s; client = c;
       if (!c.inventory) { swap(top, h('div', { class: 'note' }, 'Containers become available after the client\'s first start.')); swap(box); return; }
-      const have = reservedMB(c), vm = c.status?.vm, vmOn = c.online && vm && vm.state !== 'stopped', none = !s.templates.list.length;
+      const have = reservedMB(c), vmOn = runningVMs(c).length > 0, none = !s.templates.list.length;
       swap(top, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Linux containers'), h('span', { class: 'sp' }),
         vmOn && ctFront(c) ? button('Show the VM on the client\'s monitor', act(c, 'vm', 'front', refresh), '', { 'data-k': 'vmfront' }) : null,
         button('Add container', () => editContainer(() => state, client, null, refresh), 'primary', { 'data-k': 'add', disabled: none })),

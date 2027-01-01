@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -50,6 +52,8 @@ type agentConn struct {
 	closed  bool
 	status  *proto.Status
 
+	counted atomic.Bool // the menu on its monitor counts down, and nothing was started yet
+
 	homeMu sync.Mutex
 	home   []byte // the remote desktop that it was told to show, see sendDesktops
 }
@@ -65,17 +69,29 @@ type hub struct {
 	mu      sync.Mutex
 	conns   map[int]*agentConn
 	history map[int][]Sample
+	vms     map[vmKey][]Sample // the same for each VM
 	tunnels map[string]chan net.Conn
 }
 
 func newHub() *hub {
-	return &hub{conns: map[int]*agentConn{}, history: map[int][]Sample{}, tunnels: map[string]chan net.Conn{}}
+	return &hub{conns: map[int]*agentConn{}, history: map[int][]Sample{}, vms: map[vmKey][]Sample{}, tunnels: map[string]chan net.Conn{}}
 }
 
 func (h *hub) get(id int) *agentConn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.conns[id]
+}
+
+type vmKey struct {
+	client int
+	vm     string
+}
+
+func (h *hub) vmHistory(id int, vm string) []Sample {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]Sample{}, h.vms[vmKey{id, vm}]...)
 }
 
 func (h *hub) historyOf(id int) []Sample {
@@ -89,6 +105,11 @@ func (h *hub) forget(id int) {
 	c := h.conns[id]
 	delete(h.conns, id)
 	delete(h.history, id)
+	for k := range h.vms {
+		if k.client == id {
+			delete(h.vms, k)
+		}
+	}
 	h.mu.Unlock()
 	if c != nil {
 		c.ws.CloseNow()
@@ -113,21 +134,37 @@ func (h *hub) record(id int, st *proto.Status) {
 		return
 	}
 	s := Sample{T: now.UnixMilli(), HostCPU: st.Host.CPUPercent, HostMem: st.Host.MemUsed}
-	if st.VM.State != proto.VMStopped {
-		s.VMCPU, s.VMMem, s.Rx, s.Tx = st.VM.CPUPercent, st.VM.MemHost, st.VM.NetRxPS, st.VM.NetTxPS
-		if st.VM.GuestInfo {
-			s.VMMem = st.VM.GuestTotal - min(st.VM.GuestTotal, st.VM.GuestAvail)
+	add := func(l []Sample, s Sample) []Sample {
+		l = append(l, s)
+		if len(l) > historyLen {
+			l = append([]Sample{}, l[len(l)-historyLen:]...)
 		}
-		for _, d := range st.VM.Disks {
-			s.Read += d.ReadPS
-			s.Write += d.WritePS
+		return l
+	}
+	seen := map[vmKey]bool{}
+	for _, v := range st.Running() {
+		x := Sample{T: s.T, HostCPU: s.HostCPU, HostMem: s.HostMem, VMCPU: v.CPUPercent, VMMem: v.MemHost, Rx: v.NetRxPS, Tx: v.NetTxPS}
+		if v.GuestInfo {
+			x.VMMem = v.GuestTotal - min(v.GuestTotal, v.GuestAvail)
+		}
+		for _, d := range v.Disks {
+			x.Read += d.ReadPS
+			x.Write += d.WritePS
+		}
+		s.VMMem, s.Rx, s.Tx, s.Read, s.Write = s.VMMem+x.VMMem, s.Rx+x.Rx, s.Tx+x.Tx, s.Read+x.Read, s.Write+x.Write
+		s.VMCPU = max(s.VMCPU, x.VMCPU) // each is of the VM's own cores
+		k := vmKey{id, v.VMID}
+		seen[k], h.vms[k] = true, add(h.vms[k], x)
+	}
+	for k, l := range h.vms { // one that is off now
+		if k.client == id && !seen[k] {
+			h.vms[k] = add(l, Sample{T: s.T, HostCPU: s.HostCPU, HostMem: s.HostMem})
+			if !slices.ContainsFunc(h.vms[k], func(x Sample) bool { return x.VMMem > 0 }) {
+				delete(h.vms, k)
+			}
 		}
 	}
-	l = append(l, s)
-	if len(l) > historyLen {
-		l = append([]Sample{}, l[len(l)-historyLen:]...)
-	}
-	h.history[id] = l
+	h.history[id] = add(l, s)
 }
 
 var errOffline = errors.New("the client is not connected")
@@ -227,7 +264,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	if cl == nil {
 		return
 	}
-	wel := proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS}
+	wel := proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Display: cl.Display}
 	mode := hello.Mode
 	if reg.created && token != cl.Token {
 		wel.Token = cl.Token
@@ -306,9 +343,10 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		fresh := hello.FirstBoot && !hello.Fallback
 		count = fresh && !hello.Once && cl.Menu.On && (bootsVM(choice) || showsDesktop(choice))
-		if r := cl.vmOf(choice); r != nil && fresh && !count && r.Config.AutoStart {
-			go s.startVMByID(cl.ID, r.ID)
+		if fresh && !count && !showsDesktop(choice) {
+			go s.autoStart(cl, choice)
 		}
+		conn.counted.Store(count)
 		if showsDesktop(choice) && fresh && cl.Menu.On && !count {
 			go s.startDesktop(cl.ID, choice)
 		}
@@ -429,17 +467,17 @@ func (s *Server) startVM(id int) error {
 	return s.startVMByID(id, c.usualVM().ID)
 }
 
-func (s *Server) startVMByID(id int, vm string) error {
+func (s *Server) startVMByID(id int, vm string) error { return s.startVMAnyway(id, vm, false) }
+
+// startVMAnyway starts a VM, with force also when the memory may be too small
+// for those that run.
+func (s *Server) startVMAnyway(id int, vm string, force bool) error {
 	st := s.store.Get()
 	c := st.client(id)
 	if c == nil {
 		return errors.New("no such client")
 	}
-	what := "Start VM"
-	ref := c.vm(vm)
-	if ref != nil && len(c.MoreVMs) > 0 {
-		what += " (" + ref.Name + ")"
-	}
+	what, ref := c.vmTask("Start VM", vm), c.vm(vm)
 	fail := func(err error) error { s.events.add(id, what, err); return err }
 	if ref == nil {
 		return fail(errors.New("that VM does not exist any more"))
@@ -453,7 +491,7 @@ func (s *Server) startVMByID(id int, vm string) error {
 	if a := s.hub.get(id); a != nil && a.version != Version {
 		return fail(fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version))
 	}
-	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: c.Console, Unlock: st.unlockKeys(c, ref.Config)}
+	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: c.console(), Several: c.Several, Monitor: c.LastMonitor, Unlock: st.unlockKeys(c, ref.Config)}
 	if ref.Config.Firmware == "uefi" {
 		req.NVRAM = *ref.NVRAM
 	}
@@ -462,13 +500,24 @@ func (s *Server) startVMByID(id int, vm string) error {
 	}
 	if a := s.hub.get(id); a == nil {
 		return fail(errOffline)
-	} else if a.vmRuns() {
-		return fail(errors.New("a VM is already running on this client"))
 	}
-	if !s.tryStarting(id) {
-		return fail(errors.New("a VM is already starting on this client"))
+	if err := s.takeStart(s.ctx, c); err != nil {
+		return fail(err)
 	}
 	defer s.setStarting(id, false)
+	l := s.hub.get(id).running()
+	switch {
+	case slices.ContainsFunc(l, func(x proto.VMStatus) bool { return x.VMID == vm }):
+		return fail(errors.New("this VM is running already"))
+	case len(l) > 0 && !c.Several:
+		return fail(errors.New("a VM is already running on this client"))
+	}
+	if err := c.drivesFree(l, vm, ref.Config); err != nil {
+		return fail(err)
+	}
+	if err := c.memoryFor(l, ref.Config); err != nil && !force {
+		return fail(err)
+	}
 	st = s.store.Get()
 	if c = st.client(id); c == nil || c.vm(vm) == nil {
 		return fail(errors.New("that VM does not exist any more"))
@@ -497,10 +546,13 @@ func (s *Server) startVMByID(id int, vm string) error {
 		return fail(err)
 	}
 	err = s.command(id, what, proto.CmdVMStart, req, 2*time.Minute)
-	if a := s.hub.get(id); err != nil && a != nil && !a.vmRuns() {
-		s.releaseDisks(id)
+	if a := s.hub.get(id); err != nil && a != nil && a.runs(vm) == nil {
+		s.releaseUses(id, ref.Config.UUID)
 	} else if err == nil || a != nil {
 		s.copiesPrepared(id, vm)
+	}
+	if err == nil && c.Several { // the next start has to know about this one
+		s.until(s.ctx, 10*time.Second, func() bool { a := s.hub.get(id); return a == nil || a.runs(vm) != nil })
 	}
 	return err
 }
@@ -546,7 +598,10 @@ func (d *doneConn) Close() error {
 }
 
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
-	s.browserTunnel(w, r, proto.CmdVNCOpen, func(tunnel string) any { return proto.VNCOpen{Tunnel: tunnel} })
+	s.browserTunnel(w, r, proto.CmdVNCOpen, func(tunnel string) any {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		return proto.VNCOpen{Tunnel: tunnel, VM: s.pickVM(id, r)}
+	})
 }
 
 // browserTunnel connects a web browser with what the client opens for this command.

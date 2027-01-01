@@ -160,8 +160,11 @@ The agent shows it, there is no graphics system on the client. It connects to QE
 console does and draws into the Linux framebuffer, scaled if the sizes differ. It reads the keyboard, mouse and touchpad from `/dev/input` and sends them to QEMU. While the VM is on
 the monitor, the agent holds these devices alone, so nothing typed for the VM reaches the client's Linux.
 
-The picture has the resolution that the firmware or the kernel's driver set. There is no graphics acceleration
-and no video card passthrough. The VM's sound goes to the client's speakers or headphones through ALSA. Sound over HDMI or
+With a kernel driver for the graphics chip, the agent sets the monitor's best mode itself (`internal/agent/kms.go`). The
+drivers of Intel and AMD chips and their firmware are in images of their own, `graphics-intel.squashfs` and
+`graphics-amd.squashfs`, about 60 MB together, so that other clients don't keep them in memory. A client loads the one
+it needs once after its start (`graphics.go`). NVIDIA chips, and chips whose driver fails, keep the simple picture with
+the resolution that the firmware set. There is no graphics acceleration and no video card passthrough. The VM's sound goes to the client's speakers or headphones through ALSA. Sound over HDMI or
 DisplayPort may stay silent, and the microphone is not connected.
 
 ## The size of the VM's screen
@@ -171,6 +174,17 @@ page. UEFI firmware and Linux follow it. The card reads the size only when QEMU 
 next start, and a restart inside the VM doesn't apply it. The system in the VM can still choose another size. The
 card's widths are multiples of 8, which makes 1366 x 768 a picture of 1360 x 768. The agent asks QEMU every few seconds
 for the size in use. The web console scales the picture with noVNC, which also converts the mouse position.
+
+`screen` of a VM or a container desktop is a fixed size, `auto` or `full` (`internal/proto/screen.go`). The last two follow the
+monitor, and the server turns them into a size at each start:
+
+- The client reads the monitors from the kernel (EDID) and saves name, best size and inches in its inventory. The
+  largest one comes first and counts. `Client.LastMonitor` keeps its size for a start without a monitor. Before one was ever
+  seen, it is 1280 x 1024.
+- `auto` is the best size of the monitor. From 2160 lines on, it is half of it, so a 4K monitor gets 1920 x 1080 and every pixel becomes
+  exactly four. `full` doesn't halve.
+- `auto` is the default for new VMs and profiles. Those from before keep their size.
+- A VM or container from a profile can have its own size on one client (`ClientVM.Screen`, `ClientCT.Screen`).
 
 ## Typing text
 
@@ -466,6 +480,8 @@ viewers cause no extra work. Without a viewer, no pictures are made.
   seconds after the last one. The sign-in screen and a locked PC can't be seen.
 - What a client sends is checked to be a small JPEG before it goes to the browser.
 
+- A client that runs several VMs has one tile for each. The command buttons still count per client.
+
 ## The network map
 
 `internal/server/network.go`, `internal/netscan/traffic.go`, `web/static/network.js`. Every ten seconds the server puts the
@@ -628,7 +644,7 @@ changes, and QEMU's block node is called after it. A disk is one of these:
 
 ### Several VMs and VM profiles
 
-A client can have up to 20 VMs and runs one at a time. The first is `Client.VM` and always exists. The others are in
+A client can have up to 20 VMs and runs one at a time, unless several are allowed (see below). The first is `Client.VM` and always exists. The others are in
 `Client.MoreVMs`. Each has its own UUID, MAC addresses, UEFI variables and start box. In the boot menu the first VM is
 `qemu-hypervisor`, as before, and the others are `vm:<ID>`. All of them boot the same hypervisor, and the choice only
 says which VM is the usual one. `internal/server/profiles.go` has all of this.
@@ -644,6 +660,29 @@ by `derive`. The copy is made again when the profile or the client's hardware ch
 
 Deleting a VM or a profile keeps its disk files unless the administrator ticks the box. A file that another VM still
 uses is never deleted.
+
+### Several VMs at the same time
+
+`Client.Several` is a switch on the client's Hypervisor page and off by default. `internal/server/several.go` has the rules, and
+`internal/agent/vmset.go` keeps one runner for each VM on the client. Each has its own systemd unit, sockets, TPM and
+directory, so a restart of the agent finds all of them again.
+
+- **Status.** `Status.VMs` lists the VMs that run. `Status.VM` is still there and is the first of them, or the stopped one. Commands name their VM, and
+  requests from the web interface have `?vm=` or `vm`. Without it, they mean the one that is shown.
+- **Memory.** A start that doesn't fit beside the running VMs is refused, and the administrator can insist. A VM that
+  starts by itself is then not started, and the log says so.
+- **Drives.** Each VM reserves its own disks (`DiskUse.Owner` is its UUID). A whole drive belongs to one running VM,
+  also against files on that drive. Two VMs can have different files on the same partition.
+- **Start with the client.** Every VM with the box starts, the main VM first. With the switch off, only the main one does.
+- **The client's monitor** shows the VM in `Client.MonitorVM`, or the main VM. If that one doesn't run, it shows
+  the first that does. Keyboard, mouse and sound belong to the VM on the monitor.
+- **Backups** need only the VM of that disk to be off. Backups of a whole drive, virus scans, a restart into another system,
+  hardware tests and root images need all of them to be off. A schedule shuts down all that are in its way and starts the same ones again.
+- **The Windows or Linux agent.** A client has one connected agent. With several VMs it is the one of the main VM, and the
+  agents in the others are turned away. So software, updates and sysprep by the agent work for the main VM only.
+
+**Deploy new VM** (`newVMPage` in `hypervisor.js`) asks for the hardware and an ISO file, a root image or a profile. Saved as a
+profile, the VM is made from that profile on this client too. A new disk has a placeholder in its name, so the server makes it at the first start.
 
 ### Root images and copies
 

@@ -87,18 +87,18 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 		return errOffline
 	}
 	ct := j.rec.Container
-	live := j.vmDisk != nil && j.rec.Kind == proto.JobBackup || ct != "" // the VM can go on
-	if err := s.busyWith(id, !live); err != nil {
+	// VMs can go on beside the disk of a VM or container.
+	if err := s.busyWith(id, j.vmDisk == nil); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
 	}
 	if err := s.desktopBusy(id); err != nil && j.rec.Kind == proto.JobRestore {
 		return err
 	}
 	vm := ""
-	if a := s.hub.get(id); j.vmDisk != nil && ct == "" && a != nil {
-		// QEMU only knows the disks of the VM that it runs.
-		if vm, _, _ = splitVMDisk(j.vmDisk.Drive); a.runsOther(vm) {
-			return errors.New("another VM runs on this client now. Shut it down first")
+	if j.vmDisk != nil && ct == "" {
+		vm, _, _ = splitVMDisk(j.vmDisk.Drive)
+		if j.vmDisk.VM = vm; j.rec.Kind == proto.JobRestore && s.hub.get(id).runs(vm) != nil {
+			return errors.New("the VM is running. Shut it down first, because a restore needs the disk to itself")
 		}
 	}
 	if ct != "" {
@@ -108,7 +108,7 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 		}
 		defer done()
 	}
-	if a := s.hub.get(id); j.vmDisk != nil && ct == "" && a != nil && !a.vmRuns() {
+	if a := s.hub.get(id); j.vmDisk != nil && ct == "" && a != nil && a.runs(vm) == nil {
 		if c := s.store.Get().client(id); c != nil && !c.hasDisk(&j.vmDisk.Disk) {
 			return errors.New("this disk is made when the VM starts for the first time. Start it once")
 		}

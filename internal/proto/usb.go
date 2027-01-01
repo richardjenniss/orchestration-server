@@ -66,6 +66,7 @@ type USBInfo struct {
 // USBUse gives such a device to the running VM, or to a container.
 type USBUse struct {
 	CT     string  `json:"ct,omitempty"` // the ID of the container
+	VM     string  `json:"vm,omitempty"`
 	Link   string  `json:"link"`
 	Tunnel string  `json:"tunnel"`
 	Info   USBInfo `json:"info"`

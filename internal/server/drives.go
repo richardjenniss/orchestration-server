@@ -518,7 +518,7 @@ func (s *Server) checkDrive(id string) error {
 		return errWriting
 	}
 	for _, c := range st.Clients {
-		if a := s.hub.get(c.ID); a != nil && a.vmRuns() && c.usesFile(id, "") || slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.Storage == id }) {
+		if a := s.hub.get(c.ID); a.vmRuns() && c.usesFile(id, "") || slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.Storage == id }) {
 			return fmt.Errorf("a VM or container of %s uses a file on this drive. Shut it down first", c.Name)
 		}
 	}

@@ -20,7 +20,7 @@ func CollectInventory(bootMAC string) proto.Inventory {
 	dmi := func(n string) string { return readFile("/sys/class/dmi/id/" + n) }
 	inv := proto.Inventory{Vendor: dmi("sys_vendor"), Product: dmi("product_name"), Serial: dmi("product_serial"),
 		BIOS: strings.TrimSpace(dmi("bios_vendor") + " " + dmi("bios_version")), Firmware: "bios",
-		MemoryBytes: meminfo()["MemTotal"], Disks: disks(), NICs: physicalNICs(), GPUs: []string{},
+		MemoryBytes: meminfo()["MemTotal"], Disks: disks(), NICs: physicalNICs(), GPUs: []string{}, Monitors: monitors(),
 		Board: strings.TrimSpace(dmi("board_vendor") + " " + dmi("board_name")), Modules: memoryModules(), Devices: devices(),
 		WindowsKey: winread.FirmwareKey()}
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
