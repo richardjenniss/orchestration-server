@@ -72,7 +72,8 @@ func forwardZones(l []domainServer) string {
 }
 
 // checkServer makes sure that the options fit this network and this client.
-func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput) (*ServerSetup, error) {
+// nics are the adapters as a Windows that runs already sees them, or nil.
+func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, nics []proto.NetRate) (*ServerSetup, error) {
 	if o == nil {
 		return nil, nil
 	}
@@ -123,15 +124,23 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput) (*
 			return nil, errors.New("this server hands out the addresses in the client network. The DHCP role needs another network")
 		}
 		setup.Adapter = strings.ToLower(in.Adapter)
-		if c.Inventory == nil || !slices.ContainsFunc(c.Inventory.NICs, func(n proto.NIC) bool { return n.MAC == setup.Adapter }) {
+		if i := slices.IndexFunc(nics, func(n proto.NetRate) bool { return strings.EqualFold(n.MAC, setup.Adapter) }); i >= 0 {
+			if nics[i].Main {
+				return nil, errOwnNetwork
+			}
+			return setup, nil
+		}
+		if nics != nil || c.Inventory == nil || !slices.ContainsFunc(c.Inventory.NICs, func(n proto.NIC) bool { return n.MAC == setup.Adapter }) {
 			return nil, errors.New("choose the network adapter for the DHCP role")
 		}
 		if setup.Adapter == c.BootMAC {
-			return nil, errors.New("this adapter is on the client network, where this server hands out the addresses. The DHCP role needs another adapter")
+			return nil, errOwnNetwork
 		}
 	}
 	return setup, nil
 }
+
+var errOwnNetwork = errors.New("this adapter is on the client network, where this server hands out the addresses. The DHCP role needs another adapter")
 
 func broadcast(p netip.Prefix) netip.Addr {
 	a := p.Masked().Addr().As4()
@@ -262,6 +271,12 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	var nics []proto.NetRate
+	if conn := s.win.get(id); conn != nil {
+		if x := conn.last(); x != nil {
+			nics = x.NICs
+		}
+	}
 	if !s.save(w, func(st *State) error {
 		c := st.client(id)
 		if c == nil || !c.Windows.isServer() {
@@ -275,7 +290,7 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("the feature %q is not known", f)
 			}
 		}
-		x, err := checkServer(st, c, &in.Options, &in.serverInput)
+		x, err := checkServer(st, c, &in.Options, &in.serverInput, nics)
 		if err != nil {
 			return err
 		}

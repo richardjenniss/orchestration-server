@@ -295,7 +295,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		if maxVMMemory(c.Inventory) < 2048 {
 			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
 		}
-		setup, err := checkServer(st, c, a.Options.Server, &in.serverInput)
+		setup, err := checkServer(st, c, a.Options.Server, &in.serverInput, nil)
 		if err != nil {
 			return err
 		}

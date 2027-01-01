@@ -193,7 +193,7 @@ function secretsOf(o) {
 
 // askFor makes the fields for an installation, and returns what was entered.
 export function askFor(o, c, { running = false } = {}) {
-  const values = {}, nics = (c.inventory?.nics || []).filter(n => n.mac !== c.bootMac && !n.boot).map(n => [n.mac, `${n.name}: ${n.model || n.mac}`]);
+  const values = {}, seen = running && c.windows.status?.nics?.filter(n => !n.main).map(n => [n.mac, `${n.name}, ${n.mac}`]), nics = seen || (c.inventory?.nics || []).filter(n => n.mac !== c.bootMac && !n.boot).map(n => [n.mac, `${n.name}: ${n.model || n.mac}`]);
   const adapter = select('', [['', nics.length ? 'Choose an adapter' : 'This client has no second adapter'], ...nics], { required: true });
   const addr = text(o.address, { placeholder: running ? 'As it is now' : 'By DHCP', required: !!o.ad && o.ad.mode !== 'join' });
   const el = [field('Address of this server', addr, running ? 'On the client network. Empty leaves it as it is now.' : 'On the client network.'),
