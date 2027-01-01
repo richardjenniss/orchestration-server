@@ -148,7 +148,7 @@ export const usbPage = {
           off.length ? h('p', { class: 'muted' }, `Not listed, because they are off or run their own system: ${off.map(c => c.name).join(', ')}.`) : null,
           s.usbNotes.length ? panel('VMs that wait for a device', table(['VM', 'Device', 'Reason'], s.usbNotes.map(n => h('tr', {}, h('td', {}, `${nameOf(s, n.client)}, ${s.clients.find(c => c.id === n.client)?.vms.find(v => v.id === n.vm)?.name || 'VM'}`), h('td', {}, line(s, n.ref)), h('td', { class: n.bad ? 'fail' : '' }, sentence(n.text)))), '')) : null,
           panel('Shared printers', table(['Printer', 'Address', 'Plugged into', 'Last document', ''], s.printers.map(p => h('tr', {},
-            h('td', {}, h('strong', {}, p.name), p.problem ? h('div', { class: 'fail' }, sentence(p.problem)) : null), h('td', { class: 'mono' }, `${p.address}:${p.tcp}`), h('td', {}, nameOf(s, p.device.from)), h('td', {}, lastJob(p.last)),
+            h('td', {}, h('strong', {}, p.name), p.problem ? h('div', { class: 'fail' }, sentence(p.problem)) : null), h('td', { class: 'mono', style: 'white-space:nowrap' }, `${p.address}:${p.tcp}`), h('td', {}, nameOf(s, p.device.from)), h('td', {}, lastJob(p.last)),
             h('td', {}, h('div', { class: 'actions tight' }, button('How to print', prn(p, howTo), 'primary', { 'data-k': 'ph-' + p.id }), button('Change', prn(p, x => sharePrinter(last, null, x, refresh)), '', { 'data-k': 'pc-' + p.id }), button('Stop sharing', prn(p, x => unshare(x, refresh)), 'danger', { 'data-k': 'ps-' + p.id })))))
             , 'No printer is shared. Plug one in, and press Share this printer above.')));
       },
