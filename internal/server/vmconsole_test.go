@@ -26,7 +26,7 @@ func TestUnlockKeys(t *testing.T) {
 func TestUnlockReport(t *testing.T) {
 	s, _ := testServer(t)
 	status := func(state string) *proto.Status {
-		var x proto.Status
+		x := proto.Status{VM: proto.VMStatus{State: proto.VMRunning}}
 		if state != "" {
 			x.VM.Unlock = &proto.Unlock{State: state, Error: "reason"}
 		}

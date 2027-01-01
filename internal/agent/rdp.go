@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -290,25 +289,7 @@ func (r *rdpManager) prepare(ctx context.Context, step func(string)) error {
 }
 
 func (a *Agent) fetchRemoteDesktop(ctx context.Context, file string) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+a.boot.Server+"/agent/remote-desktop", nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.boot.Token)
-	res, err := a.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("the server answered %s", res.Status)
-	}
-	f, err := os.Create(file)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, res.Body)
-	return errors.Join(err, f.Close())
+	return a.download(ctx, "/agent/remote-desktop", file)
 }
 
 // ---- the picture ----
@@ -316,30 +297,25 @@ func (a *Agent) fetchRemoteDesktop(ctx context.Context, file string) error {
 // graphics loads the driver of the graphics chip and tells whether a monitor
 // is connected to it. Without one, the picture that the firmware made is used.
 func graphics(ctx context.Context, simple bool) bool {
-	connected := func() bool {
-		l, _ := filepath.Glob("/sys/class/drm/card*-*/status")
-		return slices.ContainsFunc(l, func(p string) bool { return readFile(p) == "connected" })
-	}
-	if simple || connected() {
+	if simple || monitorConnected() {
 		return !simple
 	}
-	l, _ := filepath.Glob("/sys/bus/pci/devices/*/class")
 	found := false
-	for _, p := range l {
-		if strings.HasPrefix(readFile(p), "0x03") {
-			out, err := exec.CommandContext(ctx, "modprobe", "-b", readFile(filepath.Join(filepath.Dir(p), "modalias"))).CombinedOutput()
-			if found = found || err == nil; err != nil {
-				log.Printf("graphics driver: %s", strings.TrimSpace(string(out)))
-			}
+	for _, c := range displayChips() {
+		mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+		out, err := exec.CommandContext(mctx, "modprobe", "-b", c.modalias).CombinedOutput()
+		cancel()
+		if found = found || err == nil; err != nil {
+			log.Printf("graphics driver: %s", strings.TrimSpace(string(out)))
 		}
 	}
 	for range 20 {
-		if !found || connected() {
+		if !found || monitorConnected() {
 			break
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return connected()
+	return monitorConnected()
 }
 
 const xorgConf = `Section "ServerFlags"

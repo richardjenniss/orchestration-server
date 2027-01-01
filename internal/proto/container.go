@@ -27,7 +27,7 @@ type CTConfig struct {
 	NoScreen   bool `json:"noScreen"`   // never on the client's own monitor
 
 	Desktop  bool   `json:"desktop"`
-	Screen   string `json:"screen"` // size of the desktop, one of ScreenSizes
+	Screen   string `json:"screen"` // size of the desktop, like VMConfig.Screen
 	User     string `json:"user"`   // who the desktop belongs to
 	Packages string `json:"packages"`
 	Password string `json:"password,omitempty"` // of root and User, as crypt(3) makes it
@@ -44,8 +44,9 @@ type StartCT struct {
 	Host     string      `json:"host"` // the name that the container has for itself
 	Config   CTConfig    `json:"config"`
 	Template *DiskSource `json:"template"`
-	Source   *DiskSource `json:"source,omitempty"` // of Config.Disk
-	Layout   string      `json:"layout"`           // keyboard layout of the desktop
+	Source   *DiskSource `json:"source,omitempty"`  // of Config.Disk
+	Layout   string      `json:"layout"`            // keyboard layout of the desktop
+	Monitor  string      `json:"monitor,omitempty"` // like StartVM.Monitor
 }
 
 type CTAction struct {

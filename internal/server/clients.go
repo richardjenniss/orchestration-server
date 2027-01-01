@@ -129,6 +129,7 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 	c.MACs, c.BootMAC, c.LastIP = macs, macs[0], ip
 	inv := h.Inventory
 	c.Inventory, c.InventoryAt = &inv, now
+	c.seen(&inv)
 	if c.VM.UUID == "" {
 		c.VM = defaultVM(c)
 	}
@@ -164,7 +165,7 @@ func defaultVM(c *Client) proto.VMConfig {
 	return proto.VMConfig{
 		UUID: newUUID(), Cores: max(1, inv.Threads), MemoryMB: maxVMMemory(inv) / 256 * 256,
 		// Local drives are never given to the VM until the administrator picks them.
-		Firmware: fw, Screen: proto.DefaultScreen, Disks: []proto.VMDisk{{ID: "cd0", CDROM: true}},
+		Firmware: fw, Screen: proto.ScreenAuto, Disks: []proto.VMDisk{{ID: "cd0", CDROM: true}},
 		NICs: []proto.VMNIC{{Adapter: c.BootMAC, Model: "e1000e", MAC: newMAC()}},
 	}
 }
@@ -185,7 +186,7 @@ func validateVM(st *State, c *Client, old, v *proto.VMConfig) error {
 	if v.Firmware != "bios" && v.Firmware != "uefi" {
 		return errors.New("firmware must be BIOS or UEFI")
 	}
-	if v.Screen = cmp.Or(v.Screen, old.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
+	if v.Screen = cmp.Or(v.Screen, old.Screen, proto.DefaultScreen); !proto.ValidScreen(v.Screen) {
 		return errors.New("unknown screen size")
 	}
 	if v.Disks == nil {

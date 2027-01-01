@@ -41,7 +41,7 @@ func TestWindowsKeyIsNotShown(t *testing.T) {
 func TestScreenSize(t *testing.T) {
 	s := bootServer(t)
 	c := s.store.Get().client(100)
-	if c.VM.Screen != "1280x1024" {
+	if c.VM.Screen != proto.ScreenAuto {
 		t.Errorf("a new client has %q", c.VM.Screen)
 	}
 	set := func(size string) int {
@@ -50,12 +50,12 @@ func TestScreenSize(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"vm": vm})
 		return do(t, s.localOnly(s.api()), "PATCH", "/api/clients/100", string(b)).Code
 	}
-	for _, x := range proto.ScreenSizes {
+	for _, x := range append([]string{proto.ScreenAuto, proto.ScreenFull}, proto.ScreenSizes...) {
 		if code := set(x); code != 200 || s.store.Get().client(100).VM.Screen != x {
 			t.Errorf("%s: %d", x, code)
 		}
 	}
-	if set("") != 200 || s.store.Get().client(100).VM.Screen != "1920x1080" {
+	if set("") != 200 || s.store.Get().client(100).VM.Screen != "3840x2160" {
 		t.Error("leaving the size out changed it")
 	}
 	if set("1x1") != 400 {

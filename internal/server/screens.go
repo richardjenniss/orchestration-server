@@ -28,14 +28,14 @@ type shot struct {
 
 type shots struct {
 	mu sync.Mutex
-	m  map[int]*shot
+	m  map[vmKey]*shot
 }
 
-func (s *shots) get(id int) *shot {
+func (s *shots) get(id vmKey) *shot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.m == nil {
-		s.m = map[int]*shot{}
+		s.m = map[vmKey]*shot{}
 	}
 	for k, x := range s.m { // nobody looks at those any more
 		if k != id && x.mu.TryLock() {
@@ -83,12 +83,17 @@ func (s *Server) screenKind(st *State, id int) string {
 	return ""
 }
 
-func (s *Server) takeScreen(ctx context.Context, id, width int) (*proto.ScreenPicture, error) {
-	x := s.shots.get(id)
+// takeScreen takes the picture of one VM, or with nil what a client shows now.
+func (s *Server) takeScreen(ctx context.Context, id int, vm *string, width int) (*proto.ScreenPicture, error) {
+	k := vmKey{id, "-"}
+	if vm != nil {
+		k.vm = *vm
+	}
+	x := s.shots.get(k)
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	kind := s.screenKind(s.store.Get(), id)
-	if kind == "" {
+	if kind == "" || vm != nil && s.hub.get(id).runs(*vm) == nil {
 		x.pic, x.width = proto.ScreenPicture{}, 0
 		return nil, errors.New("this client has no picture of its screen")
 	}
@@ -104,7 +109,7 @@ func (s *Server) takeScreen(ctx context.Context, id, width int) (*proto.ScreenPi
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	b, err := conn.ask(ctx, proto.CmdScreen, proto.ScreenRequest{Width: width})
+	b, err := conn.ask(ctx, proto.CmdScreen, proto.ScreenRequest{VM: vm, Width: width})
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +142,11 @@ func (s *Server) screenRoutes(mux *http.ServeMux) {
 		}
 		// The client finishes the picture even if this viewer leaves, because
 		// others may wait for it.
-		p, err := s.takeScreen(s.ctx, id, width)
+		var vm *string
+		if q := r.URL.Query(); q.Has("vm") {
+			vm = new(q.Get("vm"))
+		}
+		p, err := s.takeScreen(s.ctx, id, vm, width)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return

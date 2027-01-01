@@ -255,9 +255,7 @@ func (c *console) welcome(v *stateView) {
 		if x.Online {
 			online++
 		}
-		if x.Status != nil && x.Status.VM.State == "running" {
-			running++
-		}
+		running += len(x.Status.Running())
 	}
 	text := fmt.Sprintf("Welcome to your orchestration server.\n\n%s\nNetwork:    %s\nClients:    %d known, %d connected, %d VMs running\n\nOpen the web interface from a computer on this network:\n\n        https://%s\n",
 		specs(v), nicLabel(v, v.Settings.Interface), len(v.Clients), online, running, v.ServerIP)

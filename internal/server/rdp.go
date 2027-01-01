@@ -409,14 +409,29 @@ const desktopProgram = "remote-desktop.squashfs"
 // serveDesktopProgram gives clients what a remote desktop needs. They load it
 // when they use the first one.
 func (s *Server) serveDesktopProgram(w http.ResponseWriter, r *http.Request) {
+	s.serveAddition(w, r, desktopProgram)
+}
+
+// serveGraphics gives clients the driver of their graphics chip, see graphics.go of the agent.
+func (s *Server) serveGraphics(w http.ResponseWriter, r *http.Request) {
+	p := r.PathValue("pack")
+	if p != "intel" && p != "amd" {
+		http.NotFound(w, r)
+		return
+	}
+	s.serveAddition(w, r, "graphics-"+p+".squashfs")
+}
+
+// serveAddition gives clients a file that adds something to their system.
+func (s *Server) serveAddition(w http.ResponseWriter, r *http.Request, name string) {
 	t := bearer(r)
 	if !tokenRE.MatchString(t) || !slices.ContainsFunc(s.store.Get().Clients, func(c *Client) bool { return c.Token == t }) {
 		http.Error(w, "unknown key", http.StatusForbidden)
 		return
 	}
-	file := filepath.Join(s.cfg.BootDir, desktopProgram)
+	file := filepath.Join(s.cfg.BootDir, name)
 	if _, err := os.Stat(file); err != nil {
-		http.Error(w, "this server has no remote desktop program", http.StatusNotFound)
+		http.Error(w, "this server has no "+name, http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

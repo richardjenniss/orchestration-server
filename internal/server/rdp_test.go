@@ -225,4 +225,10 @@ func TestDesktopProgram(t *testing.T) {
 	if a, b := get("wrong"), get(key); a != 403 || b != 200 {
 		t.Error(a, b)
 	}
+	os.WriteFile(filepath.Join(s.cfg.BootDir, "graphics-amd.squashfs"), []byte("x"), 0o644)
+	for p, want := range map[string]int{"amd": 200, "intel": 404, "nvidia": 404} {
+		if c := do(t, s.webHandler(), "GET", "/agent/graphics/"+p, "", "Authorization", "Bearer "+key).Code; c != want {
+			t.Error(p, c)
+		}
+	}
 }

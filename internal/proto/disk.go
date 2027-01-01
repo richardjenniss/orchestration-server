@@ -166,6 +166,7 @@ type SANDisk struct {
 // ChangeMedia puts a disc into a CD/DVD drive of the running VM. Without a
 // Source the drive is emptied.
 type ChangeMedia struct {
+	VM     string      `json:"vm,omitempty"`
 	Disk   VMDisk      `json:"disk"`
 	Source *DiskSource `json:"source,omitempty"`
 }

@@ -389,8 +389,8 @@ func cleanFound(ctx context.Context, p proto.Partition, in *proto.StartScan, fou
 func (a *Agent) scanAct(ctx context.Context, in *proto.ScanAct) (*proto.Finding, error) {
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if _, err := a.vm.conn(); err == nil {
-		return nil, errors.New("the VM is running. Shut it down first")
+	if err := a.vms.off(); err != nil {
+		return nil, err
 	}
 	if err := errors.Join(a.san.busy(), a.jobs.busy()); err != nil {
 		return nil, err

@@ -361,6 +361,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /agent/firmware/{sha}", s.serveFirmware)
 	mux.HandleFunc("GET /agent/clamav/{name}", s.serveDefinitions)
 	mux.HandleFunc("GET /agent/remote-desktop", s.serveDesktopProgram)
+	mux.HandleFunc("GET /agent/graphics/{pack}", s.serveGraphics)
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
 	mux.HandleFunc("GET /winagent/virtio", s.handleWinVirtIO)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)

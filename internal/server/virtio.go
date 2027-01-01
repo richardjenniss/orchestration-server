@@ -88,7 +88,11 @@ func (s *Server) testDrive(id int, on bool) error {
 	if !on {
 		name = "Remove the VirtIO test drive"
 	}
-	return s.command(id, name, proto.CmdVMTestDrive, proto.VMTestDrive{On: on}, 40*time.Second)
+	vm := ""
+	if c := s.store.Get().client(id); c != nil {
+		vm = c.windowsVM().ID
+	}
+	return s.command(id, name, proto.CmdVMTestDrive, proto.VMTestDrive{VM: vm, On: on}, 40*time.Second)
 }
 
 func (s *Server) virtioPrepared(id int, ok bool) {

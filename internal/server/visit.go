@@ -13,15 +13,17 @@ import (
 )
 
 // A scheduled job visits a client: it turns the client on or restarts it into
-// the hypervisor if necessary, shuts its VM down, works with the drives, and
+// the hypervisor if necessary, shuts its VMs down, works with the drives, and
 // leaves everything as it was. While a visit lasts, the client is held, so that
 // nothing else starts its VM or sends it back.
 
 // Visit is what has to be undone in the end. It is saved with the run.
 type Visit struct {
-	Woke      bool   `json:"woke,omitempty"`      // it was off
-	StoppedVM bool   `json:"stoppedVm,omitempty"` // a VM was running
-	VM        string `json:"vm,omitempty"`        // which one. Empty is the first
+	Woke bool     `json:"woke,omitempty"` // it was off
+	VMs  []string `json:"vms,omitempty"`  // the VMs that were shut down. Empty is the first one
+	// Older versions could only have one.
+	StoppedVM bool   `json:"stoppedVm,omitempty"`
+	VM        string `json:"vm,omitempty"`
 	// The containers that were stopped and do not run again yet.
 	Containers []string `json:"containers,omitempty"`
 	Left       bool     `json:"left,omitempty"` // the visit is over
@@ -340,9 +342,9 @@ func (s *Server) resumeContainer(id int, ct string, v *Visit, save func()) {
 	save()
 }
 
-// freeDrives waits for other work on the client and shuts its VM down.
+// freeDrives waits for other work on the client and shuts its VMs down.
 func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), o visitOptions) error {
-	asked := time.Time{}
+	asked := map[string]time.Time{}
 	return s.wait(ctx, visitBusy, errors.New("the client was busy for hours"), func() (bool, error) {
 		a := s.hub.get(id)
 		if a == nil {
@@ -356,7 +358,7 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 			return false, nil
 		case a.mode == proto.ModeStorage:
 			return false, errors.New("the client runs as iSCSI storage, so its drives are not free")
-		case st.VM.State == proto.VMStopped:
+		case len(st.Running()) == 0:
 			err := s.busyWith(id, true)
 			if err != nil {
 				o.note("Waits, because " + err.Error())
@@ -374,23 +376,31 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 		case st.Install != nil && st.Install.State == proto.InstallRunning:
 			o.note("Waits for the Windows installation")
 			return false, nil
-		case st.VM.State == proto.VMPaused && asked.IsZero():
-			return false, errors.New("the VM is paused, so it can't be shut down")
 		}
-		if asked.IsZero() {
+		for _, x := range st.Running() {
+			if x.State == proto.VMPaused && asked[x.VMID].IsZero() {
+				return false, errors.New("a VM is paused, so it can't be shut down")
+			}
+		}
+		if len(asked) == 0 {
 			if err := s.waitSignedOut(ctx, id, o); err != nil {
 				return false, err
 			}
 			o.note("Shutting down the VM")
-			if err := s.command(id, "Shut down VM", proto.CmdVMShutdown, nil, 30*time.Second); err != nil {
-				return false, err
+		}
+		for _, x := range st.Running() {
+			vms := slices.DeleteFunc(slices.Clone(v.VMs), func(y string) bool { return y == x.VMID })
+			if at := asked[x.VMID]; at.IsZero() {
+				if err := s.vmCommand(id, x.VMID, "Shut down VM", proto.CmdVMShutdown); err != nil {
+					return false, err
+				}
+				asked[x.VMID], v.VMs = time.Now(), append(vms, x.VMID)
+				save()
+			} else if time.Since(at) > vmStopLimit {
+				v.VMs = vms // it still runs
+				save()
+				return false, fmt.Errorf("the VM did not shut down within %s", durationText(vmStopLimit))
 			}
-			asked, v.StoppedVM, v.VM = time.Now(), true, st.VM.VMID
-			save()
-		} else if time.Since(asked) > vmStopLimit {
-			v.StoppedVM = false // it still runs
-			save()
-			return false, fmt.Errorf("the VM did not shut down within %s", durationText(vmStopLimit))
 		}
 		return false, nil
 	})
@@ -428,6 +438,9 @@ func (s *Server) giveBack(id int, v *Visit, save func()) {
 	case online:
 		if v.StoppedVM {
 			s.startVMByID(id, v.VM)
+		}
+		for _, vm := range v.VMs {
+			s.startVMByID(id, vm)
 		}
 		for _, ct := range slices.Clone(v.Containers) {
 			s.resumeContainer(id, ct, v, save)

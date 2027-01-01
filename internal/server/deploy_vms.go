@@ -62,9 +62,12 @@ func (s *Server) deployPlan(st *State, c *Client, r *bulkRequest) (string, error
 	if a.mode != proto.ModeHypervisor {
 		return "Restarts into the hypervisor and starts the VM" + disk, nil
 	}
-	if id, runs := a.vmID(); runs {
-		if id == vm && !r.Fresh {
+	if here := a.runs(vm) != nil; here || a.vmRuns() && !c.Several {
+		if here && !r.Fresh {
 			return "Runs this VM already", nil
+		}
+		if here {
+			return "The VM shuts down, then it starts again" + disk, nil
 		}
 		return "The VM that runs now shuts down, then this one starts" + disk, nil
 	}
@@ -80,12 +83,16 @@ func (s *Server) deployOne(ctx context.Context, c *Client, a *agentConn, r *bulk
 		if err := a.occupied(); err != nil {
 			return false, err
 		}
-		if id, runs := a.vmID(); runs {
-			if id == vm && !r.Fresh {
-				step("It runs this VM already")
-				return true, nil
-			}
-			if err := s.vmDown(ctx, c.ID, r.Force, step); err != nil {
+		if a.runs(vm) != nil && !r.Fresh {
+			step("It runs this VM already")
+			return true, nil
+		}
+		var only []string
+		if c.Several { // the others go on
+			only = []string{vm}
+		}
+		if a.vmRuns() {
+			if err := s.vmDown(ctx, c.ID, r.Force, step, only...); err != nil {
 				return false, err
 			}
 		}

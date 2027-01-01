@@ -254,6 +254,8 @@ func hardwareEvent(b []byte) bool {
 		return true // "change" covers a card put into a reader and a new partition table
 	case "usb", "pci", "net", "power_supply", "nvme":
 		return v["ACTION"] == "add" || v["ACTION"] == "remove"
+	case "drm":
+		return v["HOTPLUG"] == "1" // a monitor
 	}
 	return false
 }

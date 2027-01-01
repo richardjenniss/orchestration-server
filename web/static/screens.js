@@ -1,6 +1,6 @@
 // The Screens page: a small live picture of every client, in one window.
 import { h, button, select, text } from './ui.js';
-import { clientDot, clientState, vmOf } from './client.js';
+import { clientDot, clientState, nameOfVM, runningVMs } from './client.js';
 import { bulkDialog } from './bulk.js';
 import { ctRunning, ctFront } from './containers.js';
 import { label, count, groupSelect, shownClients } from './groups.js';
@@ -44,25 +44,27 @@ export const screensPage = {
 
     const shown = () => shownClients(s, p.group).filter(c => states[p.state][1](c) && (!find || label(c).toLowerCase().includes(find)));
 
-    const seen = new IntersectionObserver(l => l.forEach(x => { const t = tiles.get(Number(x.target.dataset.id)); if (t) t.visible = x.isIntersecting; }), { rootMargin: '100px' });
-    function tile(id) {
+    const seen = new IntersectionObserver(l => l.forEach(x => { const t = tiles.get(x.target.dataset.key); if (t) t.visible = x.isIntersecting; }), { rootMargin: '100px' });
+    // One tile for a client, or one for each of its VMs when several run.
+    const views = l => l.flatMap(c => { const vms = c.screen === 'vm' ? runningVMs(c) : []; return vms.length > 1 ? vms.map(v => ({ key: `${c.id}/${v.vmId || ''}`, c, vm: v })) : [{ key: String(c.id), c, vm: vms[0] }]; });
+    function tile(key, id) {
       const box = h('input', { type: 'checkbox', onchange: e => { if (e.target.checked) chosen.add(id); else chosen.delete(id); draw(); } });
-      const t = { id, box, img: h('img', { alt: '' }), note: h('div', { class: 'card' }), cap: h('span', { class: 'st' }), next: 0, visible: false, loading: false, text: '' };
+      const t = { key, id, box, img: h('img', { alt: '' }), note: h('div', { class: 'card' }), cap: h('span', { class: 'st' }), next: 0, visible: false, loading: false, text: '' };
       t.open = h('a', { class: 'shot' }, t.note, t.img);
-      t.el = h('div', { class: 'tile', 'data-id': id }, t.open, h('label', {}, box, t.cap));
+      t.el = h('div', { class: 'tile', 'data-key': key }, t.open, h('label', {}, box, t.cap));
       t.img.hidden = true;
       seen.observe(t.el);
-      tiles.set(id, t);
+      tiles.set(key, t);
       return t;
     }
     const wipe = t => { t.img.hidden = true; if (t.url) URL.revokeObjectURL(t.url); t.url = ''; t.img.removeAttribute('src'); };
-    function drop(id) { const t = tiles.get(id); seen.unobserve(t.el); wipe(t); t.el.remove(); tiles.delete(id); }
+    function drop(key) { const t = tiles.get(key); seen.unobserve(t.el); wipe(t); t.el.remove(); tiles.delete(key); }
 
     async function load(t) {
       t.loading = true; loads++;
       const px = Math.ceil(t.el.clientWidth * (devicePixelRatio || 1));
       try {
-        const r = await fetch(`/api/screens/${t.id}?width=${px}`, { signal: stop.signal });
+        const r = await fetch(`/api/screens/${t.id}?width=${px}${t.vm === undefined ? '' : `&vm=${encodeURIComponent(t.vm)}`}`, { signal: stop.signal });
         if (closed) return;
         if (r.headers.get('Content-Type') === 'image/jpeg') {
           const url = URL.createObjectURL(await r.blob()), old = t.url;
@@ -78,8 +80,8 @@ export const screensPage = {
         }
         t.next = Date.now() + (r.ok ? EVERY : AFTER_ERROR);
       } catch { t.next = Date.now() + AFTER_ERROR; } finally { t.loading = false; loads--; }
-      const c = s?.clients.find(x => x.id === t.id);
-      if (c && tiles.has(t.id)) fill(t, c);
+      const x = s && tiles.has(t.key) && views(s.clients.filter(y => y.id === t.id)).find(y => y.key === t.key);
+      if (x) fill(t, x);
     }
     const timer = setInterval(() => {
       if (document.hidden || !s) return;
@@ -88,13 +90,14 @@ export const screensPage = {
       for (const t of due.slice(0, AT_ONCE - loads)) load(t);
     }, 250);
 
-    function fill(t, c) {
-      t.screen = c.screen;
+    function fill(t, { c, vm }) {
+      const many = t.key !== String(c.id), what = many ? `${label(c)}: ${nameOfVM(c, vm.vmId || '')}` : label(c);
+      t.screen = c.screen; t.vm = vm ? vm.vmId || '' : undefined;
       if (!c.screen) { t.text = ''; if (!t.img.hidden) wipe(t); }
-      t.open.href = `#client/${c.id}/${c.screen === 'vm' ? 'console' : c.screen === 'container' && ctFront(c) ? `containers/${ctFront(c)}/screen` : ctRunning(c).length ? 'containers' : 'summary'}`;
-      t.open.setAttribute('aria-label', `${label(c)}, ${clientState(c)}`);
+      t.open.href = `#client/${c.id}/${c.screen === 'vm' && vm ? 'vm/' + (vm.vmId || 'first') : c.screen === 'container' && ctFront(c) ? `containers/${ctFront(c)}/screen` : ctRunning(c).length ? 'containers' : 'summary'}`;
+      t.open.setAttribute('aria-label', `${what}, ${clientState(c)}`);
       swap(t.note, t.text ? h('b', {}, t.text) : c.screen ? 'Loading the picture...' : card(c));
-      swap(t.cap, clientDot(c), h('span', {}, label(c)), vmOf(c)?.state === 'paused' ? h('span', { class: 'muted' }, 'paused') : null);
+      swap(t.cap, clientDot(c), h('span', {}, what), vm?.state === 'paused' ? h('span', { class: 'muted' }, 'paused') : null);
       t.box.checked = chosen.has(c.id);
       t.box.setAttribute('aria-label', `Choose ${label(c)}`);
       t.el.classList.toggle('on', chosen.has(c.id));
@@ -113,15 +116,15 @@ export const screensPage = {
         grid.style.setProperty('--cols', cols);
         per = cols * Math.max(1, Math.floor((H + 10) / ((W + 10) / cols * 10 / 16 + 38)));
       } else per = Infinity;
-      const n = Math.max(1, Math.ceil(list.length / per));
+      const n = Math.max(1, Math.ceil(views(list).length / per));
       page = ((page % n) + n) % n;
-      const now = per === Infinity ? list : list.slice(page * per, (page + 1) * per);
+      const now = per === Infinity ? views(list) : views(list).slice(page * per, (page + 1) * per);
       grid.style.setProperty("--tile", min + "px");
       grid.classList.toggle('fit', isFull);
-      for (const id of [...tiles.keys()]) if (!now.some(c => c.id === id)) drop(id);
-      now.forEach((c, i) => {
-        const t = tiles.get(c.id) || tile(c.id);
-        fill(t, c);
+      for (const key of [...tiles.keys()]) if (!now.some(x => x.key === key)) drop(key);
+      now.forEach((x, i) => {
+        const t = tiles.get(x.key) || tile(x.key, x.c.id);
+        fill(t, x);
         if (grid.children[i] !== t.el) grid.insertBefore(t.el, grid.children[i] || null);
       });
       grid.querySelector('.none')?.remove();
@@ -145,7 +148,7 @@ export const screensPage = {
         closed = true; stop.abort(); clearInterval(timer); seen.disconnect();
         document.removeEventListener('fullscreenchange', again); removeEventListener('resize', again);
         if (document.fullscreenElement === wrap) document.exitFullscreen();
-        for (const id of [...tiles.keys()]) drop(id);
+        for (const key of [...tiles.keys()]) drop(key);
       },
     };
   },

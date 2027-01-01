@@ -13,12 +13,16 @@ import { clientHealth } from './health.js';
 import { rdpOf, rdpBusy, rdpState, rdpNotes } from './rdp.js';
 import { reserved } from './disks.js';
 import { containersTab, ctRunning, ctNames } from './containers.js';
-import { vmAddress, mainVM, runningVM, hypervisorPage, newVMPage, vmScreen, vmSummary, vmSettings, vmBoot, vmHardware } from './hypervisor.js';
+import { vmAddress, mainVM, hypervisorPage, newVMPage, vmScreen, vmSummary, vmSettings, vmBoot, vmHardware } from './hypervisor.js';
+import { monitorName } from './vms.js';
 import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
 import { clientUSB } from './usb.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
+// runningVMs lists the states of the VMs that run, and runningVM is that of one, or null.
+export const runningVMs = c => !vmOf(c) ? [] : (c.status.vms?.length ? c.status.vms : [c.status.vm]).filter(v => v.state !== 'stopped');
+export const runningVM = (c, id) => runningVMs(c).find(v => (v.vmId || '') === id) || null;
 
 export const nameOfVM = (c, id) => c.vms.find(v => v.id === id)?.name || 'VM';
 
@@ -33,9 +37,10 @@ export function clientState(c) {
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
   if (vm.state === 'stopped' && rdpOf(c)) return rdpState(c);
-  const name = c.vms.length > 1 && vm.state !== 'stopped' ? nameOfVM(c, vm.vmId || '') : 'VM';
+  const many = runningVMs(c).length, name = c.vms.length > 1 && vm.state !== 'stopped' ? nameOfVM(c, vm.vmId || '') : 'VM';
   const n = ctRunning(c).length, cts = `${n} container${n === 1 ? '' : 's'}`;
   if (n && vm.state === 'stopped') return `${cts} running`;
+  if (many > 1) return `${many} VMs running${n ? `, ${cts}` : ''}`;
   return { running: `${name} running`, paused: vm.detail ? `${name} halted (${vm.detail})` : `${name} paused`, stopped: 'VM stopped' }[vm.state] + (n ? `, ${cts}` : '');
 }
 export function clientDot(c) {
@@ -47,11 +52,19 @@ async function act(c, action, refresh, force, vm) {
   try { await api('POST', `/clients/${c.id}/action`, { action, force: !!force, vm }); } catch (e) { toast(e.message, true); }
   refresh();
 }
+// startVM asks before it starts a VM for which the memory may be too small.
+export async function startVM(c, vm, refresh, force) {
+  try { await api('POST', `/clients/${c.id}/action`, { action: 'start', vm, force: !!force }); } catch (e) {
+    if (e.data?.force && await confirmBox('Not enough memory', `${sentence(e.message)} If you start it anyway and the VMs use all of their memory, Linux ends one of them, and its unsaved work is lost.`, 'Start anyway', true)) return startVM(c, vm, refresh, true);
+    if (!e.data?.force) toast(e.message, true);
+  }
+  return refresh();
+}
 export async function deleteClient(c, refresh) {
   const again = check('Also restart the machine, so that it starts fresh right away', true);
   const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'Its inventory, VM hardware, settings and saved BitLocker keys are deleted from this server. The machine\'s own drives are not touched.'),
     h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : c.windows?.online ? 'It comes back as a new client within seconds, because the agent in its system runs. To prevent that, remove the agent there first.' : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
-    c.online && vmOf(c)?.state !== 'stopped' ? h('p', {}, 'Its VM is running. Restarting the machine is like pulling the VM\'s power plug.') : null,
+    runningVMs(c).length ? h('p', {}, 'A VM is running on it. Restarting the machine is like pulling the VM\'s power plug.') : null,
     ctRunning(c).length ? h('p', {}, `These containers are running: ${ctNames(c)}.`) : null);
   if (!await confirmBox(`Delete ${c.id} (${c.name})`, text, 'Delete client', true)) return;
   try {
@@ -67,25 +80,25 @@ const refreshButton = (c, refresh) => button('Refresh hardware', async e => {
   b.disabled = false; b.textContent = 'Refresh hardware';
   refresh();
 }, '', { disabled: !c.online, 'data-k': 'refresh-hw' });
-const askAct = (c, action, refresh, title, msg, label, danger) => async () => { if (await confirmBox(title, msg, label, danger)) act(c, action, refresh, true); };
+const askAct = (c, action, refresh, title, msg, label, danger, vm) => async () => { if (await confirmBox(title, msg, label, danger)) act(c, action, refresh, true, vm); };
 
-const toStart = new Map(); // the VM that was picked beside Start, by client
+const picked = new Map(); // the VM that was picked beside the buttons, by client
 
-// clientBar has the buttons for the VM that runs or, on the pages of one VM, for that one.
+// clientBar has the buttons for one VM: the one that runs, the picked one or, on the pages of a VM, that one.
 export function clientBar(c, refresh, page) {
-  const runs = vmOf(c), busy = runs && runs.state !== 'stopped', other = busy && page !== undefined && (runs.vmId || '') !== page;
-  const vm = other ? null : runs, on = vm && vm.state !== 'stopped', paused = vm?.state === 'paused', job = jobOf(c);
-  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : other ? `${nameOfVM(c, runs.vmId || '')} runs now, and a client runs one VM at a time` : null;
+  const all = runningVMs(c), known = id => c.vms.some(v => v.id === id) ? id : undefined, pick = c.several ? picked.get(c.id) : all.length ? undefined : picked.get(c.id);
+  const id = page ?? known(pick) ?? c.vmId, vm = runningVM(c, id), on = !!vm, other = !on && !c.several && all.length > 0, paused = vm?.state === 'paused', job = jobOf(c);
+  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : other ? `${nameOfVM(c, all[0].vmId || '')} runs now, and this client runs one VM at a time. You can change that on its Hypervisor page` : null;
   const k = name => `${name}${page === undefined ? '' : '-' + page}`;
-  const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh), cls, { disabled: !enabled, title: why, 'data-k': k('act-' + action) });
-  const chosen = toStart.get(c.id), which = select(c.vms.some(v => v.id === chosen) ? chosen : c.vmId, c.vms.map(v => [v.id, v.name]), { 'aria-label': 'VM to start', 'data-k': 'which-vm', onchange: e => toStart.set(c.id, e.target.value) });
+  const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh, false, id), cls, { disabled: !enabled, title: why, 'data-k': k('act-' + action) });
+  const which = select(id, c.vms.map(v => [v.id, c.several && runningVM(c, v.id) ? `${v.name} (running)` : v.name]), { 'aria-label': 'VM', 'data-k': 'which-vm', onchange: e => { picked.set(c.id, e.target.value); refresh(); } });
   const head = [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' })];
   if (winOnly(c)) return [...head, windowsBar(c, refresh)];
   return [...head, c.online ? null : wakeButton(c, refresh),
-    vm && !on && c.vms.length > 1 && page === undefined ? which : null, button('Start', () => act(c, 'start', refresh, false, page ?? which.value), 'primary', { disabled: !(vm && !on && !job && !rdpBusy(c)), title: why, 'data-k': k('act-start') }), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
-    button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true), '', { disabled: !on, title: why }),
-    button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true), 'danger', { disabled: !on, title: why }),
-    button('Console', () => { location.hash = `client/${c.id}/console`; }, '', { disabled: !busy, title: isStorage(c) || rdpBusy(c) ? why : null })];
+    vmOf(c) && (!on || c.several) && c.vms.length > 1 && page === undefined ? which : null, button('Start', () => startVM(c, id, refresh), 'primary', { disabled: !(vmOf(c) && !on && !other && !job && !rdpBusy(c)), title: why, 'data-k': k('act-start') }), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
+    button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true, id), '', { disabled: !on, title: why }),
+    button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true, id), 'danger', { disabled: !on, title: why }),
+    button('Console', () => { location.hash = `client/${c.id}/${vmAddress({ id })}`; }, '', { disabled: !on, title: isStorage(c) || rdpBusy(c) ? why : null })];
 }
 
 // ---- summary ----
@@ -106,22 +119,30 @@ export function notes(c, refresh) {
   const res = reserved(c, refresh);
   if (res) out.push(res);
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
-    button('Restart client', vm && vm.state !== 'stopped' ? askAct(c, 'reboot', refresh, 'Restart the client', 'The VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
+    button('Restart client', runningVMs(c).length ? askAct(c, 'reboot', refresh, 'Restart the client', 'A VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
   if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', firmware: 'Firmware is being installed. Don\'t turn the client off.' }[job.kind], ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
     button('Show', () => { location.hash = job.kind === 'scan' ? 'server/virus' : `client/${c.id}/${{ test: 'hardware/tests', firmware: 'hardware/health' }[job.kind] || 'backup'}`; })));
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
   if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset, Stop and Console are off.'), button('Show targets', () => { location.hash = `client/${c.id}/boot/iscsi`; })));
-  if (vm?.lastError) out.push(h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(vm.lastError))));
-  if (vm && vm.state !== 'stopped' && hardwareOf(vm.config) !== hardwareOf(c.vm)) out.push(h('div', { class: 'note warn' }, h('span', {}, 'The VM hardware was changed after this VM started. Shut it down and start it again to use the new settings.')));
-  const u = vm?.unlock;
-  if (u && (u.state === 'refused' || u.state === 'failed')) out.push(h('div', { class: 'note warn' }, h('span', {}, `BitLocker: ${sentence(u.error)}`), button('Open console', () => { location.hash = `client/${c.id}/console`; })));
+  const of = id => c.vms.length > 1 ? ` of ${nameOfVM(c, id)}` : '';
+  for (const r of vm ? (c.status.vms || [vm]) : []) {
+    const id = r.vmId || '', v = c.vms.find(x => x.id === id), u = r.unlock;
+    if (!v) continue;
+    if (r.lastError) out.push(h('div', { class: 'note bad' }, h('span', {}, `The last start${of(id)} failed: ${sentence(r.lastError)}`)));
+    if (r.state === 'stopped') continue;
+    if (r.config && hardwareOf(r.config) !== hardwareOf(v.config)) out.push(h('div', { class: 'note warn' }, h('span', {}, `The hardware${of(id) || ' of the VM'} was changed after it started. Shut it down and start it again to use the new settings.`)));
+    if (u && (u.state === 'refused' || u.state === 'failed')) out.push(h('div', { class: 'note warn' }, h('span', {}, `BitLocker${of(id)}: ${sentence(u.error)}`), button('Open console', () => { location.hash = `client/${c.id}/${vmAddress({ id })}`; })));
+  }
+  const mem = c.online && c.status?.host;
+  if (c.several && runningVMs(c).length > 1 && mem?.memTotal && mem.memUsed / mem.memTotal > 0.92) out.push(h('div', { class: 'note warn' }, h('span', {}, `The memory of this client is almost full: ${bytes(mem.memUsed)} of ${bytes(mem.memTotal)} are in use. Shut down a VM, or Linux ends one when nothing is left.`)));
   if (c.mode === 'hypervisor' && inv && !inv.kvm) out.push(h('div', { class: 'note warn' }, h('span', {}, 'Hardware virtualization is off, so the VM will be very slow. Turn on VT-x or AMD-V in this machine\'s BIOS setup.')));
   return out;
 }
 
 // lastHour shows the measurements of the last hour as graphs, or as a table with cols: [heading, text of one measurement].
-export function lastHour(id, charts, cols) {
+// With vm, they are those of one VM.
+export function lastHour(id, charts, cols, vm) {
   const grid = h('div', { class: 'charts' }, charts.map(x => x.el)), tab = h('div', { hidden: true });
   let hist = [], asTable = false, at = 0, closed = false;
   const fillTable = () => tab.replaceChildren(panel('Last hour, newest first', table(['Time', ...cols.map(x => x[0])],
@@ -137,7 +158,7 @@ export function lastHour(id, charts, cols) {
       el.style.display = show || hist.length ? '' : 'none';
       if (Date.now() - at < 4500) return;
       at = Date.now();
-      api('GET', `/clients/${id}/history`).then(d => { if (closed) return; hist = d; charts.forEach(x => x.update(d)); if (asTable) fillTable(); }).catch(() => {});
+      api('GET', `/clients/${id}/history${vm === undefined ? '' : `?vm=${vm}`}`).then(d => { if (closed) return; hist = d; charts.forEach(x => x.update(d)); if (asTable) fillTable(); }).catch(() => {});
     },
   };
 }
@@ -194,6 +215,7 @@ const hardware = {
           h('div', { class: 'cols' }, machinePanel(i, [['UUID', h('span', { class: 'mono' }, c.uuid || 'None')]]), processorPanel(i, [['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.']])),
           panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, driveType(d)), h('td', { class: 'num' }, bytes(d.sizeBytes)),
             h('td', {}, partitionText(d)), h('td', {}, usedBy(c, d.bootDrive ? 'iPXE start' : c.san?.drives.includes(d.path) ? h('a', { href: `#client/${c.id}/boot/iscsi` }, 'iSCSI storage') : null, v => hasDrive(v, d))))), 'No drives found.')),
+          panel('Monitors', table(['Name', 'Best size', 'Connector'], (i.monitors || []).map(m => h('tr', {}, h('td', {}, monitorName(m)), h('td', {}, `${m.width} x ${m.height}`), h('td', {}, m.port || 'Unknown'))), 'No monitor was found, or its size is not known. VMs with an automatic screen size use the size of the last one.')),
           windowsKeyPanel(c), bitLockerPanel(c, refresh),
           panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used by'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.speedMb > 0 ? `${n.speedMb} Mb/s` : ''),
             h('td', {}, usedBy(c, n.boot || n.mac === c.bootMac ? 'Hypervisor' : null, v => v.config.nics.some(x => x.adapter === n.mac))))), 'None')),
@@ -209,7 +231,7 @@ const results = { waiting: 'Waiting', running: 'Running', passed: 'Passed', fail
 const dots = { running: 'pause', passed: 'run', failed: 'err' };
 export const result = (state, label) => h('span', { class: 'st ' + (state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + (dots[state] || '') }), label || results[state]);
 export const lost = c => c.online ? null : h('p', { class: 'fail', style: 'margin:8px 0 0' }, 'The client does not answer. If it crashed or restarted, this is marked as failed as soon as it is back.');
-export const vmBusy = c => { const vm = vmOf(c); return !!vm && vm.state !== 'stopped'; };
+export const vmBusy = c => runningVMs(c).length > 0;
 export const cancelButton = (c, refresh, what, more = '') => button('Cancel', askAct(c, 'cancel', refresh, `Cancel the ${what}`, `The ${what} stops on the client.${more}`, `Cancel the ${what}`, true), 'danger');
 
 const tests = {
@@ -237,7 +259,7 @@ const tests = {
           ['log', 'Hardware errors since the start', 'Looks for errors that Linux logged.']];
         const boxes = items.map(([id, name, hint, on = true]) => check(h('span', {}, name, h('span', { class: 'hint' }, ' ', hint)), old[id] ?? on, { 'data-t': id }));
         const len = select(oldLen || 'quick', [['quick', 'Quick: a few minutes'], ['thorough', 'Thorough: all memory and every sector of the drives, can take hours']]);
-        const why = !c.online ? 'The client is offline.' : vmBusy(c) ? 'Shut the VM down first. The tests need the hardware for themselves.' : ctRunning(c).length ? 'Stop the containers first. The tests need the hardware for themselves.' : job && job.kind !== 'test' ? 'A backup or a restore is running on this client.' : '';
+        const why = !c.online ? 'The client is offline.' : vmBusy(c) ? 'Shut all VMs down first. The tests need the hardware for themselves.' : ctRunning(c).length ? 'Stop the containers first. The tests need the hardware for themselves.' : job && job.kind !== 'test' ? 'A backup or a restore is running on this client.' : '';
         const f = form([field('Tests', h('div', {}, boxes)), field('Length', len), why ? h('p', { class: 'muted' }, why) : null], async () => {
           const ids = boxes.filter(b => b.input.checked).map(b => b.input.dataset.t);
           if (!ids.length) throw new Error('choose at least one test');
@@ -269,8 +291,8 @@ const settings = {
         el.replaceChildren(panel('Name', h('div', { class: 'in' }, f2)), panel('DNS', h('div', { class: 'in' }, f3)),
           panel('Client machine', h('div', { class: 'in actions', style: 'margin:0' },
             wakeButton(c, refresh),
-            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. Its containers are shut down first. If its VM is running, that is like pulling the VM\'s power plug. A running test, backup or restore ends, and so do iSCSI connections.', 'Restart client', true)),
-            button('Power off client', askAct(c, 'poweroff', refresh, 'Power off the client', 'The physical machine turns off. Its containers are shut down first. If its VM is running, that is like pulling the VM\'s power plug.', 'Power off client', true)),
+            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. Its containers are shut down first. If a VM is running, that is like pulling its power plug. A running test, backup or restore ends, and so do iSCSI connections.', 'Restart client', true)),
+            button('Power off client', askAct(c, 'poweroff', refresh, 'Power off the client', 'The physical machine turns off. Its containers are shut down first. If a VM is running, that is like pulling its power plug.', 'Power off client', true)),
             button('Delete client', () => deleteClient(c, refresh), 'danger'))));
       },
     };

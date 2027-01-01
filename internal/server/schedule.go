@@ -724,7 +724,7 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 							err = s.pauseContainer(ctx, client, ct, &v, saveVisit, o)
 						}
 						note("")
-					} else if vm, _, ok := splitVMDisk(i.Drive); ok && a != nil && !a.runsOther(vm) {
+					} else if _, _, ok := splitVMDisk(i.Drive); ok && a != nil {
 						err = s.awaitIdle(ctx, client, visitOptions{note: note})
 					} else {
 						err = s.freeDrives(ctx, client, &v, saveVisit, visitOptions{signed: time.Duration(x.SignedHours) * time.Hour, note: note})

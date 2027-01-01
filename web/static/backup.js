@@ -1,6 +1,6 @@
 // The Backup tab of a client: copy a drive, and write a copy back.
 import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, form, confirmBox } from './ui.js';
-import { jobOf, vmBusy, result, lost, cancelButton } from './client.js';
+import { jobOf, vmBusy, runningVMs, result, lost, cancelButton } from './client.js';
 import { ctRunning } from './containers.js';
 import { osOf, winOnly, usersOf } from './winagent.js';
 
@@ -79,7 +79,8 @@ function restartText(c, what) {
 
 // The disk of a container only needs that container to be stopped.
 const blockedCT = (c, job, d) => !c.online ? 'The client is offline.' : job ? '' : ctRunning(c).some(x => x.id === d.ct) ? 'Stop this container first, and start it again afterwards.' : '';
-const blocked = (c, job, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : vmBusy(c) ? `Shut the VM down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
+// A VM disk needs only its own VM to be off, a drive of the client all of them.
+const blocked = (c, job, d, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : (d?.vm ? d.live : vmBusy(c)) ? `Shut ${!d?.vm && runningVMs(c).length > 1 ? 'the VMs' : 'the VM'} down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
 
 function saveForm(c, job, drives, refresh) {
   const plan = c.backupPlan || {}, now = new Date(), two = n => String(n).padStart(2, '0');
@@ -119,7 +120,7 @@ function saveForm(c, job, drives, refresh) {
   cmd.addEventListener('input', () => { const p = paths(); tmpls[method.value] = cmd.value.replaceAll(p.target, '{target}').replaceAll(p.source, '{source}'); });
   const whyBox = h('p', { class: 'muted' }), win = winOnly(c);
   const allow = () => {
-    const ct = pickedDrive().ct, vm = pickedDrive().live, why = vm ? '' : ct ? blockedCT(c, job, pickedDrive()) : blocked(c, job, 'A copy of a drive that is in use would be damaged.');
+    const ct = pickedDrive().ct, vm = pickedDrive().live, why = vm ? '' : ct ? blockedCT(c, job, pickedDrive()) : blocked(c, job, pickedDrive(), 'A copy of a drive that is in use would be damaged.');
     whyBox.textContent = why || (ct ? 'A container can only be used with its template, so back that up too, with a schedule for root images and container templates.' : vm ? 'The VM keeps running. The copy shows the disk as it was when the backup began, as after a power cut.' : '');
     whyBox.hidden = !whyBox.textContent;
     f.querySelector('button[type=submit]').disabled = !!why || !!job;
@@ -185,7 +186,7 @@ function restoreForm(c, job, drives, refresh) {
   rest.append(about, field('Restore to', h('div', {}, drive, driveHint)), field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
   const whyBox = h('p', { class: 'muted' });
   const allow = () => {
-    const d = pickedDrive(), why = d?.ct ? blockedCT(c, job, d) : blocked(c, job, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');
+    const d = pickedDrive(), why = d?.ct ? blockedCT(c, job, d) : blocked(c, job, d, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');
     whyBox.textContent = !d && why && c.containers?.length && c.online ? why + ' The disk of a stopped container can be restored now.' : why; whyBox.hidden = !why;
     f.querySelector('button[type=submit]').disabled = !!why || !!job;
   };

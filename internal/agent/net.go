@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
@@ -98,10 +99,7 @@ func bridgeFor(ctx context.Context, adapter, bootMAC string) (string, error) {
 	return br, nil
 }
 
-func tapName(i int) string { return fmt.Sprintf("orchtap%d", i) }
-
-func addTap(ctx context.Context, i int, bridge string) error {
-	t := tapName(i)
+func addTap(ctx context.Context, t, bridge string) error {
 	run(ctx, "ip", "link", "del", t)
 	if err := run(ctx, "ip", "tuntap", "add", "dev", t, "mode", "tap"); err != nil {
 		return err
@@ -110,14 +108,51 @@ func addTap(ctx context.Context, i int, bridge string) error {
 	return run(ctx, "ip", "link", "set", t, "master", bridge, "up")
 }
 
-// cleanNet removes the VM's tap devices and the bridges made for it.
-func cleanNet(ctx context.Context) {
-	ents, _ := os.ReadDir("/sys/class/net")
-	for _, pass := range []string{"orchtap", "vb"} {
-		for _, e := range ents {
-			if strings.HasPrefix(e.Name(), pass) {
-				run(ctx, "ip", "link", "del", e.Name())
-			}
+// connectNet makes the tap devices of the VM's network adapters.
+func (v *vmManager) connectNet(ctx context.Context, nics []proto.VMNIC) error {
+	bridging.Lock()
+	defer bridging.Unlock()
+	for i, n := range nics {
+		br, err := bridgeFor(ctx, n.Adapter, v.bootMAC)
+		if err != nil {
+			return err
+		}
+		if err := addTap(ctx, v.tap(i), br); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// cleanNet removes the VM's tap devices, and the bridges that nobody uses any more.
+func (v *vmManager) cleanNet(ctx context.Context) {
+	bridging.Lock()
+	defer bridging.Unlock()
+	ents, _ := os.ReadDir("/sys/class/net")
+	prefix := strings.TrimSuffix(v.tap(0), "0")
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), prefix) {
+			run(ctx, "ip", "link", "del", e.Name())
+		}
+	}
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), "vb") && !bridgeUsed(e.Name()) {
+			run(ctx, "ip", "link", "del", e.Name())
+		}
+	}
+}
+
+// bridging makes sure that a bridge doesn't go away while another VM is about to use it.
+var bridging sync.Mutex
+
+// bridgeUsed tells whether a VM or a container is connected to a bridge. The
+// client's own adapter is always there.
+func bridgeUsed(br string) bool {
+	l, _ := os.ReadDir("/sys/class/net/" + br + "/brif")
+	for _, e := range l {
+		if _, err := os.Stat("/sys/class/net/" + e.Name() + "/device"); err != nil {
+			return true
+		}
+	}
+	return false
 }

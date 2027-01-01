@@ -23,7 +23,7 @@ export async function api(method, path, body) {
   try { res = await fetch('/api' + path, opt); }
   catch { throw Object.assign(new Error('the server does not answer'), { offline: true }); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `error ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || `error ${res.status}`), { status: res.status, data });
   return data;
 }
 

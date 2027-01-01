@@ -1,0 +1,306 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// Several VMs of one client can run at the same time once Client.Several is on.
+
+// running lists the VMs that run on the client now.
+func (a *agentConn) running() []proto.VMStatus {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.status.Running()
+}
+
+// vmRuns tells whether any VM runs.
+func (a *agentConn) vmRuns() bool { return len(a.running()) > 0 }
+
+// runs returns the state of one VM, or nil when it is off.
+func (a *agentConn) runs(vm string) *proto.VMStatus {
+	l := a.running()
+	if i := slices.IndexFunc(l, func(x proto.VMStatus) bool { return x.VMID == vm }); i >= 0 {
+		return &l[i]
+	}
+	return nil
+}
+
+// pickVM is the VM that a request is for: ?vm=, or else the one that is shown.
+func (s *Server) pickVM(id int, r *http.Request) string {
+	if q := r.URL.Query(); q.Has("vm") {
+		return q.Get("vm")
+	}
+	if c := s.store.Get().client(id); c != nil {
+		return c.shownVM(s.hub.get(id)).ID
+	}
+	return ""
+}
+
+// vmTask names what is done with a VM for the log. The name matters once a client has more than one.
+func (c *Client) vmTask(what, vm string) string {
+	if c == nil {
+		return what
+	}
+	if r := c.vm(vm); r != nil && len(c.MoreVMs) > 0 {
+		return what + " (" + r.Name + ")"
+	}
+	return what
+}
+
+// vmCommand sends a command that only needs to know the VM.
+func (s *Server) vmCommand(id int, vm, what, cmd string) error {
+	if c := s.store.Get().client(id); c != nil {
+		what = c.vmTask(what, vm)
+	}
+	return s.command(id, what, cmd, proto.VMAction{VM: vm}, 30*time.Second)
+}
+
+// console is what the client gets: the settings, and the VM for its monitor.
+func (c *Client) console() proto.Console {
+	x := c.Console
+	r := c.vmOf(c.MonitorVM)
+	if r == nil {
+		r = c.usualVM()
+	}
+	x.Monitor = r.ID
+	return x
+}
+
+// sendConsole tells the client about changed settings, if it runs the hypervisor.
+func (s *Server) sendConsole(id int) error {
+	c, a := s.store.Get().client(id), s.hub.get(id)
+	if c == nil || a == nil || a.mode != proto.ModeHypervisor {
+		return nil
+	}
+	return s.command(id, "Apply console settings", proto.CmdConsole, c.console(), 20*time.Second)
+}
+
+// seen remembers the size of the client's monitor for starts when it is off.
+func (c *Client) seen(inv *proto.Inventory) {
+	if inv != nil && len(inv.Monitors) > 0 {
+		c.LastMonitor = inv.Monitors[0].Size()
+	}
+}
+
+// memoryError is a refusal that the administrator can overrule.
+type memoryError struct{ error }
+
+// memoryFor checks whether a VM fits beside those that run.
+func (c *Client) memoryFor(running []proto.VMStatus, cfg *proto.VMConfig) error {
+	if c.Inventory == nil || len(running) == 0 {
+		return nil
+	}
+	used := 0
+	for _, x := range running {
+		if x.Config != nil {
+			used += x.Config.MemoryMB
+		} else if r := c.vm(x.VMID); r != nil {
+			used += r.Config.MemoryMB
+		}
+	}
+	if free := maxVMMemory(c.Inventory) - used; cfg.MemoryMB > free {
+		return memoryError{fmt.Errorf("not enough memory: this VM wants %s, and the VMs that run leave %s. Give the VMs less memory under Hardware",
+			memoryText(cfg.MemoryMB), memoryText(max(0, free)))}
+	}
+	return nil
+}
+
+func memoryText(mb int) string {
+	if mb >= 1024 {
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(mb)/1024), ".0") + " GB"
+	}
+	return fmt.Sprintf("%d MB", mb)
+}
+
+// drivesFree makes sure that no other running VM has one of the client's own
+// drives. Files on the same drive may belong to different VMs.
+func (c *Client) drivesFree(running []proto.VMStatus, vm string, cfg *proto.VMConfig) error {
+	whole := func(d *proto.VMDisk) string {
+		if x, _ := c.partition(d.Path); d.Kind == proto.DiskLocal && x != nil {
+			return x.Path
+		}
+		return d.Path
+	}
+	for _, x := range running {
+		r, have := c.vm(x.VMID), x.Config
+		if x.VMID == vm || r == nil {
+			continue
+		}
+		if have == nil {
+			have = r.Config
+		}
+		for _, d := range cfg.Disks {
+			for _, t := range have.Disks {
+				if d.Path == "" || t.Path == "" || whole(&d) != whole(&t) {
+					continue
+				}
+				if d.Kind == proto.DiskDrive || t.Kind == proto.DiskDrive {
+					name := whole(&d)
+					if y := c.disk(name); y != nil {
+						name = driveName(y)
+					}
+					return fmt.Errorf("the drive %s is in use by the VM %s, which runs now. A drive of the client belongs to one running VM", name, r.Name)
+				}
+				if !(d.CDROM && t.CDROM) && d.Path == t.Path && strings.EqualFold(d.File, t.File) {
+					return fmt.Errorf("the disk file %s is in use by the VM %s, which runs now", d.File, r.Name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// startOthers starts the VMs besides one that start by themselves, one after the other.
+func (s *Server) startOthers(id int, except string) {
+	c := s.store.Get().client(id)
+	if c == nil || !c.Several {
+		return
+	}
+	for _, r := range c.vms() {
+		if r.ID != except && r.Config.AutoStart && s.hub.get(id) != nil && s.hub.get(id).runs(r.ID) == nil {
+			s.startVMByID(id, r.ID) // the log has the reason if it fails
+		}
+	}
+}
+
+// autoStart starts what a client runs by itself after its own start.
+func (s *Server) autoStart(c *Client, choice string) {
+	main := "-"
+	if r := c.vmOf(choice); r != nil {
+		main = r.ID
+		if r.Config.AutoStart {
+			s.startVMByID(c.ID, r.ID)
+		}
+	}
+	s.startOthers(c.ID, main)
+}
+
+// diskOwners are those of a client's DiskUse that are in use now. Besides them,
+// only a job can have disks.
+func (s *Server) diskOwners(id int) func(owner string) bool {
+	c, l := s.store.Get().client(id), s.hub.get(id).running()
+	return func(owner string) bool {
+		if isCTOwner(owner) {
+			return true // see ctReport
+		}
+		if owner == jobOwner {
+			return c != nil && (c.usesVMDisk() || c.copying())
+		}
+		return slices.ContainsFunc(l, func(x proto.VMStatus) bool {
+			if x.Config != nil && x.Config.UUID == owner {
+				return true
+			}
+			r := c.vm(x.VMID)
+			return r != nil && r.Config.UUID == owner
+		})
+	}
+}
+
+func (s *Server) severalRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("PUT /api/clients/{id}/several", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		var in struct {
+			On      *bool   `json:"on"`
+			Monitor *string `json:"monitor"` // the boot choice of a VM, empty for the main one
+		}
+		if !found || !readJSON(w, r, &in) {
+			return
+		}
+		what := "VM for the client's monitor changed"
+		if !s.save(w, func(st *State) error {
+			c := st.client(id)
+			if c == nil {
+				return errors.New("no such client")
+			}
+			if in.On != nil {
+				what = "Only one VM runs at a time"
+				if c.Several = *in.On; c.Several {
+					what = "Several VMs may run at the same time"
+				}
+			}
+			if in.Monitor != nil {
+				if *in.Monitor != "" && c.vmOf(*in.Monitor) == nil {
+					return errors.New("that VM does not exist any more")
+				}
+				c.MonitorVM = *in.Monitor
+			}
+			return nil
+		}) {
+			return
+		}
+		s.events.add(id, what, nil)
+		if in.Monitor != nil {
+			if err := s.sendConsole(id); err != nil {
+				httpError(w, http.StatusConflict, fmt.Errorf("the setting is saved, but the client could not apply it: %w", err))
+				return
+			}
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+
+	// One client's own screen size, for a VM or container that follows a profile.
+	own := func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		var in struct {
+			Screen string `json:"screen"` // empty for that of the profile
+		}
+		if !found || !readJSON(w, r, &in) {
+			return
+		}
+		name := ""
+		if s.save(w, func(st *State) error {
+			c := st.client(id)
+			if c == nil {
+				return errors.New("no such client")
+			}
+			if in.Screen != "" && !proto.ValidScreen(in.Screen) {
+				return errors.New("unknown screen size")
+			}
+			for _, v := range c.MoreVMs {
+				if v.ID == r.PathValue("vm") && v.Profile {
+					name, v.Screen = v.Name, in.Screen
+				}
+			}
+			for _, x := range c.Containers {
+				if x.ID == r.PathValue("ct") && x.Profile {
+					name, x.Screen = x.Name, in.Screen
+				}
+			}
+			if name == "" {
+				return errors.New("only what comes from a profile has this setting")
+			}
+			st.followProfiles(c, true)
+			st.followCTProfiles(c)
+			return nil
+		}) {
+			s.events.add(id, "Screen size of "+name+" changed", nil)
+			writeJSON(w, map[string]bool{"ok": true})
+		}
+	}
+	mux.HandleFunc("PUT /api/clients/{id}/vms/{vm}/screen", own)
+	mux.HandleFunc("PUT /api/clients/{id}/containers/{ct}/screen", own)
+}
+
+// takeStart lets one start at a time go on. With several VMs, the next one waits.
+func (s *Server) takeStart(ctx context.Context, c *Client) error {
+	if s.tryStarting(c.ID) {
+		return nil
+	}
+	if c.Several {
+		if ok, _ := s.until(ctx, 3*time.Minute, func() bool { return s.tryStarting(c.ID) }); ok {
+			return nil
+		}
+	}
+	return errors.New("a VM is already starting on this client")
+}
