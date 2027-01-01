@@ -228,9 +228,10 @@ func (s *Server) servePrint(p *printerPort, c net.Conn) {
 
 func (s *Server) printJob(p *printerPort, c net.Conn, first []byte) error {
 	var pr net.Conn
+	var a *agentConn
 	var err error
 	for end := time.Now().Add(printerPatience); ; time.Sleep(2 * time.Second) {
-		if pr, err = s.openPrinter(p.id); err == nil {
+		if pr, a, err = s.openPrinter(p.id); err == nil {
 			break
 		}
 		if time.Now().After(end) || s.ctx.Err() != nil {
@@ -240,6 +241,23 @@ func (s *Server) printJob(p *printerPort, c net.Conn, first []byte) error {
 	defer pr.Close()
 	stop := context.AfterFunc(s.ctx, func() { pr.Close() })
 	defer stop()
+	ended := make(chan struct{})
+	defer close(ended)
+	go func() { // a client that crashed doesn't close the connection
+		t := time.NewTicker(2 * time.Second)
+		defer t.Stop()
+		for a != nil {
+			select {
+			case <-ended:
+				return
+			case <-t.C:
+				if a.gone() {
+					pr.Close()
+					return
+				}
+			}
+		}
+	}()
 
 	result := make(chan error, 1)
 	fail := func(err error) { result <- err; c.Close() } // so that the computer prints it again
@@ -283,30 +301,32 @@ func (s *Server) printJob(p *printerPort, c net.Conn, first []byte) error {
 	return <-result
 }
 
-// openPrinter connects to the printer, wherever it is plugged in.
-func (s *Server) openPrinter(id string) (net.Conn, error) {
+// openPrinter connects to the printer, wherever it is plugged in. The client
+// is nil when that is this server.
+func (s *Server) openPrinter(id string) (net.Conn, *agentConn, error) {
 	st := s.store.Get()
 	p := st.printer(id)
 	if p == nil {
-		return nil, errNoPrinter
+		return nil, nil, errNoPrinter
 	}
 	l, a, err := s.usbDevices(st, p.Device.From)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	d, err := p.Device.Find(l)
 	if err != nil {
-		return nil, fmt.Errorf("the printer can't be reached: %w", err)
+		return nil, nil, fmt.Errorf("the printer can't be reached: %w", err)
 	}
 	if a == nil {
-		return agent.OpenPrinter(d.ID, d.Kind)
+		c, err := agent.OpenPrinter(d.ID, d.Kind)
+		return c, nil, err
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
 	c, _, err := s.openTunnel(ctx, a, proto.CmdPrint, func(t string) any {
 		return proto.USBPrint{Tunnel: t, Port: d.ID, Kind: d.Kind}
 	})
-	return c, err
+	return c, a, err
 }
 
 // ---- web interface ----

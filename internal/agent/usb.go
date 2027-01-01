@@ -90,6 +90,17 @@ func plugUSB(q *qmp, name, port string) error {
 
 func usbDir(port string) string { return "/sys/bus/usb/devices/" + port }
 
+// StartedFrom tells that this machine runs from the drive in a USB port.
+func StartedFrom(port string) bool {
+	for _, l := range strings.Split(readFile("/proc/self/mounts"), "\n") {
+		if f := strings.Fields(l); len(f) > 1 && f[1] == "/run/live/medium" {
+			sys, err := filepath.EvalSymlinks("/sys/class/block/" + filepath.Base(f[0]))
+			return err == nil && strings.Contains(sys, "/"+port+"/")
+		}
+	}
+	return false
+}
+
 // usbFree refuses devices that this machine needs itself: the adapters in macs,
 // the iPXE drive, and drives in use.
 func usbFree(dir string, macs, vmDisks []string) error {

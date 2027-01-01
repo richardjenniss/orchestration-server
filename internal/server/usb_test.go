@@ -3,10 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +38,7 @@ type usbPC struct {
 	got   chan string // USB commands, as "name port"
 	page  chan string // what was printed
 	deny  string
+	stuck atomic.Bool
 }
 
 func usbClient(t *testing.T, s *Server, url, uuid, mac string, devices ...proto.Device) *usbPC {
@@ -105,6 +109,10 @@ func (p *usbPC) serve() {
 					for {
 						k, b, err := proto.ReadFrame(c)
 						if err != nil {
+							return
+						}
+						if p.stuck.Load() {
+							time.Sleep(20 * time.Second)
 							return
 						}
 						if all = append(all, b...); k == proto.FrameEnd {
@@ -262,6 +270,45 @@ func TestOwnUSB(t *testing.T) {
 	a.expect("vm.usb 1-1") // back to the client
 }
 
+func (s *Server) openTestPort(t *testing.T, id string) string {
+	port := &printerPort{id: id, turn: make(chan struct{}, 1)}
+	s.printers.m[id] = port
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go s.acceptPrints(port, ln)
+	return ln.Addr().String()
+}
+
+func TestPrinterClientCrash(t *testing.T) {
+	s, url := usbServer(t)
+	a := usbClient(t, s, url, uuidA, macA, printer)
+	s.store.Update(func(st *State) error {
+		return st.putPrinter(&Printer{ID: "r00000001", Name: "Laser", Device: refTo(100, printer)})
+	})
+	addr := s.openTestPort(t, "r00000001")
+	// The client crashes in the middle of a job. The computer has to know, so that it prints it again.
+	a.stuck.Store(true)
+	c, err := net.Dial("tcp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	io.WriteString(c, "lost")
+	a.expect("usb.print 1-3")
+	a.ws.CloseNow()
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("the computer is not told: ", err)
+	}
+	until(t, "the lost job has no reason", func() bool {
+		l := s.printerViews(s.store.Get())
+		return l[0].Last.State == printFailed && strings.Contains(l[0].Last.Error, "lost")
+	})
+}
+
 func TestPrinters(t *testing.T) {
 	s, url := usbServer(t)
 	a := usbClient(t, s, url, uuidA, macA, serialPort, printer)
@@ -292,18 +339,11 @@ func TestPrinters(t *testing.T) {
 	until(t, "no reason", func() bool { return strings.Contains(notes(s), "shared as the printer Laser") })
 	a.quiet()
 
-	port := &printerPort{id: p.ID, turn: make(chan struct{}, 1)}
-	s.printers.m[p.ID] = port
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go s.acceptPrints(port, ln)
-	look, _ := net.Dial("tcp4", ln.Addr().String()) // only looks whether the printer is there
+	addr := s.openTestPort(t, p.ID)
+	look, _ := net.Dial("tcp4", addr) // only looks whether the printer is there
 	defer look.Close()
 	for _, text := range []string{"first page", strings.Repeat("x", 200_000)} {
-		c, err := net.Dial("tcp4", ln.Addr().String())
+		c, err := net.Dial("tcp4", addr)
 		if err != nil {
 			t.Fatal(err)
 		}

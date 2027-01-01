@@ -503,7 +503,7 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 			}
 		}
 		for _, d := range l {
-			if d.Bus != "usb" || d.Kind == "" || strings.Contains(d.Class, "Hub") {
+			if d.Bus != "usb" || d.Kind == "" || strings.Contains(d.Class, "Hub") || id == 0 && agent.StartedFrom(d.ID) {
 				continue
 			}
 			x := usbView{USBRef: proto.USBRef{From: id, Kind: d.Kind, Serial: d.Serial, Port: d.ID, Name: d.Name}, Class: d.Class}
