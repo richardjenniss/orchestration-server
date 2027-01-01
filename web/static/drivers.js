@@ -109,7 +109,7 @@ export const virtioWarning = (c, drives) => confirmBox('Use VirtIO without its d
   h('p', {}, 'If Windows is on it, use "Prepare for VirtIO" on the Windows page of this client instead. Linux has the driver already.')), 'Use VirtIO', true);
 
 export function virtioPC(s, c, refresh) {
-  const w = c.windows, sata = (c.vm?.disks || []).filter(d => d.bus !== 'virtio');
+  const w = c.windows, sata = (c.vm?.disks || []).filter(d => !d.cdrom && d.bus !== 'virtio');
   if (!w || w.linux || !c.inventory || !sata.length) return null;
   const busy = w.jobs.some(j => j.virtio && (j.state === 'running' || j.state === 'waiting')), inVM = w.online && c.online;
   const go = button(w.virtio ? 'Use VirtIO' : 'Prepare for VirtIO', async () => {

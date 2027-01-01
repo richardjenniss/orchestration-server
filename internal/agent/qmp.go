@@ -15,6 +15,7 @@ type qmp struct {
 	mu   sync.Mutex // one command at a time
 	res  chan qmpMsg
 	done chan struct{} // closed when QEMU goes away
+	id   uint64        // of the last command
 }
 
 type qmpMsg struct {
@@ -24,6 +25,7 @@ type qmpMsg struct {
 		Desc string `json:"desc"`
 	} `json:"error"`
 	QMP json.RawMessage `json:"QMP"`
+	ID  uint64          `json:"id"`
 }
 
 func dialQMP(path string, onEvent func(string)) (*qmp, error) {
@@ -67,7 +69,8 @@ func dialQMP(path string, onEvent func(string)) (*qmp, error) {
 func (q *qmp) call(cmd string, args any) (json.RawMessage, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	in := map[string]any{"execute": cmd}
+	q.id++
+	in := map[string]any{"execute": cmd, "id": q.id}
 	if args != nil {
 		in["arguments"] = args
 	}
@@ -79,16 +82,22 @@ func (q *qmp) call(cmd string, args any) (json.RawMessage, error) {
 	if _, err := q.c.Write(append(b, '\n')); err != nil {
 		return nil, errors.New("the VM is not running")
 	}
-	select {
-	case m := <-q.res:
-		if m.Error != nil {
-			return nil, errors.New(m.Error.Desc)
+	late := time.After(20 * time.Second)
+	for {
+		select {
+		case m := <-q.res:
+			if m.ID != q.id {
+				continue // QEMU sends the answers that the last connection didn't wait for to this one
+			}
+			if m.Error != nil {
+				return nil, errors.New(m.Error.Desc)
+			}
+			return m.Return, nil
+		case <-q.done:
+			return nil, errors.New("the VM is not running")
+		case <-late:
+			q.c.Close() // reconnect, in case QEMU lost the command
+			return nil, errors.New("QEMU did not answer")
 		}
-		return m.Return, nil
-	case <-q.done:
-		return nil, errors.New("the VM is not running")
-	case <-time.After(20 * time.Second):
-		q.c.Close() // answers would no longer match questions: reconnect
-		return nil, errors.New("QEMU did not answer")
 	}
 }

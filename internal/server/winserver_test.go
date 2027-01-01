@@ -65,7 +65,7 @@ func TestServerDeployment(t *testing.T) {
 	s.updateDeploy(100, d.ID, func(_ *Client, d *Deploy) error { d.stage(DeployInstalling); return nil })
 	s.installReport(100, &proto.InstallStatus{ID: d.ID, State: proto.InstallDone})
 	c := s.store.Get().client(100)
-	if c.Orchestration != OrchHypervisor || len(c.VM.Disks) != 1 || c.VM.Disks[0].Path != "/dev/sda" || len(c.VM.NICs) != 2 || c.VM.NICs[1].Adapter != macA2 || c.VM.Boot != "disk" || !c.VM.AutoStart {
+	if c.Orchestration != OrchHypervisor || len(c.VM.Disks) != 2 || c.VM.Disks[0].Path != "/dev/sda" || len(c.VM.NICs) != 2 || c.VM.NICs[1].Adapter != macA2 || !c.VM.Disks[1].CDROM || c.VM.Disks[0].ID == "" || !c.VM.AutoStart {
 		t.Errorf("%s %+v", c.Orchestration, c.VM)
 	}
 

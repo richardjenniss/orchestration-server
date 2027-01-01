@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"bufio"
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -14,6 +12,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/keyboard"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/thumb"
 )
 
 // unlockWindow is how long after a start or restart of the VM a recovery screen
@@ -218,15 +217,9 @@ func (v *vmManager) capture(q *qmp) *picture {
 }
 
 func parsePPM(b []byte) (*picture, error) {
-	r := bytes.NewReader(b)
-	br := bufio.NewReader(r)
-	var w, h, depth int
-	if _, err := fmt.Fscanf(br, "P6\n%d %d\n%d\n", &w, &h, &depth); err != nil || depth != 255 {
-		return nil, errors.New("unknown format")
-	}
-	b = b[len(b)-r.Len()-br.Buffered():]
-	if w < 1 || h < 1 || len(b) < w*h*3 {
-		return nil, errors.New("incomplete")
+	b, w, h, err := thumb.PPM(b)
+	if err != nil {
+		return nil, err
 	}
 	p := &picture{w: w, h: h, p: make([]byte, w*h)}
 	for i := range p.p {

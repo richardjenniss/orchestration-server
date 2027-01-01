@@ -55,6 +55,7 @@ type WinStatus struct {
 	Setup         bool          `json:"setup"`         // Windows is still setting itself up
 	VirtIO        bool          `json:"virtio"`        // it can start from a VirtIO drive
 	Job           *WinJobStatus `json:"job,omitempty"` // the running job, or the last one
+	NICs          []NetRate     `json:"nics,omitempty"`
 }
 
 type WinDrive struct {

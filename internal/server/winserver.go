@@ -205,17 +205,18 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 // client's drives. Other drives stay as they are, behind the new one.
 func installedVM(c *Client, d *Deploy) proto.VMConfig {
 	v := defaultVM(c)
-	v.UUID, v.Screen, v.Boot, v.AutoStart, v.LocalTime = c.VM.UUID, c.VM.Screen, "disk", true, true
+	v.UUID, v.Screen, v.AutoStart, v.LocalTime = c.VM.UUID, c.VM.Screen, true, true
 	bus, model := "sata", "e1000e"
 	if d.VirtIO && d.Drivers > 0 {
 		bus, model = "virtio", "virtio"
 	}
-	v.Disks = []proto.VMDisk{{Path: d.Disk, Bus: bus}}
+	v.Disks = []proto.VMDisk{{Kind: proto.DiskDrive, Path: d.Disk, Bus: bus}}
 	for _, x := range c.VM.Disks {
-		if x.Path != d.Disk {
+		if x.Kind != proto.DiskDrive || x.Path != d.Disk {
 			v.Disks = append(v.Disks, x)
 		}
 	}
+	v.SetIDs()
 	v.NICs[0].Model = model
 	if d.Server != nil && d.Server.Adapter != "" {
 		v.NICs = append(v.NICs, proto.VMNIC{Adapter: d.Server.Adapter, Model: model, MAC: newMAC()})

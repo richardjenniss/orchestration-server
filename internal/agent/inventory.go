@@ -7,9 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/richardjenniss/orchestration-server/internal/netrate"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
@@ -104,6 +106,7 @@ func physicalNICs() []proto.NIC {
 		}
 		n := proto.NIC{Name: e.Name(), MAC: readFile(d + "/address"), Carrier: readFile(d+"/carrier") == "1", Wake: canWake(e.Name())}
 		fmt.Sscan(readFile(d+"/speed"), &n.SpeedMb)
+		n.MaxMb = netrate.MaxSpeed(e.Name())
 		if l, err := os.Readlink(d + "/device/driver"); err == nil {
 			n.Driver = filepath.Base(l)
 		}
@@ -156,7 +159,8 @@ func parseBlock(b []byte) []lsblkDev {
 }
 
 func disks() []proto.Disk {
-	l := listDisks(blockDevices(), stablePaths())
+	// Block storage that a VM uses over the network is not a drive of this client.
+	l := listDisks(slices.DeleteFunc(blockDevices(), func(d lsblkDev) bool { return fromNetwork(d.Name) }), stablePaths())
 	for i := range l {
 		sys, _ := filepath.EvalSymlinks("/sys/class/block/" + l[i].Name)
 		l[i].BIOSBoot, l[i].BIOSDrive = biosBoot("/dev/"+l[i].Name, sys)

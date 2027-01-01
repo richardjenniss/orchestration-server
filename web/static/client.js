@@ -11,6 +11,7 @@ import { backup } from './backup.js';
 import { bitLockerPanel } from './bitlocker.js';
 import { windowsKeyPanel } from './windowskey.js';
 import { consoleTab } from './console.js';
+import { diskEditor, diskKind, storageIdentity, reserved } from './disks.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
@@ -85,6 +86,8 @@ function notes(c, refresh) {
     return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : c.deploy.paused ? 'Windows Setup is paused before it erases the drive. You can choose drivers now.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/windows`; }, 'primary'))];
   }
   out.push(...bootNotes(c, refresh));
+  const res = reserved(c, refresh);
+  if (res) out.push(res);
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
     button('Restart client', vm && vm.state !== 'stopped' ? askAct(c, 'reboot', refresh, 'Restart the client', 'The VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
@@ -126,7 +129,7 @@ const summary = {
         const st = c.status, vm = vmOf(c), hst = c.online ? st?.host : null, on = vm && vm.state !== 'stopped';
         graphs.style.display = st || hist.length ? '' : 'none';
         const names = Object.fromEntries((c.inventory?.disks || []).map(d => [d.path, d.model || d.name]));
-        const boot = c.vm.boot === 'iso' ? (c.vm.iso ? `ISO ${c.vm.iso.path}` : 'ISO, none chosen') : c.vm.disks[0] ? `Local drive ${names[c.vm.disks[0].path] || c.vm.disks[0].path}` : 'Local drive, none attached';
+        const first = c.vm.disks.find(d => d.kind), boot = first ? c.diskNames[first.id] : 'Nothing, it has no disk';
         swap(top, notes(c, refresh), h('div', { class: 'cols' },
           panel('Virtual machine', h('div', { class: 'in' }, on ? [
             meter('Processor', `${pct(vm.cpuPercent)} of ${vm.config.cores} ${vm.config.cores === 1 ? "core" : "cores"}`, vm.cpuPercent / 100),
@@ -144,8 +147,8 @@ const summary = {
           list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
             c.test && ['Hardware test', h('a', { href: `#client/${c.id}/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/backup` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
           refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), button('Delete client', () => deleteClient(c, refresh), 'danger'))),
-        on && vm.disks.length ? panel('VM drives', table(['Drive', 'Type', '#Size', '#Reading', '#Writing', '#Read in total', '#Written in total'], vm.disks.map((d, i) => h('tr', {},
-          h('td', {}, names[d.name] || d.name, (vm.config.boot === 'iso') === d.cdrom && (d.cdrom || i === 0) ? h('span', { class: 'muted' }, ' (boot drive)') : null), h('td', {}, d.cdrom ? 'ISO' : 'Local drive'),
+        on && vm.disks.length ? panel('VM drives', table(['Drive', 'Type', '#Size', '#Reading', '#Writing', '#Read in total', '#Written in total'], vm.disks.map(d => h('tr', {},
+          h('td', {}, names[d.name] || d.name || 'Empty', d.id === vm.config.disks.find(x => x.kind)?.id ? h('span', { class: 'muted' }, ' (starts first)') : null), h('td', {}, diskKind(vm.config.disks.find(x => x.id === d.id) || d)),
           [d.size ? bytes(d.size) : '', speed(d.readPs), speed(d.writePs), bytes(d.readTotal), bytes(d.writeTotal)].map(x => h('td', { class: 'num' }, x)))), '')) : null,
         hst ? panel('Client network adapters', table(['Adapter', 'Address', 'Cable', '#Receiving', '#Sending'], hst.nics.map(n => h('tr', {}, h('td', {}, n.name, n.mac === c.bootMac ? h('span', { class: 'muted' }, ' (boot adapter)') : null),
           h('td', { class: 'mono' }, n.mac), h('td', {}, n.up ? 'Connected' : 'No cable'), h('td', { class: 'num' }, speed(n.rxPs)), h('td', { class: 'num' }, speed(n.txPs)))), 'None')) : null);
@@ -176,7 +179,7 @@ function screenSlider(value) {
 // foundHardware lists everything Linux sees on the client, usable by the VM or not.
 function foundHardware(c, refresh) {
   const i = c.inventory, mods = i.modules || [], devs = i.devices || [];
-  const inVM = d => c.vm.disks.some(x => x.path === d.path), nicInVM = n => c.vm.nics.some(x => x.adapter === n.mac);
+  const inVM = d => c.vm.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path))), nicInVM = n => c.vm.nics.some(x => x.adapter === n.mac);
   const devTable = (bus, title, empty) => panel(title, table(['Kind', 'Name', 'Driver', 'Position'], devs.filter(d => d.bus === bus).map(d => h('tr', {},
     h('td', {}, d.class || 'Other'), h('td', {}, d.name || 'Unknown'), h('td', {}, d.driver || h('span', { class: 'muted' }, 'None')), h('td', { class: 'mono' }, d.id))), empty));
   return [
@@ -197,38 +200,28 @@ function foundHardware(c, refresh) {
 
 const hardware = {
   open(el, { refresh, swap }) {
-    let shown = '', inv = null; // inv is always the latest, also while the form is being edited
+    let shown = '', inv = null, state = null; // inv is always the latest, also while the form is being edited
     const box = h('div'), found = h('div'), inUse = h('div');
     el.append(box, found);
     return {
       update(s, c) {
-        inv = c.inventory;
+        inv = c.inventory; state = s;
         const vm = vmOf(c);
         inUse.textContent = vm?.width && vm.state !== 'stopped' ? `In use now: ${vm.width} x ${vm.height}` : '';
         swap(found, inv ? foundHardware(c, refresh) : null);
-        const isos = s.storages.map(t => [t.id, t.name, t.live.isos.map(i => i.path), t.live.online]);
-        const key = JSON.stringify([c.vm, isos, inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
+        const key = JSON.stringify([c.vm, c.storageKey, vm?.state, s.storages.map(t => t.name), s.connections.map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!inv) { box.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
         const v = structuredClone(c.vm);
         const cores = number(v.cores, { min: 1, max: inv.threads }), mem = number(v.memoryMb, { min: 128, max: c.maxMemoryMb, step: 1 });
-        const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]), boot = select(v.boot, [['disk', 'Local drive'], ['iso', 'ISO file']]);
-        const isoVal = v.iso ? JSON.stringify([v.iso.storage, v.iso.path]) : '';
-        const isoOpts = [['', 'None'], ...isos.flatMap(([sid, n, l]) => l.map(p => [JSON.stringify([sid, p]), `${p} (${n})`]))];
-        if (isoVal && !isoOpts.some(o => o[0] === isoVal)) isoOpts.push([isoVal, `${v.iso.path} (not available now)`]);
-        const iso = select(isoVal, isoOpts);
+        const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]);
         const size = screenSlider(v.screen);
         const auto = check('Start the VM when this client starts', v.autoStart), local = check('Clock in local time (for Windows)', v.localTime);
 
-        const usable = () => inv.disks.filter(d => !d.bootDrive);
-        const disks = h('div'), nics = h('div');
+        const nics = h('div');
         const mark = () => { frm.dataset.dirty = 1; };
-        const diskRow = d => {
-          const row = h('div', { class: 'line' }, select(d.path, usable().map(x => [x.path, `${x.name}: ${x.model || 'drive'}, ${bytes(x.sizeBytes)}`]).concat(usable().some(x => x.path === d.path) ? [] : [[d.path, `Missing: ${d.path}`]]), { class: 'wide', 'aria-label': 'Drive' }),
-            select(d.bus, [['sata', 'SATA'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Connection' }), button('Remove', () => { row.remove(); mark(); }, 'danger'));
-          disks.append(row);
-        };
+        const disks = diskEditor(c, () => state, mark, refresh);
         const nicRow = n => {
           const row = h('div', { class: 'line' }, select(n.adapter, inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`]).concat(inv.nics.some(x => x.mac === n.adapter) ? [] : [[n.adapter, `Missing: ${n.adapter}`]]), { class: 'wide', 'aria-label': 'Connected to' }),
             select(n.model, [['e1000e', 'Intel e1000e'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Model' }), text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }), button('Remove', () => { row.remove(); mark(); }, 'danger'));
@@ -238,23 +231,20 @@ const hardware = {
         const frm = form([
           panel('System', h('div', { class: 'in' }, field('Processor cores', cores, `This client has ${inv.threads} threads.`), field('Memory (MB)', mem, `Up to ${c.maxMemoryMb} MB. The rest is kept for the hypervisor, which runs from memory.`), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
           panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), inUse]))),
-          panel('Boot', h('div', { class: 'in' }, field('Boot from', boot), field('ISO file', iso, isos.length ? 'Stays inserted as a CD when the VM boots from a local drive.' : h('span', {}, 'Add ISO storage first, under ', h('a', { href: '#server/storage' }, 'Storage'), '.')))),
-          panel('Local drives', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, 'The VM gets the whole physical drive and can change or erase everything on it.'), disks,
-            button('Attach drive', () => { const used = read(disks, x => x[0]); const d = usable().find(x => !used.includes(x.path)); if (!d) return toast(usable().length ? 'All drives of this client are attached' : 'This client has no local drives', true); diskRow({ path: d.path, bus: 'sata' }); mark(); }))),
+          disks.el, storageIdentity(c, refresh),
           panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => { nicRow({ adapter: c.bootMac, model: 'e1000e', mac: '' }); mark(); })))], async () => {
           const next = {
-            uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, boot: boot.value, autoStart: auto.input.checked, localTime: local.input.checked, screen: size.value,
-            iso: iso.value ? (([storage, path]) => ({ storage, path }))(JSON.parse(iso.value)) : null,
-            disks: read(disks, ([path, bus]) => ({ path, bus })), nics: read(nics, ([adapter, model, mac]) => ({ adapter, model, mac })),
+            uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto.input.checked, localTime: local.input.checked, screen: size.value,
+            disks: disks.get(), nics: read(nics, ([adapter, model, mac]) => ({ adapter, model, mac })),
           };
-          const added = next.disks.filter(d => !v.disks.some(x => x.path === d.path));
+          const added = disks.added();
           if (added.length && !await confirmBox('Attach local drives', h('div', {}, 'The VM will be able to change or erase everything on:', h('ul', {}, added.map(d => { const x = inv.disks.find(y => y.path === d.path); return h('li', {}, `${x.model || x.name}, ${bytes(x.sizeBytes)}`, x.partitions.length ? h('span', { class: 'muted' }, ` (has ${x.partitions.length} partition${x.partitions.length > 1 ? 's' : ''})`) : null); }))), 'Attach')) return;
-          const faster = next.disks.filter(d => d.bus === 'virtio' && v.disks.some(x => x.path === d.path && x.bus !== 'virtio')).map(d => d.path);
+          const faster = next.disks.filter(d => !d.cdrom && d.bus === 'virtio' && v.disks.some(x => x.id === d.id && x.bus !== 'virtio')).map(d => d.file || d.path || 'block storage');
           if (faster.length && !virtioKnown(c) && !await virtioWarning(c, faster)) return;
           await api('PATCH', '/clients/' + c.id, { vm: next });
           delete frm.dataset.dirty; shown = ''; toast('VM hardware saved'); refresh();
         }, 'Save hardware');
-        v.disks.forEach(diskRow); v.nics.forEach(nicRow);
+        v.nics.forEach(nicRow);
         frm.addEventListener('input', mark);
         box.replaceChildren(h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of the VM'), h('span', { class: 'sp' }), button('Show everything found on this client', () => found.scrollIntoView({ behavior: 'smooth' }))), frm);
       },

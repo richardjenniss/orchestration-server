@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -198,17 +199,17 @@ func (v *vmManager) continueInstall(in *proto.InstallContinue) error {
 		name string
 		args obj
 	}{
-		{"blockdev-open-tray", obj{"id": "cd1", "force": true}},
-		{"blockdev-remove-medium", obj{"id": "cd1"}},
-		{"blockdev-add", answerNode(v.dir, "cd1m", "answer2.iso")},
-		{"blockdev-insert-medium", obj{"id": "cd1", "node-name": "cd1m"}},
-		{"blockdev-close-tray", obj{"id": "cd1"}},
+		{"blockdev-open-tray", obj{"id": answersID, "force": true}},
+		{"blockdev-remove-medium", obj{"id": answersID}},
+		{"blockdev-add", fileNode(answersID+"m", "raw", v.file("answer2.iso"), true)},
+		{"blockdev-insert-medium", obj{"id": answersID, "node-name": answersID + "m"}},
+		{"blockdev-close-tray", obj{"id": answersID}},
 	} {
 		if _, err := q.call(c.name, c.args); err != nil {
 			return fmt.Errorf("the CD could not be changed: %w", err)
 		}
 	}
-	q.call("blockdev-del", obj{"node-name": "cd1n"})
+	q.call("blockdev-del", obj{"node-name": answersID + "n"})
 	os.RemoveAll(dir)
 	os.Remove(v.file("answer.iso"))
 	return nil
@@ -219,10 +220,11 @@ func vmdError(id string) error {
 }
 
 func (v *vmManager) prepareInstall(in *proto.StartVM) error {
-	if len(in.Config.Disks) != 1 || in.ISO == nil {
+	i := slices.IndexFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.Kind == proto.DiskDrive })
+	if i < 0 || !slices.ContainsFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.CDROM && !d.Empty() }) {
 		return errors.New("an installation needs one drive and an ISO")
 	}
-	d := &in.Config.Disks[0]
+	d := &in.Config.Disks[i]
 	real, err := filepath.EvalSymlinks(d.Path)
 	if err != nil {
 		return err
@@ -263,12 +265,12 @@ func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 	if err := v.makeAnswers("answer.iso"); err != nil {
 		return err
 	}
-	i := &installation{Disk: d.Path, Firmware: in.Config.Firmware, VMD: vmd}
-	i.ID, i.State = in.Install.ID, proto.InstallRunning
-	if i.Firmware == "bios" {
-		i.BIOSDrive = biosDrive(real, sys)
+	n := &installation{Disk: d.Path, Firmware: in.Config.Firmware, VMD: vmd}
+	n.ID, n.State = in.Install.ID, proto.InstallRunning
+	if n.Firmware == "bios" {
+		n.BIOSDrive = biosDrive(real, sys)
 	}
-	v.setInstall(i)
+	v.setInstall(n)
 	return nil
 }
 
@@ -316,13 +318,13 @@ func matchEDD(dir string, signature uint32, sectors uint64) string {
 	return found
 }
 
-func answerNode(dir, node, file string) obj {
-	return obj{"driver": "raw", "node-name": node, "read-only": true, "file": obj{"driver": "file", "filename": filepath.Join(dir, file), "read-only": true}}
-}
+// answersID is the CD with the answer file, which only an installation has.
+const answersID = "answers"
 
-func installArgs(dir string) []string {
-	return []string{"-blockdev", jsonArg(answerNode(dir, "cd1n", "answer.iso")),
-		"-device", jsonArg(obj{"driver": "ide-cd", "id": "cd1", "drive": "cd1n", "bus": "ide.4"})}
+func withAnswers(in *proto.StartVM, file string) ([]proto.VMDisk, map[string]*proto.DiskSource) {
+	src := map[string]*proto.DiskSource{answersID: {Label: "Answer file", Own: file, ReadOnly: true}}
+	maps.Copy(src, in.Sources)
+	return append(slices.Clone(in.Config.Disks), proto.VMDisk{ID: answersID, CDROM: true, Kind: proto.DiskLocal}), src
 }
 
 // pressKey answers "Press any key to boot from CD or DVD". It stops as soon
@@ -342,7 +344,7 @@ func (v *vmManager) pressKey() {
 		read := uint64(0)
 		for _, d := range v.st.Disks {
 			if d.CDROM {
-				read = d.ReadTot
+				read = max(read, d.ReadTot)
 			}
 		}
 		v.mu.Unlock()

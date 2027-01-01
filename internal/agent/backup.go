@@ -356,16 +356,7 @@ func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode st
 		if err := checkFree(device); err != nil {
 			return err
 		}
-		opts := mode + ",nosuid,nodev,noexec,noatime"
-		if t, _ := exec.CommandContext(ctx, "blkid", "-o", "value", "-s", "TYPE", device).Output(); mode == "rw" && strings.TrimSpace(string(t)) == "ntfs" {
-			// The default is ntfs-3g, which gives every growing file the sparse
-			// flag, and Windows refuses to attach a VHDX file that has it. The
-			// kernel's own driver, which -i chooses, can do without.
-			if run(ctx, "mount", "-i", "-t", "ntfs", "-o", opts+",disable_sparse", "--", device, dir) == nil {
-				return nil
-			}
-		}
-		if err := run(ctx, "mount", "-o", opts, "--", device, dir); err != nil {
+		if err := mountDevice(ctx, device, dir, mode); err != nil {
 			return fmt.Errorf("the client could not open the drive with the backups. If it came from a Windows machine, shut that down fully first: %w", err)
 		}
 		return nil
@@ -382,6 +373,20 @@ func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode st
 		return fmt.Errorf("the client could not open the share on %s: %s", share.Server, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// mountDevice mounts a file system on one of the client's own drives.
+func mountDevice(ctx context.Context, device, dir, mode string) error {
+	opts := mode + ",nosuid,nodev,noexec,noatime"
+	if t, _ := exec.CommandContext(ctx, "blkid", "-o", "value", "-s", "TYPE", device).Output(); mode == "rw" && strings.TrimSpace(string(t)) == "ntfs" {
+		// The default is ntfs-3g, which gives every growing file the sparse
+		// flag, and Windows refuses to attach a VHDX file that has it. The
+		// kernel's own driver, which -i chooses, can do without.
+		if run(ctx, "mount", "-i", "-t", "ntfs", "-o", opts+",disable_sparse", "--", device, dir) == nil {
+			return nil
+		}
+	}
+	return run(ctx, "mount", "-o", opts, "--", device, dir)
 }
 
 // closeStore returns when everything is on the target, which takes a while on

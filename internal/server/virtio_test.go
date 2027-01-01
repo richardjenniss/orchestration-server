@@ -10,7 +10,7 @@ import (
 func TestPrepareVirtIO(t *testing.T) {
 	s := driverServer(t)
 	s.store.Update(func(st *State) error {
-		st.Clients[0].VM.Disks = []proto.VMDisk{{Path: "/dev/sda", Bus: "sata"}}
+		st.Clients[0].VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: "/dev/sda", Bus: "sata"}}
 		return nil
 	})
 	_, ts := testServer(t)

@@ -22,7 +22,7 @@ var virtioScript string
 // sataDrives counts the drives of the VM that could use VirtIO.
 func (c *Client) sataDrives() (n int) {
 	for _, d := range c.VM.Disks {
-		if d.Bus != "virtio" {
+		if !d.CDROM && d.Bus != "virtio" {
 			n++
 		}
 	}
@@ -89,7 +89,9 @@ func (s *Server) useVirtIO(id int) error {
 			return errors.New("the client was removed")
 		}
 		for i := range c.VM.Disks {
-			c.VM.Disks[i].Bus = "virtio"
+			if !c.VM.Disks[i].CDROM {
+				c.VM.Disks[i].Bus = "virtio"
+			}
 		}
 		return nil
 	})

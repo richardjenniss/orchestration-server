@@ -24,7 +24,7 @@ iSCSI storage, all controlled from one web interface.
    order. Or put the USB drive first. Start the client. It appears in the list with its hardware and runs the QEMU hypervisor.
 6. Under **Storage**, format a drive in the server, or add a drive, NAS or Windows share that already holds your ISO files.
    **Upload** copies ISO files there from your browser.
-7. Open the client. Under **Hardware**, choose an ISO or a local drive to boot from. Press **Start**, then
+7. Open the client. Under **Hardware**, insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
    **Console**.
 
 To install Windows on a client's own drive instead:
@@ -45,7 +45,8 @@ can be ticked in a list. You can add and remove roles later on the client's **Wi
 the machine itself or in the client's VM.
 
 To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's **Windows**
-page. It installs the drivers, tries them with a small temporary drive, and then changes the VM.
+page. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
+hand in the VM, add a second CD/DVD drive with the `virtio-win` ISO and use **Load driver** in Windows Setup.
 
 The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
@@ -106,6 +107,8 @@ by the Center for Internet Security, and are no proof of compliance.
 | New clients | Start the QEMU hypervisor and report their hardware. |
 | Groups | Named sets of clients, such as a classroom, made under **Clients**. A client can be in several. Wherever you choose clients, one click chooses a group. |
 | Many clients at once | Tick clients or a group under **Clients** and press **Command**: choose what they boot, such as each client's own system, for the next or every start. Or restart, shut down, turn on, start or stop the VMs. You see a summary first, then a result per client with **Retry failed**. |
+| Screens | All clients' VM screens in one window, renewed every few seconds. Filter by group, state or name, click a picture for the full console, or tick pictures and send a command. Full screen spreads them over pages that can change by themselves. PCs that run Windows directly only show their state, unless you allow pictures in a group's settings. Whoever sits at such a PC then sees a notice while you look. |
+| Network map | The switch, with a line and the Mbps to each client and to this server. Lines turn amber from 70% and red from 90%, which you can change. The clients report their own traffic, so this works with every switch. Add a switch or router over SNMP to see its ports, errors, other devices and, once you choose the port to your router, the internet traffic. |
 | Hardware list | Everything Linux finds on a client, and the Windows product key built into the PC, if it has one. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
@@ -129,7 +132,9 @@ by the Center for Internet Security, and are no proof of compliance.
 | Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | USB devices | Hand a device that is plugged into the client to the running VM, and take it back. |
-| VM hardware | Cores, memory, screen size from 640 x 480 to 1920 x 1080, BIOS or UEFI, whole local drives, an ISO, network adapters bridged to any of the client's adapters, including the one it booted from. |
+| VM hardware | Cores, memory, screen size from 640 x 480 to 1920 x 1080, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
+| VM drives | Hard disks and CD/DVD drives in the order you choose: whole local drives, files (QCOW2, raw, VHDX) on a storage or on the client, iSCSI, NVMe over TCP, Ceph. Discs can be changed while the VM runs. |
+| NAS and SAN | A connection is set up once and works for all clients: `{id}` in a name leads each client to a disk of its own. With a preview, a test and exceptions. |
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
@@ -137,6 +142,28 @@ by the Center for Internet Security, and are no proof of compliance.
 
 A paused VM's memory is not saved to disk. See
 [docs/DESIGN.md](docs/DESIGN.md) for how the parts fit together and its security limits.
+
+## Adding a switch to the network map
+
+Open **Network map**, press **Add switch** and enter the switch's address and how to sign in to it over SNMP. Reading is
+enough, nothing is ever changed on it. On a MikroTik, SNMP is off at first. Turn it on under **IP > SNMP**, and limit the
+community to this server's address. Then click the switch on the map and choose the **Port to the internet**.
+
+Some switches leave out what their chip moves by itself. The map compares the switch's numbers with those of the clients,
+and tells you when that happens. To try it, copy a large file between two clients while the map is open.
+
+## Drives on a NAS or SAN
+
+1. Make the disks on the NAS or SAN, one for each client. Put the client's storage ID into the name of the target or image. Each
+   client shows its own under **Hardware**.
+2. Open **Storage** on the server and press **Add connection**. Write `{id}` where the storage ID goes, such as
+   `iqn.2005-10.org.freenas.ctl:{id}`. **Show what each client gets** lists the result and warns if two clients get the same disk.
+3. Allow the shown name of each client (initiator) on the storage, if it asks for one.
+4. Press **Clients and test**, then **Test** beside a client. This changes nothing on the disk.
+5. Under **Hardware** of the client, press **Add**, **Hard disk** and choose the connection.
+
+A VM whose storage doesn't answer is halted after about 30 seconds and goes on by itself when the storage is back. For VM disks as files on a
+drive in the server, format that drive with ext4.
 
 ## Backing up and restoring drives
 

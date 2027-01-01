@@ -92,7 +92,7 @@ func TestDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := req.Config; v.Firmware != "uefi" || len(v.Disks) != 1 || v.Disks[0].Path != "/dev/sda" || v.MemoryMB != 4096 || req.ISO.Path != "win.iso" ||
+	if v := req.Config; v.Firmware != "uefi" || len(v.Disks) != 2 || v.Disks[1].Path != "/dev/sda" || v.MemoryMB != 4096 || req.Sources["cd0"].Share.Path != "win.iso" ||
 		!bytes.Contains(req.Install.Answer, []byte(c.Deploy.ID)) || !bytes.Contains(req.Install.Answer, []byte("<ComputerName>CLIENT-100<")) || bytes.Contains(req.Install.Answer, []byte("set /p")) {
 		t.Errorf("%+v", req.Config)
 	}

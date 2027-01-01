@@ -47,6 +47,7 @@ const (
 	CmdRestore     = "job.restore"
 	CmdBackups     = "backup.list" // answers with a list of image.Found
 	CmdJobCancel   = "job.cancel"
+	CmdScreen      = "screen.picture" // ScreenRequest, answered with a ScreenPicture. Windows agents know it too
 	CmdSAN         = "san.apply"
 
 	CmdBitLockerTest = "bitlocker.test"
@@ -57,6 +58,10 @@ const (
 	CmdConsole       = "console.set"    // new console settings
 
 	CmdInstallContinue = "install.continue" // InstallContinue
+	CmdMedia           = "vm.media"         // change or eject the disc in a CD/DVD drive
+	CmdDiskTest        = "disk.test"        // open a disk for a moment. Answers with a DiskInfo
+	CmdDiskMake        = "disk.make"        // make a disk file on the client's own drive
+	CmdFiles           = "disk.list"        // answers with the files in a folder of the client's own drive
 )
 
 // Message is the envelope for everything on the control connection.
@@ -198,6 +203,7 @@ type NIC struct {
 	Model   string `json:"model"`
 	Driver  string `json:"driver"`
 	SpeedMb int    `json:"speedMb"`
+	MaxMb   int    `json:"maxMb,omitempty"` // the fastest link it can have
 	Carrier bool   `json:"carrier"`
 	Boot    bool   `json:"boot"` // the adapter the client network-booted from
 	Wake    bool   `json:"wake"` // it can turn the client on (Wake-on-LAN)
@@ -214,13 +220,15 @@ type VMConfig struct {
 	Cores     int      `json:"cores"`
 	MemoryMB  int      `json:"memoryMb"`
 	Firmware  string   `json:"firmware"` // "bios" or "uefi"
-	Boot      string   `json:"boot"`     // "disk" or "iso": what the VM tries first
-	Disks     []VMDisk `json:"disks"`
-	ISO       *ISORef  `json:"iso"`
+	Disks     []VMDisk `json:"disks"`    // in the order in which the VM tries to start from them
 	NICs      []VMNIC  `json:"nics"`
 	LocalTime bool     `json:"localTime"` // clock in local time, as Windows expects
 	AutoStart bool     `json:"autoStart"`
 	Screen    string   `json:"screen"` // one of ScreenSizes
+
+	// Only in settings from before CD/DVD drives were part of Disks, see Migrate.
+	OldBoot string  `json:"boot,omitempty"`
+	OldISO  *ISORef `json:"iso,omitempty"`
 }
 
 // ScreenSizes are what the VM's screen can be set to.
@@ -237,11 +245,6 @@ func (c *VMConfig) ScreenSize() (w, h int) {
 	}
 	fmt.Sscanf(s, "%dx%d", &w, &h)
 	return w, h
-}
-
-type VMDisk struct {
-	Path string `json:"path"`
-	Bus  string `json:"bus"` // "sata" or "virtio". Only for installations: "nvme"
 }
 
 type ISORef struct {
@@ -269,9 +272,10 @@ type ISOSource struct {
 }
 
 type StartVM struct {
-	Config VMConfig   `json:"config"`
-	ISO    *ISOSource `json:"iso,omitempty"`
-	NVRAM  []byte     `json:"nvram,omitempty"`
+	Config VMConfig `json:"config"`
+	// Sources say how to open the disks that are not whole local drives, by VMDisk.ID.
+	Sources map[string]*DiskSource `json:"sources,omitempty"`
+	NVRAM   []byte                 `json:"nvram,omitempty"`
 	// Install makes this a temporary VM that installs an operating system on
 	// the client's own drive. It ends when the installer wants to restart.
 	Install *Install `json:"install,omitempty"`
@@ -467,12 +471,30 @@ type HostStatus struct {
 	NICs       []NetRate `json:"nics"`
 }
 
+// ScreenRequest asks for a small picture of a screen.
+type ScreenRequest struct {
+	Width int `json:"width"`
+}
+
+// ScreenPicture is a JPEG, or the reason why there is nothing to see.
+type ScreenPicture struct {
+	JPEG []byte `json:"jpeg,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
+// NetRate is the traffic of one network adapter.
 type NetRate struct {
 	Name string  `json:"name"`
 	MAC  string  `json:"mac"`
 	RxPS float64 `json:"rxPs"` // bytes per second
 	TxPS float64 `json:"txPs"`
 	Up   bool    `json:"up"`
+	// SpeedMb is the speed that adapter and switch agreed on, MaxMb the
+	// fastest one that the adapter can do. 0 means unknown.
+	SpeedMb int `json:"speedMb,omitempty"`
+	MaxMb   int `json:"maxMb,omitempty"`
+	// Main marks the adapter that leads to the orchestration server.
+	Main bool `json:"main,omitempty"`
 }
 
 // VM states.
@@ -537,7 +559,8 @@ type Unlock struct {
 }
 
 type DiskRate struct {
-	Name     string  `json:"name"` // device path or ISO name
+	ID       string  `json:"id"`   // VMDisk.ID
+	Name     string  `json:"name"` // device path, or DiskSource.Label
 	CDROM    bool    `json:"cdrom"`
 	Size     uint64  `json:"size"`
 	ReadPS   float64 `json:"readPs"`

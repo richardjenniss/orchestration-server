@@ -51,8 +51,9 @@ type storageManager struct {
 
 	syncMu  sync.RWMutex // held for reading while a storage is looked at
 	writeMu sync.Mutex
-	holds   map[string]int // how many are writing to a storage now
-	paused  string         // the storage whose drive is being checked
+	holds   map[string]int      // how many are writing to a storage now
+	writers map[string][]string // addresses of the clients whose VMs write over NFS. Guarded by mu
+	paused  string              // the storage whose drive is being checked
 }
 
 func newStorageManager(base string, sys *System) *storageManager {
@@ -179,6 +180,9 @@ func (g *storageManager) mount(st *Storage, dir string, c Settings) error {
 		if mounted {
 			// A drive that was pulled and put back leaves a dead mount behind.
 			if _, err := os.ReadDir(dir); err == nil && sameDevice(dir, dev) {
+				if !g.held(st.ID) && mountedRW(dir) { // it was still busy when the last one had finished
+					g.sys.run("mount", "-o", "remount,ro", dir)
+				}
 				return nil
 			}
 			g.unexport(dir, c)
@@ -234,11 +238,25 @@ func clientNet(c Settings) string {
 }
 
 func (g *storageManager) export(st *Storage, dir string, c Settings) error {
-	// A fixed fsid keeps the clients' mounts valid when the server restarts.
-	sum := sha256.Sum256([]byte("orch-fsid:" + st.ID))
+	for _, ip := range g.writersOf(st.ID) {
+		if err := g.exportTo(ip, st.ID); err != nil {
+			return err
+		}
+	}
+	_, err := g.sys.run("exportfs", "-o", "ro,no_subtree_check,insecure,all_squash,fsid="+fsid(st.ID), clientNet(c)+":"+dir)
+	return err
+}
+
+// fsid is fixed, which keeps the clients' mounts valid when the server restarts.
+func fsid(id string) string {
+	sum := sha256.Sum256([]byte("orch-fsid:" + id))
 	h := hex.EncodeToString(sum[:16])
-	fsid := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-	_, err := g.sys.run("exportfs", "-o", "ro,no_subtree_check,insecure,all_squash,fsid="+fsid, clientNet(c)+":"+dir)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// exportTo lets one client write. NFS prefers this to the rule for the whole network.
+func (g *storageManager) exportTo(ip, id string) error {
+	_, err := g.sys.run("exportfs", "-o", "rw,no_subtree_check,insecure,no_root_squash,fsid="+fsid(id), ip+":"+filepath.Join(g.base, id))
 	return err
 }
 

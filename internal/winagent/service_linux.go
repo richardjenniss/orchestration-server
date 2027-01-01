@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/richardjenniss/orchestration-server/internal/netrate"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
@@ -70,7 +71,7 @@ func serve() error {
 	os.Remove(linuxProgram + ".old")
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	a, err := newAgent(linuxDir, linuxProgram, &linuxPC{dir: linuxDir})
+	a, err := newAgent(linuxDir, linuxProgram, &linuxPC{dir: linuxDir, net: netrate.New()})
 	if err != nil {
 		return err
 	}

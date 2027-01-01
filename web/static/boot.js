@@ -127,7 +127,7 @@ export const sanTab = {
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!drives.length) return box.replaceChildren(h('div', { class: 'note' }, 'No local drive was found on this client.'));
-        const inVM = d => c.vm.disks.some(x => x.path === d.path);
+        const inVM = d => c.vm.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
         const picks = drives.map(d => check(h('span', {}, `${d.model || d.name}, ${bytes(d.sizeBytes)}`, h('div', { class: 'hint' }, [d.name, d.transport === 'usb' ? 'USB drive' : '', d.partitions.length ? `${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}` : 'empty', inVM(d) ? 'used by the VM of this client' : ''].filter(Boolean).join(', '))),
           san ? san.drives.includes(d.path) : d.transport !== 'usb', { 'data-d': d.path }));
         const gone = (san?.drives || []).filter(p => !drives.some(d => d.path === p));

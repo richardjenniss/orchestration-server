@@ -201,7 +201,7 @@ func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, erro
 		var shared bool
 		if c, shared = findClient(st, h.UUID, macs); c == nil {
 			c = newClient(st, h.UUID, macs, shared, time.Now())
-			c.VM.Disks, c.VM.NICs, c.VM.Boot, c.VM.Firmware = []proto.VMDisk{}, []proto.VMNIC{}, "iso", "bios"
+			c.VM.Disks, c.VM.NICs, c.VM.Firmware = []proto.VMDisk{}, []proto.VMNIC{}, "bios"
 			created = true
 		}
 		if c.Windows == nil {
