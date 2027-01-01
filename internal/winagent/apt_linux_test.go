@@ -69,3 +69,25 @@ func TestNewKernel(t *testing.T) {
 		t.Error("the new kernel was missed")
 	}
 }
+
+// The scripts of packages print too. apt closes its progress channel for them,
+// so it must not be the one for the output.
+func TestAptProgress(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "apt-get"), []byte(`#!/bin/sh
+for a; do case "$a" in APT::Status-Fd=*) fd=${a#*=};; esac; done
+eval "echo pmstatus:linux:50.0:Half >&$fd"
+eval "exec $fd>&-"
+echo printed by a script
+`), 0o755)
+	old := aptEnv
+	defer func() { aptEnv = old }()
+	aptEnv = append(append([]string{}, old...), "PATH="+dir+":/usr/bin:/bin")
+	var got []string
+	if err := (&linuxPC{}).aptProgress(t.Context(), func(l string) { got = append(got, l) }, "upgrade"); err != nil {
+		t.Fatal(err, got)
+	}
+	if strings.Join(got, "|") != "pmstatus:linux:50.0:Half|printed by a script" {
+		t.Error(got)
+	}
+}

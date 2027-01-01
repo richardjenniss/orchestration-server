@@ -25,7 +25,18 @@ var aptEnv = []string{"HOME=/root", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "DEBIAN_FR
 	"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 
 func (l *linuxPC) apt(ctx context.Context, line func(string), args ...string) error {
-	code, err := l.run(ctx, aptEnv, line, "apt-get", append(append([]string{}, aptOptions...), args...)...)
+	return l.aptWith(ctx, line, "apt-get", append(append([]string{}, aptOptions...), args...)...)
+}
+
+// aptProgress is apt with lines about its progress between the others. They need
+// a channel of their own: apt closes it for the scripts of the packages, and a
+// script that can't print fails.
+func (l *linuxPC) aptProgress(ctx context.Context, line func(string), args ...string) error {
+	return l.aptWith(ctx, line, "/bin/sh", append(append([]string{"-c", `exec apt-get "$@" 3>&1`, "sh", "-o", "APT::Status-Fd=3"}, aptOptions...), args...)...)
+}
+
+func (l *linuxPC) aptWith(ctx context.Context, line func(string), name string, args ...string) error {
+	code, err := l.run(ctx, aptEnv, line, name, args...)
 	if err == nil && code != 0 {
 		err = fmt.Errorf("apt-get ended with exit code %d", code)
 	}
@@ -171,13 +182,13 @@ func (l *linuxPC) updates(ctx context.Context, r *jobRunner, o proto.WinUpdateOp
 				}
 			}
 		}
-		if err := l.apt(ctx, line("Downloading"), append([]string{"-d", "-o", "APT::Status-Fd=1"}, upgrade...)...); err != nil {
+		if err := l.aptProgress(ctx, line("Downloading"), append([]string{"-d"}, upgrade...)...); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return fmt.Errorf("the updates could not be downloaded. %s", lastLine(out.String()))
 		}
-		err := l.apt(context.WithoutCancel(ctx), line("Installing"), append([]string{"-o", "APT::Status-Fd=1"}, upgrade...)...)
+		err := l.aptProgress(context.WithoutCancel(ctx), line("Installing"), upgrade...)
 		failed := 0
 		r.set(true, func(s *proto.WinJobStatus) {
 			for i := range s.Items {
@@ -185,7 +196,9 @@ func (l *linuxPC) updates(ctx context.Context, r *jobRunner, o proto.WinUpdateOp
 				name, _, _ := strings.Cut(x.ID, ":")
 				if x.State = proto.JobPassed; debVersion(x.ID) != target[x.ID] && debVersion(name) != target[x.ID] {
 					x.State = proto.JobFailed
-					failed++
+					if failed++; failed == 1 {
+						x.Output = out.String() // apt installs all of them in one go
+					}
 				}
 			}
 		})

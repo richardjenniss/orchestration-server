@@ -121,7 +121,7 @@ func (s *Server) linuxSetup() ([]byte, error) {
 // That came over HTTPS. Many systems forbid programs in /tmp.
 func linuxCommand(url, sum string) string {
 	const f = "/usr/local/sbin/" + proto.LinuxAgentFile + ".setup"
-	return `sudo sh -c 'f=` + f + `; u=` + url + `; { curl -fsSo $f $u || wget -qO $f $u; } && echo "` + sum + `  $f" | sha256sum -c --status && chmod 700 $f && $f install || echo "The agent was not set up."; rm -f $f'`
+	return `sudo sh -c 'f=` + f + `; u=` + url + `; { command -v curl >/dev/null && curl -fsSo $f $u || wget -qO $f $u; } && echo "` + sum + `  $f" | sha256sum -c --status && chmod 700 $f && $f install || echo "The agent was not set up."; rm -f $f'`
 }
 
 func (s *Server) linuxPCRoutes(mux *http.ServeMux) {
