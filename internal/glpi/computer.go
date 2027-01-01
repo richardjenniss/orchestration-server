@@ -24,33 +24,47 @@ type Computer struct {
 	Name     string
 	Hardware proto.Hardware
 	Volumes  []proto.WinVolume
-	Windows  *proto.Windows // nil without a readable installation
+	Windows  *proto.Windows // or Linux. nil without a readable installation
 	Key      string         // the product key to record
 	// DrivesRead is false when Windows and the volumes are unknown, not absent.
 	DrivesRead bool
+	// For a VM or container: itself, and the computer that it is on.
+	Guest *Guest
+	Host  *proto.Hardware
+	// Guests are the VMs and containers on this computer.
+	Guests []Guest
 }
 
 // FindComputer looks for a machine in every entity that the account can see.
 func (c *Client) FindComputer(ctx context.Context, h *proto.Hardware) (m *Match, err error) {
 	err = c.everywhere(ctx, func() error {
-		for _, x := range []struct{ field, name, value string }{{"serial", "serial number", h.Serial}, {"uuid", "UUID", h.UUID}} {
-			if x.value == "" {
-				continue
-			}
-			l, err := c.findAll(ctx, "Computer", x.field, x.value)
-			if err != nil {
-				return err
-			}
-			for _, r := range l {
-				if r.Int("is_deleted") == 0 && r.Int("is_template") == 0 {
-					m = &Match{ID: r.Int("id"), Name: r.Str("name"), By: x.name, URL: c.link("computer", r.Int("id"))}
-					return nil
-				}
-			}
-		}
-		return nil
+		m, err = c.find(ctx, h)
+		return err
 	})
 	return m, err
+}
+
+// find is FindComputer in the entities that are in view now.
+func (c *Client) find(ctx context.Context, h *proto.Hardware) (*Match, error) {
+	m, err := c.findBy(ctx, "serial", h.Serial)
+	if m == nil && err == nil {
+		m, err = c.findBy(ctx, "uuid", h.UUID)
+	}
+	return m, err
+}
+
+func (c *Client) findBy(ctx context.Context, field, value string) (*Match, error) {
+	if value == "" {
+		return nil, nil
+	}
+	l, err := c.findAll(ctx, "Computer", field, value)
+	for _, r := range l {
+		if r.Int("is_deleted") == 0 && r.Int("is_template") == 0 {
+			by := map[string]string{"serial": "serial number", "uuid": "UUID"}[field]
+			return &Match{ID: r.Int("id"), Name: r.Str("name"), By: by, URL: c.link("computer", r.Int("id"))}, err
+		}
+	}
+	return nil, err
 }
 
 // part is a component of a computer.
@@ -176,15 +190,16 @@ func (c *Client) SendComputer(ctx context.Context, m *Computer, old int, prune b
 	s.step(5, "Adding the hardware")
 	s.parts(id, link, s.partsOf(h), old != 0)
 	s.step(25, "Adding the network ports")
-	s.ports(id, link, h.Ports, old != 0)
+	s.ports(id, link, h.Ports, old != 0, h.Virtual)
 	if m.DrivesRead {
 		s.volumes(id, link, m, old != 0)
 	}
 	if m.Windows != nil {
-		s.step(35, "Adding Windows")
+		s.step(35, "Adding %s", m.system())
 		s.windows(id, link, m, old != 0)
 		s.software(id, link, m.Windows.Software, old != 0)
 	}
+	s.guests(id, m)
 	if len(s.left) > 0 {
 		rep.Problems = append(rep.Problems, "In GLPI but not found on the computer, left alone: "+strings.Join(s.left, ", "))
 	}
@@ -203,8 +218,12 @@ func with(link F, more F) F {
 
 func (s *sender) partsOf(h *proto.Hardware) (out []part) {
 	for _, p := range h.CPUs {
-		out = append(out, part{"Processor", "Processor", cmp.Or(p.Name, "Unknown processor"),
-			F{"manufacturers_id": s.maker(p.Vendor), "frequence": p.MHz, "frequency_default": p.MHz, "nbcores_default": p.Cores, "nbthreads_default": p.Threads},
+		device := F{"manufacturers_id": s.maker(p.Vendor), "frequence": p.MHz, "frequency_default": p.MHz, "nbcores_default": p.Cores, "nbthreads_default": p.Threads}
+		if h.Virtual { // the model is that of the client, but not the number of cores
+			delete(device, "nbcores_default")
+			delete(device, "nbthreads_default")
+		}
+		out = append(out, part{"Processor", "Processor", cmp.Or(p.Name, "Unknown processor"), device,
 			F{"frequency": cmp.Or(p.CurMHz, p.MHz), "nbcores": p.Cores, "nbthreads": p.Threads}})
 	}
 	for _, p := range h.Memory {
@@ -218,9 +237,13 @@ func (s *sender) partsOf(h *proto.Hardware) (out []part) {
 			F{"size": p.MiB, "serial": p.Serial, "busID": p.Slot}})
 	}
 	for _, p := range h.Disks {
+		item := F{"capacity": p.MiB, "serial": p.Serial}
+		if p.Slot != "" { // tells the disks of a VM apart, which have no serial numbers
+			item["busID"] = p.Slot
+		}
 		out = append(out, part{"Drive " + p.Name, "HardDrive", p.Model,
 			F{"capacity_default": p.MiB, "comment": p.Kind, "interfacetypes_id": s.drop("InterfaceType", p.Bus, nil)},
-			F{"capacity": p.MiB, "serial": p.Serial}})
+			item})
 	}
 	if b := h.Board; b.Model != "" {
 		out = append(out, part{"Mainboard", "Motherboard", b.Model, F{"manufacturers_id": s.maker(b.Vendor)}, F{"serial": b.Serial}})
@@ -342,7 +365,7 @@ func addresses(ips []string) F {
 	return m
 }
 
-func (s *sender) ports(id int, link F, ports []proto.HWPort, update bool) {
+func (s *sender) ports(id int, link F, ports []proto.HWPort, update, virtual bool) {
 	if s.err != nil {
 		return
 	}
@@ -356,7 +379,13 @@ func (s *sender) ports(id int, link F, ports []proto.HWPort, update bool) {
 	for n, p := range ports {
 		// The address identifies a port. The name may differ, for example when
 		// Windows reported it. GLPI's own entry stays as it is then.
-		if s.err != nil || slices.ContainsFunc(have, func(r Row) bool { return same(r.Str("mac"), p.MAC) }) {
+		if s.err != nil {
+			return
+		}
+		if i := slices.IndexFunc(have, func(r Row) bool { return same(r.Str("mac"), p.MAC) }); i >= 0 {
+			if virtual { // it may have been off the first time, and had no address
+				s.portAddresses(have[i].Int("id"), p)
+			}
 			continue
 		}
 		f := F{"name": p.Name, "mac": p.MAC, "logical_number": n + 1, "instantiation_type": "NetworkPortEthernet"}
@@ -368,6 +397,32 @@ func (s *sender) ports(id int, link F, ports []proto.HWPort, update bool) {
 		}
 		_, err := s.add(s.ctx, "NetworkPort", with(link, f))
 		s.try("Network port "+p.Name, err)
+	}
+}
+
+// portAddresses gives a port in GLPI the addresses that it lacks.
+func (s *sender) portAddresses(port int, p proto.HWPort) {
+	if len(p.IPs) == 0 {
+		return
+	}
+	names, err := s.children(s.ctx, "NetworkPort", port, "NetworkName")
+	if !s.try("Addresses in GLPI", err) {
+		return
+	}
+	if len(names) == 0 {
+		_, err := s.add(s.ctx, "NetworkName", F{"itemtype": "NetworkPort", "items_id": port, "entities_id": s.entity, "name": "", "_ipaddresses": addresses(p.IPs)})
+		s.try("Addresses of "+p.Name, err)
+		return
+	}
+	have, err := s.children(s.ctx, "NetworkName", names[0].Int("id"), "IPAddress")
+	if !s.try("Addresses in GLPI", err) {
+		return
+	}
+	for _, ip := range p.IPs {
+		if s.err == nil && !slices.ContainsFunc(have, func(r Row) bool { return same(r.Str("name"), ip) }) {
+			_, err := s.add(s.ctx, "IPAddress", F{"itemtype": "NetworkName", "items_id": names[0].Int("id"), "entities_id": s.entity, "name": ip})
+			s.try("Address "+ip, err)
+		}
 	}
 }
 
@@ -417,18 +472,28 @@ func (s *sender) volumes(id int, link F, m *Computer, update bool) {
 	s.stale("volumes", "Item_Disk", rowIDs(have))
 }
 
+func (m *Computer) system() string {
+	if m.Windows.Linux {
+		return "Linux"
+	}
+	return "Windows"
+}
+
 func (s *sender) windows(id int, link F, m *Computer, update bool) {
 	if s.err != nil {
 		return
 	}
 	w := m.Windows
-	kernel := s.drop("OperatingSystemKernel", "MSWin32", nil)
+	kernel := "MSWin32"
+	if w.Linux {
+		kernel = "Linux"
+	}
 	f := F{
 		"operatingsystems_id":              s.drop("OperatingSystem", w.Product, nil),
 		"operatingsystemversions_id":       s.drop("OperatingSystemVersion", w.Release, nil),
 		"operatingsystemarchitectures_id":  s.drop("OperatingSystemArchitecture", w.Arch, nil),
 		"operatingsystemeditions_id":       s.drop("OperatingSystemEdition", w.Edition, nil),
-		"operatingsystemkernelversions_id": s.drop("OperatingSystemKernelVersion", w.Build, F{"operatingsystemkernels_id": kernel}),
+		"operatingsystemkernelversions_id": s.drop("OperatingSystemKernelVersion", w.Build, F{"operatingsystemkernels_id": s.drop("OperatingSystemKernel", kernel, nil)}),
 		"licenseid":                        w.ProductID, "owner": w.Owner, "company": w.Company,
 	}
 	if m.Key != "" {
@@ -442,16 +507,20 @@ func (s *sender) windows(id int, link F, m *Computer, update bool) {
 	}
 	if update {
 		l, err := s.children(s.ctx, "Computer", id, "Item_OperatingSystem")
-		if !s.try("Windows", err) {
+		if !s.try(m.system(), err) {
 			return
 		}
 		if len(l) > 0 {
-			s.try("Windows", s.update(s.ctx, "Item_OperatingSystem", l[0].Int("id"), f))
+			s.try(m.system(), s.update(s.ctx, "Item_OperatingSystem", l[0].Int("id"), f))
 			return
 		}
 	}
 	_, err := s.add(s.ctx, "Item_OperatingSystem", with(link, f))
-	s.try("Windows and product key", err)
+	what := m.system()
+	if m.Key != "" {
+		what += " and product key"
+	}
+	s.try(what, err)
 }
 
 func (s *sender) software(id int, link F, apps []proto.Software, update bool) {

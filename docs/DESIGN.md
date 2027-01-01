@@ -536,6 +536,21 @@ server looks again right before it writes, and stops if GLPI changed since the p
 ports, volumes and software in line one by one. What GLPI has and the machine doesn't is reported and stays, unless
 you choose to remove it. An entry that GLPI refuses is reported while the rest goes through.
 
+A VM or container (`glpiguest.go`) is a computer of its own in GLPI, recognized by its UUID. That of a container is
+made from its client's storage key and its ID. Its hardware comes from the settings, and the sizes and addresses from the client, the DHCP
+server and our agent. What is installed in it is an extra, and a note says why when it is missing:
+
+- A running VM: our agent in it answers `windows.record`, in Windows from the live registry (`winread.ReadLive`), in Linux through `internal/linread`.
+- A VM that is off: the client opens its disks read-only (`recordguest.go`) and reads Windows like on its own drives. Nothing can start the VM
+  meanwhile, and disks that were never made are left out. Linux on a VM's disk is not read.
+- A container: its files are read from outside, whether it runs or not, and the template when it has no disk or never started.
+  `internal/linread` trusts nothing in there, because whoever is root in the container can change it. Only the list of an
+  RPM system needs a program, `rpm`, which runs inside the container, so that list needs a running container.
+
+The computer of the client lists its VMs and containers in the tab "Virtualization" (`ItemVirtualMachine`, before GLPI 11 `ComputerVirtualMachine`).
+Sending either side brings that list up to date, for those that GLPI already has, and takes a VM that moved off its old
+client. Transfers run one after the other in the order of their start, so a client comes before its VMs.
+
 SNMP doesn't tell what kind of socket a port has. The [NetBox device type
 library](https://github.com/netbox-community/devicetype-library) (CC0) does. The server looks a model up on GitHub and
 uses the built-in copy (`internal/netscan/library.json.gz`) when it can't be reached.

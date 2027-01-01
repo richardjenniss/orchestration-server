@@ -7,6 +7,7 @@ import { runningVMs } from './client.js';
 import { targetPicker, label, count } from './groups.js';
 import { usbEditor, usbText } from './usb.js';
 import { send } from './storage.js';
+import { sendClients, ctMachine } from './glpi.js';
 import RFB from './novnc/core/rfb.js';
 import { Terminal } from './xterm/xterm.mjs';
 import { FitAddon } from './xterm/addon-fit.mjs';
@@ -164,6 +165,7 @@ function card(s, c, x, refresh, latest) {
       x.profile && x.config.desktop ? button('Screen size', now((c2, y) => screenDialog(c2, y, latest().state.ctProfiles.find(p => p.id === y.id), refresh)), '', key('size')) : null,
       x.profile ? null : button('Edit', now((c2, y) => editContainer(() => latest().state, c2, y, refresh)), '', key('edit')),
       run && !x.config.noScreen ? button(l.front ? 'On the client\'s monitor' : 'Show on the client\'s monitor', act(c, x.id, 'front', refresh), '', { disabled: l.front, ...key('front') }) : null,
+      button('Send to GLPI', now((c2, y) => sendClients([ctMachine(c2, y)], latest().state, refresh)), '', { disabled: !c.online, ...key('glpi') }),
       on ? null : button('Save as template', now((c2, y) => saveAs(latest().state, c2, y, refresh)), '', { disabled: !can || !x.config.disk.kind, title: x.config.disk.kind ? null : 'Without a disk, a stopped container has nothing to save', ...key('save') }),
       x.profile ? null : button('Save as profile', now((c2, y) => editContainer(() => latest().state, null, profileOf(c2, y), refresh, 'Many clients can have a container profile. Choose a disk with {id} in its name, so that each of them gets a disk of its own.')), '', key('prof')),
       on ? null : button(x.profile ? 'Take off this client' : 'Delete', now((c2, y) => remove(c2, y, refresh)), 'danger', key('del')))),

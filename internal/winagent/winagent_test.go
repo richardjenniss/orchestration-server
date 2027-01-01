@@ -435,3 +435,7 @@ func TestUpdateNames(t *testing.T) {
 func (f *fake) screen(context.Context, int) (*proto.ScreenPicture, error) {
 	return &proto.ScreenPicture{Note: "no screen"}, nil
 }
+
+func (f *fake) record(context.Context) (proto.Windows, []string, error) {
+	return proto.Windows{Product: "Windows 11 Pro"}, nil, nil
+}

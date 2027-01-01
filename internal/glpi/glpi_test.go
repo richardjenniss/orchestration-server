@@ -195,3 +195,83 @@ func TestPanel(t *testing.T) {
 		}
 	}
 }
+
+func vm(running bool) *Computer {
+	m := &Computer{Name: "web", DrivesRead: true, Windows: &proto.Windows{Linux: true, Product: "Debian GNU/Linux", Release: "13", Build: "6.12", Software: []proto.Software{{Name: "bash", Version: "5"}}},
+		Hardware: proto.Hardware{UUID: "vm-1", Virtual: true, Chassis: "Virtual machine", Disks: []proto.HWDisk{{Name: "disk0", Slot: "disk0", Model: "QEMU HARDDISK", MiB: 10}, {Name: "disk1", Slot: "disk1", Model: "QEMU HARDDISK", MiB: 20}},
+			Ports: []proto.HWPort{{Name: "net0", MAC: "52:54:00:00:00:01"}}},
+		Guest: &Guest{UUID: "vm-1", Name: "web", Kind: "QEMU", Running: running, VCPU: 2, MiB: 2048}, Host: &machine().Hardware}
+	if running {
+		m.Hardware.Ports[0].IPs = []string{"10.0.0.9"}
+	}
+	return m
+}
+
+// A VM is a computer of its own and is in the list of the one that it is on.
+func TestVirtualMachine(t *testing.T) {
+	for _, old := range []bool{false, true} {
+		g, kind, owner := &glpitest.GLPI{}, "ItemVirtualMachine", "items_id"
+		if old {
+			g.Unknown, kind, owner = kind, "ComputerVirtualMachine", "computers_id"
+		}
+		ctx, c := context.Background(), open(t, g)
+		send := func(m *Computer) *Report {
+			t.Helper()
+			rep, was := &Report{}, 0
+			x, err := c.FindComputer(ctx, &m.Hardware)
+			if x != nil {
+				was = x.ID
+			}
+			if err == nil {
+				_, err = c.SendComputer(ctx, m, was, false, rep)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return rep
+		}
+		id := func(h *proto.Hardware) int { x, _ := c.FindComputer(ctx, h); return x.ID }
+
+		// Alone, the VM has nothing to be connected with.
+		if r := send(vm(false)); len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "not in GLPI") || len(g.Rows(kind)) != 0 {
+			t.Errorf("%q %v", r.Problems, g.Rows(kind))
+		}
+		// The client connects those that GLPI has.
+		pc := machine()
+		pc.Guests = []Guest{*vm(false).Guest, {UUID: "never-sent", Name: "other"}}
+		if r := send(pc); len(r.Problems) != 0 {
+			t.Errorf("%q", r.Problems)
+		}
+		l := g.Rows(kind)
+		if len(l) != 1 || int(l[0][owner].(float64)) != id(&pc.Hardware) || l[0]["uuid"] != "vm-1" || l[0]["ram"] != 2048.0 {
+			t.Fatalf("%v", l)
+		}
+		// Later it runs, has a new name and an address.
+		m := vm(true)
+		m.Guest.Name = "web2"
+		n := g.Count()
+		if r := send(m); len(r.Problems) != 0 {
+			t.Errorf("%q", r.Problems)
+		}
+		if l = g.Rows(kind); len(l) != 1 || l[0]["name"] != "web2" || len(g.Rows("NetworkPort")) != 2 || len(g.Rows("Item_DeviceHardDrive")) != 3 {
+			t.Errorf("%v", l)
+		}
+		if a := g.Count() - n; a != 2 { // NetworkName, VirtualMachineState "running"
+			t.Errorf("an update added %d entries", a)
+		}
+		if k := g.Rows("OperatingSystemKernel"); len(k) != 2 || k[0]["name"] != "Linux" {
+			t.Errorf("%v", k)
+		}
+		// It moves to another client.
+		other := machine()
+		other.Hardware.Serial, other.Hardware.UUID = "S2", "u-2"
+		send(other)
+		m.Host = &other.Hardware
+		if r := send(m); len(r.Problems) != 0 {
+			t.Errorf("%q", r.Problems)
+		}
+		if l = g.Rows(kind); len(l) != 1 || int(l[0][owner].(float64)) != id(&other.Hardware) {
+			t.Errorf("%v", l)
+		}
+	}
+}

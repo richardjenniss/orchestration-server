@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/linread"
 	"github.com/richardjenniss/orchestration-server/internal/netrate"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
@@ -177,6 +178,17 @@ func (l *linuxPC) wingetPath() (string, []string) { return "", nil }
 func (l *linuxPC) userApps() map[string]bool      { return nil }
 func (l *linuxPC) screen(context.Context, int) (*proto.ScreenPicture, error) {
 	return &proto.ScreenPicture{Note: "Linux shows no picture here"}, nil
+}
+
+func (l *linuxPC) record(ctx context.Context) (proto.Windows, []string, error) {
+	w, notes, err := linread.Read(os.DirFS("/"), func() ([]byte, error) {
+		return linread.Output(ctx, exec.CommandContext(ctx, linread.RPMQuery[0], linread.RPMQuery[1:]...))
+	})
+	w.Build, w.Arch = linread.Kernel()
+	if n, err := os.Hostname(); err == nil {
+		w.Hostname = n
+	}
+	return w, notes, err
 }
 
 // script runs the administrator's own command.

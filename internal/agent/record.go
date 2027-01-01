@@ -54,7 +54,10 @@ func (a *Agent) record(ctx context.Context, in *proto.ReadRecord) (*proto.Record
 		return r, nil
 	}
 	r.DrivesRead = true
-	readDrives(ctx, r, in.Keys)
+	readDrives(ctx, r, recordBlocks(ctx), in.Keys, winread.Read)
+	if len(r.Windows) == 0 && len(r.Notes) == 0 {
+		r.Notes = append(r.Notes, "No Windows installation was found. If this machine uses Intel RST or RAID, Linux may not see its drives.")
+	}
 	return r, ctx.Err()
 }
 
@@ -328,8 +331,11 @@ var partRoles = map[string]string{
 	"c12a7328-f81f-11d2-ba4b-00a0c93ec93b": "EFI system",
 }
 
-func readDrives(ctx context.Context, r *proto.Record, keys []string) {
-	for _, d := range recordBlocks(ctx) {
+// windowsReader is winread.Read or ReadGuest.
+type windowsReader func(root string) (proto.Windows, []string, error)
+
+func readDrives(ctx context.Context, r *proto.Record, drives []block, keys []string, read windowsReader) {
+	for _, d := range drives {
 		d.each(func(p block) {
 			role := partRoles[strings.ToLower(p.PartType)]
 			if p.Type == "crypt" || role == "" && p.FSType != "ntfs" && p.FSType != "BitLocker" && p.FSType != "ReFS" {
@@ -337,7 +343,7 @@ func readDrives(ctx context.Context, r *proto.Record, keys []string) {
 			}
 			v := proto.WinVolume{Path: p.Path, FSType: p.FSType, MiB: int(p.Size >> 20), Label: p.Label, Role: role}
 			if p.FSType == "ntfs" || p.FSType == "BitLocker" {
-				if err := readVolume(ctx, r, &v, keys); err != nil {
+				if err := readVolume(ctx, r, &v, keys, read); err != nil {
 					v.Role = cmp.Or(v.Role, "Unreadable")
 					r.Notes = append(r.Notes, fmt.Sprintf("%s could not be read: %v", p.Path, err))
 				}
@@ -345,15 +351,12 @@ func readDrives(ctx context.Context, r *proto.Record, keys []string) {
 			r.Volumes = append(r.Volumes, v)
 		})
 	}
-	if len(r.Windows) == 0 && len(r.Notes) == 0 {
-		r.Notes = append(r.Notes, "No Windows installation was found. If this machine uses Intel RST or RAID, Linux may not see its drives.")
-	}
 }
 
 // readVolume mounts a volume for a moment. It goes through a loop device that
 // is read-only, so the kernel itself refuses any write, and the drive stays
 // usable for the VM afterwards.
-func readVolume(ctx context.Context, r *proto.Record, v *proto.WinVolume, keys []string) error {
+func readVolume(ctx context.Context, r *proto.Record, v *proto.WinVolume, keys []string, read windowsReader) error {
 	bg := context.WithoutCancel(ctx) // cleaning up has to work after a timeout too
 	b, err := exec.CommandContext(ctx, "losetup", "--read-only", "--find", "--show", "--", v.Path).Output()
 	dev := strings.TrimSpace(string(b))
@@ -410,7 +413,7 @@ func readVolume(ctx context.Context, r *proto.Record, v *proto.WinVolume, keys [
 	if !winread.IsSystem(dir) {
 		return nil
 	}
-	w, notes, err := winread.Read(dir)
+	w, notes, err := read(dir)
 	r.Notes = append(r.Notes, notes...)
 	if err != nil {
 		return fmt.Errorf("the Windows registry on it is not readable: %w", err)
