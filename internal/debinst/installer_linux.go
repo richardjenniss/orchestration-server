@@ -375,8 +375,10 @@ func bootName(b []byte) string {
 	return string(utf16.Decode(u))
 }
 
-// debianLast moves Debian's entries behind all others.
-func debianLast(vars string) error {
+// serverFirst puts the entry that the client started from now in front, which
+// is the network or the iPXE drive, and Debian's entries behind all others. An
+// empty drive may have been first until now, without anyone noticing.
+func serverFirst(vars string) error {
 	p := filepath.Join(vars, "BootOrder"+efiGlobal)
 	b, err := os.ReadFile(p)
 	if err != nil {
@@ -385,12 +387,15 @@ func debianLast(vars string) error {
 	if len(b) < 4 || len(b)%2 != 0 {
 		return errors.New("the boot order can't be read")
 	}
+	cur, _ := os.ReadFile(filepath.Join(vars, "BootCurrent"+efiGlobal))
 	order := slices.Clone(b[:4])
 	var ours []byte
 	for e := b[4:]; len(e) >= 2; e = e[2:] {
 		x, _ := os.ReadFile(filepath.Join(vars, fmt.Sprintf("Boot%04X%s", binary.LittleEndian.Uint16(e), efiGlobal)))
 		if strings.EqualFold(strings.TrimSpace(bootName(x)), "debian") {
 			ours = append(ours, e[:2]...)
+		} else if len(cur) == 6 && bytes.Equal(cur[4:], e[:2]) {
+			order = slices.Insert(order, 4, e[:2]...)
 		} else {
 			order = append(order, e[:2]...)
 		}
@@ -406,8 +411,8 @@ func debianLast(vars string) error {
 	return errors.Join(err, f.Close())
 }
 
-// keepBootOrder lets the machine go on starting from the network or the iPXE
-// drive first. Debian puts itself first, and then the server would lose the client.
+// keepBootOrder lets the machine start from the network or the iPXE drive
+// first. Debian puts itself first, and then the server would lose the client.
 func keepBootOrder() error {
 	if _, err := os.Stat("/sys/firmware/efi"); err != nil {
 		return nil
@@ -416,7 +421,7 @@ func keepBootOrder() error {
 	if _, err := inTarget("grub-efi-amd64 grub2/update_nvram boolean false\n", "debconf-set-selections"); err != nil {
 		log.Print(err)
 	}
-	return debianLast(target + efiVars)
+	return serverFirst(target + efiVars)
 }
 
 // describeDisk tells the server what to start, without waiting for the

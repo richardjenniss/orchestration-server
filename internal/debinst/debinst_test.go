@@ -146,18 +146,19 @@ func TestBootOrder(t *testing.T) {
 		}
 		put(fmt.Sprintf("Boot000%d", i), append(b, 0x7f, 0xff, 4, 0))
 	}
-	// Entry 9 has no name. It stays where it is.
-	put("BootOrder", []byte{7, 0, 0, 0, 2, 0, 1, 0, 9, 0, 3, 0, 0, 0})
+	// Entry 9 has no name. The client started from entry 1.
+	put("BootOrder", []byte{7, 0, 0, 0, 2, 0, 9, 0, 3, 0, 1, 0, 0, 0})
+	put("BootCurrent", []byte{6, 0, 0, 0, 1, 0})
 	want := []byte{7, 0, 0, 0, 1, 0, 9, 0, 3, 0, 0, 0, 2, 0}
 	for range 2 {
-		if err := debianLast(dir); err != nil {
+		if err := serverFirst(dir); err != nil {
 			t.Fatal(err)
 		}
 		if b, _ := os.ReadFile(filepath.Join(dir, "BootOrder"+efiGlobal)); !bytes.Equal(b, want) {
 			t.Errorf("% x", b)
 		}
 	}
-	if debianLast(t.TempDir()) == nil {
+	if serverFirst(t.TempDir()) == nil {
 		t.Error("no boot order, but no error")
 	}
 }

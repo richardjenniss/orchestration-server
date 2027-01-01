@@ -215,7 +215,7 @@ Debian installer. The list `linuxSystems` has one entry today. Others based on t
   is not sure, it stops and nothing is erased. It also follows the installer's log and reports progress over HTTPS with the
   server's pinned certificate. After a failure it reports the last lines of the log and restarts the client.
 - At the end it reports the new partition table, and the drive becomes the client's choice for every start. On UEFI,
-  Debian's own boot entry is moved behind the others, so that the client still asks the server first.
+  the entry that the client started from goes first and Debian's own goes last, so that the client still asks the server.
 - USB drives are refused, because the hardening turns USB storage off.
 
 The Linux agent is the Windows agent's code with another `machine` (`machine_linux.go`), as the service
