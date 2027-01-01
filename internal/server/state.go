@@ -69,6 +69,7 @@ type State struct {
 
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
+	Printers    []*Printer    `json:"printers,omitempty"`    // USB printers that everybody can use
 }
 
 type Settings struct {

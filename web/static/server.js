@@ -5,6 +5,7 @@ import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { profilesPage } from './vms.js';
+import { usbPage } from './usb.js';
 import { mailPage } from './mail.js';
 import { schedulePage } from './schedule.js';
 import { virusPage } from './virus.js';
@@ -115,7 +116,7 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'profiles', name: 'VM profiles', ...profilesPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'profiles', name: 'VM profiles', ...profilesPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'usb', name: 'USB and printers', ...usbPage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'health', name: 'Health', ...serverHealth }, { id: 'schedules', name: 'Schedules', ...schedulePage }, { id: 'virus', name: 'Virus scan', ...virusPage }, { id: 'mail', name: 'Notifications', ...mailPage },
   { id: 'admin', name: 'Administration', ...admin },
 ];

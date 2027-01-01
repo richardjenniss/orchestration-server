@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,10 @@ const usbPrefix = "clientusb-"
 
 var usbIDRE = regexp.MustCompile(`^([0-9]{1,3})-([0-9]{1,3}(?:\.[0-9]{1,3}){0,6})$`)
 
-func (v *vmManager) usbAttached(q *qmp) []string {
+func (v *vmManager) usbAttached(q *qmp) []string { return peripherals(q, usbPrefix) }
+
+// peripherals lists the devices that were added to QEMU with this prefix in their names.
+func peripherals(q *qmp, prefix string) []string {
 	b, err := q.call("qom-list", obj{"path": "/machine/peripheral"})
 	if err != nil {
 		return nil
@@ -27,7 +31,7 @@ func (v *vmManager) usbAttached(q *qmp) []string {
 	json.Unmarshal(b, &l)
 	var out []string
 	for _, x := range l {
-		if id, ok := strings.CutPrefix(x.Name, usbPrefix); ok {
+		if id, ok := strings.CutPrefix(x.Name, prefix); ok {
 			out = append(out, id)
 		}
 	}
@@ -47,32 +51,32 @@ func (v *vmManager) usb(id string, attach bool) error {
 		_, err := q.call("device_del", obj{"id": usbPrefix + id})
 		return err
 	}
-	v.mu.Lock()
-	var disks []string
-	if v.cfg != nil {
-		for _, d := range v.cfg.Disks {
-			if d.Path != "" {
-				disks = append(disks, d.Path)
-			}
-		}
+	if driverOf(usbDir(id)) == usbipHost {
+		return errors.New("another client uses this device")
 	}
-	v.mu.Unlock()
-	dir := "/sys/bus/usb/devices/" + id
-	if err := usbFree(dir, v.bootMAC, disks); err != nil {
+	if err := usbFree(usbDir(id), []string{v.bootMAC}, v.drives()); err != nil {
 		return err
 	}
-	m := usbIDRE.FindStringSubmatch(id)
+	return plugUSB(q, usbPrefix+id, id)
+}
+
+// plugUSB gives the device in a port to QEMU, which calls it name.
+func plugUSB(q *qmp, name, port string) error {
+	m, dir := usbIDRE.FindStringSubmatch(port), usbDir(port)
+	if m == nil {
+		return errors.New("unknown USB device")
+	}
 	bus, _ := strconv.Atoi(m[1])
 	hex := func(n string) int64 { x, _ := strconv.ParseInt(readFile(dir+"/"+n), 16, 32); return x }
 	// Bound to its position and kind, it comes back by itself when it was pulled
 	// for a moment, and another device in the same port stays with the client.
-	if _, err := q.call("device_add", obj{"driver": "usb-host", "id": usbPrefix + id, "bus": "usb.0",
+	if _, err := q.call("device_add", obj{"driver": "usb-host", "id": name, "bus": "usb.0",
 		"hostbus": bus, "hostport": m[2], "vendorid": hex("idVendor"), "productid": hex("idProduct")}); err != nil {
 		return err
 	}
 	for range 30 {
 		var on bool
-		if b, err := q.call("qom-get", obj{"path": "/machine/peripheral/" + usbPrefix + id, "property": "attached"}); err == nil {
+		if b, err := q.call("qom-get", obj{"path": "/machine/peripheral/" + name, "property": "attached"}); err == nil {
 			json.Unmarshal(b, &on)
 		}
 		if on {
@@ -80,12 +84,15 @@ func (v *vmManager) usb(id string, attach bool) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	q.call("device_del", obj{"id": usbPrefix + id})
+	q.call("device_del", obj{"id": name})
 	return errors.New("the client could not hand this device over")
 }
 
-// usbFree refuses devices that the client needs itself.
-func usbFree(dir, bootMAC string, vmDisks []string) error {
+func usbDir(port string) string { return "/sys/bus/usb/devices/" + port }
+
+// usbFree refuses devices that this machine needs itself: the adapters in macs,
+// the iPXE drive, and drives in use.
+func usbFree(dir string, macs, vmDisks []string) error {
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return errors.New("this device is not plugged in any more")
@@ -104,8 +111,8 @@ func usbFree(dir, bootMAC string, vmDisks []string) error {
 		name := filepath.Base(p)
 		switch filepath.Base(filepath.Dir(p)) {
 		case "net":
-			if strings.EqualFold(readFile(p+"/address"), bootMAC) {
-				return errors.New("the client is connected to this server through this adapter")
+			if slices.Contains(macs, strings.ToLower(readFile(p+"/address"))) {
+				return errors.New("the client and the server are connected through this adapter")
 			}
 			if _, err := os.Stat(p + "/master"); err == nil {
 				return errors.New("a network adapter of the VM uses this device")

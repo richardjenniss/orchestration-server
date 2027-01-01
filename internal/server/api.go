@@ -339,6 +339,9 @@ type stateView struct {
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
 	Bulk        []*bulkRun       `json:"bulk"`
+	USB         []usbView        `json:"usb"`
+	USBNotes    []usbNote        `json:"usbNotes"`
+	Printers    []printerView    `json:"printers"`
 }
 
 func memInfo() map[string]uint64 {
@@ -396,6 +399,8 @@ func (s *Server) view() stateView {
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
+	v.USB, v.USBNotes = s.usbViews(st)
+	v.Printers = s.printerViews(st)
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -579,6 +584,7 @@ func (s *Server) api() http.Handler {
 	s.connectionRoutes(mux)
 	s.diskRoutes(mux)
 	s.profileRoutes(mux)
+	s.printerRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
 	s.bootRoutes(mux)
@@ -1006,6 +1012,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkVMs(); err != nil {
+		return err
+	}
+	if err := s.checkPrinters(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {

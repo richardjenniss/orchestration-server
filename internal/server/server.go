@@ -93,6 +93,9 @@ type Server struct {
 	shots      shots
 	net        netMap
 
+	usb      *usbManager
+	printers printerManager
+
 	driveMu sync.Mutex // one change to the server's drives at a time
 
 	certMu sync.Mutex
@@ -138,6 +141,7 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.win.m = map[int]*winConn{}
+	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
 	s.host, s.install = newHostMonitor(sys), &progress{}
 	return s, err
 }
@@ -216,6 +220,7 @@ func (s *Server) changed() {
 	if err != nil && was != errText(err) {
 		s.events.add(0, "Write boot files", err)
 	}
+	s.usb.look()
 	select {
 	case s.applyKick <- struct{}{}:
 	default:
@@ -277,6 +282,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.keepDefinitions()
 	go s.watchHealth()
 	go s.watchNetwork()
+	go s.watchUSB()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

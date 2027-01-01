@@ -148,6 +148,10 @@ type Device struct {
 	Class  string `json:"class"`
 	Name   string `json:"name"`
 	Driver string `json:"driver"`
+
+	// USB only, see USBRef.
+	Kind   string `json:"kind,omitempty"`
+	Serial string `json:"serial,omitempty"`
 }
 
 type Disk struct {
@@ -225,6 +229,7 @@ type VMConfig struct {
 	LocalTime bool     `json:"localTime"` // clock in local time, as Windows expects
 	AutoStart bool     `json:"autoStart"`
 	Screen    string   `json:"screen"` // one of ScreenSizes
+	USB       []USBRef `json:"usb,omitempty"`
 
 	// Only in settings from before CD/DVD drives were part of Disks, see Migrate.
 	OldBoot string  `json:"boot,omitempty"`
