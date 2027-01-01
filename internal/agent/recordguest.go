@@ -209,16 +209,22 @@ func (a *Agent) readStopped(ctx context.Context, r *proto.Record, in *proto.Read
 	defer c.cleanup()
 	dir := c.file("root")
 	if !in.New {
-		switch _, err := a.ct.open(ctx, c, false); {
-		case errors.Is(err, errNeverStarted):
-			dir = c.file("lower") // the template is mounted by now
-		case err != nil:
+		c.peek = true
+		_, err := a.ct.open(ctx, c, false)
+		if c.unclean {
+			r.Notes = append(r.Notes, "The container was not shut down properly, so its last changes can be missing here. Starting it once repairs its disk.")
+		}
+		if in.New = errors.Is(err, errNeverStarted); err != nil && !in.New {
 			return err
 		}
-	} else {
+	}
+	if in.New {
 		dir = c.file("lower")
 		if err := os.MkdirAll(dir, 0o711); err != nil {
 			return err
+		}
+		if isMounted(dir) { // by open
+			return readLinux(ctx, r, dir, nil)
 		}
 		if err := a.ct.openTemplate(ctx, c); err != nil {
 			return fmt.Errorf("template %s: %w", in.Start.Template.Label, err)

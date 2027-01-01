@@ -96,14 +96,14 @@ const winName = w => [w.product, w.release].filter(Boolean).join(' ') + (w.hostn
 
 function recordView(r, w, c) {
   const size = d => d.mib ? mib(d.mib) : 'size unknown';
-  const x = r.hardware, system = w?.linux || c.guest === 'container' ? 'Linux' : c.guest ? 'System' : 'Windows', drive = d => [d.bus, d.kind].filter(Boolean).join(' ');
+  const x = r.hardware, system = w?.linux || c.guest === 'container' ? 'Linux' : c.guest && !w ? 'System' : 'Windows', drive = d => [d.bus, d.kind].filter(Boolean).join(' ');
   const sum = x.memory.reduce((n, m) => n + m.mib, 0);
   const parts = [...x.cpus.map(p => ['Processor', p.name, c.guest ? plural(p.cores, 'core') : `${p.cores} cores, ${p.threads} threads`, '']), ...x.memory.map(m => ['Memory', [m.vendor, m.part].filter(Boolean).join(' ') || m.type, `${mib(m.mib)} ${m.type}${m.mts ? `, ${m.mts} MT/s` : ''}`, m.serial]),
     ...x.disks.map(d => ['Drive', d.model, [size(d), drive(d), d.place].filter(Boolean).join(', '), d.serial]), x.board.model && ['Mainboard', x.board.model, x.board.vendor, x.board.serial], x.bios.version && ['Firmware', x.bios.version, `${x.bios.vendor} ${x.bios.date}`, ''],
     ...[['Graphics', x.gpus], ['Sound', x.sound], ['Network card', x.netCards], ['Controller', x.controllers]].flatMap(([k, l]) => l.map(c => [k, c.name, c.vendor, c.mac || '']))].filter(Boolean);
   return [
     list([['Machine', `${x.manufacturer} ${x.model}`.trim() || 'Unknown'], c.guest ? ['Type', c.kind] : ['Serial number', x.serial || 'None'], c.guest && ['UUID', h('span', { class: 'mono' }, x.uuid)], ['Processor', x.cpus.map(p => p.name).join(', ')], ['Memory', sum ? mib(sum) : c.guest ? 'No limit' : 'Unknown'],
-      ['Drives', x.disks.length ? x.disks.map(d => h('div', {}, `${d.place || d.model}, ${size(d)}`)) : 'None'], !c.hardwareOnly && [system, w ? winName(w) : r.drivesRead ? 'None found' : 'Not read'], w && ['Software', plural(w.software.length, w.linux ? 'package' : 'program')]]),
+      ['Drives', x.disks.length ? x.disks.map(d => h('div', {}, d.place?.endsWith(size(d)) ? d.place : `${d.place || d.model}, ${size(d)}`)) : 'None'], !c.hardwareOnly && [system, w ? winName(w) : r.drivesRead ? 'None found' : 'Not read'], w && ['Software', plural(w.software.length, w.linux ? 'package' : 'program')]]),
     details('All hardware', table(['Kind', 'Name', 'Details', 'Serial number'], rows(parts), 'Nothing found')),
     x.ports.length ? details('Network ports', table(['Name', 'MAC address', 'Addresses'], rows(x.ports.map(p => [p.name, p.mac, p.ips.join(', ')])))) : null,
     r.volumes.length ? details('Volumes', table(['Partition', 'Use', 'Label', 'File system', 'Size', 'Free'], rows(r.volumes.map(v => [v.path, v.role, v.label, v.fsType, mib(v.mib), v.freeMib ? mib(v.freeMib) : ''])))) : null,
@@ -147,7 +147,7 @@ function clientCard(c, changed) {
     body.replaceChildren(h('form', { onsubmit: e => e.preventDefault() },
       match ? h('div', { class: 'note' }, h('span', {}, 'GLPI already has this computer, found by its ', match.by, ': ', link(match.url, match.name || 'without a name'))) : null,
       c.guest ? h('p', { class: 'hint', style: 'margin-top:0' }, host ? ['It is also listed in the tab "Virtualization" of its client in GLPI, ', link(host.url, host.name || 'without a name'), '.']
-        : 'Its client is not in GLPI yet. Send that one too, and this is listed in its tab "Virtualization".') : null,
+        : c.along ? 'Its client is sent along, and lists this in its tab "Virtualization" in GLPI.' : 'Its client is not in GLPI yet. Send that one too, and this is listed in its tab "Virtualization".') : null,
       r.notes.map(n => h('div', { class: 'note warn' }, h('span', {}, n))),
       locked.length ? h('div', { class: 'note warn' }, h('span', {}, `${locked.map(v => v.path).join(' and ')} ${locked.length > 1 ? 'are' : 'is'} locked with BitLocker, so Windows was not read from there. The recovery key only unlocks the drive for reading. It is not saved and not sent to GLPI. ${c.guest ? '' : 'To use it every time, save it on the client\'s Hardware page.'}`,
         locked.some(v => v.keyIds?.length) ? h('div', {}, 'Key ID: ', h('span', { class: 'mono' }, locked.flatMap(v => v.keyIds || []).join(', ').toUpperCase())) : null,
@@ -185,7 +185,7 @@ export function sendClients(clients, state, refresh) {
   };
   const box = h('div');
   const d = wide(modal(clients.length > 1 ? `Send ${plural(clients.length, 'machine')} to GLPI` : `Send ${titleOf(clients[0])} to GLPI`, [box, h('div', { class: 'actions' }, button('Cancel', () => d.close()), go)]));
-  cards = clients.map(c => clientCard(c, changed));
+  cards = clients.map(c => clientCard({ ...c, along: !!c.guest && clients.some(x => !x.guest && apiOf(x, '') === `${c.api}/`) }, changed));
   box.replaceChildren(...cards.map(c => c.el));
 }
 

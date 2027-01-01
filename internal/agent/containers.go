@@ -67,6 +67,11 @@ type container struct {
 	own      []proto.USBPort
 	borrowed map[string]*borrowedCT // by link
 	linked   int                    // the first process that has the links to the devices
+
+	// A disk whose PC lost power has changes that only a writing mount can
+	// complete. peek reads such a disk without them, and unclean tells that it
+	// did. Good enough to list packages, not to copy the system.
+	peek, unclean bool
 }
 
 type ctManager struct {
@@ -398,8 +403,17 @@ func (m *ctManager) openDisk(ctx context.Context, c *container, write bool) erro
 		if err := formatCT(ctx, dev); err != nil {
 			return err
 		}
+	} else if blank, _ := blankDisk(ctx, dev); blank {
+		return errNeverStarted
 	}
-	return run(ctx, "mount", "-t", "ext4", "-o", mode+",noatime,nodev,discard,errors=remount-ro", "--", dev, c.file("rw"))
+	mount := func(mode string) error {
+		return run(ctx, "mount", "-t", "ext4", "-o", mode+",noatime,nodev,discard,errors=remount-ro", "--", dev, c.file("rw"))
+	}
+	err = mount(mode)
+	if err != nil && !write && c.peek && mount("ro,noload") == nil {
+		c.unclean, err = true, nil
+	}
+	return err
 }
 
 // connect gives the disk a free device, held by a unit of its own.
@@ -440,28 +454,38 @@ func (m *ctManager) connect(ctx context.Context, c *container, args []string) (s
 
 // formatCT makes a file system on an empty disk. Anything else on it is left alone.
 func formatCT(ctx context.Context, dev string) error {
+	blank, err := blankDisk(ctx, dev)
+	if err != nil || !blank {
+		return err
+	}
+	return run(ctx, "mkfs.ext4", "-q", "-L", ctLabel, "-m", "1", "-E", "lazy_itable_init=1,lazy_journal_init=1", dev)
+}
+
+// blankDisk tells an empty disk from one that this agent made for a container.
+// Any other is an error.
+func blankDisk(ctx context.Context, dev string) (bool, error) {
 	out, err := exec.CommandContext(ctx, "blkid", "-p", "-o", "export", "--", dev).Output()
 	var e *exec.ExitError
 	if err != nil && !(errors.As(err, &e) && e.ExitCode() == 2) {
-		return errors.New("the disk can't be read")
+		return false, errors.New("the disk can't be read")
 	}
 	if len(out) > 0 {
 		if s := string(out); strings.Contains(s, "TYPE=ext4\n") && strings.Contains(s, "LABEL="+ctLabel+"\n") {
-			return nil
+			return false, nil
 		}
-		return errors.New("the disk has something else on it, so it is left alone. A container needs an empty disk")
+		return false, errors.New("the disk has something else on it, so it is left alone. A container needs an empty disk")
 	}
 	f, err := os.Open(dev)
 	if err != nil {
-		return err
+		return false, err
 	}
 	b := make([]byte, 1<<20)
 	n, _ := f.Read(b)
 	f.Close()
 	if slices.ContainsFunc(b[:n], func(x byte) bool { return x != 0 }) {
-		return errors.New("the disk has unknown data on it, so it is left alone. A container needs an empty disk")
+		return false, errors.New("the disk has unknown data on it, so it is left alone. A container needs an empty disk")
 	}
-	return run(ctx, "mkfs.ext4", "-q", "-L", ctLabel, "-m", "1", "-E", "lazy_itable_init=1,lazy_journal_init=1", dev)
+	return true, nil
 }
 
 // cleanup undoes open and start. It can be called at any time while nothing runs.
