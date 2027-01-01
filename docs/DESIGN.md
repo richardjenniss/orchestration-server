@@ -778,6 +778,8 @@ what an entry can have.
   the address `vm/first`. `vm/main` leads to the main VM of whichever client is open. All of them are in `hypervisor.js`.
 - The main VM is not saved anywhere. It is the one that the client's boot choice starts, or the first one.
 - `hidden` entries, such as the installation of Windows, are opened from another page and are in the menu only meanwhile.
+- Choosing iSCSI storage in the boot menu before it is set up opens its setup. The boot choice is saved only after the
+  setup was, so canceling changes nothing.
 - The browser remembers which sections are open (`localStorage`).
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
