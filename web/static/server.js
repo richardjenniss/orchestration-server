@@ -16,6 +16,7 @@ import { serverHealth } from './health.js';
 import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
 import { updatePanel, screenPanel } from './system.js';
+import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
 
@@ -43,12 +44,21 @@ function domainsPanel(s, refresh) {
 }
 
 const network = {
-  open(el, { refresh }) {
-    let shown = '', known = '';
+  open(el, { refresh, swap }) {
+    let shown = '', known = '', last = null;
+    const internet = h('div'), servers = h('div'), dns = h('div');
+    // They belong to the saved settings, also while others are being entered.
+    const showReach = s => {
+      swap(internet, reachState(s.reach.internet));
+      swap(servers, !s.reach.servers.length ? 'None' : s.reach.servers.map(x => h('div', { class: 'reach' }, h('span', { class: 'mono' }, x.address), reachState(x))));
+      swap(dns, reachState(s.reach.dns));
+    };
     const main = h('div'), more = h('div', { style: 'margin-top:16px' });
     el.append(main, more);
     return {
       update(s) {
+        last = s;
+        showReach(s);
         const dom = JSON.stringify(s.domains);
         if (dom !== known) { known = dom; more.replaceChildren(domainsPanel(s, refresh)); }
         const key = JSON.stringify([s.settings, s.host.nics.map(n => [n.mac, n.carrier])]);
@@ -77,10 +87,10 @@ const network = {
         dnsHints();
         const frm = form([
           panel('Client network', h('div', { class: 'in' }, field('Adapter', f.iface), field('Server address', f.address, 'Clients that are running must be restarted after you change it.'),
-            field('Router', f.router, 'Optional. Clients use it as their gateway to the internet.'))),
+            field('Router', f.router, 'Optional. Clients use it as their gateway to the internet.'), field('Internet', internet, 'Checked through the router, right after you save and then every minute.')), checkButton(refresh)),
           panel('DHCP', h('div', { class: 'in' }, field('First address', f.a), field('Last address', f.b), field('Lease time (minutes)', f.lease),
-            field('DNS Primary', own, 'This server. It follows the server address above.'), field('DNS Server Secondary', f.dns2, 'Optional. Clients that are running get it when they renew their address or restart. It doesn\'t know the names of your clients.'), far)),
-          panel('DNS', h('div', { class: 'in' }, field('Domain', f.domain, 'Clients get names in it, for example client-100.' + c.domain + '.'), field('Forward to', f.dns, 'DNS servers for outside names, separated by commas.'))),
+            field('DNS Primary', own, 'This server. It follows the server address above.'), field('DNS Server Secondary', f.dns2, 'Optional. Clients that are running get it when they renew their address or restart. It doesn\'t know the names of your clients.'), far), button('Show leases', () => leasesWindow(() => last))),
+          panel('DNS', h('div', { class: 'in' }, field('Domain', f.domain, 'Clients get names in it, for example client-100.' + c.domain + '.'), field('Forward to', f.dns, 'DNS servers for outside names, separated by commas.'), field('State of these servers', servers), field('DNS for clients', dns, 'Asked at this server, the way a client does.')), checkButton(refresh)),
           panel('Second adapter', h('div', { class: 'in' }, field('Adapter', f.up, 'Optional. Connects this server to another network, for example the one your NAS is on.'), rows))], async () => {
           const next = {
             interface: f.iface.value, address: f.address.value.trim(), dhcpStart: f.a.value.trim(), dhcpEnd: f.b.value.trim(), leaseSeconds: Math.round(Number(f.lease.value) * 60), dnsSecondary: f.dns2.value.trim(),
