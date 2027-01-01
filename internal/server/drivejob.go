@@ -89,9 +89,10 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	if err := s.busyWith(id, !live); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
 	}
+	vm := ""
 	if a := s.hub.get(id); j.vmDisk != nil && a != nil {
 		// QEMU only knows the disks of the VM that it runs.
-		if vm, _, _ := splitVMDisk(j.vmDisk.Drive); a.runsOther(vm) {
+		if vm, _, _ = splitVMDisk(j.vmDisk.Drive); a.runsOther(vm) {
 			return errors.New("another VM runs on this client now. Shut it down first")
 		}
 	}
@@ -102,11 +103,22 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 		// Reserves the disk, so that no other VM writes to it.
 		s.setStarting(id, true)
 		defer s.setStarting(id, false)
-		src, err := s.openDisks(id, &proto.VMConfig{Disks: []proto.VMDisk{j.vmDisk.Disk}})
+		src, err := s.openDisks(id, vm, &proto.VMConfig{Disks: []proto.VMDisk{j.vmDisk.Disk}})
 		if err != nil {
 			return err
 		}
 		j.vmDisk.Source = src[j.vmDisk.Disk.ID]
+		if j.vmDisk.Source != nil {
+			j.vmDisk.Source.Prepare = nil // only for the first start of a copy
+		}
+		if d := j.vmDisk.Disk; d.Kind == proto.DiskClone && j.rec.Kind == proto.JobRestore {
+			s.store.Update(func(st *State) error { // what comes back has its name already
+				if k := st.copyOf(id, vm, d.ID); k != nil {
+					k.Prepared = true
+				}
+				return nil
+			})
+		}
 	}
 	share, storage, err := s.shareFor(id, j.storage, j.write)
 	if err != nil {

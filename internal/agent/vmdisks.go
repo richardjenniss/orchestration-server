@@ -371,6 +371,9 @@ func (v *vmManager) openSAN(ctx context.Context, id string, s *proto.SANDisk) (o
 			hosts = append(hosts, obj{"host": h, "port": p})
 		}
 		n["server"] = hosts
+		if s.Snapshot != "" {
+			n["snapshot"] = s.Snapshot
+		}
 		if s.Namespace != "" {
 			n["namespace"] = s.Namespace
 		}
@@ -626,18 +629,12 @@ func (v *vmManager) testDisk(ctx context.Context, s *proto.DiskSource) (*proto.D
 	if err != nil {
 		return nil, err
 	}
-	delete(d.node, "node-name")
 	delete(d.node, "discard")
-	args := []string{"info", "--output=json"}
-	for _, a := range d.args {
-		if a == "-object" {
-			a = "--object"
-		}
-		args = append(args, a)
-	}
+	objects, name := d.imgArgs()
+	args := append([]string{"info", "--output=json"}, objects...)
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "qemu-img", append(args, "json:"+jsonArg(d.node))...)
+	cmd := exec.CommandContext(ctx, "qemu-img", append(args, name)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

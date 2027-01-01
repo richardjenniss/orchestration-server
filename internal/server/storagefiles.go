@@ -292,8 +292,15 @@ func writeError(err error) error {
 	return err
 }
 
-// deleteFile removes one file, or an empty folder.
+// deleteFile removes one file that nobody needs, or an empty folder.
 func (s *Server) deleteFile(id, p string) error {
+	if what := s.store.Get().ownVolume(id, p); what != "" {
+		return fmt.Errorf("it is %s. Delete it on the Root images page", what)
+	}
+	return s.removeFile(id, p)
+}
+
+func (s *Server) removeFile(id, p string) error {
 	if !filepath.IsLocal(p) || path.Clean(p) != p || p == "." || hiddenPath(p) {
 		return errors.New("that is not a file on this storage")
 	}
