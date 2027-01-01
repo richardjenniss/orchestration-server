@@ -157,6 +157,9 @@ func checkCT(st *State, c *Client, v, old *proto.CTConfig, password string) erro
 	if len(v.NICs) > 8 {
 		return errors.New("at most eight network adapters are supported")
 	}
+	if err := validateUSB(v.USB); err != nil {
+		return err
+	}
 	if v.Packages = strings.Join(strings.Fields(strings.ReplaceAll(v.Packages, ",", " ")), " "); len(v.Packages) > 2000 {
 		return errors.New("that are too many packages")
 	}
@@ -365,6 +368,16 @@ func (s *State) followCTProfiles(c *Client) {
 func ctOwner(id string) string { return choiceCT + id }
 
 func isCTOwner(vm string) bool { return strings.HasPrefix(vm, choiceCT) }
+
+// containers is what the client reported about its containers.
+func (a *agentConn) containers() []proto.CTStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.status == nil {
+		return nil
+	}
+	return slices.Clone(a.status.Containers)
+}
 
 // ctRuns tells whether a container runs on the client now.
 func (a *agentConn) ctRuns(id string) bool {

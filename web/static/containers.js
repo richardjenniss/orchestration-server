@@ -4,6 +4,7 @@ import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, pan
 import { addDrive, diskText, diskKind } from './disks.js';
 import { screenSlider, adapters, diskBox } from './vms.js';
 import { targetPicker, label, count } from './groups.js';
+import { usbEditor, usbText } from './usb.js';
 import { send } from './storage.js';
 import RFB from './novnc/core/rfb.js';
 import { Terminal } from './xterm/xterm.mjs';
@@ -47,6 +48,7 @@ function editContainer(state, c, x, refresh, lead) {
   disk ? button('Keep in memory', () => { disk = null; drawDisk(); }) : null));
   drawDisk();
 
+  const usb = usbEditor(c, state, () => {}, { id: x?.id || '', config: v, ct: true });
   const choices = c ? c.inventory.nics.map(n => [n.mac, n.boot || n.mac === c.bootMac ? `${n.name}: shared with the hypervisor (client network)` : `${n.name}: ${n.model || n.mac}`]) : adapters;
   const nics = h('div');
   const nicRow = n => {
@@ -78,12 +80,12 @@ function editContainer(state, c, x, refresh, lead) {
       field('Options', h('div', {}, auto, priv, h('div', { class: 'hint in-check' }, 'Leave this off unless a program needs it. A privileged container can take over the client.'))))),
     panel('Disk', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, 'The template is shared and never changes. A disk holds what this container changed.'), diskBoxEl)),
     panel('Desktop and packages', h('div', { class: 'in' }, only, field('Desktop', desk), sizeRow, userRow, pkgRow, field('Client\'s monitor', local))),
-    panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => nicRow({ adapter: choices[0][0], mac: '' })))),
+    panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => nicRow({ adapter: choices[0][0], mac: '' })))), usb.el,
   ], async () => {
     if (!tmpl.value) throw new Error('add a template on the server\'s Containers page first');
     const on = desk.input.checked && apt();
     const config = { ...v, template: tmpl.value, cores: Number(cores.value), memoryMb: Number(mem.value), disk: disk || {}, nics: [...nics.children].map(r => r.read()), autoStart: auto.input.checked, privileged: priv.input.checked,
-      noScreen: !local.input.checked, desktop: on, screen: size.value, user: user.value.trim(), packages: apt() ? pkgs.value : '' };
+      noScreen: !local.input.checked, desktop: on, screen: size.value, usb: usb.get(), user: user.value.trim(), packages: apt() ? pkgs.value : '' };
     if (!c && disk?.kind === 'file' && !disk.file.includes('{') && !await confirmBox('One disk for all clients', `The file ${disk.file} has no {id} in its name, so all clients share it, and only one client at a time can run this container.`, 'Save anyway')) return;
     if (config.privileged && !v.privileged && !await confirmBox('Make it privileged', 'Whoever is root in this container can read and change everything on the client, its drives included.', 'Make it privileged', true)) return;
     await api(isNew ? 'POST' : 'PUT', (c ? `/clients/${c.id}/containers` : '/ct-profiles') + (isNew ? '' : '/' + x.id), { name: name.value, config, password: pw.value });
@@ -134,7 +136,7 @@ function saveAs(s, c, x, refresh) {
 // profileOf makes a container fit for other clients.
 const profileOf = (c, x) => ({ name: x.name + ' profile', config: { ...structuredClone(x.config), disk: {}, nics: x.config.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', mac: '' })) } });
 
-const hardwareOf = v => JSON.stringify({ ...v, autoStart: null, password: null, noScreen: null });
+const hardwareOf = v => JSON.stringify({ ...v, autoStart: null, password: null, noScreen: null, usb: null });
 
 function card(s, c, x, refresh, latest) {
   const l = liveOf(c, x.id), on = active(l), run = l?.state === 'running', can = c.online && c.mode === 'hypervisor', key = k => ({ 'data-k': `${k}-${x.id}` });
@@ -152,7 +154,7 @@ function card(s, c, x, refresh, latest) {
     list([['State', (states[l?.state] || (c.online ? 'Stopped' : 'Unknown')) + (run ? `, for ${duration(l.uptimeSec)}` : '')],
       on && ['Address', l.address ? h('span', { class: 'mono' }, l.address) : 'None yet'], on && ['Network', `${speed(l.netRxPs)} received, ${speed(l.netTxPs)} sent`],
       ['Template', t?.name || h('span', { class: 'fail' }, 'Missing')], ['Disk', x.config.disk.kind ? x.diskName : 'None, changes are lost at the stop'], ['Name on the network', x.host],
-      x.config.autoStart && ['Starts', 'With the client'], x.config.privileged && ['Privileged', 'Yes'], x.profile && ['Comes from', h('a', { href: '#server/containers' }, 'A container profile')]]),
+      (x.config.usb || []).length && ['USB devices', x.config.usb.map(d => h('div', {}, d.name, h('div', { class: 'hint' }, usbText(s, c, 'ct:' + x.id, d, run, 'container'))))], x.config.autoStart && ['Starts', 'With the client'], x.config.privileged && ['Privileged', 'Yes'], x.profile && ['Comes from', h('a', { href: '#server/containers' }, 'A container profile')]]),
     h('div', { class: 'actions', style: 'flex-wrap:wrap' },
       x.profile ? null : button('Edit', now((c2, y) => editContainer(() => latest().state, c2, y, refresh)), '', key('edit')),
       run && !x.config.noScreen ? button(l.front ? 'On the client\'s monitor' : 'Show on the client\'s monitor', act(c, x.id, 'front', refresh), '', { disabled: l.front, ...key('front') }) : null,
