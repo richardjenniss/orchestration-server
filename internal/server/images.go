@@ -431,7 +431,7 @@ func (s *Server) startCopy(id int, from, to *diskPlan, req proto.CopyDisk, what 
 		return err
 	}
 	plans := []*diskPlan{from, to}
-	if err := s.reserve(id, "", plans); err != nil {
+	if err := s.reserve(id, jobOwner, plans); err != nil {
 		return err
 	}
 	err := func() error {
@@ -456,7 +456,7 @@ func (s *Server) startCopy(id int, from, to *diskPlan, req proto.CopyDisk, what 
 		return s.startJob(id, proto.CmdDiskCopy, what, req, rec)
 	}()
 	if err != nil {
-		s.releaseDisks(id)
+		s.releaseUses(id, jobOwner)
 	}
 	return err
 }
@@ -478,7 +478,7 @@ func (s *Server) diskBytes(id int, p *diskPlan) (uint64, error) {
 
 // copyDone is called when a client has finished a copy, or gave up.
 func (s *Server) copyDone(id int, j *proto.JobStatus) {
-	s.releaseDisks(id)
+	s.releaseUses(id, jobOwner)
 	ok := j.State == proto.JobPassed
 	st := s.store.Get()
 	for _, x := range st.Images {
@@ -601,7 +601,7 @@ func (s *State) imageName(id, n string) (string, error) {
 // agentIn finds the client that the Windows agent in a VM is listed as.
 func (s *Server) agentIn(st *State, v *proto.VMConfig) int {
 	for _, c := range st.Clients {
-		if c.UUID == v.UUID && c.Windows != nil && !c.Windows.Linux && s.windowsOnline(c.ID) {
+		if (c.UUID == v.UUID || c.Windows != nil && c.Windows.VM == v.UUID) && c.Windows != nil && !c.Windows.Linux && s.windowsOnline(c.ID) {
 			return c.ID
 		}
 	}
@@ -664,7 +664,7 @@ func (s *Server) requestImage(in imageRequest) (string, error) {
 		return "", errors.New("a disk is being copied on this client")
 	}
 	runs := s.runsVM(c.ID, in.VM)
-	if !runs && a.vmRuns() {
+	if n := len(a.running()); n > 1 || n == 1 && !runs {
 		return "", errors.New("another VM runs on this client. Shut it down first")
 	}
 	v := &ImageVersion{N: 1, At: time.Now(), State: imageWaits, Place: in.Place, From: ref.Name + " of " + c.Name, Firmware: ref.Config.Firmware, Bus: d.Bus,
@@ -772,7 +772,7 @@ func (s *Server) beginImage(id string, n int) {
 		if from.source != nil {
 			from.source.ReadOnly, from.source.Create, from.source.Prepare = true, 0, nil
 		}
-		if err := s.reserve(c.ID, "", []*diskPlan{from}); err != nil {
+		if err := s.reserve(c.ID, jobOwner, []*diskPlan{from}); err != nil {
 			return err
 		}
 		s.complete(st, from)
@@ -787,7 +787,7 @@ func (s *Server) beginImage(id string, n int) {
 			err = s.newVolume(v.Place, v.File, size)
 		}
 		if err != nil {
-			s.releaseDisks(c.ID)
+			s.releaseUses(c.ID, jobOwner)
 			return err
 		}
 		to, err := s.planVolume(s.store.Get(), c, v.Place, v.File, "", true)
@@ -795,7 +795,7 @@ func (s *Server) beginImage(id string, n int) {
 			err = s.startCopy(c.ID, from, to, proto.CopyDisk{ID: job, Bytes: size, Blank: true, Sysprep: v.Sysprep}, "Make the root image "+x.Name, false)
 		}
 		if err != nil {
-			s.releaseDisks(c.ID)
+			s.releaseUses(c.ID, jobOwner)
 			s.dropVolume(v.Place, v.File, true)
 		}
 		return err

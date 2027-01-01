@@ -351,7 +351,7 @@ func TestContainerRuns(t *testing.T) {
 	if _, err := s.openContainer(101, s.store.Get().client(101).Containers[0]); err == nil || !strings.Contains(err.Error(), "in use by a container of client-100") {
 		t.Error(err)
 	}
-	s.releaseDisks(100)
+	s.releaseUses(100, s.store.Get().client(100).VM.UUID)
 	if n := len(s.store.Get().client(100).Uses); n != 2 {
 		t.Errorf("the container lost its disks with the VM: %d", n)
 	}

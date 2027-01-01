@@ -86,7 +86,9 @@ func (s *Server) busyWith(id int, vm bool) error {
 		return nil
 	case a.status.Install != nil && a.status.Install.State == proto.InstallRunning:
 		return errors.New("Windows is being installed on this client")
-	case vm && a.status.VM.State != proto.VMStopped:
+	case vm && len(a.status.Running()) > 1:
+		return errors.New("VMs are still running on this client")
+	case vm && len(a.status.Running()) == 1:
 		return errors.New("the VM is still running on this client")
 	case a.status.SAN.Connected() > 0:
 		return errors.New("other computers are connected to this client's drives over iSCSI")
@@ -253,6 +255,7 @@ func (s *Server) updateInventory(id int, inv *proto.Inventory) {
 			came, went = hardwareDiff(c.Inventory, inv), hardwareDiff(inv, c.Inventory)
 		}
 		c.Inventory, c.InventoryAt = inv, time.Now()
+		c.seen(inv)
 		st.followProfiles(c, true)
 		st.followCTProfiles(c)
 		return nil

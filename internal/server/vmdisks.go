@@ -253,7 +253,7 @@ func (s *Server) planDisk(st *State, c *Client, vm string, d proto.VMDisk) (*dis
 		return s.planClone(st, c, vm, d)
 	}
 	if d.Kind == proto.DiskDrive || d.Kind == proto.DiskLocal {
-		// Nobody else can reach it, and there is only one VM at a time.
+		// Only VMs of this client can reach it, see drivesFree.
 		if d.Kind == proto.DiskDrive {
 			return p, nil
 		}
@@ -349,11 +349,14 @@ func (c *Client) made(place, file string) bool {
 func (s *State) diskFree(client int, owner, key string) error {
 	for _, c := range s.Clients {
 		for _, u := range c.Uses {
-			if u.Key != key || u.ReadOnly || c.ID == client && sameOwner(u.VM, owner) {
+			if u.Key != key || u.ReadOnly || c.ID == client && u.VM == owner {
 				continue
 			}
 			if isCTOwner(u.VM) {
 				return fmt.Errorf("%s is in use by a container of %s", u.Label, c.Name)
+			}
+			if r := c.vmByUUID(u.VM); r != nil && len(c.MoreVMs) > 0 {
+				return fmt.Errorf("%s is in use by the VM %s of %s", u.Label, r.Name, c.Name)
 			}
 			return fmt.Errorf("%s is in use by the VM of %s", u.Label, c.Name)
 		}
@@ -361,13 +364,12 @@ func (s *State) diskFree(client int, owner, key string) error {
 	return nil
 }
 
-// sameOwner compares who uses disks. A client has one VM at a time, so whatever
-// an earlier one had is free again.
-func sameOwner(a, b string) bool { return a == b || !isCTOwner(a) && !isCTOwner(b) }
+// jobOwner has the disks that a job of the client works with while their VM is off.
+const jobOwner = ""
 
 // reserve makes sure that nobody else writes to these disks, and opens the
-// storages for the client. releaseUses undoes it. owner is the UUID of the VM
-// or ctOwner of a container, more is what else it needs meanwhile.
+// storages for the client. releaseUses undoes it. owner is the UUID of the VM,
+// ctOwner of a container or jobOwner, more is what else it needs meanwhile.
 func (s *Server) reserve(id int, owner string, plans []*diskPlan, more ...DiskUse) error {
 	st := s.store.Get()
 	uses := slices.Clone(more)
@@ -386,7 +388,11 @@ func (s *Server) reserve(id int, owner string, plans []*diskPlan, more ...DiskUs
 		p.use.VM = owner
 		uses = append(uses, *p.use)
 	}
+	inUse := s.diskOwners(id)
 	if err := s.store.Update(func(st *State) error {
+		if c := st.client(id); c != nil && !isCTOwner(owner) { // what an earlier VM had is free again
+			c.Uses = slices.DeleteFunc(c.Uses, func(u DiskUse) bool { return u.VM != owner && !inUse(u.VM) })
+		}
 		for _, u := range uses {
 			if err := st.diskFree(id, owner, u.Key); err != nil {
 				return err
@@ -396,7 +402,7 @@ func (s *Server) reserve(id int, owner string, plans []*diskPlan, more ...DiskUs
 		if c == nil {
 			return errors.New("no such client")
 		}
-		c.Uses = append(slices.DeleteFunc(c.Uses, func(u DiskUse) bool { return sameOwner(u.VM, owner) }), uses...)
+		c.Uses = append(slices.DeleteFunc(c.Uses, func(u DiskUse) bool { return u.VM == owner }), uses...)
 		return nil
 	}); err != nil {
 		return err
@@ -471,17 +477,14 @@ func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig, more ...DiskU
 	return out, nil
 }
 
-// releaseDisks is called when the VM of a client has ended.
-func (s *Server) releaseDisks(id int) { s.releaseUses(id, "") }
-
 // releaseAll is for a client that has started anew or is gone.
 func (s *Server) releaseAll(id int) {
 	s.release(id, func(DiskUse) bool { return true })
 }
 
-// releaseUses gives back what the VM or one container of a client had.
+// releaseUses gives back what one VM or container of a client had, or its job.
 func (s *Server) releaseUses(id int, owner string) {
-	s.release(id, func(u DiskUse) bool { return sameOwner(u.VM, owner) })
+	s.release(id, func(u DiskUse) bool { return u.VM == owner })
 }
 
 func (s *Server) release(id int, which func(DiskUse) bool) {
@@ -529,15 +532,14 @@ func (s *Server) isStarting(id int) bool {
 	return s.startingVM[id] > 0
 }
 
-// vmReport releases the disks when a client says that no VM runs.
+// vmReport releases the disks of VMs that a client does not run any more.
 func (s *Server) vmReport(id int, st *proto.Status) {
 	s.ctReport(id, st)
-	if st.VM.State == proto.VMStopped && !s.isStarting(id) {
-		if c := s.store.Get().client(id); c != nil && (c.usesVMDisk() || c.copying()) {
-			return
-		}
-		s.releaseDisks(id)
+	if c := s.store.Get().client(id); c == nil || c.usesVMDisk() || c.copying() || s.isStarting(id) {
+		return
 	}
+	inUse := s.diskOwners(id)
+	s.release(id, func(u DiskUse) bool { return !inUse(u.VM) })
 }
 
 // ---- storages that VMs write to ----
@@ -785,11 +787,7 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			return
 		}
 		in.ID, in.CDROM = r.PathValue("disk"), true
-		vm := s.store.Get().client(id).shownVM(s.hub.get(id)).ID
-		if q := r.URL.Query(); q.Has("vm") {
-			vm = q.Get("vm")
-		}
-		if err := s.changeMedia(id, vm, in); err != nil {
+		if err := s.changeMedia(id, s.pickVM(id, r), in); err != nil {
 			fail(w, err)
 			return
 		}
@@ -866,7 +864,7 @@ func (s *Server) changeMedia(id int, vm string, d proto.VMDisk) error {
 		if p.source != nil {
 			what = "Insert " + p.source.Label
 		}
-		if err := s.command(id, what, proto.CmdMedia, proto.ChangeMedia{Disk: d, Source: p.source}, 90*time.Second); err != nil {
+		if err := s.command(id, c.vmTask(what, vm), proto.CmdMedia, proto.ChangeMedia{VM: vm, Disk: d, Source: p.source}, 90*time.Second); err != nil {
 			return err
 		}
 	}
@@ -884,30 +882,16 @@ func (s *Server) changeMedia(id int, vm string, d proto.VMDisk) error {
 	return err
 }
 
-func (a *agentConn) vmRuns() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.status != nil && a.status.VM.State != proto.VMStopped
-}
-
-// runsOther tells that the client runs a VM, but not this one.
-func (a *agentConn) runsOther(vm string) bool {
-	id, runs := a.vmID()
-	return runs && id != vm
-}
-
-// vmNow is the VM that runs with what it was started with, or else the usual
-// one with what it will be started with.
-func (s *Server) vmNow(c *Client) (string, *proto.VMConfig) {
-	if a := s.hub.get(c.ID); a != nil {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.status != nil && a.status.VM.State != proto.VMStopped && a.status.VM.Config != nil {
-			return a.status.VM.VMID, a.status.VM.Config
-		}
+// vmNow is what a VM was started with, or else what it will be started with. It
+// is nil for one that does not exist.
+func (s *Server) vmNow(c *Client, vm string) *proto.VMConfig {
+	if x := s.hub.get(c.ID).runs(vm); x != nil && x.Config != nil {
+		return x.Config
 	}
-	r := c.usualVM()
-	return r.ID, r.Config
+	if r := c.vm(vm); r != nil {
+		return r.Config
+	}
+	return nil
 }
 
 // hasDisk is false for a file with a placeholder in its name that was never made.
@@ -968,13 +952,9 @@ func (s *Server) vmDisk(st *State, c *Client, drive string) (*proto.VMDisk, stri
 	if !ok {
 		return nil, "", nil
 	}
-	now, cfg := s.vmNow(c)
-	r := c.vm(vm)
-	if vm != now {
-		if r == nil {
-			return nil, "", errors.New("that VM does not exist any more")
-		}
-		cfg = r.Config
+	cfg, r := s.vmNow(c, vm), c.vm(vm)
+	if cfg == nil {
+		return nil, "", errors.New("that VM does not exist any more")
 	}
 	what := "VM disk " + id
 	if r != nil && len(c.MoreVMs) > 0 {
@@ -1051,25 +1031,28 @@ type vmDiskView struct {
 	CT    string `json:"container,omitempty"` // the container that it belongs to
 }
 
-// vmDiskViews lists the disks of all VMs and containers of a client. The VM that runs comes
-// first, because the others need it to be off.
+// vmDiskViews lists the disks of all VMs and containers of a client. Those of VMs that run
+// come first.
 func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 	out := []vmDiskView{}
-	now, cfg := s.vmNow(c)
 	a := s.hub.get(c.ID)
-	runs := a != nil && a.vmRuns()
-	add := func(vm string, cfg *proto.VMConfig) {
-		for _, d := range copyable(cfg) {
+	add := func(vm string) {
+		for _, d := range copyable(s.vmNow(c, vm)) {
 			path := vmDiskPath(vm, d.ID)
 			if _, name, err := s.vmDisk(st, c, path); err == nil {
-				out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name, runs && vm == now, c.hasDisk(&d), ""})
+				out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name, a.runs(vm) != nil, c.hasDisk(&d), ""})
 			}
 		}
 	}
-	add(now, cfg)
+	l := a.running()
+	for _, x := range l {
+		if c.vm(x.VMID) != nil {
+			add(x.VMID)
+		}
+	}
 	for _, r := range c.vms() {
-		if r.ID != now {
-			add(r.ID, r.Config)
+		if a.runs(r.ID) == nil {
+			add(r.ID)
 		}
 	}
 	for _, x := range c.Containers {

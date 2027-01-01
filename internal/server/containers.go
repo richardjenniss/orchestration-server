@@ -30,6 +30,7 @@ type ClientCT struct {
 	ID      string         `json:"id"`
 	Name    string         `json:"name"`
 	Profile bool           `json:"profile,omitempty"` // it follows the profile with this ID
+	Screen  string         `json:"screen,omitempty"`  // this client's own size in place of the profile's
 	Config  proto.CTConfig `json:"config"`
 }
 
@@ -171,7 +172,11 @@ func checkCT(st *State, c *Client, v, old *proto.CTConfig, password string) erro
 	if (v.Desktop || v.Packages != "") && !t.Apt {
 		return errors.New("a desktop and extra packages need a template with Debian or Ubuntu")
 	}
-	if v.Screen = cmp.Or(v.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
+	size := proto.ScreenAuto
+	if old != nil {
+		size = cmp.Or(old.Screen, proto.DefaultScreen)
+	}
+	if v.Screen = cmp.Or(v.Screen, size); !proto.ValidScreen(v.Screen) {
 		return errors.New("unknown screen size")
 	}
 	if v.User = cmp.Or(v.User, "user"); !ctUserRE.MatchString(v.User) || v.User == "root" {
@@ -358,6 +363,7 @@ func (s *State) followCTProfiles(c *Client) {
 	for _, x := range c.Containers {
 		if p := s.ctProfile(x.ID); x.Profile && p != nil {
 			x.Name, x.Config = p.Name, c.deriveCT(p, &x.Config)
+			x.Config.Screen = cmp.Or(x.Screen, x.Config.Screen)
 		}
 	}
 }
@@ -450,7 +456,7 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 	}
 	p := diskPlan{use: &use, source: &proto.DiskSource{Label: t.Name, File: t.File, ReadOnly: true}}
 	s.complete(st, &p)
-	return &proto.StartCT{ID: x.ID, Name: x.Name, Host: ctHost(c, x.Name), Config: x.Config, Template: p.source, Source: src[x.Config.Disk.ID], Layout: c.Console.Layout}, nil
+	return &proto.StartCT{ID: x.ID, Name: x.Name, Host: ctHost(c, x.Name), Config: x.Config, Template: p.source, Source: src[x.Config.Disk.ID], Layout: c.Console.Layout, Monitor: c.LastMonitor}, nil
 }
 
 func (s *Server) startContainer(id int, ct string) error {

@@ -29,7 +29,7 @@ func TestVMSet(t *testing.T) {
 	b, _ := s.get("v0000000b")
 	run := func(v *vmManager, ago time.Duration) {
 		v.q, v.since = &qmp{}, time.Now().Add(-ago)
-		v.st.State, v.cfg = proto.VMRunning, &proto.VMConfig{Disks: []proto.VMDisk{{Path: "/dev/" + v.vmID}}}
+		v.st.State, v.cfg = proto.VMRunning, &proto.VMConfig{Disks: []proto.VMDisk{{Kind: proto.DiskDrive, Path: "/dev/" + v.vmID}, {Kind: proto.DiskLocal, Path: "/dev/files", File: v.vmID + ".qcow2"}}}
 	}
 	if s.onMonitor() != nil || s.off() != nil {
 		t.Error("nothing runs yet")
@@ -67,6 +67,12 @@ func TestVMSet(t *testing.T) {
 	}
 	if e := start(true, "/dev/p0000000a"); !strings.Contains(e, "has the drive") {
 		t.Error(e)
+	}
+	if e := start(true, "/dev/files"); !strings.Contains(e, "has the drive") {
+		t.Error("a drive with the disk file of another VM:", e)
+	}
+	if err := s.start(&proto.StartVM{VMID: "v0000000c", Several: true, Config: proto.VMConfig{Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskLocal, Path: "/dev/files", File: "P0000000a.qcow2"}}}}); err == nil || !strings.Contains(err.Error(), "has the disk file") {
+		t.Error(err)
 	}
 }
 

@@ -291,7 +291,20 @@ func (a *agentConn) vmState() string {
 	if a.status == nil {
 		return ""
 	}
+	for _, x := range a.status.Running() {
+		if x.State != proto.VMPaused {
+			return x.State
+		}
+	}
 	return a.status.VM.State
+}
+
+// theirVM names the running VMs of a client for a plan.
+func (a *agentConn) theirVM(one, many string) string {
+	if len(a.running()) > 1 {
+		return many
+	}
+	return one
 }
 
 // bulkPlan tells before a command what it means for one client.
@@ -328,7 +341,7 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 				return "", err
 			}
 			if vm {
-				parts = append(parts, "its VM shuts down first")
+				parts = append(parts, a.theirVM("its VM shuts down first", "its VMs shut down first"))
 			}
 			if s.desktopBusy(c.ID) != nil {
 				parts = append(parts, "its remote desktop is disconnected")
@@ -374,19 +387,19 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 		if err := a.occupied(); err != nil {
 			return "", err
 		}
-		what := "Starts its VM"
+		what, want := "Starts its VM", c.usualVM().ID
 		if id, ok := strings.CutPrefix(r.Choice, choiceVM); ok {
 			x := *c // what is added here goes nowhere
 			x.MoreVMs = slices.Clone(c.MoreVMs)
 			if _, err := st.addProfile(&x, id); err != nil {
 				return "", err
 			}
-			what = "Starts " + x.vm(id).Name
-			if now, runs := a.vmID(); runs && now != id {
+			what, want = "Starts "+x.vm(id).Name, id
+			if vm && a.runs(id) == nil && !c.Several {
 				return what + ", the VM that runs now shuts down first", nil
 			}
 		}
-		if vm {
+		if a.runs(want) != nil || vm && !c.Several {
 			return "Its VM runs already", nil
 		}
 		return what, nil
@@ -555,28 +568,38 @@ func (s *Server) until(ctx context.Context, limit time.Duration, f func() bool) 
 	}
 }
 
-// vmDown shuts a VM down properly. Only with force it is stopped in the end.
-func (s *Server) vmDown(ctx context.Context, id int, force bool, step func(string)) error {
+// vmDown shuts the VMs of a client down properly, or only the one that is given.
+// Only with force they are stopped in the end.
+func (s *Server) vmDown(ctx context.Context, id int, force bool, step func(string), only ...string) error {
+	left := func() []proto.VMStatus {
+		return slices.DeleteFunc(s.hub.get(id).running(), func(x proto.VMStatus) bool { return len(only) > 0 && !slices.Contains(only, x.VMID) })
+	}
 	stopped := func() bool {
 		a := s.hub.get(id)
-		return a != nil && a.vmState() == proto.VMStopped
+		return a != nil && a.vmState() != "" && len(left()) == 0
 	}
-	a := s.hub.get(id)
-	if a == nil {
+	if s.hub.get(id) == nil {
 		return errOffline
 	}
 	if stopped() {
 		return nil
 	}
-	if a.vmState() == proto.VMPaused {
-		if !force {
-			return errors.New("its VM is paused, so it can't shut down")
+	paused := slices.ContainsFunc(left(), func(x proto.VMStatus) bool { return x.State == proto.VMPaused })
+	if paused && !force {
+		return errors.New("its VM is paused, so it can't shut down")
+	}
+	asked := false
+	for _, x := range left() {
+		if x.State == proto.VMPaused {
+			continue
 		}
-	} else {
 		step("Shutting down the VM")
-		if err := s.command(id, "Shut down VM", proto.CmdVMShutdown, nil, 30*time.Second); err != nil {
+		if err := s.vmCommand(id, x.VMID, "Shut down VM", proto.CmdVMShutdown); err != nil {
 			return err
 		}
+		asked = true
+	}
+	if asked {
 		if ok, err := s.until(ctx, s.waits.shutdown, stopped); ok || err != nil {
 			return err
 		}
@@ -585,8 +608,10 @@ func (s *Server) vmDown(ctx context.Context, id int, force bool, step func(strin
 		}
 	}
 	step("Stopping the VM")
-	if err := s.command(id, "Stop VM", proto.CmdVMStop, nil, 30*time.Second); err != nil {
-		return err
+	for _, x := range left() {
+		if err := s.vmCommand(id, x.VMID, "Stop VM", proto.CmdVMStop); err != nil {
+			return err
+		}
 	}
 	ok, err := s.until(ctx, 30*time.Second, stopped)
 	if err == nil && !ok {
@@ -623,7 +648,6 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 			return err
 		}
 		vm := c.usualVM().ID
-		now, runs := a.vmID()
 		if p, ok := strings.CutPrefix(r.Choice, choiceVM); ok {
 			if c.vm(p) == nil {
 				err := s.store.Update(func(st *State) error {
@@ -641,14 +665,13 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 				s.menuChanged(id)
 			}
 			vm = p
-			if runs && now != vm {
+			if a.vmRuns() && a.runs(vm) == nil && !c.Several {
 				if err := s.vmDown(ctx, id, r.Force, step); err != nil {
 					return err
 				}
-				runs = false
 			}
 		}
-		if runs {
+		if a.runs(vm) != nil || a.vmRuns() && !c.Several {
 			step("It was running already")
 			return nil
 		}
@@ -706,7 +729,9 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 		}
 		var err error
 		if r.Action == bulkVMStop {
-			err = s.command(id, "Stop VM", proto.CmdVMStop, nil, 30*time.Second)
+			for _, x := range a.running() {
+				err = errors.Join(err, s.vmCommand(id, x.VMID, "Stop VM", proto.CmdVMStop))
+			}
 		} else {
 			err = s.vmDown(ctx, id, r.Force, step)
 		}
@@ -785,8 +810,7 @@ func (s *Server) awaitVM(ctx context.Context, c *Client, vm *vmRef, step func(st
 			copies = true
 			return true
 		}
-		id, runs := a.vmID()
-		return runs && id == vm.ID
+		return a.runs(vm.ID) != nil
 	})
 	if err == nil && !ok {
 		err = fmt.Errorf("it runs the QEMU hypervisor, but the VM %s did not start. The task list below says why", vm.Name)

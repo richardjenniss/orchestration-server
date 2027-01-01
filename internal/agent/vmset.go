@@ -127,7 +127,7 @@ func (s *vmSet) start(in *proto.StartVM) error {
 	if err != nil {
 		return err
 	}
-	var taken []string
+	var taken []proto.VMDisk
 	for _, x := range s.running() {
 		if x == v {
 			continue
@@ -135,19 +135,22 @@ func (s *vmSet) start(in *proto.StartVM) error {
 		if !in.Several {
 			return errors.New("another VM is running on this client")
 		}
-		taken = append(taken, x.drives()...)
+		x.mu.Lock()
+		if x.cfg != nil {
+			taken = append(taken, x.cfg.Disks...)
+		}
+		x.mu.Unlock()
 	}
 	for _, d := range in.Config.Disks {
-		dev := d.Path
-		if src := in.Sources[d.ID]; d.Kind == proto.DiskLocal && src != nil {
-			dev = src.Device
-		}
-		if dev == "" || d.Empty() {
-			continue
-		}
 		for _, t := range taken {
-			if sameDrive(dev, t) {
-				return fmt.Errorf("another running VM has the drive %s", filepath.Base(wholeDrive(t)))
+			if d.Path == "" || t.Path == "" || !sameDrive(d.Path, t.Path) {
+				continue
+			}
+			if d.Kind == proto.DiskDrive || t.Kind == proto.DiskDrive {
+				return fmt.Errorf("another running VM has the drive %s", filepath.Base(wholeDrive(t.Path)))
+			}
+			if !(d.CDROM && t.CDROM) && d.Path == t.Path && strings.EqualFold(d.File, t.File) {
+				return fmt.Errorf("another running VM has the disk file %s", d.File)
 			}
 		}
 	}

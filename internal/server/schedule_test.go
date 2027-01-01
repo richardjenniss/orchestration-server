@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -356,14 +357,10 @@ func TestBackupOfOtherVM(t *testing.T) {
 	if len(views) != 2 || !views[0].Live || views[1].Live || views[1].Path != "vm:disk0" || views[0].Path != "vm:p00000001/disk0" || views[0].ID != "p00000001-disk0" || !strings.Contains(views[0].Label, "b.qcow2") {
 		t.Fatalf("%+v", views)
 	}
-	in := backupRequest{Drive: "vm:disk0", Target: "storage:s00000001", File: "a.img.zst", Method: image.DD, Command: "x"}
-	if err := s.startDriveJob(100, driveRequest{Backup: &in}); err == nil || !strings.Contains(err.Error(), "another VM") {
-		t.Errorf("a disk of a VM that does not run: %v", err)
-	}
-	in.Drive = views[0].Path
+	in := backupRequest{Drive: views[0].Path, Target: "storage:s00000001", File: "a.img.zst", Method: image.DD, Command: "x"}
 	go s.startDriveJob(100, driveRequest{Backup: &in})
 	var got proto.StartBackup
-	if n := pc.command(&got); n != proto.CmdBackup || got.VMDisk.Drive != in.Drive || got.VMDisk.Disk.File != "b.qcow2" {
+	if n := pc.command(&got); n != proto.CmdBackup || got.VMDisk.Drive != in.Drive || got.VMDisk.VM != "p00000001" || got.VMDisk.Source != nil || got.VMDisk.Disk.File != "b.qcow2" {
 		t.Fatalf("%s %+v", n, got)
 	}
 
@@ -380,7 +377,7 @@ func TestBackupOfOtherVM(t *testing.T) {
 		t.Fatal(n)
 	}
 	report(proto.VMStopped)
-	if err := <-done; err != nil || v.VM != "p00000001" {
+	if err := <-done; err != nil || !slices.Equal(v.VMs, []string{"p00000001"}) {
 		t.Fatalf("%v %+v", err, v)
 	}
 	go s.giveBack(100, &v, func() {})
@@ -390,8 +387,8 @@ func TestBackupOfOtherVM(t *testing.T) {
 	}
 }
 
-// A schedule copies the disk of the VM that runs first, and shuts it down for
-// the disks of the others. A VM that was never started has nothing to copy.
+// A schedule copies the disk of the VM that runs first. It goes on during the
+// backup of the others. A VM that was never started has nothing to copy.
 func TestScheduleOfManyVMs(t *testing.T) {
 	s, url, dir, id := schedServer(t)
 	vm := func(id, file string) *ClientVM {
@@ -427,15 +424,8 @@ func TestScheduleOfManyVMs(t *testing.T) {
 		report(state, &proto.JobStatus{ID: in.ID, Kind: proto.JobBackup, State: proto.JobPassed, Bytes: 5})
 	}
 	backup("vm:p00000001/disk0", proto.VMRunning, false)
-	if n := pc.command(&struct{}{}); n != proto.CmdVMShutdown {
-		t.Fatal(n)
-	}
-	report(proto.VMStopped, &proto.JobStatus{})
-	backup("vm:disk0", proto.VMStopped, true)
-	var start proto.StartVM
-	if n := pc.command(&start); n != proto.CmdVMStart || start.VMID != "p00000001" {
-		t.Fatalf("%s %q", n, start.VMID)
-	}
+	report(proto.VMRunning, &proto.JobStatus{})
+	backup("vm:disk0", proto.VMRunning, true)
 	until(t, "not finished", func() bool { return s.store.Get().run(run).State == proto.JobPassed })
 	if l := s.store.Get().run(run).Items; len(l) != 2 {
 		t.Errorf("%d backups", len(l))

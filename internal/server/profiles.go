@@ -15,7 +15,8 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
-// A client has one or more VMs and runs one of them at a time. The first is
+// A client has one or more VMs and runs one of them at a time, or several, see
+// several.go. The first is
 // Client.VM, which is always there. The others are in Client.MoreVMs, and some
 // of them come from a profile that many clients share.
 
@@ -30,6 +31,7 @@ type ClientVM struct {
 	ID      string         `json:"id"`
 	Name    string         `json:"name"`
 	Profile bool           `json:"profile,omitempty"` // it follows the profile with this ID
+	Screen  string         `json:"screen,omitempty"`  // this client's own size in place of the profile's
 	Config  proto.VMConfig `json:"config"`
 	NVRAM   []byte         `json:"nvram,omitempty"`
 }
@@ -53,6 +55,7 @@ type vmRef struct {
 	ID      string // empty for the first one
 	Name    string
 	Profile bool
+	Screen  string
 	Config  *proto.VMConfig
 	NVRAM   *[]byte
 }
@@ -67,7 +70,7 @@ func (r vmRef) choice() string {
 func (c *Client) vms() []vmRef {
 	l := []vmRef{{Name: cmp.Or(c.VMName, firstVMName), Config: &c.VM, NVRAM: &c.NVRAM}}
 	for _, v := range c.MoreVMs {
-		l = append(l, vmRef{v.ID, v.Name, v.Profile, &v.Config, &v.NVRAM})
+		l = append(l, vmRef{v.ID, v.Name, v.Profile, v.Screen, &v.Config, &v.NVRAM})
 	}
 	return l
 }
@@ -101,7 +104,8 @@ func (c *Client) usualVM() *vmRef {
 	return c.vm("")
 }
 
-// shownVM is the one that runs, or else the usual one.
+// shownVM is the one that runs, or else the usual one. Of several, it is the one
+// on the monitor.
 func (c *Client) shownVM(a *agentConn) *vmRef {
 	if a != nil {
 		if id, runs := a.vmID(); runs {
@@ -117,7 +121,7 @@ func (c *Client) shownVM(a *agentConn) *vmRef {
 func (a *agentConn) vmID() (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.status == nil || a.status.VM.State == proto.VMStopped {
+	if len(a.status.Running()) == 0 {
 		return "", false
 	}
 	return a.status.VM.VMID, true
@@ -185,6 +189,9 @@ func (c *Client) dropVM(id string) {
 	}
 	if c.Back != nil && c.Back.Choice == gone {
 		c.Back.Choice = OrchHypervisor
+	}
+	if c.MonitorVM == gone {
+		c.MonitorVM = ""
 	}
 }
 
@@ -291,11 +298,20 @@ func (s *State) followProfiles(c *Client, keepDiscs bool) {
 	for _, v := range c.MoreVMs {
 		if p := s.profile(v.ID); v.Profile && p != nil {
 			v.Name, v.Config = p.Name, c.derive(p, &v.Config, keepDiscs)
+			v.Config.Screen = cmp.Or(v.Screen, v.Config.Screen)
 			if v.Config.Firmware == "bios" {
 				v.NVRAM = nil
 			}
 		}
 	}
+}
+
+// profileScreen is the size of a profile's screen when a request leaves it out.
+func (s *State) profileScreen(id string) string {
+	if p := s.profile(id); p != nil {
+		return cmp.Or(p.Config.Screen, proto.DefaultScreen)
+	}
+	return proto.ScreenAuto
 }
 
 func (s *State) putProfile(p *Profile) error {
@@ -315,7 +331,7 @@ func (s *State) putProfile(p *Profile) error {
 	if v.Firmware != "bios" && v.Firmware != "uefi" {
 		return errors.New("firmware must be BIOS or UEFI")
 	}
-	if v.Screen = cmp.Or(v.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
+	if v.Screen = cmp.Or(v.Screen, s.profileScreen(p.ID)); !proto.ValidScreen(v.Screen) {
 		return errors.New("unknown screen size")
 	}
 	if v.Disks == nil {
@@ -411,12 +427,14 @@ type vmView struct {
 	Choice    string            `json:"choice"`
 	Config    proto.VMConfig    `json:"config"`
 	DiskNames map[string]string `json:"diskNames"`
+	HasNVRAM  bool              `json:"hasNvram"`
+	OwnScreen string            `json:"ownScreen"` // see ClientVM.Screen
 }
 
 func (s *State) vmViews(c *Client) []vmView {
 	var out []vmView
 	for _, r := range c.vms() {
-		out = append(out, vmView{r.ID, r.Name, r.Profile, r.choice(), *r.Config, s.diskLabels(c, r.Config)})
+		out = append(out, vmView{r.ID, r.Name, r.Profile, r.choice(), *r.Config, s.diskLabels(c, r.Config), len(*r.NVRAM) > 0, r.Screen})
 	}
 	return out
 }
@@ -433,10 +451,9 @@ func (s *Server) runsVM(client int, vm string) bool {
 		if c == nil || c.vm(vm) == nil {
 			return false
 		}
-		return slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.VM == "" || u.VM == c.vm(vm).Config.UUID })
+		return slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.VM == jobOwner || u.VM == c.vm(vm).Config.UUID })
 	}
-	id, runs := a.vmID()
-	return runs && id == vm
+	return a.runs(vm) != nil
 }
 
 // ownFiles are the disk files on storages that belong to one VM of a client.
@@ -846,6 +863,9 @@ func (s *Server) menuPicked(id int, entry string) {
 	switch r, x := c.vmOf(entry), c.ctOf(entry); {
 	case r != nil:
 		err = s.startVMByID(id, r.ID)
+		if a := s.hub.get(id); a != nil && a.counted.CompareAndSwap(true, false) {
+			s.startOthers(id, r.ID)
+		}
 	case showsDesktop(entry):
 		err = s.startDesktop(id, entry)
 	case x != nil && s.runsCT(id, x.ID):
