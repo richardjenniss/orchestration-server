@@ -49,8 +49,10 @@ type storageManager struct {
 	mu   sync.Mutex
 	live map[string]*StorageLive
 
+	syncMu  sync.RWMutex // held for reading while a storage is looked at
 	writeMu sync.Mutex
 	holds   map[string]int // how many are writing to a storage now
+	paused  string         // the storage whose drive is being checked
 }
 
 func newStorageManager(base string, sys *System) *storageManager {
@@ -131,6 +133,11 @@ func (g *storageManager) check(st *Storage, c Settings) *StorageLive {
 	l := &StorageLive{ISOs: []ISOFile{}, ViaServer: st.Relay}
 	dir := filepath.Join(g.base, st.ID)
 	fail := func(err error) *StorageLive { l.Error = err.Error(); return l }
+	g.syncMu.RLock()
+	defer g.syncMu.RUnlock()
+	if g.paused == st.ID {
+		return fail(errors.New("the drive is being checked"))
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fail(err)
 	}
@@ -167,7 +174,7 @@ func (g *storageManager) mount(st *Storage, dir string, c Settings) error {
 				g.unexport(dir, c)
 				g.sys.run("umount", "-l", dir)
 			}
-			return errors.New("the USB drive is not plugged in")
+			return errors.New("not connected. Plug the drive in, any port will do")
 		}
 		if mounted {
 			// A drive that was pulled and put back leaves a dead mount behind.
@@ -347,6 +354,53 @@ func parseUSB(b []byte) ([]USBPartition, error) {
 		}
 	}
 	return res, nil
+}
+
+// freeName makes sure that no other storage has this one's name.
+func (s *State) freeName(st *Storage) error {
+	for _, x := range s.Storages {
+		if x.ID != st.ID && strings.EqualFold(x.Name, st.Name) {
+			return errors.New("another storage already has that name")
+		}
+	}
+	return nil
+}
+
+// addStorage saves a checked storage under a new ID.
+func (s *Server) addStorage(st *Storage) error {
+	st.ID = "s" + randomHex(4)
+	err := s.store.Update(func(x *State) error {
+		if err := x.freeName(st); err != nil {
+			return err
+		}
+		x.Storages = append(x.Storages, st)
+		return nil
+	})
+	if err == nil {
+		s.changed()
+		s.storage.Kick()
+	}
+	return err
+}
+
+// pause keeps a drive unmounted until resume. It fails while someone writes.
+func (g *storageManager) pause(id string) bool {
+	if g.held(id) {
+		return false
+	}
+	g.syncMu.Lock() // waits for a check that is running
+	g.paused = id
+	g.syncMu.Unlock()
+	g.mu.Lock()
+	g.live[id] = &StorageLive{ISOs: []ISOFile{}, Error: "the drive is being checked"}
+	g.mu.Unlock()
+	return true
+}
+
+func (g *storageManager) resume() {
+	g.syncMu.Lock()
+	g.paused = ""
+	g.syncMu.Unlock()
 }
 
 var fsUUIDRE = regexp.MustCompile(`^[0-9A-Za-z-]{4,64}$`)

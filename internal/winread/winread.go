@@ -130,9 +130,9 @@ func Read(root string) (w proto.Windows, notes []string, err error) {
 
 	id, _ := nt.Value("DigitalProductId")
 	w.Keys = rankKeys([]proto.ProductKey{
-		{Source: "installed", Key: decodeKey(id.Data)},
-		{Source: "firmware of the PC", Key: firmwareKey(firmwareSL)},
-		{Source: "registry backup", Key: soft.Key(currentNT + `\SoftwareProtectionPlatform`).Text("BackupProductKeyDefault")}})
+		{Source: "built into the PC", Key: FirmwareKey()},
+		{Source: "registry of this Windows", Key: decodeKey(id.Data)},
+		{Source: "backup in the registry", Key: soft.Key(currentNT + `\SoftwareProtectionPlatform`).Text("BackupProductKeyDefault")}})
 
 	apps := append(software(soft.Key(uninstall)), software(soft.Key(wow+uninstall))...)
 	users := Path(root, "Users")
@@ -230,13 +230,20 @@ var (
 	keyInDumpR = regexp.MustCompile(`[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}`)
 )
 
-// firmwareKey is the key that the PC's maker stored in its firmware.
+// FirmwareKey is the key that the PC's maker stored in its firmware, or nothing.
+func FirmwareKey() string { return firmwareKey(firmwareSL) }
+
+// Generic tells whether a key is one of Microsoft's default keys, which are the
+// same on every machine and don't activate Windows.
+func Generic(key string) bool { return len(key) == 29 && slices.Contains(generic, key[24:]) }
+
 func firmwareKey(table string) string {
 	b, _ := os.ReadFile(table)
 	return string(keyInDumpR.Find(b))
 }
 
-// rankKeys drops duplicates and puts the generic keys last.
+// rankKeys drops duplicates and puts the generic keys last. The first one is
+// what GLPI gets, unless somebody picks another.
 func rankKeys(in []proto.ProductKey) []proto.ProductKey {
 	out := []proto.ProductKey{}
 	for _, k := range in {
@@ -244,7 +251,7 @@ func rankKeys(in []proto.ProductKey) []proto.ProductKey {
 		if !keyRE.MatchString(k.Key) || slices.ContainsFunc(out, func(x proto.ProductKey) bool { return x.Key == k.Key }) {
 			continue
 		}
-		k.Generic = slices.Contains(generic, k.Key[24:])
+		k.Generic = Generic(k.Key)
 		out = append(out, k)
 	}
 	slices.SortStableFunc(out, func(a, b proto.ProductKey) int {

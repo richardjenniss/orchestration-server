@@ -63,20 +63,22 @@ export const bootMenu = {
         }, '', { 'data-k': 'unset' })) : 'Not set'], ...bootFacts(c).slice(2),
         ['Boot file', h('div', { class: 'mono' }, c.bootFiles.map(f => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + f)))]])),
         up(c) ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
-        const key = JSON.stringify([b.choices, c.orchestration, !!c.san, up(c), !!c.inventory]);
+        const key = JSON.stringify([b.choices, c.orchestration, c.vm.autoStart, !!c.san, up(c), !!c.inventory]);
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
         const radio = (name, value, label, hint, on) => h('label', { class: 'check' }, h('input', { type: 'radio', name, value, checked: on }), h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
+        const auto = check('Start the VM when this client starts', c.vm.autoStart);
+        const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return x.id === 'qemu-hypervisor' ? h('div', { class: 'beside' }, r, auto) : r; };
         const groups = [...new Set(b.choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
-          b.choices.filter(x => x.group === g).map(x => radio('choice', x.id, x.name, x.hint, x.id === c.orchestration))));
+          b.choices.filter(x => x.group === g).map(row)));
         const hours = h('fieldset', { class: 'choices' }, h('legend', {}, 'When'), radio('when', 'every', 'Every start', '', true), radio('when', 'next', 'Next start only', 'The start after that is the usual one again.'));
         let now = false;
         const f = form([groups, hours, h('p', { class: 'muted' }, 'If a drive can\'t be started, the client starts the hypervisor, so that you can still reach it. The client\'s BIOS must start from the network or the iPXE drive first.')], async () => {
           const choice = f.elements.choice.value, once = f.elements.when.value === 'next', go = now;
           now = false;
           if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/san`; return toast('Choose the drives to export first'); }
-          await api('POST', `/clients/${c.id}/boot`, { choice, once });
+          await api('POST', `/clients/${c.id}/boot`, { choice, once, autoStart: auto.input.checked });
           delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
           if (go) await restart(c, refresh); else refresh();
         }, 'Save', up(c) ? [button('Save and restart client', () => { now = true; f.requestSubmit(); })] : []);

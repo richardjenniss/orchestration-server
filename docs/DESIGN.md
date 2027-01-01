@@ -45,6 +45,20 @@ LIO has no limit of one computer per target. The agent looks once a second: whil
 one may log in. Two computers that connect within the same second can both get in. After a computer lost its power,
 the drive is locked until LIO notices, which can take about half a minute.
 
+## Storage on the server
+
+A drive is found by the identifier of its file system (UUID), so its port and its letter don't matter. Every storage
+is mounted read-only under `/srv/storage/<id>`. Whoever writes, an upload or a backup, calls `hold`, which makes it
+writable until the last one calls `release`. So a power cut or a pulled plug does no harm most of the time.
+
+If it happens while something is written, NTFS refuses to be writable until it is checked. **Check** runs `ntfsfix`,
+`e2fsck` or `fsck.vfat`. A half-written upload never shows up: it has a hidden name until it is complete, and the
+next upload to that folder removes it.
+
+Before a drive is changed, the server compares model, serial number and size with what the administrator saw. It
+never changes the drive it runs from, iPXE drives, and drives with something mounted that is not a storage.
+New drives get a GPT. Partitions that are added to an older drive keep its kind of table.
+
 ## Connections
 
 The agent always dials the server, never the other way round. Commands, status and the VNC screen all use
@@ -126,13 +140,20 @@ the key is typed then.
 ## The VM's screen at the client
 
 The agent shows it, there is no graphics system on the client. It connects to QEMU's VNC server like the web
-console does and draws into the Linux framebuffer, scaled if the sizes differ. The VM starts with the monitor's
-resolution. It reads the keyboard, mouse and touchpad from `/dev/input` and sends them to QEMU. While the VM is on
+console does and draws into the Linux framebuffer, scaled if the sizes differ. It reads the keyboard, mouse and touchpad from `/dev/input` and sends them to QEMU. While the VM is on
 the monitor, the agent holds these devices alone, so nothing typed for the VM reaches the client's Linux.
 
 The picture has the resolution that the firmware or the kernel's driver set. There is no graphics acceleration
 and no video card passthrough. The VM's sound goes to the client's speakers or headphones through ALSA. Sound over HDMI or
 DisplayPort may stay silent, and the microphone is not connected.
+
+## The size of the VM's screen
+
+QEMU's standard graphics card tells the VM about a monitor (EDID) whose best size is the one chosen on the Hardware
+page. UEFI firmware and Linux follow it. The card reads the size only when QEMU starts, so a change waits for the VM's
+next start, and a restart inside the VM doesn't apply it. The system in the VM can still choose another size. The
+card's widths are multiples of 8, which makes 1366 x 768 a picture of 1360 x 768. The agent asks QEMU every few seconds
+for the size in use. The web console scales the picture with noVNC, which also converts the mouse position.
 
 ## Typing text
 
@@ -239,6 +260,9 @@ while its drives are not in use by a VM, test, backup, restore or iSCSI, the Win
 loop device and is mounted read-only for a moment, so the drive can't change. A BitLocker drive is opened with the
 saved recovery key, or one typed for this time.
 
+The product key comes from the PC's firmware (the ACPI table `MSDM`). Only if there is none, or a generic one, the key
+in the registry of the installed Windows comes first. The preview names the source and offers the others.
+
 An existing computer is found by its serial number or UUID, a network device by its serial number or name. The
 server looks again right before it writes, and stops if GLPI changed since the preview. An update brings parts,
 ports, volumes and software in line one by one. What GLPI has and the machine doesn't is reported and stays, unless
@@ -299,6 +323,8 @@ same drive normally leaves that area alone, and the server finds its settings ag
 - BitLocker recovery keys are stored readable in the save area, because the server uses them without anyone there.
   A settings backup contains them only when it has a password, which encrypts the whole file (AES-256-GCM, with a
   key made by Argon2id). Deleting a client deletes the keys of its drives.
+- The product key built into a PC is stored readable with its hardware list. The web interface gets it only when
+  somebody presses **Show key** or sends the client to GLPI, and a settings backup contains it only when it has a password.
 - Anyone at the client can use the VM on its monitor and keyboard. Turn that off under **Monitor and sound** in the
   client's console if they shouldn't.
 - Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
