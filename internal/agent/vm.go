@@ -102,7 +102,12 @@ func (v *vmManager) recover() {
 	if b, err := os.ReadFile(v.file("session.json")); err == nil {
 		json.Unmarshal(b, &v.session)
 	}
-	if err := v.attach(&cfg); err != nil {
+	err = v.attach(&cfg)
+	for i := 0; err != nil && v.pid() > 0 && i < 10; i++ { // QEMU can be waiting for a disk on the network
+		time.Sleep(time.Second)
+		err = v.attach(&cfg)
+	}
+	if err != nil {
 		v.cleanup()
 		v.endInstall()
 		return
@@ -111,19 +116,23 @@ func (v *vmManager) recover() {
 }
 
 func (v *vmManager) attach(cfg *proto.VMConfig) error {
+	// Each of QEMU's sockets serves one connection at a time.
+	v.mu.Lock()
+	if v.input != nil {
+		v.input.c.Close()
+	}
+	v.mu.Unlock()
 	q, err := dialQMP(v.file("qmp.sock"), v.event)
 	if err != nil {
 		return err
 	}
 	input, err := dialQMP(v.file("input.sock"), func(string) {})
 	if err != nil {
-		log.Print("input: ", err) // the VM comes from an older agent, or QEMU just ended
+		q.c.Close()
+		return err
 	}
 	q.call("qom-set", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats-polling-interval", "value": 2})
 	v.mu.Lock()
-	if v.input != nil {
-		v.input.c.Close()
-	}
 	v.q, v.cfg, v.rates, v.input = q, cfg, map[string]*rate{}, input
 	v.unlock, v.armed = nil, time.Now().Add(unlockWindow)
 	v.width, v.height = 0, 0
@@ -133,8 +142,9 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 	go v.watchUnlock(q)
 	go func() {
 		<-q.done
-		// The connection can drop without QEMU ending. Try to get it back.
-		if v.pid() > 0 {
+		// The connection can drop without QEMU ending. QEMU does not answer while
+		// it waits for a disk on the network, so that can take a while.
+		for v.pid() > 0 {
 			time.Sleep(time.Second)
 			if v.pid() > 0 && v.attach(cfg) == nil {
 				return
@@ -222,12 +232,13 @@ func (v *vmManager) stop() error {
 		return err
 	}
 	q.call("quit", nil) // the answer can get lost as QEMU ends
-	select {
-	case <-q.done:
-	case <-time.After(10 * time.Second):
-		exec.Command("systemctl", "kill", "-s", "KILL", vmUnit+".service").Run()
-		<-q.done
+	for i := 0; i < 100 && v.pid() > 0; i++ {
+		time.Sleep(100 * time.Millisecond)
 	}
+	if v.pid() > 0 {
+		exec.Command("systemctl", "kill", "-s", "KILL", vmUnit+".service").Run()
+	}
+	<-q.done
 	// Wait until everything is cleaned up, so that a start right after works.
 	for i := 0; i < 150; i++ {
 		if v.status().State == proto.VMStopped {
@@ -337,7 +348,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		}
 		if i > 5 && v.pid() == 0 || i > 100 {
 			if t := strings.TrimSpace(readFile(logf)); t != "" {
-				return fmt.Errorf("QEMU did not start: %s", t)
+				return fmt.Errorf("QEMU did not start: %s", startError(t, in.Sources))
 			}
 			return errors.New("QEMU did not start")
 		}
@@ -580,6 +591,9 @@ func (v *vmManager) poll() {
 			name = d.Path
 		}
 		add(d.ID, name, d.CDROM, states[d.ID].size)
+		if !v.diskDown { // QEMU keeps the mark when the VM goes on
+			continue
+		}
 		switch states[d.ID].failed {
 		case "failed":
 			st.Detail = "no answer from " + name

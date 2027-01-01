@@ -412,9 +412,9 @@ func connectNVMe(ctx context.Context, s *proto.SANDisk) (string, error) {
 		}
 		if err := run(ctx, "nvme", a...); err != nil {
 			if s.Password != "" { // the message repeats the command
-				return "", errors.New(strings.ReplaceAll(err.Error(), s.Password, "..."))
+				err = errors.New(strings.ReplaceAll(err.Error(), s.Password, "..."))
 			}
-			return "", err
+			return "", fmt.Errorf("the storage at %s can't be reached, has no target %s, or doesn't accept this client (%w)", s.Hosts[0], s.Target, err)
 		}
 	}
 	for range 50 {
@@ -655,6 +655,16 @@ func (v *vmManager) testDisk(ctx context.Context, s *proto.DiskSource) (*proto.D
 		return nil, err
 	}
 	return &proto.DiskInfo{Bytes: info.Size, Format: info.Format}, nil
+}
+
+// startError names the disk that QEMU could not open.
+func startError(log string, src map[string]*proto.DiskSource) string {
+	for id, s := range src {
+		if s != nil && strings.Contains(log, `"node-name":"`+id+`n"`) {
+			return s.Label + ": " + qemuError(log)
+		}
+	}
+	return qemuError(log)
 }
 
 // qemuError leaves out the long description of the disk in front of the reason.
