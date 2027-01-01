@@ -36,7 +36,7 @@ func TestBulkBootLocally(t *testing.T) {
 	s, url := bulkServer(t)
 	pc := connectClient(t, s, url, false, false)
 	pc.vm(proto.VMRunning)
-	until(t, "no status", func() bool { a := s.hub.get(100); return a != nil && a.vmState() == proto.VMRunning })
+	until(t, "no status", func() bool { return s.hub.get(100).vmState() == proto.VMRunning })
 	r := only(bulkRequest{Action: bulkBoot, Choice: choiceLocal, Every: true, Restart: true})
 	if _, err := s.startBulk(r); err != nil {
 		t.Fatal(err)
