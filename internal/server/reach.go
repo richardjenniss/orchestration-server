@@ -85,14 +85,15 @@ type reachProbes struct {
 func (s *Server) watchReach() {
 	t := time.NewTicker(reachEvery)
 	defer t.Stop()
+	// The first check waits for the services, which start with the first apply.
 	for {
-		s.checkReach(s.ctx)
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-t.C:
 		case <-s.online.kick:
 		}
+		s.checkReach(s.ctx)
 	}
 }
 
