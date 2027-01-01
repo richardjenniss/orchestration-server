@@ -153,6 +153,12 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 				}
 			}
 		}
+		if st := s.store.Get(); in.Attach {
+			if err := s.usbTaken(st, usbPort{id, in.ID}); err != nil {
+				httpError(w, http.StatusConflict, err)
+				return
+			}
+		}
 		what := "Give USB device to the VM: " + name
 		if !in.Attach {
 			what = "Take USB device back from the VM: " + name

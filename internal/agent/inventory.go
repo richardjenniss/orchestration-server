@@ -101,7 +101,7 @@ func physicalNICs() []proto.NIC {
 		if err != nil {
 			continue
 		}
-		if _, err := os.Stat(d + "/wireless"); err == nil {
+		if _, err := os.Stat(d + "/wireless"); err == nil || borrowed(dev) {
 			continue // Wi-Fi can't be bridged to a VM
 		}
 		n := proto.NIC{Name: e.Name(), MAC: readFile(d + "/address"), Carrier: readFile(d+"/carrier") == "1", Wake: canWake(e.Name())}
@@ -160,7 +160,9 @@ func parseBlock(b []byte) []lsblkDev {
 
 func disks() []proto.Disk {
 	// Block storage that a VM uses over the network is not a drive of this client.
-	l := listDisks(slices.DeleteFunc(blockDevices(), func(d lsblkDev) bool { return fromNetwork(d.Name) }), stablePaths())
+	l := listDisks(slices.DeleteFunc(blockDevices(), func(d lsblkDev) bool {
+		return fromNetwork(d.Name) || borrowed("/sys/class/block/"+d.Name)
+	}), stablePaths())
 	for i := range l {
 		sys, _ := filepath.EvalSymlinks("/sys/class/block/" + l[i].Name)
 		l[i].BIOSBoot, l[i].BIOSDrive = biosBoot("/dev/"+l[i].Name, sys)

@@ -51,6 +51,13 @@ type agentConn struct {
 	status  *proto.Status
 }
 
+// gone tells that the client is not connected any more.
+func (a *agentConn) gone() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed
+}
+
 type hub struct {
 	mu      sync.Mutex
 	conns   map[int]*agentConn

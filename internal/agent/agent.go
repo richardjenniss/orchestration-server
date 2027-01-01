@@ -54,6 +54,7 @@ type Agent struct {
 	stats  *statReader
 	jobs   *jobManager
 	san    *sanManager
+	lent   lentUSB
 	gate   sync.Mutex    // the VM and a job never start at the same moment
 	rescan chan struct{} // hardware was plugged in or pulled
 	http   *http.Client
@@ -112,6 +113,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	allowWake(ctx)
 	exec.Command("modprobe", "edd").Run() // knows how the BIOS numbered the drives
 	a.vm.recover()
+	TakeBackUSB()
 	go a.vm.loop(ctx)
 	go a.san.loop()
 	if a.boot.Mode == proto.ModeHypervisor {
@@ -212,6 +214,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 	a.show(fmt.Sprintf("Client %d (%s), connected to %s.\n\n%s", w.ClientID, w.Name, a.boot.Server, what))
 	a.mon.setOnline(true)
 	defer a.mon.setOnline(false)
+	defer a.endUSB() // the server sets everything up again
 	go func() {
 		for {
 			select {
@@ -313,6 +316,8 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				res.Data, err = a.diskQuestion(ctx, m)
 			} else if m.Name == proto.CmdScreen {
 				res.Data, err = a.screenPicture(m.Data)
+			} else if m.Name == proto.CmdUSBShare {
+				res.Data, err = a.shareUSB(m.Data)
 			} else {
 				err = a.handle(ctx, m)
 			}
@@ -511,6 +516,18 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.vm.usb(in.ID, in.Attach)
+	case proto.CmdUSBUse:
+		var in proto.USBUse
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.useUSB(ctx, &in)
+	case proto.CmdPrint:
+		var in proto.USBPrint
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.print(&in)
 	case proto.CmdConsole:
 		var in proto.Console
 		if err := json.Unmarshal(m.Data, &in); err != nil {
