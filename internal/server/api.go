@@ -303,6 +303,7 @@ type stateView struct {
 	Linux      linuxView        `json:"linux"`
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
+	Groups     []*Group         `json:"groups"`
 }
 
 func memInfo() map[string]uint64 {
@@ -356,7 +357,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...)}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -493,6 +494,7 @@ func (s *Server) api() http.Handler {
 		}
 		if s.save(w, func(st *State) error {
 			st.dropBitLockerKeys(id)
+			st.leaveGroups(id)
 			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
 			return nil
 		}) {
@@ -520,6 +522,7 @@ func (s *Server) api() http.Handler {
 	s.softwareRoutes(mux)
 	s.linuxRoutes(mux)
 	s.glpiRoutes(mux)
+	s.groupRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
@@ -893,6 +896,9 @@ func checkBackup(s *State) error {
 		if err := s.Mail.validate(); err != nil {
 			return err
 		}
+	}
+	if err := s.checkGroups(); err != nil {
+		return err
 	}
 	for _, st := range s.Storages {
 		if st == nil || !storageIDRE.MatchString(st.ID) {

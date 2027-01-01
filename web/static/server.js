@@ -5,7 +5,7 @@ import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { mailPage } from './mail.js';
-import { clientDot, clientState, deleteClient } from './client.js';
+import { clientsPage } from './clients.js';
 
 const live = draw => ({
   open(el, ctx) { return { update: s => ctx.swap(el, draw(s, ctx)) }; },
@@ -29,14 +29,6 @@ const summary = live(s => {
       ['Model', `${x.vendor} ${x.product}`.trim() || 'Unknown'], ['Processor', x.cpu], ['Kernel', x.kernel], ['Version', x.version],
       ['Network adapters', x.nics.map(n => h('div', {}, nicText(n)))]]))))];
 });
-
-const clients = live((s, { refresh }) => [panel('Clients', table(['Client', 'State', 'Boots', 'Address', 'Machine', '#Processors', '#Memory', ''], s.clients.map(c =>
-  h('tr', { class: 'go', onclick: () => { location.hash = `client/${c.id}/summary`; } },
-    h('td', {}, h('a', { href: `#client/${c.id}/summary` }, `${c.id} (${c.name})`)), h('td', {}, h('span', { class: 'st' }, clientDot(c), clientState(c))),
-    h('td', {}, c.boot.name), h('td', { class: 'num' }, c.ip), h('td', {}, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : ''),
-    h('td', { class: 'num' }, c.inventory?.threads ?? ''), h('td', { class: 'num' }, c.inventory ? bytes(c.inventory.memoryBytes) : ''),
-    h('td', {}, button('Delete', e => { e.stopPropagation(); deleteClient(c, refresh); }, 'danger')))),
-  'No clients yet. Start a machine from the network or from an iPXE drive, and it appears here by itself.'))]);
 
 // ---- network ----
 
@@ -137,7 +129,7 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'mail', name: 'Notifications', ...mailPage },
   { id: 'admin', name: 'Administration', ...admin },
 ];
