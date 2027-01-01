@@ -33,7 +33,8 @@ type vmManager struct {
 	bootMAC string
 	changed chan struct{} // wakes the status sender
 
-	op sync.Mutex // one start or stop at a time
+	op    sync.Mutex // one start or stop at a time
+	picMu sync.Mutex // one picture for the Screens page at a time
 
 	mu        sync.Mutex
 	q         *qmp
@@ -179,7 +180,7 @@ func (v *vmManager) cleanup() {
 	if exec.Command("mountpoint", "-q", iso).Run() == nil {
 		exec.Command("umount", "-l", iso).Run()
 	}
-	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm"} {
+	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
 		os.Remove(v.file(n))
 	}
 }

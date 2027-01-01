@@ -77,6 +77,8 @@ type Server struct {
 
 	bulk  bulkState
 	waits bulkWaits
+	shots shots
+	net   netMap
 
 	driveMu sync.Mutex // one change to the server's drives at a time
 
@@ -246,6 +248,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.watchWaiting()
 	go s.watchLinux()
 	go s.watchStorages()
+	go s.watchNetwork()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

@@ -180,7 +180,8 @@ export function sendClients(clients, state, refresh) {
 
 // ---- network devices ----
 
-function editDevice(x, ready, refresh) {
+// editDevice also serves the network map, which does something else with a new device.
+export function editDevice(x, ready, refresh, added) {
   const isNew = !x;
   x = x || { address: '', port: 161, version: '2c' };
   const address = text(x.address, { required: true, placeholder: '10.77.0.20' }), port = number(x.port, { min: 1, max: 65535 });
@@ -200,8 +201,9 @@ function editDevice(x, ready, refresh) {
     else body.community = community.value;
     const saved = await api(isNew ? 'POST' : 'PUT', '/net-devices' + (isNew ? '' : '/' + x.id), body);
     d.close(); toast('Network device saved'); refresh();
-    if (isNew) scanDevice({ ...x, ...body, id: saved.id }, ready, refresh);
-  }, isNew ? 'Add and scan' : 'Save', [button('Cancel', () => d.close())]));
+    if (isNew && added) added(saved.id);
+    else if (isNew) scanDevice({ ...x, ...body, id: saved.id }, ready, refresh);
+  }, isNew ? (added ? 'Add to the map' : 'Add and scan') : 'Save', [button('Cancel', () => d.close())]));
 }
 
 const speedText = m => !m ? '' : m >= 1000 ? `${m / 1000} Gb/s` : `${m} Mb/s`;

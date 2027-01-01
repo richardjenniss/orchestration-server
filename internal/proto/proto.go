@@ -46,6 +46,7 @@ const (
 	CmdRestore    = "job.restore"
 	CmdBackups    = "backup.list" // answers with a list of image.Found
 	CmdJobCancel  = "job.cancel"
+	CmdScreen     = "screen.picture" // ScreenRequest, answered with a ScreenPicture. Windows agents know it too
 	CmdSAN        = "san.apply"
 
 	CmdBitLockerTest = "bitlocker.test"
@@ -195,6 +196,7 @@ type NIC struct {
 	Model   string `json:"model"`
 	Driver  string `json:"driver"`
 	SpeedMb int    `json:"speedMb"`
+	MaxMb   int    `json:"maxMb,omitempty"` // the fastest link it can have
 	Carrier bool   `json:"carrier"`
 	Boot    bool   `json:"boot"` // the adapter the client network-booted from
 	Wake    bool   `json:"wake"` // it can turn the client on (Wake-on-LAN)
@@ -438,12 +440,30 @@ type HostStatus struct {
 	NICs       []NetRate `json:"nics"`
 }
 
+// ScreenRequest asks for a small picture of a screen.
+type ScreenRequest struct {
+	Width int `json:"width"`
+}
+
+// ScreenPicture is a JPEG, or the reason why there is nothing to see.
+type ScreenPicture struct {
+	JPEG []byte `json:"jpeg,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
+// NetRate is the traffic of one network adapter.
 type NetRate struct {
 	Name string  `json:"name"`
 	MAC  string  `json:"mac"`
 	RxPS float64 `json:"rxPs"` // bytes per second
 	TxPS float64 `json:"txPs"`
 	Up   bool    `json:"up"`
+	// SpeedMb is the speed that adapter and switch agreed on, MaxMb the
+	// fastest one that the adapter can do. 0 means unknown.
+	SpeedMb int `json:"speedMb,omitempty"`
+	MaxMb   int `json:"maxMb,omitempty"`
+	// Main marks the adapter that leads to the orchestration server.
+	Main bool `json:"main,omitempty"`
 }
 
 // VM states.
