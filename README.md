@@ -32,7 +32,7 @@ To install Windows on a client's own drive instead:
 1. Put a Windows 10 or 11 ISO (64-bit, for Intel and AMD) on the storage.
 2. On the server, open **Deployments**, **Windows**, **Windows 11** and make an answer file. The wizard asks for the edition, language, accounts,
    privacy, looks, apps to remove, your own scripts and more.
-3. On the client, open **Settings**, **Boot menu**, press **Install Windows**, choose the answer file and the drive, and confirm. **The drive is erased.**
+3. On the client, open **Settings**, **Boot menu**, choose **Windows** under **Deployments**, then the answer file and the drive, and confirm. **The drive is erased.**
 
 The wizard can include the **VirtIO drivers**, which the server downloads, so that the same Windows also runs in the
 client's VM with fast VirtIO drives. It can add drivers from other ISO files, or **pause before the drive is erased** so
@@ -63,19 +63,29 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 
 ### Installing Linux on a client
 
-On the client, open **Settings**, **Boot menu** and press **Install Linux**. The server offers
+On the client, open **Settings**, **Boot menu** and choose **Linux** under **Deployments**. The server offers
 [Debian Server 13 with kernel 7.3, hardened to CIS Level 1](https://github.com/richardjenniss/Debian_Server_Trixie_Kernel7.3_CIS_L1).
 
-1. Get the installer onto a storage: **Download** takes the newest release from GitHub and checks its checksum. Without
+1. On the server, open **Deployments**, **Linux**, **Debian 13 CIS L1**. Get the installer onto a storage: **Download** takes the newest release from GitHub and checks its checksum. Without
    internet on the server, download the ISO elsewhere and use **Upload ISO**.
-2. Enter the computer name, the administrator, the two passwords and the drive, and confirm. **The drive is erased.**
+2. Optional: make a **profile** there with the administrator, the passwords, the network, the packages and the agent. Then you only
+   enter the name and the drive for each client.
+3. In the boot menu of the client, choose the profile or enter everything, choose the drive, and confirm. **The drive is erased.**
 
 The client restarts, loads the installer over the network and installs without questions. The page shows the progress.
 Afterwards the client starts Linux each time, until you choose something else in its boot menu. It needs 3 GB of memory
 and a drive of 20 GB that is not a USB drive.
 
-The **Linux agent** is ticked by default: restart, shut down, usage and shell commands from the server. It connects out
-to the server and opens no port. To remove it later, run `sudo orch-linux-agent uninstall` on the computer.
+The **Linux agent** is ticked by default: restart, shut down, usage, updates, packages and shell commands from the server. It
+connects out to the server and opens no port. To remove it later, run `sudo orch-linux-agent uninstall` on the computer.
+
+**Deployments**, **Linux** on the server lists all PCs with the agent, for updates, packages and commands on several at once.
+**Set up another PC** shows a command that adds a PC with Linux on it already.
+
+### Canceling an installation
+
+**Cancel installation** is on the client's page for the installation, and under **Deployments**, **Windows** or **Linux** for one or several clients.
+It works at every step, and says first what was erased already. **Install again** repeats the installation with the same answers.
 
 ### Managing PCs that run Windows
 
@@ -133,7 +143,7 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. |
 | BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it, and typed in for you when a VM starts Windows from that drive. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
-| Linux | The server installs Debian Server 13 with CIS Level 1 hardening on a client's own drive over the network, without questions, with an agent for restart, shut down, usage and commands. |
+| Linux | The server installs Debian Server 13 with CIS Level 1 hardening on a client's own drive over the network, without questions, with an agent for restart, shut down, usage, updates, packages and commands. Profiles keep the answers for the next client. |
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
 | Software | winget packages, files from a storage (`.msu`, `.cab`, `.msi`, `.exe`) and package lists, installed silently on one or more PCs, with a result for each package. |
 | Hardening | Ready-made commands that check, apply and undo up to 270 Windows settings along the lines of CIS Level 1. |
