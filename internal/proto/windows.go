@@ -203,5 +203,8 @@ type WinAgentConfig struct {
 	Domain      string `json:"domain,omitempty"`
 }
 
+// WinAgentName is the name of the agent's folders.
+const WinAgentName = "Orchestration Agent"
+
 // WinAgentFile is the agent's name on the CD with the answer file.
 const WinAgentFile = "orch-agent.exe"

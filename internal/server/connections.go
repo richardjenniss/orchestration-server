@@ -3,9 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -294,10 +292,7 @@ func (x *Connection) disk(c *Client) (*proto.SANDisk, error) {
 	d.Password = cmp.Or(e.Password, x.Password)
 	if x.Kind == proto.SANNVMe {
 		// Storage knows a computer by both its name and this number, so they belong together.
-		h := sha256.Sum256([]byte("orch-nvme:" + d.Initiator))
-		h[6], h[8] = h[6]&0x0f|0x40, h[8]&0x3f|0x80
-		u := hex.EncodeToString(h[:16])
-		d.HostID = u[:8] + "-" + u[8:12] + "-" + u[12:16] + "-" + u[16:20] + "-" + u[20:]
+		d.HostID = uuidOf("orch-nvme:" + d.Initiator)
 	}
 	return d, nil
 }
@@ -456,6 +451,9 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/connections/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if s.save(w, func(st *State) error {
+			if err := st.placeFree(id); err != nil {
+				return err
+			}
 			for _, c := range st.Clients {
 				if c.usesDisk(func(d *proto.VMDisk) bool { return d.Connection == id }) {
 					return fmt.Errorf("a VM or container of %s still uses this connection", c.Name)

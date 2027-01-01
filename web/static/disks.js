@@ -1,6 +1,7 @@
 // The drives of a client's VM: the list on the Hardware page and its dialogs.
 import { h, api, toast, sentence, bytes, button, panel, field, text, number, select, form, modal, table, confirmBox } from './ui.js';
 import { pickFile, uploadButton } from './storage.js';
+import { cloneFields, readyImages } from './images.js';
 
 const GB = 2 ** 30, MB = 2 ** 20;
 const diskTypes = ['.qcow2', '.vhdx', '.raw', '.img'];
@@ -17,9 +18,10 @@ export function diskText(s, c, d) {
   if (d.kind === 'drive') { const x = inv?.disks.find(y => y.path === d.path); return x ? `${x.model || x.name}, ${bytes(x.sizeBytes)}` : `Missing: ${d.path}`; }
   if (d.kind === 'file') return `${d.file} on ${s.storages.find(t => t.id === d.storage)?.name || 'a missing storage'}`;
   if (d.kind === 'local') return `${d.file} on ${inv && localParts(inv).find(p => p[0] === d.path)?.[1].split(',')[0] || 'a missing drive'}`;
+  if (d.kind === 'clone') return `Copy of ${s.images.find(x => x.id === d.image)?.name || 'a missing root image'}`;
   return s.connections.find(x => x.id === d.connection)?.name || 'Missing connection';
 }
-const kinds = { drive: 'Whole drive of this client', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN' };
+const kinds = { drive: 'Whole drive of this client', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN', clone: 'Own copy of a root image' };
 export const diskKind = d => d.cdrom ? 'CD/DVD' : kinds[d.kind];
 
 // pickLocal lets the administrator choose a file on one of the client's own drives.
@@ -73,7 +75,7 @@ export function addDrive(s, c, used, fileName, ct) {
     let out = null;
     const inv = c?.inventory, parts = localParts(inv), places = s.storages.filter(t => t.live.online && t.use !== 'backups');
     const drives = (inv?.disks || []).filter(d => !d.bootDrive && !used.some(x => x.kind === 'drive' && x.path === d.path));
-    const opts = [!ct && drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection']].filter(Boolean);
+    const opts = [!ct && drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection'], !ct && readyImages(s).length && ['clone', 'Own copy of a root image']].filter(Boolean);
     const where = select(opts.find(o => o[0] === 'file')?.[0] || opts[0]?.[0], opts);
     const drive = select('', drives.map(d => [d.path, `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]));
     const place = select('', places.map(t => [t.id, `${t.name} (${bytes(t.live.free)} free)`])), part = select('', parts);
@@ -90,15 +92,16 @@ export function addDrive(s, c, used, fileName, ct) {
     });
     format.addEventListener('change', () => { name.value = name.value.replace(/\.[a-z0-9]+$/i, '') + '.' + format.value; });
     const bus = select('sata', [['sata', 'SATA'], ['virtio', 'VirtIO (faster, needs driver)']]);
+    const clone = cloneFields(s);
     const rows = {
       drive: field('Drive', drive, 'The VM gets the whole physical drive and can change or erase everything on it.'),
       place: field('Storage', place, 'For a drive in the server, the ext4 format is the best choice.'), part: field('Drive', part), mode: field('Disk', mode),
       name: field('File name', name, `With {id} in the name, a ${ct ? 'container' : 'VM'} that several clients use gets a disk of its own for each of them. It is made at the first start.`), format: field('Format', format), size: field('Size in GB', size, 'It can\'t be larger than what the storage can hold in the end.'),
-      old: field('File', h('div', { class: 'line' }, have, choose)), conn: field('Connection', conn, 'Saved on the server\'s Storage page. The disk itself is made on the NAS or SAN.'),
+      old: field('File', h('div', { class: 'line' }, have, choose)), conn: field('Connection', conn, 'Saved on the server\'s Storage page. The disk itself is made on the NAS or SAN.'), clone: h('div', {}, clone.els),
     };
     const sync = () => {
       const k = where.value, f = k === 'file' || k === 'local', fresh = f && mode.value === 'new';
-      const show = { drive: k === 'drive', place: k === 'file' && fresh, part: k === 'local' && fresh, mode: f, name: fresh, format: fresh, size: fresh, old: f && !fresh, conn: k === 'san' };
+      const show = { drive: k === 'drive', place: k === 'file' && fresh, part: k === 'local' && fresh, mode: f, name: fresh, format: fresh, size: fresh, old: f && !fresh, conn: k === 'san', clone: k === 'clone' };
       for (const [r, on] of Object.entries(show)) rows[r].style.display = on ? '' : 'none';
       name.required = size.required = fresh;
     };
@@ -107,6 +110,7 @@ export function addDrive(s, c, used, fileName, ct) {
     const d = modal(ct ? 'Choose a disk' : 'Add drive', opts.length ? form([field('Where', where), ...Object.values(rows), ct ? null : field('Connected as', bus)], async () => {
       const k = where.value, base = { kind: k, bus: bus.value };
       if (k === 'drive') out = { ...base, path: drive.value };
+      else if (k === 'clone') out = { ...base, ...clone.get() };
       else if (k === 'san') out = { ...base, connection: conn.value };
       else if (mode.value === 'old') {
         if (!file) throw new Error('choose a file first');
@@ -143,7 +147,7 @@ export function diskEditor(c, state, mark, refresh, vm) {
   };
   const draw = () => box.replaceChildren(...(disks.length ? disks.map((d, i) => h('div', { class: 'disk' },
     h('span', { class: 'num muted' }, `${i + 1}.`),
-    h('div', { class: 'what' }, h('div', {}, diskText(state(), c, d)), h('div', { class: 'muted' }, [diskKind(d), d.format && d.format.toUpperCase(), d.bytes && `${bytes(d.bytes)}, made at the first start`].filter(Boolean).join(', '))),
+    h('div', { class: 'what' }, h('div', {}, diskText(state(), c, d)), h('div', { class: 'muted' }, [diskKind(d), d.format && d.format.toUpperCase(), d.bytes && `${bytes(d.bytes)}, made at the first start`, d.computer && `computer name ${d.computer}`].filter(Boolean).join(', '))),
     d.cdrom ? [button(d.kind ? 'Change disc' : 'Insert disc', async () => { const x = await discDialog(state(), c, 'Insert a disc'); if (x) setDisc(d, x); }), d.kind ? button('Eject', () => setDisc(d, {})) : null]
       : vm.fixed ? null : select(d.bus, [['sata', 'SATA'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Connected as', onchange: e => { d.bus = e.target.value; mark(); } }),
     vm.fixed ? null : [button('Up', () => change(() => disks.splice(i - 1, 0, ...disks.splice(i, 1))), '', { disabled: i === 0, 'aria-label': 'Start from this earlier' }),

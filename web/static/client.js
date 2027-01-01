@@ -14,10 +14,11 @@ import { consoleTab } from './console.js';
 import { clientHealth } from './health.js';
 import { diskEditor, diskKind, storageIdentity, reserved } from './disks.js';
 import { containersTab, ctRunning, ctNames } from './containers.js';
+import { makeImage, readyImages } from './images.js';
 import { vmFields, addVM, renameVM, deleteVM, profileFrom, editProfile, profileNote } from './vms.js';
 import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
 
-export const jobOf = c => [c.test, c.backup, c.restore, c.scan, c.health.job].find(j => j?.state === 'running') || waiting(c);
+export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 const nameOfVM = (c, id) => c.vms.find(v => v.id === id)?.name || 'VM';
@@ -28,7 +29,7 @@ export function clientState(c) {
   if (w) return w;
   if (!c.online) return 'Offline';
   const job = jobOf(c);
-  if (job) return `${{ test: 'Testing hardware', backup: 'Backing up', restore: 'Restoring a drive', scan: 'Scanning for viruses', firmware: 'Installing firmware' }[job.kind]}, ${Math.floor(job.percent)}%`;
+  if (job) return `${{ test: 'Testing hardware', backup: 'Backing up', restore: 'Restoring a drive', copy: 'Copying a disk', scan: 'Scanning for viruses', firmware: 'Installing firmware' }[job.kind]}, ${Math.floor(job.percent)}%`;
   if (c.mode !== 'hypervisor') return c.needsReboot ? 'Restart needed' : 'Waiting for an orchestration';
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
@@ -206,7 +207,7 @@ const hardware = {
         vmId ??= v.id; // one that was just added is in the next update
         inUse.textContent = vm?.width && live ? `In use now: ${vm.width} x ${vm.height}` : '';
         swap(found, inv ? foundHardware(c, refresh) : null);
-        const key = JSON.stringify([v, c.vms.map(x => x.name), c.storageKey, live, s.storages.map(t => t.name), s.connections.map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
+        const key = JSON.stringify([v, c.vms.map(x => x.name), c.storageKey, live, s.storages.map(t => t.name), s.connections.map(x => x.name), readyImages(s).map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
         if (key === shown || (shown && dirty())) return;
         shown = key;
         if (!inv) { box.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
@@ -217,6 +218,7 @@ const hardware = {
         } });
         const head = [h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of the VM'), c.vms.length > 1 ? which : null, button('Add VM', () => addVM(c, refresh, show), '', { 'data-k': 'add-vm' }), v.profile ? null : button('Rename', () => renameVM(c, v, refresh)),
           v.profile ? null : button('Save as VM profile', () => { const { profile, left } = profileFrom(c, v); editProfile(() => state, profile, refresh, 'Many clients can have a VM profile. Put {id} into the name of a disk file, so that each of them gets a disk of its own.' + (left ? ' The drives of this client were left out, because other clients don\'t have them.' : '')); }),
+          live && v.config.disks.some(d => !d.cdrom) ? button('Make root image', () => makeImage(state, c, c.vms.find(x => x.id === v.id) || v, refresh), '', { title: 'For copies of its disk on many clients' }) : null,
           v.id ? button(v.profile ? 'Take off this client' : 'Delete VM', () => deleteVM(c, v, refresh, show), 'danger') : null,
           h('span', { class: 'sp' }), button('Show everything found on this client', () => found.scrollIntoView({ behavior: 'smooth' })))];
         if (v.profile) { box.replaceChildren(...head, ...profileNote(() => state, c, v, refresh)); return; }

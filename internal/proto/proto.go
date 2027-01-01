@@ -64,6 +64,7 @@ const (
 	CmdDiskTest        = "disk.test"        // open a disk for a moment. Answers with a DiskInfo
 	CmdDiskMake        = "disk.make"        // make a disk file on the client's own drive
 	CmdFiles           = "disk.list"        // answers with the files in a folder of the client's own drive
+	CmdDiskCopy        = "job.copy"         // CopyDisk, as a job
 )
 
 // Message is the envelope for everything on the control connection.
@@ -403,6 +404,7 @@ const (
 	JobTest    = "test"
 	JobBackup  = "backup"
 	JobRestore = "restore"
+	JobCopy    = "copy" // of a VM's disk, for root images
 )
 
 // States of a job and of each test in it.
@@ -430,7 +432,8 @@ type JobStatus struct {
 	Left    int64        `json:"left,omitempty"`   // and the seconds that are left, 0 when unknown
 	Boot    string       `json:"boot,omitempty"`   // finished backup: uefi or bios, how its drive starts
 
-	Scan *ScanResult `json:"scan,omitempty"` // virus scan
+	System string      `json:"system,omitempty"` // copy: the Windows that is on the disk
+	Scan   *ScanResult `json:"scan,omitempty"`   // virus scan
 
 	Untouched bool `json:"untouched,omitempty"` // restore: nothing was written to the drive
 }

@@ -278,7 +278,7 @@ func TestContainerRuns(t *testing.T) {
 
 	// The VM beside it gets its own disks, and a second container can't have those.
 	vm := s.store.Get().client(100).VM
-	if _, err := s.openDisks(100, &vm); err != nil {
+	if _, err := s.openDisks(100, "", &vm); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.openContainer(100, s.store.Get().client(100).Containers[1]); err == nil || !strings.Contains(err.Error(), "in use by the VM") {

@@ -356,7 +356,10 @@ client goes its own way, a few seconds after the one before it, and gets its own
   administrator allowed to stop it. Installations, tests, backups, restores and iSCSI connections are never interrupted.
 - People who are signed in to a PC with an agent get the usual minute.
 - "Done" means that the client was seen again: it connected, or it asked this server for the start of its own system and did not
-  come back as the hypervisor within 90 seconds. Without a sign of life for 15 minutes it counts as failed.
+  come back as the hypervisor within 90 seconds. Without a sign of life for 15 minutes it counts as failed. When the command
+  also starts a VM, "done" means that this VM runs.
+- **Start VM** starts the usual VM of each client, or that of a VM profile. That needs no restart and leaves the boot choice
+  alone. Clients without the profile get it, and another VM that runs shuts down first.
 - "Its own system" is the client's main local drive. That is set in its boot menu, or found: what it starts anyway, what was
   installed from here, or the only drive with a system.
 - The list of commands is kept in memory. A restart of the server ends a command between two clients.
@@ -529,6 +532,39 @@ by `derive`. The copy is made again when the profile or the client's hardware ch
 
 Deleting a VM or a profile keeps its disk files unless the administrator ticks the box. A file that another VM still
 uses is never deleted.
+
+### Root images and copies
+
+A **root image** is a disk that never changes again. A **copy** is a client's own disk that starts from it. In a VM's drives a
+copy is `{"kind": "clone", "image": "i..."}`, and it is made when the VM starts for the first time (`State.Copies`). Each image
+has versions, and a copy stays on its version until somebody starts it fresh. The code is in `internal/server/images.go`,
+`volumes.go`, `thin.go` and `deploy_vms.go`, and in `internal/agent/copy.go`.
+
+| Place | Image | Copy |
+|---|---|---|
+| Storage | `root-images/<ID>-v1.qcow2`, read-only | QCOW2 file in `vm-copies/` with the image as its backing file, by a relative path |
+| LVM thin storage | thin volume | thin snapshot |
+| Ceph | RBD image with a protected snapshot | RBD clone |
+| Other SAN, or not the same place | | full copy, made by the client's `qemu-img` |
+
+**Making an image.** The server asks the Windows agent in the VM to run sysprep, or trusts that somebody did. When the VM has
+shut down, the client copies the disk. It opens the disk read-only first and looks at Windows' own `State.ini`: an image that was
+not generalized is refused, because all copies would be the same computer.
+
+**The first start of a copy.** Before QEMU starts, the client opens the copy through the kernel's NBD and writes the answer file to
+`Windows\Panther\unattend.xml`. It comes from the saved Windows answers, without the parts for WinPE, or holds only the computer
+name. The client also removes the token of the Windows agent, so the copy signs up again, as the Windows in the VM of its client. This happens once for each copy.
+
+**LVM thin storage.** Erase and format, LVM, makes one volume group with one pool on a partition. The server gives each volume to
+the one client that needs it, through the kernel's iSCSI or NVMe target, and takes it back when the VM has stopped. With iSCSI the
+client has an own password. NVMe has no password here: the name that a client has to give contains a secret key, which goes over the
+network in the clear. The kernel offers a volume only once, so a client that reads an image gets a snapshot of it.
+
+When the pool is full, writes fail at once and the VMs halt, instead of losing data. The server reads the use every 15 seconds,
+writes an email, and refuses new copies from 90%.
+
+**Deploying to many.** The wizard saves a VM profile and runs the command "deploy" on the chosen clients. It works like the
+other commands for many clients. With "new clients", a computer that the server has never seen gets the profile when it signs up.
 
 ### The menu on the client's own monitor
 

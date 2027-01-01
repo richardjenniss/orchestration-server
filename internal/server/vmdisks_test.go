@@ -139,7 +139,7 @@ func TestDiskUse(t *testing.T) {
 	if w := s.storage.writersOf("s1"); len(w) != 1 || !s.storage.held("s1") {
 		t.Errorf("the storage is not open: %v", w)
 	}
-	if _, err := s.openDisks(101, &s.store.Get().client(101).VM); err == nil || !strings.Contains(err.Error(), "in use by the VM of client-100") {
+	if _, err := s.openDisks(101, "", &s.store.Get().client(101).VM); err == nil || !strings.Contains(err.Error(), "in use by the VM of client-100") {
 		t.Errorf("two VMs got the same disk: %v", err)
 	}
 	if err := s.deleteFile("s1", "vm/a.qcow2"); err == nil || !strings.Contains(err.Error(), "still uses") {
@@ -147,7 +147,7 @@ func TestDiskUse(t *testing.T) {
 	}
 	state(proto.VMStopped)
 	until(t, "disks not released", func() bool { return len(s.store.Get().client(100).Uses) == 0 && !s.storage.held("s1") })
-	if _, err := s.openDisks(101, &s.store.Get().client(101).VM); err != nil {
+	if _, err := s.openDisks(101, "", &s.store.Get().client(101).VM); err != nil {
 		t.Error(err)
 	}
 }
@@ -178,7 +178,7 @@ func TestMakeDisk(t *testing.T) {
 	p := filepath.Join(dir, "vm", uuidA+".qcow2")
 	open := func() {
 		t.Helper()
-		if _, err := s.openDisks(100, &cfg); err != nil {
+		if _, err := s.openDisks(100, "", &cfg); err != nil {
 			t.Fatal(err)
 		}
 	}

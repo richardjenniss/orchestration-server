@@ -74,6 +74,11 @@ type State struct {
 
 	Templates  []*Template  `json:"templates,omitempty"`  // for Linux containers
 	CTProfiles []*CTProfile `json:"ctProfiles,omitempty"` // containers that many clients can have
+	Pools      []*Pool      `json:"pools,omitempty"`      // thin storages
+	Images     []*RootImage `json:"images,omitempty"`     // root images
+	Copies     []*DiskCopy  `json:"copies,omitempty"`     // and the clients' copies of them
+	// NewClients is the VM profile that every new client gets and starts.
+	NewClients string `json:"newClients,omitempty"`
 }
 
 type Settings struct {
@@ -125,6 +130,7 @@ type Client struct {
 	Scan          *JobRecord       `json:"scan,omitempty"`        // the last virus scan by ClamAV
 	FirmwareJob   *JobRecord       `json:"firmwareJob,omitempty"` // the last installation of firmware
 	Health        *HealthRecord    `json:"health,omitempty"`
+	Copy          *JobRecord       `json:"copy,omitempty"` // the last copy of a VM's disk
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 	Waiting       *WaitingJob      `json:"waiting,omitempty"` // a backup or restore, until the PC has left Windows
 	Back          *WayBack         `json:"back,omitempty"`    // what it returns to after that

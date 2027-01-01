@@ -138,8 +138,8 @@ func checkCT(st *State, c *Client, v, old *proto.CTConfig, password string) erro
 	if d.Kind == "" {
 		*d = proto.VMDisk{}
 	} else {
-		if d.CDROM || d.Kind == proto.DiskDrive {
-			return errors.New("a container can't use a whole drive. Use a file on it")
+		if d.CDROM || d.Kind == proto.DiskDrive || d.Kind == proto.DiskClone {
+			return errors.New("a container can't use a whole drive or a root image. Use a file")
 		}
 		d.ID, d.Bus = "disk0", "virtio"
 		if err := validateDisk(st, c, d); err != nil {
@@ -422,12 +422,12 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 		return nil, fmt.Errorf("storage %q with the template is not available: %s", store.Name, l.Error)
 	}
 	use := DiskUse{Key: "template|" + t.ID, Label: "template " + t.Name, Storage: t.Storage, File: t.File, VM: ctOwner(x.ID), Via: s.writeVia(store), ReadOnly: true}
-	src, err := s.openDisksWith(id, &proto.VMConfig{UUID: ctOwner(x.ID), Disks: []proto.VMDisk{x.Config.Disk}}, use)
+	src, err := s.openDisks(id, "", &proto.VMConfig{UUID: ctOwner(x.ID), Disks: []proto.VMDisk{x.Config.Disk}}, use)
 	if err != nil {
 		return nil, err
 	}
 	p := diskPlan{use: &use, source: &proto.DiskSource{Label: t.Name, File: t.File, ReadOnly: true}}
-	s.writeSource(st, &p)
+	s.complete(st, &p)
 	return &proto.StartCT{ID: x.ID, Name: x.Name, Host: ctHost(c, x.Name), Config: x.Config, Template: p.source, Source: src[x.Config.Disk.ID], Layout: c.Console.Layout}, nil
 }
 

@@ -134,7 +134,20 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 	}
 	s.followProfiles(c, true)
 	s.followCTProfiles(c)
+	// A VM with an empty disk may start from the network too.
+	if reg.created && s.NewClients != "" && !shared && !s.isVM(c.UUID) {
+		if choice, err := s.addProfile(c, s.NewClients); err == nil {
+			c.Orchestration = choice
+			c.vmOf(choice).Config.AutoStart = true
+		}
+	}
 	return reg, nil
+}
+
+func (s *State) isVM(uuid string) bool {
+	return slices.ContainsFunc(s.Clients, func(c *Client) bool {
+		return slices.ContainsFunc(c.vms(), func(r vmRef) bool { return r.Config.UUID == uuid })
+	})
 }
 
 // maxVMMemory leaves room for the hypervisor, which runs from memory.

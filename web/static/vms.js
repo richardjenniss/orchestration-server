@@ -45,8 +45,8 @@ export function vmFields(v, o) {
 
 // ---- the VMs of one client ----
 
-export const diskBox = files => files ? check('Also delete its disk files on the storages. This can\'t be undone.', false) : null;
-const hasFiles = v => v.disks.some(d => d.kind === 'file' && !d.cdrom);
+export const diskBox = files => files ? check('Also delete its disk files on the storages and its copies of root images. This can\'t be undone.', false) : null;
+const hasFiles = v => v.disks.some(d => (d.kind === 'file' || d.kind === 'clone') && !d.cdrom);
 
 export function addVM(c, refresh, done) {
   const name = text('', { required: true, maxlength: 40, placeholder: 'Linux' }), from = select('-', [['-', 'New hardware, without a drive'], ...c.vms.map(v => [v.id, `A copy of ${v.name}, with the same drives`])]);

@@ -1,5 +1,5 @@
 // Storage: the page of the server, browsing files and uploading them.
-import { h, api, toast, bytes, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox, sentence } from './ui.js';
+import { h, api, toast, bytes, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox, sentence, meter } from './ui.js';
 import { connectionsPanel } from './connections.js';
 
 const usable = l => l.filter(t => t.live.online && t.use !== 'backups');
@@ -208,12 +208,13 @@ const driveName = d => `${d.model || 'Drive'}, ${bytes(d.size)}`;
 function formatDialog(d, what, x, refresh) {
   const room = what === 'drive' ? d.size - 2 * 2 ** 20 : x.size, GB = 2 ** 30;
   const size = what === 'partition' ? null : number('', { min: 0.1, step: 'any', max: Math.floor(room / GB * 100) / 100, placeholder: `All ${bytes(room)}` });
-  const fs = select('ntfs', [['ntfs', 'NTFS'], ['ext4', 'ext4'], ['vfat', 'FAT32']]), hint = h('div', { class: 'hint' });
-  const hints = { ntfs: 'Windows PCs can read the drive too.', ext4: 'For a drive that stays in this server. Windows can\'t read it.', vfat: 'Everything can read it, but a file can\'t be larger than 4 GB. That rules out Windows ISOs and most drive backups.' };
-  const sync = () => { hint.textContent = hints[fs.value]; };
-  fs.addEventListener('change', sync); sync();
+  const fs = select('ntfs', [['ntfs', 'NTFS'], ['ext4', 'ext4'], ['vfat', 'FAT32'], ['lvm', 'LVM thin storage, for root images']]), hint = h('div', { class: 'hint' });
+  const hints = { ntfs: 'Windows PCs can read the drive too.', ext4: 'For a drive that stays in this server. Windows can\'t read it.', vfat: 'Everything can read it, but a file can\'t be larger than 4 GB. That rules out Windows ISOs and most drive backups.',
+    lvm: 'Only for root images and the VMs that start from copies of them. Clients reach it over iSCSI or NVMe over TCP. It can\'t hold files or backups.' };
   const name = text('', { required: true, maxlength: 60, placeholder: 'For example ISO drive' });
-  const use = select('', [['', 'Files (ISOs, packages) and backups'], ['files', 'Only files: ISOs and packages'], ['backups', 'Only backups']]);
+  const use = select('', [['', 'Files (ISOs, packages) and backups'], ['files', 'Only files: ISOs and packages'], ['backups', 'Only backups']]), useRow = field('Used for', use);
+  const sync = () => { hint.textContent = hints[fs.value]; useRow.style.display = fs.value === 'lvm' ? 'none' : ''; };
+  fs.addEventListener('change', sync); sync();
   const lost = what === 'drive' ? d.parts : what === 'partition' ? [x] : [];
   const sure = what === 'free' ? null : check(what === 'drive' ? `Erase everything on ${driveName(d)}` : `Erase everything on ${x.device}, ${bytes(x.size)}`, false, { required: true });
   const warning = what === 'free' ? h('p', { class: 'lead' }, `The new partition goes into free space on ${driveName(d)}. The other partitions stay as they are.`)
@@ -221,7 +222,7 @@ function formatDialog(d, what, x, refresh) {
       lost.some(p => p.fsType) ? `It holds now: ${lost.filter(p => p.fsType).map(p => `${content(p)}, ${bytes(p.size)}`).join('; ')}.` : 'No files that this server can recognize were found on it.'));
   const dlg = modal(what === 'free' ? 'New partition' : 'Erase and format', form([warning,
     field('Format', h('div', {}, fs, hint)), size && field('Size in GB', size, 'Leave it empty to use all the space. What is left can become another partition.'),
-    field('Storage name', name), field('Used for', use), sure], async () => {
+    field('Storage name', name), useRow, sure], async () => {
     toast(`Formatting ${driveName(d)}`);
     await api('POST', '/drives/format', { what, device: d.device, model: d.model, serial: d.serial, size: d.size, partition: what === 'partition' ? x.device : '', fsUuid: what === 'partition' ? x.fsUuid : '',
       start: what === 'free' ? x.start : 0, bytes: size?.value ? Math.round(Number(size.value) * GB) : 0, fsType: fs.value, name: name.value, use: use.value });
@@ -231,16 +232,28 @@ function formatDialog(d, what, x, refresh) {
 
 function drivesPanel(s, drives, refresh) {
   const row = (d, x, free) => h('tr', { class: 'sub' }, h('td', {}, free ? 'Free space' : x.number ? `Partition ${x.number}` : 'Whole drive'), h('td', {}, free ? '' : x.system ? 'Part of the installed server' : content(x)), h('td', { class: 'num' }, bytes(x.size)),
-    h('td', {}, free ? '' : s.storages.find(t => t.id === x.storageId)?.name || ''),
-    h('td', {}, d.blocked || x.storageId || x.system ? null : h('div', { class: 'actions tight' }, free ? button('New partition', () => formatDialog(d, 'free', x, refresh)) : [
+    h('td', {}, free ? '' : s.storages.find(t => t.id === x.storageId)?.name || (x.poolId ? `${s.pools.find(t => t.id === x.poolId)?.name || 'Unknown'} (thin)` : '')),
+    h('td', {}, d.blocked || x.storageId || x.poolId || x.system ? null : h('div', { class: 'actions tight' }, free ? button('New partition', () => formatDialog(d, 'free', x, refresh)) : [
       x.usable ? button('Use as storage', () => editStorage(null, refresh, { fsUuid: x.fsUuid, name: x.label }), 'primary') : null, x.number ? button('Format', () => formatDialog(d, 'partition', x, refresh)) : null])));
   return panel('Drives in this server', table(['Drive', 'Content', '#Size', 'Storage', ''], (drives || []).flatMap(d => [
     h('tr', {}, h('td', {}, h('strong', {}, d.model || 'Drive'), h('div', { class: 'muted' }, [d.device, d.usb ? 'USB' : 'internal', d.serial].filter(Boolean).join(', '))),
       h('td', {}, d.blocked ? sentence(d.blocked) : d.system ? 'The server is installed on this drive' : d.parts.length ? '' : 'Empty'), h('td', { class: 'num' }, bytes(d.size)), h('td', {}),
-      h('td', {}, d.blocked || d.system ? null : h('div', { class: 'actions tight' }, button('Erase and format', () => formatDialog(d, 'drive', null, refresh), 'danger', { disabled: d.parts.some(p => p.storageId) })))),
+      h('td', {}, d.blocked || d.system ? null : h('div', { class: 'actions tight' }, button('Erase and format', () => formatDialog(d, 'drive', null, refresh), 'danger', { disabled: d.parts.some(p => p.storageId || p.poolId) })))),
     d.blocked ? [] : [...d.parts.map(p => row(d, p)), ...d.free.map(f => row(d, f, true))]])
   , drives ? 'No drive found.' : 'Looking for drives.'));
 }
+
+// Thin storages hold no files, only volumes for root images and their copies.
+const poolsPanel = (s, refresh) => panel('LVM thin storage', table(['Name', 'State', 'Used', '#Root images', '#Copies', ''], s.pools.map(p => {
+  const l = p.live, used = l.meta > 75 ? Math.max(l.percent, l.meta) : l.percent;
+  return h('tr', {}, h('td', {}, h('strong', {}, p.name)), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (l.online ? used >= 80 ? 'pause' : 'run' : 'err') }), l.online ? used >= 90 ? 'Too full for new copies' : used >= 80 ? 'Nearly full' : 'Available' : sentence(l.error || 'Checking'))),
+    h('td', {}, l.online ? meter('', `${Math.round(used)}% of ${bytes(l.total)}`, used / 100) : ''), h('td', { class: 'num' }, s.images.flatMap(x => x.versions).filter(v => v.place === p.id).length), h('td', { class: 'num' }, s.copies.filter(k => k.place === p.id).length),
+    h('td', {}, h('div', { class: 'actions tight' }, button('Remove', async () => {
+      if (!await confirmBox('Remove the thin storage', `"${p.name}" is removed, and its drive can be used for something else.`, 'Remove', true)) return;
+      try { await api('DELETE', '/pools/' + p.id); } catch (e) { toast(e.message, true); }
+      refresh();
+    }, 'danger'))));
+}), ''));
 
 // Where a storage is, in a few words.
 const place = t => t.kind === 'usb' ? (t.live.viaServer ? 'Drive, relayed over HTTP' : 'Drive, shared over NFS') : `${kinds[t.kind]}${t.live.viaServer ? ' through this server' : ''}, ` + (t.kind === 'nfs' ? `${t.server}:${t.share}` : `\\\\${t.server}\\${t.share.replaceAll('/', '\\')}`);
@@ -256,6 +269,7 @@ const draw = (s, drives, { refresh }) => [
     }, 'danger'))))), 'No storage yet. Plug a USB drive into the server, or add a NAS or Windows share.'),
     button('Look for new files', async () => { await api('POST', '/storages/rescan'); toast('Checking all storages'); }), button('Upload', async () => { if ((await uploadDialog(s.storages)).length) refresh(); }), button('Add storage', () => editStorage(null, refresh), 'primary')),
   connectionsPanel(s, refresh),
+  s.pools.length ? poolsPanel(s, refresh) : null,
   drivesPanel(s, drives, refresh),
   panel('ISO files', table(['File', 'Storage', '#Size'], s.storages.flatMap(t => t.live.isos.map(i => h('tr', {}, h('td', {}, i.path), h('td', {}, t.name), h('td', { class: 'num' }, bytes(i.size))))), 'No ISO files found.'))];
 

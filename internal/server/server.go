@@ -13,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"io/fs"
 	"log"
 	"math/big"
@@ -79,7 +80,7 @@ type Server struct {
 
 	templateGet linuxFetch // a download, or a container that is being saved
 	catalogs    templateCatalog
-	exports     sync.Map // of containers, by the key in the client's address
+	ctExports   sync.Map // of containers, by the key in the client's address
 	mountISO    func(iso, dir string) error
 
 	glpi glpiState
@@ -98,6 +99,10 @@ type Server struct {
 	waits      bulkWaits
 	shots      shots
 	net        netMap
+
+	poolMu  sync.Mutex
+	pools   map[string]poolLive
+	exports kernelExports
 
 	driveMu sync.Mutex // one change to the server's drives at a time
 
@@ -122,7 +127,15 @@ func New(cfg Config) (*Server, error) {
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
 		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
-		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, startingCT: map[string]int{}, mountISO: mountISO, waits: defaultBulkWaits}
+		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, startingCT: map[string]int{}, mountISO: mountISO, waits: defaultBulkWaits,
+		pools: map[string]poolLive{}, exports: kernelExports{root: "/sys/kernel/config", load: func(modules ...string) error {
+			for _, m := range modules {
+				if _, err := sys.run("modprobe", m); err != nil {
+					return fmt.Errorf("the kernel has no %s: %w", m, err)
+				}
+			}
+			return nil
+		}}}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
@@ -274,7 +287,9 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.applyLoop()
 	go s.host.run(ctx)
 	go s.storage.Run(ctx, s.store.Get)
+	go s.watchPools()
 	go s.watchVMShares()
+	go s.watchImages()
 	s.watchWaiting()
 	go s.watchLinux()
 	go s.watchStorages()

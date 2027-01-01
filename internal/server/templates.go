@@ -177,7 +177,9 @@ var (
 	urlRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:+~/-]*$`) // of a file, below the source's own address
 )
 
-func safeURL(p string) bool { return urlRE.MatchString(p) && !strings.Contains(p, "//") && filepath.IsLocal(p) }
+func safeURL(p string) bool {
+	return urlRE.MatchString(p) && !strings.Contains(p, "//") && filepath.IsLocal(p)
+}
 
 // readLXCImages reads a list in the "simple streams" format.
 func readLXCImages(r io.Reader) ([]catalogEntry, error) {
@@ -624,8 +626,8 @@ func (s *Server) saveContainer(id int, ct, storage, name string) error {
 		defer s.releaseUses(id, ctOwner(ct))
 		job := &ctExport{client: id, body: make(chan io.ReadCloser), result: make(chan error, 1)}
 		key := randomHex(16)
-		s.exports.Store(key, job)
-		defer s.exports.Delete(key)
+		s.ctExports.Store(key, job)
+		defer s.ctExports.Delete(key)
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		sent := make(chan error, 1)
@@ -655,7 +657,7 @@ func (s *Server) saveContainer(id int, ct, storage, name string) error {
 
 // handleTemplateFiles receives the files of a container from a client.
 func (s *Server) handleTemplateFiles(w http.ResponseWriter, r *http.Request) {
-	v, _ := s.exports.LoadAndDelete(r.PathValue("key"))
+	v, _ := s.ctExports.LoadAndDelete(r.PathValue("key"))
 	job, _ := v.(*ctExport)
 	var c *Client
 	if job != nil {

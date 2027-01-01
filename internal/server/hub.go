@@ -439,15 +439,42 @@ func (s *Server) startVMByID(id int, vm string) error {
 	} else if a.vmRuns() {
 		return fail(errors.New("a VM is already running on this client"))
 	}
-	s.setStarting(id, true)
+	if !s.tryStarting(id) {
+		return fail(errors.New("a VM is already starting on this client"))
+	}
 	defer s.setStarting(id, false)
-	var err error
-	if req.Sources, err = s.openDisks(id, ref.Config); err != nil {
+	st = s.store.Get()
+	if c = st.client(id); c == nil || c.vm(vm) == nil {
+		return fail(errors.New("that VM does not exist any more"))
+	}
+	if c.copying() {
+		if slices.ContainsFunc(st.Copies, func(x *DiskCopy) bool { return x.Job == c.Copy.ID && x.VM == vm && x.Start }) {
+			return nil // it starts once its disk is copied
+		}
+		return fail(errors.New("a disk is being copied on this client"))
+	}
+	if a := s.hub.get(id); a != nil {
+		if err := a.occupied(); err != nil {
+			return fail(errors.New("the VM can't start now: " + err.Error()))
+		}
+	}
+	later, err := s.prepareCopies(id, vm)
+	if err != nil {
+		return fail(err)
+	}
+	if later {
+		s.events.add(id, what+" waits until its disk is copied", nil)
+		go s.menuNote(id, "The disk is being copied. The VM starts when that is done.")
+		return nil
+	}
+	if req.Sources, err = s.openDisks(id, vm, ref.Config); err != nil {
 		return fail(err)
 	}
 	err = s.command(id, what, proto.CmdVMStart, req, 2*time.Minute)
 	if a := s.hub.get(id); err != nil && a != nil && !a.vmRuns() {
 		s.releaseDisks(id)
+	} else if err == nil || a != nil {
+		s.copiesPrepared(id, vm)
 	}
 	return err
 }
