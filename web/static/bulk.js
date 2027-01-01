@@ -26,7 +26,7 @@ export function bulkDialog(s, ids, refresh, action = 'boot') {
   sync();
   const body = () => ({ groups: [], clients: ids, action: what.value, choice: what.value === 'boot' ? choice.value : what.value === 'deploy' ? profile.value : '', fresh: what.value === 'deploy' && rows.fresh.style.display !== 'none' && fresh.input.checked, every: time.value === 'every', startVm: rows.vm.style.display !== 'none' && vm.input.checked,
     restart: restart.input.checked, wake: wake.input.checked, force: rows.force.style.display !== 'none' && force.input.checked, gap: Number(gap.value) });
-  const ask = form([field('Command', what), rows.choice, rows.time, rows.vm, rows.now, rows.off, rows.force, field('Pause between clients', gap, 'In seconds. Keeps many clients from loading everything at the same moment.')], async () => {
+  const ask = form([field('Command', what), rows.profile, rows.fresh, rows.choice, rows.time, rows.vm, rows.now, rows.off, rows.force, field('Pause between clients', gap, 'In seconds. Keeps many clients from loading everything at the same moment.')], async () => {
     const b = body(), plan = await api('POST', '/bulk/plan', b), can = plan.items.filter(i => !i.error), no = plan.items.length - can.length;
     b.clients = can.map(i => i.client);
     const back = button('Back', () => d.querySelector('.in').replaceChildren(ask));
