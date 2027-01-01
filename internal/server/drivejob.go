@@ -117,7 +117,7 @@ func (c *Client) wayBack() string {
 func (s *Server) throughRestart(id int, j *driveJob, r driveRequest) error {
 	if w := s.win.get(id); w != nil {
 		if st := w.last(); st != nil && st.Setup {
-			return errors.New("Windows is still being set up on this PC")
+			return errors.New(s.runs(id) + " is still being set up on this PC")
 		}
 	}
 	w := &WaitingJob{driveRequest: r, ID: j.rec.ID, At: time.Now()}
@@ -131,7 +131,7 @@ func (s *Server) throughRestart(id int, j *driveJob, r driveRequest) error {
 			return errors.New("a backup or restore already waits for this PC to restart")
 		}
 		if c.Deploy != nil && (c.Deploy.Stage == DeployStarting || c.Deploy.Stage == DeployFinishing) {
-			return errors.New("Windows is still being set up on this PC")
+			return errors.New(s.runs(id) + " is still being set up on this PC")
 		}
 		before = *c
 		back := c.wayBack()
@@ -280,9 +280,9 @@ func (s *Server) windowsSeen(id int, uptime time.Duration) {
 			})
 		}
 	case time.Now().Add(-uptime).After(w.At.Add(5 * time.Second)):
-		s.endWaiting(id, w.ID, proto.JobFailed, "the PC started Windows again instead of the hypervisor. Its BIOS must start from the network or the iPXE drive first")
+		s.endWaiting(id, w.ID, proto.JobFailed, "the PC started "+c.Windows.system()+" again instead of the hypervisor. Its BIOS must start from the network or the iPXE drive first")
 	case time.Since(w.At) > restartLimit:
-		s.endWaiting(id, w.ID, proto.JobFailed, "Windows did not restart")
+		s.endWaiting(id, w.ID, proto.JobFailed, c.Windows.system()+" did not restart")
 	}
 }
 

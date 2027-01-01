@@ -29,7 +29,8 @@ type WinPC struct {
 	Version  string       `json:"version"` // of the agent
 	IP       string       `json:"ip"`
 	LastSeen time.Time    `json:"lastSeen"`
-	Jobs     []*WinRecord `json:"jobs"` // oldest first
+	Linux    bool         `json:"linux,omitempty"` // it is a Linux that this server installed
+	Jobs     []*WinRecord `json:"jobs"`            // oldest first
 }
 
 type winConn struct {
@@ -78,19 +79,41 @@ func (c *winConn) last() *proto.WinStatus {
 
 // ---- the program ----
 
+type agentFile struct {
+	body []byte
+	hash string
+}
+
 // winProgram reads the agent for Windows that comes with the server.
-func (s *Server) winProgram() (b []byte, hash string, err error) {
+func (s *Server) winProgram() (b []byte, hash string, err error) { return s.agentProgram(false) }
+
+func (s *Server) agentProgram(linux bool) (b []byte, hash string, err error) {
 	s.winMu.Lock()
 	defer s.winMu.Unlock()
-	if s.winFile == nil {
-		if s.winFile, err = os.ReadFile(s.cfg.WinAgent); err != nil {
-			s.winFile = nil
-			return nil, "", errors.New("this server has no agent for Windows")
+	f, ok := s.winFile[linux]
+	if !ok {
+		p := s.cfg.WinAgent
+		if linux {
+			p = s.cfg.LinuxAgent
 		}
-		s.winHash = winagent.Hash(s.winFile)
+		if f.body, err = os.ReadFile(p); err != nil {
+			return nil, "", fmt.Errorf("this server has no agent for %s", systemName(linux))
+		}
+		f.hash = winagent.Hash(f.body)
+		s.winFile[linux] = f
 	}
-	return s.winFile, s.winHash, nil
+	return f.body, f.hash, nil
 }
+
+func systemName(linux bool) string {
+	if linux {
+		return "Linux"
+	}
+	return "Windows"
+}
+
+// system names what runs on a client with our agent, for messages.
+func (p *WinPC) system() string { return systemName(p != nil && p.Linux) }
 
 func (s *Server) winConfig(st *State, token string) proto.WinAgentConfig {
 	addr := st.Settings.IP()
@@ -119,7 +142,7 @@ func (s *Server) handleWinProgram(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown key", http.StatusForbidden)
 		return
 	}
-	b, _, err := s.winProgram()
+	b, _, err := s.agentProgram(r.URL.Query().Get("system") == "linux")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
@@ -186,6 +209,7 @@ func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, erro
 		}
 	}
 	p := c.Windows
+	p.Linux = h.Linux
 	p.Hostname, p.OS, p.Version, p.IP, p.LastSeen = clip(h.Hostname, 64), clip(h.OS, 200), clip(h.Version, 64), ip, time.Now()
 	return c, created, nil
 }
@@ -247,7 +271,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.changed()
-	_, wel.SHA256, _ = s.winProgram()
+	_, wel.SHA256, _ = s.agentProgram(hello.Linux)
 	b, _ := json.Marshal(wel)
 	if wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgWelcome, Data: b}) != nil {
 		return
@@ -276,7 +300,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 				}
 				return nil
 			})
-			s.events.add(id, "Windows disconnected", nil)
+			s.events.add(id, systemName(hello.Linux)+" disconnected", nil)
 		}
 		s.win.mu.Lock()
 		if s.win.m[id] == conn {
@@ -284,9 +308,9 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		s.win.mu.Unlock()
 	}()
-	what := "Windows connected"
+	what := systemName(hello.Linux) + " connected"
 	if created {
-		what = "New client found, a PC that runs Windows"
+		what = "New client found, a PC that runs " + systemName(hello.Linux)
 	}
 	s.events.add(id, what, nil)
 	go s.keepAlive(ctx, cancel, ws)
@@ -332,11 +356,19 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 func (s *Server) winCommand(id int, name string, data any) error {
 	c := s.win.get(id)
 	if c == nil {
-		return errors.New("Windows on this client is not connected")
+		return errors.New(s.runs(id) + " on this client is not connected")
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
 	return c.call(ctx, name, data)
+}
+
+// runs names the system on a client that has our agent.
+func (s *Server) runs(id int) string {
+	if c := s.store.Get().client(id); c != nil {
+		return c.Windows.system()
+	}
+	return "Windows"
 }
 
 // windowsOnline says whether the client runs a Windows that listens to us.
@@ -345,9 +377,9 @@ func (s *Server) windowsOnline(id int) bool { return s.win.get(id) != nil }
 // windowsPower restarts Windows or turns the PC off. People who are signed in
 // get a minute to save their work. Without force it refuses while a job runs.
 func (s *Server) windowsPower(id int, restart, force bool) error {
-	what := "Shut down Windows"
+	what := "Shut down " + s.runs(id)
 	if restart {
-		what = "Restart Windows"
+		what = "Restart " + s.runs(id)
 	}
 	err := func() error {
 		if c := s.store.Get().client(id); c != nil && c.Windows.running() != nil && !force {
@@ -396,7 +428,7 @@ func (s *Server) deployReady(id int, deploy string) {
 	if err != nil {
 		return
 	}
-	s.events.add(id, "Windows is ready", nil)
+	s.events.add(id, s.store.Get().client(id).Deploy.system()+" is ready", nil)
 	sw := s.store.Get().Software
 	err = s.updateDeploy(id, deploy, func(c *Client, d *Deploy) error {
 		var jobs []*WinRecord
@@ -536,6 +568,7 @@ type WinRecord struct {
 	Deploy   string             `json:"deploy,omitempty"` // part of this installation
 	// AfterStart lets the job wait for a start of Windows after Created.
 	AfterStart bool `json:"afterStart,omitempty"`
+	Linux      bool `json:"linux,omitempty"` // for a client with two systems: the one it was made for
 	Round      int  `json:"round,omitempty"`
 }
 
@@ -640,7 +673,7 @@ func (s *Server) pumpWindows(id int) {
 		return // it restarts any moment
 	}
 	i := slices.IndexFunc(c.Windows.Jobs, func(r *WinRecord) bool {
-		return r.Status.State == proto.JobWaiting && !(r.AfterStart && started.Before(r.Created))
+		return r.Status.State == proto.JobWaiting && r.Linux == c.Windows.Linux && !(r.AfterStart && started.Before(r.Created))
 	})
 	if i < 0 {
 		return
@@ -762,6 +795,11 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 
 // queueWindows puts the same job in line on several clients.
 func (s *Server) queueWindows(clients []int, name string, job proto.WinJob) error {
+	return s.queueJobs(clients, name, job, false)
+}
+
+// queueJobs is for one of the two systems: neither understands the other's commands.
+func (s *Server) queueJobs(clients []int, name string, job proto.WinJob, linux bool) error {
 	if len(clients) == 0 {
 		return errors.New("choose at least one client")
 	}
@@ -774,7 +812,10 @@ func (s *Server) queueWindows(clients []int, name string, job proto.WinJob) erro
 				return errors.New("no such client")
 			}
 			if c.Windows == nil || c.Windows.Token == "" {
-				return fmt.Errorf("%s has no Windows agent", c.Name)
+				return fmt.Errorf("%s has no %s agent", c.Name, systemName(linux))
+			}
+			if c.Windows.Linux != linux {
+				return fmt.Errorf("%s runs %s, so it can't do this", c.Name, c.Windows.system())
 			}
 			n := 0
 			for _, r := range c.Windows.Jobs {
@@ -785,7 +826,7 @@ func (s *Server) queueWindows(clients []int, name string, job proto.WinJob) erro
 			if n >= maxWinWaiting {
 				return fmt.Errorf("%s already has %d jobs waiting", c.Name, n)
 			}
-			c.Windows.add(&WinRecord{Job: job, Name: name})
+			c.Windows.add(&WinRecord{Job: job, Name: name, Linux: linux})
 		}
 		return nil
 	})
@@ -835,6 +876,7 @@ type winJobView struct {
 }
 
 type winView struct {
+	Linux    bool             `json:"linux"`
 	Online   bool             `json:"online"`
 	Hostname string           `json:"hostname"`
 	OS       string           `json:"os"`
@@ -865,7 +907,7 @@ func (s *Server) winView(c *Client) *winView {
 		return nil // prepared for an installation, but never connected
 	}
 	conn := s.win.get(c.ID)
-	v := &winView{Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, Jobs: []winJobView{}}
+	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, Jobs: []winJobView{}}
 	if conn != nil {
 		if st := conn.last(); st != nil {
 			x := *st

@@ -2,6 +2,7 @@
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
+import { clientLinux } from './linux.js';
 import { winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
 import { sendClients } from './glpi.js';
 import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton, waiting } from './boot.js';
@@ -37,7 +38,7 @@ async function act(c, action, refresh, force) {
 export async function deleteClient(c, refresh) {
   const again = check('Also restart the machine, so that it starts fresh right away', true);
   const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'Its inventory, VM hardware, settings and saved BitLocker keys are deleted from this server. The machine\'s own drives are not touched.'),
-    h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : c.windows?.online ? 'It comes back as a new client within seconds, because the agent in its Windows runs. To prevent that, remove the agent in Windows first.' : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
+    h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : c.windows?.online ? 'It comes back as a new client within seconds, because the agent in its system runs. To prevent that, remove the agent there first.' : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
     c.online && vmOf(c)?.state !== 'stopped' ? h('p', {}, 'Its VM is running. Restarting the machine is like pulling the VM\'s power plug.') : null);
   if (!await confirmBox(`Delete ${c.id} (${c.name})`, text, 'Delete client', true)) return;
   try {
@@ -79,6 +80,7 @@ function notes(c, refresh) {
   const vm = vmOf(c), out = [];
   const inv = c.inventory;
   if (installing(c)) {
+    if (c.deploy.linux) return [h('div', { class: 'note' }, h('span', {}, 'A Linux installation waits for this client to restart.'), button('Show installation', () => { location.hash = `client/${c.id}/linux`; }, 'primary'))];
     return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/windows`; }, 'primary'))];
   }
   out.push(...bootNotes(c, refresh));
@@ -347,6 +349,6 @@ const summaryTab = {
 };
 
 export const clientTabs = [
-  { id: 'summary', name: 'Summary', ...summaryTab }, { id: 'boot', name: 'Boot menu', ...bootMenu }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
+  { id: 'summary', name: 'Summary', ...summaryTab }, { id: 'linux', name: 'Linux', ...clientLinux }, { id: 'boot', name: 'Boot menu', ...bootMenu }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
   { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'windows', name: 'Windows', ...clientWindows }, { id: 'san', name: 'iSCSI', ...sanTab }, { id: 'settings', name: 'Settings', ...settings },
 ];

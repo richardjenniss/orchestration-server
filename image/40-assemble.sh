@@ -8,7 +8,7 @@ A=${WORK:?}/assemble; rm -rf "${WORK:?}/assemble"; mkdir -p "$A"
 echo "== programs ($VERSION)"
 P=github.com/richardjenniss/orchestration-server/internal
 (cd "$TOP" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath \
-  -ldflags "-s -w -X $P/server.Version=$VERSION -X $P/agent.Version=$VERSION" -o "$A/" ./cmd/...)
+  -ldflags "-s -w -X $P/server.Version=$VERSION -X $P/agent.Version=$VERSION -X $P/winagent.Version=$VERSION" -o "$A/" ./cmd/...)
 
 rootfs() { # name binary
   local r=$A/$1
@@ -21,6 +21,7 @@ rootfs() { # name binary
   install -m 755 "$A/$2" "$r/usr/local/bin/$2"
   echo "$VERSION" > "$r/etc/orchestration-version"
   if [ "$1" = server ]; then install -D -m 644 "$A/orch-agent.exe" "$r/usr/local/share/orchestration/orch-agent.exe"; fi
+  if [ "$1" = server ]; then install -D -m 644 "$A/orch-linuxagent" "$r/usr/local/share/orchestration/orch-linux-agent"; fi
   sh "$HERE/rootfs-$1.setup" "$r"
   mkdir -p "$A/$1-boot"
   cp "$r"/boot/vmlinuz-* "$A/$1-boot/vmlinuz"

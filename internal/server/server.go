@@ -43,6 +43,7 @@ type Config struct {
 	Root       string // prefix for system configuration, development only
 	Dev        bool
 	WinAgent   string // the agent for PCs that run Windows
+	LinuxAgent string // and for Linux that this server installed
 }
 
 type Server struct {
@@ -66,8 +67,11 @@ type Server struct {
 	images map[string][]unattend.Image // editions found in ISOs
 
 	winMu   sync.Mutex
-	winFile []byte
-	winHash string
+	winFile map[bool]agentFile // true is the one for Linux
+
+	linuxRuns linuxProgress
+	linuxGet  linuxFetch
+	mountISO  func(iso, dir string) error
 
 	glpi glpiState
 
@@ -86,7 +90,7 @@ func New(cfg Config) (*Server, error) {
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
 		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[int]shareUse{}},
-		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}}
+		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, mountISO: mountISO}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
@@ -237,6 +241,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.applyLoop()
 	go s.storage.Run(ctx, s.store.Get)
 	s.watchWaiting()
+	go s.watchLinux()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)
@@ -284,6 +289,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /agent/tunnel", s.handleTunnel)
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
+	mux.HandleFunc("POST /linux/report", s.handleLinuxReport)
 	mux.HandleFunc("GET /winagent/files/{storage}/{path...}", s.handleWinFile)
 	mux.Handle("/api/", s.requireLogin(s.api()))
 	sub, err := fs.Sub(web.Static, "static")
@@ -315,6 +321,8 @@ func (s *Server) plainHandler() http.Handler {
 	}
 	mux.HandleFunc("GET /iso/{token}/{storage}/{path...}", s.storage.serveISO(func() []byte { return s.store.Get().Secret }))
 	mux.HandleFunc("GET /start/{token}/{id}", s.handleStart)
+	mux.HandleFunc("GET /linux/{token}/boot", s.handleLinuxBoot)
+	mux.HandleFunc("GET /linux/{token}/{file}", s.handleLinuxFile)
 	mux.HandleFunc("POST /windows/{token}/ready", s.handleWindowsReady)
 	mux.HandleFunc("GET /windows/agent/{key}/"+proto.WinAgentFile, s.handleWinSetup)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {

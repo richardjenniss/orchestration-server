@@ -273,22 +273,33 @@ func (r *jobRunner) powershell(ctx context.Context, env []string, script string,
 	return r.m.run(ctx, env, line, "powershell.exe", append(append([]string{}, powershellArgs...), call)...)
 }
 
+// scripter is a machine with its own way to run commands instead of PowerShell.
+type scripter interface {
+	script(ctx context.Context, text string, line func(string)) (int, error)
+}
+
 func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 	r.set(false, func(s *proto.WinJobStatus) { s.Step = "Running the command" })
 	limit := time.Duration(max(1, j.Minutes)) * time.Minute
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	out := &tail{max: jobOutput}
-	// A script can keep files in this folder. Only administrators can read it.
-	env := []string{"ORCH_DIR=" + r.m.tempDir()}
-	code, err := r.powershell(tctx, env, j.Script, func(l string) {
+	line := func(l string) {
 		if x := settingLine(l); j.Settings && x != nil {
 			r.set(false, func(s *proto.WinJobStatus) { s.Items = append(s.Items, *x) })
 			return
 		}
 		out.add(l)
 		r.set(false, func(s *proto.WinJobStatus) { s.Output = out.String() })
-	})
+	}
+	var code int
+	var err error
+	if m, ok := r.m.(scripter); ok {
+		code, err = m.script(tctx, j.Script, line)
+	} else {
+		// A script can keep files in this folder. Only administrators can read it.
+		code, err = r.powershell(tctx, []string{"ORCH_DIR=" + r.m.tempDir()}, j.Script, line)
+	}
 	if ctx.Err() == nil && tctx.Err() != nil {
 		return fmt.Errorf("the command was stopped, because it took longer than %d minutes", j.Minutes)
 	}

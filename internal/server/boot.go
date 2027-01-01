@@ -195,7 +195,7 @@ func (c *Client) bootEntry(choice string) *proto.BootEntry {
 // checkChoice says why a client can't be told to boot this.
 func (c *Client) checkChoice(choice string) error {
 	if c.Deploy.active() {
-		return errors.New("Windows is being installed on this client")
+		return errors.New(c.Deploy.system() + " is being installed on this client")
 	}
 	if choice != OrchNone && c.Inventory == nil {
 		return errors.New("choices become available once the client's hardware inventory is saved")
@@ -368,7 +368,7 @@ func (c *Client) localTries(choice string) (efi, bios []localTry) {
 		}
 	}
 	// Windows that this server installed, also when the inventory is from before.
-	if x := c.Deploy; x.installed() && x.Disk == path {
+	if x := c.Deploy; x.installed() && !x.linux() && x.Disk == path {
 		if partUUIDRE.MatchString(x.ESP) {
 			add(x.ESP, windowsLoader)
 		} else if len(efi) == 0 {
@@ -449,6 +449,9 @@ const startEvery = "every"
 
 // bootScript is the client's own boot file.
 func (c *Client) bootScript(ip, fingerprint string) string {
+	if c.Deploy.active() && c.Deploy.linux() {
+		return c.linuxStart(ip, linuxScript(fmt.Sprintf("Client %d: fallback", c.ID), ip, fingerprint, proto.ModeHypervisor, c.Token))
+	}
 	if c.Deploy.active() {
 		return linuxScript(fmt.Sprintf("Client %d: Windows installation", c.ID), ip, fingerprint, proto.ModeHypervisor, c.Token)
 	}
@@ -504,6 +507,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		script = c.startScript(st.Settings.IP(), s.fingerprint(), choice, once)
 		last = LastStart{Choice: choice, Name: c.choiceName(choice), Once: once, At: time.Now()}
 		c.LastStart = &last
+		c.linuxStarted(choice)
 		return nil
 	})
 	if err != nil {
