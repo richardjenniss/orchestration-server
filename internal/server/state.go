@@ -112,7 +112,17 @@ type Storage struct {
 	Domain   string `json:"domain,omitempty"`
 	Version  string `json:"smbVersion,omitempty"`
 	Relay    bool   `json:"relay"` // clients read ISOs through this server
+	Use      string `json:"use"`   // UseFiles, UseBackups or empty for both
 }
+
+// What a storage is for.
+const (
+	UseFiles   = "files" // ISO files, packages and the like
+	UseBackups = "backups"
+)
+
+func (st *Storage) forFiles() bool   { return st.Use != UseBackups }
+func (st *Storage) forBackups() bool { return st.Use != UseFiles }
 
 func defaultSettings() Settings {
 	return Settings{

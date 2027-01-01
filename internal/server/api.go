@@ -575,6 +575,7 @@ func (s *Server) api() http.Handler {
 			writeJSON(w, ok)
 		}
 	})
+	s.fileRoutes(mux)
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
 	// ---- backup and power ----

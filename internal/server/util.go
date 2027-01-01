@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"regexp"
+	"syscall"
 )
 
 var (
@@ -19,5 +21,11 @@ var (
 func contextWithLocal(r *http.Request) context.Context {
 	return context.WithValue(r.Context(), localKey{}, true)
 }
+
+func isNoSpace(err error) bool {
+	return errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
+}
+func isReadOnly(err error) bool { return errors.Is(err, syscall.EROFS) }
+func isNotEmpty(err error) bool { return errors.Is(err, syscall.ENOTEMPTY) }
 
 func x509Pair(c, k string) (tls.Certificate, error) { return tls.X509KeyPair([]byte(c), []byte(k)) }
