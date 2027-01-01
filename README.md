@@ -22,7 +22,8 @@ iSCSI storage, all controlled from one web interface.
    certificate once, because the server made it itself.
 5. In the client's BIOS setup, turn Secure Boot off, turn network boot (PXE) on and put it first in the boot
    order. Or put the USB drive first. Start the client. It appears in the list with its hardware and runs the QEMU hypervisor.
-6. Under **Storage**, add the USB drive, NAS or Windows share that holds your ISO files.
+6. Under **Storage**, format a drive in the server, or add a drive, NAS or Windows share that already holds your ISO files.
+   **Upload** copies ISO files there from your browser.
 7. Open the client. Under **Hardware**, choose an ISO or a local drive to boot from. Press **Start**, then
    **Console**.
 
@@ -85,7 +86,7 @@ Software and updates come from the internet, so set a router under **Network** f
 | USB devices | Hand a device that is plugged into the client to the running VM, and take it back. |
 | VM hardware | Cores, memory, BIOS or UEFI, whole local drives, an ISO, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
-| Storage | For ISO files and backups: USB drive in the server, NFS or Windows share. The server can relay a share that clients can't reach. |
+| Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
 | Saved data | On the server's boot USB, with download and restore under **Administration**. |
 

@@ -154,8 +154,12 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	dns := c.IP()
+	if c.DNS2 != "" {
+		dns += ", " + c.DNS2
+	}
 	opts := []m{
-		{"name": "domain-name-servers", "data": c.IP()},
+		{"name": "domain-name-servers", "data": dns},
 		{"name": "domain-name", "data": c.Domain},
 	}
 	if c.Router != "" {

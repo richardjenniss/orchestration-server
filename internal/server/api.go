@@ -517,16 +517,18 @@ func (s *Server) api() http.Handler {
 			httpError(w, http.StatusConflict, errWriting)
 			return
 		}
-		if !s.save(w, func(st *State) error {
-			for _, x := range st.Storages {
-				if x.ID != in.ID && strings.EqualFold(x.Name, in.Name) {
-					return errors.New("another storage already has that name")
-				}
+		if in.ID == "" {
+			if err := s.addStorage(&in); err != nil {
+				httpError(w, http.StatusBadRequest, err)
+				return
 			}
-			if in.ID == "" {
-				in.ID = "s" + randomHex(4)
-				st.Storages = append(st.Storages, &in)
-				return nil
+			s.events.add(0, "Storage "+in.Name+" saved", nil)
+			writeJSON(w, map[string]string{"id": in.ID})
+			return
+		}
+		if !s.save(w, func(st *State) error {
+			if err := st.freeName(&in); err != nil {
+				return err
 			}
 			old := st.storage(in.ID)
 			if old == nil {
@@ -541,9 +543,7 @@ func (s *Server) api() http.Handler {
 		}) {
 			return
 		}
-		if r.PathValue("id") != "" {
-			s.sys.run("umount", "-l", s.cfg.StorageDir+"/"+in.ID) // mounted again with the new settings
-		}
+		s.sys.run("umount", "-l", s.cfg.StorageDir+"/"+in.ID) // mounted again with the new settings
 		s.storage.Kick()
 		s.events.add(0, "Storage "+in.Name+" saved", nil)
 		writeJSON(w, map[string]string{"id": in.ID})
@@ -576,6 +576,7 @@ func (s *Server) api() http.Handler {
 		}
 	})
 	s.fileRoutes(mux)
+	s.driveRoutes(mux)
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
 	// ---- backup and power ----

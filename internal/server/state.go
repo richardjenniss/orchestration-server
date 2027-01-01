@@ -55,6 +55,7 @@ type Settings struct {
 	DHCPStart    string   `json:"dhcpStart"`
 	DHCPEnd      string   `json:"dhcpEnd"`
 	LeaseSeconds int      `json:"leaseSeconds"`
+	DNS2         string   `json:"dnsSecondary"` // handed out after this server's own address, optional
 	Domain       string   `json:"domain"`
 	Router       string   `json:"router"`      // default gateway for clients, optional
 	UpstreamDNS  []string `json:"upstreamDns"` // where BIND forwards outside names
@@ -228,6 +229,15 @@ func (s *Settings) validate() error {
 		}
 		if !r.Less(a) && !b.Less(r) {
 			return errors.New("the router can't be inside the DHCP range")
+		}
+	}
+	if s.DNS2 != "" {
+		d, err := parseV4("the secondary DNS server", s.DNS2)
+		if err != nil {
+			return err
+		}
+		if d == p.Addr() {
+			return errors.New("the secondary DNS server must be another one than this server")
 		}
 	}
 	for _, d := range s.UpstreamDNS {

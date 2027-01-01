@@ -53,10 +53,12 @@ func (g *storageManager) release(st *Storage) error {
 	return g.remount(st, "ro")
 }
 
-func (g *storageManager) held(id string) bool {
+func (g *storageManager) held(id string) bool { return g.holdCount(id) > 0 }
+
+func (g *storageManager) holdCount(id string) int {
 	g.writeMu.Lock()
 	defer g.writeMu.Unlock()
-	return g.holds[id] > 0
+	return g.holds[id]
 }
 
 func (g *storageManager) remount(st *Storage, mode string) error {
@@ -71,7 +73,7 @@ func (g *storageManager) remount(st *Storage, mode string) error {
 		if mode == "ro" {
 			return err
 		}
-		return errors.New("this server can't write to the storage. If the drive came from a Windows machine, shut that down fully and try again")
+		return errors.New("this server can't write to the storage. Use Check on the Storage page to repair the drive. If it came from a Windows PC, shut that PC down fully first")
 	}
 	return nil
 }
@@ -168,7 +170,11 @@ func (w *storageWriter) open(dir string, replace bool) error {
 			return err
 		}
 	}
-	cleanUploads(w.root, parent)
+	age := 24 * time.Hour // on a NAS, another server may be uploading
+	if w.st.Kind == "usb" && w.s.storage.holdCount(w.st.ID) == 1 {
+		age = 0
+	}
+	cleanUploads(w.root, parent, age)
 	w.tmp = path.Join(parent, uploadPrefix+randomHex(6))
 	w.f, err = w.root.OpenFile(w.tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	return err
@@ -195,7 +201,7 @@ func foldName(root *os.Root, dir, name string) string {
 }
 
 // cleanUploads removes what a power cut left behind.
-func cleanUploads(root *os.Root, dir string) {
+func cleanUploads(root *os.Root, dir string, age time.Duration) {
 	d, err := root.Open(dir)
 	if err != nil {
 		return
@@ -203,7 +209,7 @@ func cleanUploads(root *os.Root, dir string) {
 	defer d.Close()
 	l, _ := d.Readdir(-1)
 	for _, fi := range l {
-		if strings.HasPrefix(fi.Name(), uploadPrefix) && time.Since(fi.ModTime()) > 24*time.Hour {
+		if strings.HasPrefix(fi.Name(), uploadPrefix) && time.Since(fi.ModTime()) >= age {
 			root.Remove(path.Join(dir, fi.Name()))
 		}
 	}
