@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -177,6 +178,9 @@ var (
 	urlRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:+~/-]*$`) // of a file, below the source's own address
 )
 
+// aliasRE finds the version number in a list such as "debian/trixie,debian/13".
+var aliasRE = regexp.MustCompile(`(?:^|,)[a-z]+/([0-9][0-9.]*)(?:,|$)`)
+
 func safeURL(p string) bool {
 	return urlRE.MatchString(p) && !strings.Contains(p, "//") && filepath.IsLocal(p)
 }
@@ -189,6 +193,7 @@ func readLXCImages(r io.Reader) ([]catalogEntry, error) {
 			OS       string `json:"os"`
 			Release  string `json:"release"`
 			Title    string `json:"release_title"`
+			Aliases  string `json:"aliases"`
 			Variant  string `json:"variant"`
 			Versions map[string]struct {
 				Items map[string]struct {
@@ -212,12 +217,12 @@ func readLXCImages(r io.Reader) ([]catalogEntry, error) {
 			if kind != "root.squashfs" || !safeURL(f.Path) || !sha256RE.MatchString(f.SHA256) {
 				continue
 			}
-			name := p.OS + " " + p.Release
-			if t := p.Title; t != "" {
-				name = p.OS + " " + t
-				if !strings.Contains(strings.ToLower(t), strings.ToLower(p.Release)) {
-					name += " (" + p.Release + ")"
-				}
+			name := p.OS + " " + cmp.Or(p.Title, p.Release)
+			if !strings.Contains(strings.ToLower(name), strings.ToLower(p.Release)) {
+				name += " (" + p.Release + ")"
+			}
+			if m := aliasRE.FindStringSubmatch(p.Aliases); m != nil && !strings.Contains(name, m[1]) { // "debian/13" says more than "trixie"
+				name = p.OS + " " + m[1] + " (" + p.Release + ")"
 			}
 			day, _, _ := strings.Cut(newest, "_")
 			if len(day) == 8 {

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket/wsjson"
 
@@ -120,19 +121,64 @@ func TestMakeTemplate(t *testing.T) {
 func TestTemplateCatalogs(t *testing.T) {
 	sum := strings.Repeat("ab", 32)
 	l, err := readLXCImages(strings.NewReader(`{"products":{
-		"debian:trixie:amd64:default":{"arch":"amd64","os":"Debian","release":"trixie","release_title":"Trixie","variant":"default","versions":{
+		"debian:trixie:amd64:default":{"arch":"amd64","os":"Debian","release":"trixie","release_title":"Trixie","aliases":"debian/trixie/default,debian/13/default,debian/trixie,debian/13","variant":"default","versions":{
 			"20261230_05:24":{"items":{"root.squashfs":{"path":"old","sha256":"` + sum + `","size":1}}},
 			"20261231_05:24":{"items":{"root.squashfs":{"path":"images/debian/trixie/amd64/default/20261231_05:24/rootfs.squashfs","sha256":"` + sum + `","size":9},"lxd.tar.xz":{"path":"x","sha256":"` + sum + `"}}}}},
 		"debian:trixie:amd64:cloud":{"arch":"amd64","os":"Debian","variant":"cloud","versions":{"1":{"items":{"root.squashfs":{"path":"a","sha256":"` + sum + `"}}}}},
 		"debian:trixie:arm64:default":{"arch":"arm64","os":"Debian","variant":"default","versions":{"1":{"items":{"root.squashfs":{"path":"a","sha256":"` + sum + `"}}}}},
 		"evil:1:amd64:default":{"arch":"amd64","os":"Evil","variant":"default","versions":{"1":{"items":{"root.squashfs":{"path":"../../x","sha256":"` + sum + `"}}}}}}}`))
-	if err != nil || len(l) != 1 || l[0].Name != "Debian Trixie" || !l[0].Apt || l[0].About != "Made 2026-12-31" || l[0].Size != 9 || !strings.HasSuffix(l[0].url, "/rootfs.squashfs") {
+	if err != nil || len(l) != 1 || l[0].Name != "Debian 13 (trixie)" || !l[0].Apt || l[0].About != "Made 2026-12-31" || l[0].Size != 9 || !strings.HasSuffix(l[0].url, "/rootfs.squashfs") {
 		t.Errorf("%+v %v", l, err)
 	}
 	l, err = readProxmoxImages(strings.NewReader("Package: debian-12-standard\nVersion: 12.7-1\nType: lxc\nOS: debian-12\nSection: system\nArchitecture: amd64\nLocation: system/debian-12-standard_12.7-1_amd64.tar.zst\nHeadline: Debian 12 Bookworm (standard)\nsha512sum: " + strings.Repeat("cd", 64) +
 		"\nDescription: A small\n system: with a colon\n\nPackage: pve\nType: openvz\nSection: system\n\nPackage: alpine-3.20-default\nVersion: 1\nType: lxc\nOS: alpine\nSection: system\nLocation: http://other/x\nsha512sum: " + strings.Repeat("cd", 64) + "\n"))
 	if err != nil || len(l) != 1 || !l[0].Apt || l[0].url != "system/debian-12-standard_12.7-1_amd64.tar.zst" || l[0].Name != "debian-12-standard" {
 		t.Errorf("%+v %v", l, err)
+	}
+}
+
+func TestTemplateDownload(t *testing.T) {
+	tarball := systemTar(t, "")
+	h := sha256.Sum256(tarball)
+	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/streams/v1/images.json" {
+			w.Write(tarball)
+			return
+		}
+		entry := func(os, sum string) string {
+			return fmt.Sprintf(`"%s:1:amd64:default":{"arch":"amd64","os":"%s","release":"1","variant":"default","versions":{"20270101_05:24":{"items":{"root.squashfs":{"path":"images/%s","sha256":"%s"}}}}}`, os, os, os, sum)
+		}
+		fmt.Fprintf(w, `{"products":{%s,%s}}`, entry("Good", hex.EncodeToString(h[:])), entry("Changed", strings.Repeat("ab", 32)))
+	}))
+	defer site.Close()
+	oldURL, oldClient := lxcImages, downloadClient
+	lxcImages, downloadClient = site.URL+"/", site.Client()
+	defer func() { lxcImages, downloadClient = oldURL, oldClient }()
+
+	s, _ := ctServer(t)
+	l, err := s.catalog(context.Background(), fromLXC)
+	if err != nil || len(l) != 2 {
+		t.Fatal(l, err)
+	}
+	for _, e := range l {
+		before := len(s.store.Get().Templates)
+		if err := s.downloadTemplate(fromLXC, e, "s1", e.Name); err != nil {
+			t.Fatal(err)
+		}
+		var d linuxDownload
+		for range 200 {
+			if d = *s.templateGet.view(); d.State != "running" {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		good, added := strings.HasPrefix(e.Name, "Good"), len(s.store.Get().Templates) > before
+		if good != added || good != (d.Error == "") {
+			t.Errorf("%s: added %v, %+v", e.Name, added, d)
+		}
+		if files, _ := os.ReadDir(filepath.Join(s.cfg.StorageDir, "s1", templateFolder)); good != (len(files) == 1) {
+			t.Error("files left:", files)
+		}
 	}
 }
 
