@@ -73,7 +73,8 @@ func forwardZones(l []domainServer) string {
 
 // checkServer makes sure that the options fit this network and this client.
 // nics are the adapters as a Windows that runs already sees them, or nil.
-func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, nics []proto.NetRate) (*ServerSetup, error) {
+// domain is the one that this Windows is in.
+func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, nics []proto.NetRate, domain string) (*ServerSetup, error) {
 	if o == nil {
 		return nil, nil
 	}
@@ -84,6 +85,9 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 	}
 	if in.Address != "" {
 		o.Address = in.Address
+	}
+	if o.AD != nil && o.AD.Mode == "present" && domain == "" {
+		return nil, errors.New("this server is not in a domain. Choose one under Active Directory")
 	}
 	if err := o.Validate(); err != nil {
 		return nil, err
@@ -159,7 +163,7 @@ func (x *ServerSetup) jobs() (features, rest []*WinRecord) {
 	if o.Address != "" || len(o.All()) > 0 || len(x.Remove) > 0 {
 		features = append(features, job(winserver.StepFeatures, "Roles and features"))
 	}
-	if o.AD != nil {
+	if o.AD != nil && o.AD.Mode != "present" {
 		rest = append(rest, job(winserver.StepDomain, "Domain "+o.AD.Domain))
 	}
 	if o.HasRoles() {
@@ -272,9 +276,10 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var nics []proto.NetRate
+	domain := ""
 	if conn := s.win.get(id); conn != nil {
 		if x := conn.last(); x != nil {
-			nics = x.NICs
+			nics, domain = x.NICs, x.Domain
 		}
 	}
 	if !s.save(w, func(st *State) error {
@@ -290,7 +295,7 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("the feature %q is not known", f)
 			}
 		}
-		x, err := checkServer(st, c, &in.Options, &in.serverInput, nics)
+		x, err := checkServer(st, c, &in.Options, &in.serverInput, nics, domain)
 		if err != nil {
 			return err
 		}

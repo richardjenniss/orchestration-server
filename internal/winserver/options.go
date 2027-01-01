@@ -35,13 +35,14 @@ type Options struct {
 }
 
 // AD makes the server the first of a new domain, one more controller of an
-// existing one, or a member.
+// existing one, or a member. "present" is for a server that is in the domain
+// already and gets more roles.
 type AD struct {
-	Mode    string `json:"mode"` // forest, replica or join
+	Mode    string `json:"mode"` // forest, replica, join or present
 	Domain  string `json:"domain"`
 	NetBIOS string `json:"netbios"` // forest
 	DNS     string `json:"dns"`     // replica and join: a server that knows the domain
-	User    string `json:"user"`    // replica and join
+	User    string `json:"user"`    // all but forest
 	OU      string `json:"ou"`      // join
 }
 
@@ -56,7 +57,6 @@ type CA struct {
 type NPS struct {
 	Clients  []Radius `json:"clients"`
 	Register bool     `json:"register"` // lets it read the accounts of the domain
-	Group    string   `json:"group"`    // members may connect, with PEAP and their password
 }
 
 type Radius struct {
@@ -146,14 +146,19 @@ const (
 	radius      = "radius:"
 )
 
+// Controller says whether the server becomes a domain controller.
+func (o *Options) Controller() bool {
+	return o.AD != nil && (o.AD.Mode == "forest" || o.AD.Mode == "replica")
+}
+
 func (o *Options) Secrets() []Secret {
 	l := []Secret{}
 	if a := o.AD; a != nil {
-		if a.Mode != "join" {
+		if o.Controller() {
 			l = append(l, Secret{SecretDSRM, "Recovery password of Active Directory", "For repairs of this domain controller (Directory Services Restore Mode). Write it down.", 8})
 		}
-		if a.Mode != "forest" {
-			l = append(l, Secret{SecretJoin, "Password of " + a.User, "Only kept until the server is in the domain.", 1})
+		if a.Mode != "forest" && a.User != "" {
+			l = append(l, Secret{SecretJoin, "Password of " + a.User, "Only kept until the server has its roles.", 1})
 		}
 	}
 	if o.NPS != nil {
@@ -215,7 +220,7 @@ func (o *Options) All() []string {
 			}
 		}
 	}
-	add(o.AD != nil && o.AD.Mode != "join", "AD-Domain-Services", "DNS")
+	add(o.Controller(), "AD-Domain-Services", "DNS")
 	add(o.CA != nil, "ADCS-Cert-Authority")
 	add(o.CA != nil && o.CA.Web, "ADCS-Web-Enrollment")
 	add(o.NPS != nil, "NPAS")
@@ -346,10 +351,21 @@ func (o *Options) checkAD() error {
 		} else if a.OU != "" && !strings.Contains(a.OU, "=") || len(a.OU) > 500 {
 			return errors.New(`the organizational unit must look like "OU=Servers,DC=ad,DC=example,DC=com"`)
 		}
+	case "present":
+		*a = AD{Mode: a.Mode, Domain: a.Domain, User: a.User}
+		if a.User == "" && (o.DHCP != nil || o.CA != nil && o.CA.Enterprise || o.NPS != nil && o.NPS.Register) {
+			return errors.New("these roles are entered in the domain. Choose an account under Active Directory that may do that")
+		}
+		if len(a.User) > 256 || strings.ContainsFunc(a.User, unicode.IsControl) {
+			return errors.New("the account for the domain is not valid")
+		}
+		if a.User != "" && !strings.ContainsAny(a.User, `\@`) {
+			a.User += "@" + a.Domain
+		}
 	default:
 		return errors.New("choose a new domain, an extra domain controller, or a member of a domain")
 	}
-	if a.Mode != "join" && o.Address == "" {
+	if o.Controller() && o.Address == "" {
 		return errors.New("a domain controller needs a fixed address. Enter one under Network")
 	}
 	return nil
@@ -387,7 +403,6 @@ func (o *Options) checkNPS() error {
 	if len(n.Clients) > 50 {
 		return errors.New("at most 50 RADIUS clients are supported here. Add more in Windows")
 	}
-	trim(&n.Group)
 	for i := range n.Clients {
 		c := &n.Clients[i]
 		trim(&c.Name, &c.Address)
@@ -400,14 +415,8 @@ func (o *Options) checkNPS() error {
 			}
 		}
 	}
-	if o.AD == nil && (n.Register || n.Group != "") {
+	if o.AD == nil && n.Register {
 		return errors.New("the network policy server can only use accounts of a domain. Choose one under Active Directory, or clear these settings")
-	}
-	if n.Group != "" {
-		n.Register = true
-		if err := name("the group that may connect", n.Group, 200); err != nil {
-			return err
-		}
 	}
 	return unique("RADIUS clients", n.Clients, func(c Radius) string { return c.Name })
 }

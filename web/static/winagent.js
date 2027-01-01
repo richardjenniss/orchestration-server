@@ -358,7 +358,7 @@ export function agentPanels(s, c, refresh) {
   const st = w.status, b = (label, fn, cls) => button(label, () => fn(last, [c.id], refresh), cls, { 'data-k': 'win-' + label });
   const os = osOf(c);
   return [st?.restartNeeded && w.online ? h('div', { class: 'note warn' }, h('span', {}, `${os} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary', { 'data-k': 'win-note' })) : null,
-    panel(`${os} on this PC`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`]])),
+    panel(`${os} on this PC`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`]])),
       w.linux ? b('Run command', shellDialog, 'primary') : [b('Windows updates', updatesDialog), b('Run command', commandDialog), b('Install software', installDialog, 'primary')]),
     panel('Jobs', table(['Job', 'Result', 'Requested', ''], w.jobs.map(j => h('tr', {}, h('td', {}, j.name), h('td', {}, jobCell(j)), h('td', { class: 'num' }, when(j.created)),
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];
@@ -381,7 +381,7 @@ export const winSummary = {
           st?.restartNeeded ? h('div', { class: 'note warn' }, h('span', {}, `${osOf(c)} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary')) : null,
           h('div', { class: 'cols' }, panel(osOf(c), h('div', { class: 'in' }, st ? [meter('Processor', `${pct(st.cpuPercent)} of ${st.threads} threads`, st.cpuPercent / 100),
             meter('Memory', `${bytes(st.memUsed)} of ${bytes(st.memTotal)}, ${bytes(st.memTotal - st.memUsed)} available`, st.memUsed / st.memTotal)] : null,
-          list([['State', windowsState(c)], [osOf(c), w.os], ['Computer name', w.hostname], ['Address', w.ip], ['Signed in', usersOf(c).join(', ') || 'Nobody'], st && ['Running for', duration(st.uptimeSec)]]))),
+          list([['State', windowsState(c)], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Address', w.ip], ['Signed in', usersOf(c).join(', ') || 'Nobody'], st && ['Running for', duration(st.uptimeSec)]]))),
           panel('Drives', h('div', { class: 'in' }, st?.drives.length ? st.drives.map(d => meter(d.label ? `${d.name} ${d.label}` : d.name, `${bytes(d.total - d.free)} of ${bytes(d.total)}, ${bytes(d.free)} free`, (d.total - d.free) / d.total)) : 'None'))));
         if (Date.now() - at > 4500) {
           at = Date.now();

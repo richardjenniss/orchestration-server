@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -103,8 +104,23 @@ func TestServerDeployment(t *testing.T) {
 	if w := do(t, api, "POST", "/api/windows/jobs", `{"clients":[100],"kind":"command","builtin":"harden"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "Windows Server") {
 		t.Error("the hardening for Windows 11 runs on a server", w.Body)
 	}
-	if w := do(t, api, "POST", "/api/clients/100/windows/roles", `{"options":{"features":[]}}`); w.Code != 200 {
-		t.Error(w.Body)
+	// More roles for a server that is in a domain already.
+	pc.status(proto.WinStatus{UptimeSec: 20, Domain: "ad.example.com"})
+	more := `{"options":{"features":[],"ca":{"enterprise":true,"name":"CA","years":10,"keyBits":4096},"ad":{"mode":"present","domain":"ad.example.com","user":"%s"}},"secrets":{"join":"Passw0rd!"}}`
+	until(t, "the domain was not seen", func() bool { return s.win.get(100).last().Domain != "" })
+	if w := do(t, api, "POST", "/api/clients/100/windows/roles", fmt.Sprintf(more, "")); w.Code != 400 || !strings.Contains(w.Body.String(), "account") {
+		t.Error("an authority of a domain without an account", w.Body)
+	}
+	if w := do(t, api, "POST", "/api/clients/100/windows/roles", fmt.Sprintf(more, "Administrator")); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	x := s.store.Get().client(100).Windows.Setup
+	if x == nil || x.Options.AD.User != "Administrator@ad.example.com" || x.Secrets["join"] != "Passw0rd!" {
+		t.Fatal(x)
+	}
+	first, rest := x.jobs()
+	if len(first) != 1 || len(rest) != 1 || rest[0].Job.Builtin != serverJob+winserver.StepRoles {
+		t.Error("the domain is set up again", first, rest)
 	}
 }
 

@@ -56,6 +56,7 @@ type WinStatus struct {
 	VirtIO        bool          `json:"virtio"`        // it can start from a VirtIO drive
 	Job           *WinJobStatus `json:"job,omitempty"` // the running job, or the last one
 	NICs          []NetRate     `json:"nics,omitempty"`
+	Domain        string        `json:"domain,omitempty"` // the Windows domain that it is a member of
 }
 
 type WinDrive struct {

@@ -120,7 +120,7 @@ func (w *windowsPC) cpu() float64 {
 
 func (w *windowsPC) status() proto.WinStatus {
 	st := proto.WinStatus{UptimeSec: int64(windows.DurationSinceBoot().Seconds()), Threads: runtime.NumCPU(), CPUPercent: w.cpu(),
-		Drives: []proto.WinDrive{}, Users: signedIn(), NICs: w.nics(), RestartNeeded: restartPending(), VirtIO: virtioReady()}
+		Drives: []proto.WinDrive{}, Users: signedIn(), NICs: w.nics(), RestartNeeded: restartPending(), VirtIO: virtioReady(), Domain: domain()}
 	var m struct {
 		length, load                                                    uint32
 		total, avail, pageTotal, pageAvail, virtTotal, virtAvail, extra uint64
@@ -369,4 +369,23 @@ func startIn(job windows.Handle, pid int) error {
 		return err
 	}
 	return errors.New("the program could not be started")
+}
+
+// domain is the name of the Windows domain that this PC is a member of.
+func domain() string {
+	var short *uint16
+	var kind uint32
+	if windows.NetGetJoinInformation(nil, &short, &kind) != nil {
+		return ""
+	}
+	windows.NetApiBufferFree((*byte)(unsafe.Pointer(short)))
+	if kind != windows.NetSetupDomainName {
+		return ""
+	}
+	b := make([]uint16, 256)
+	n := uint32(len(b))
+	if windows.GetComputerNameEx(windows.ComputerNameDnsDomain, &b[0], &n) != nil {
+		return ""
+	}
+	return strings.ToLower(windows.UTF16ToString(b))
 }

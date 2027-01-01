@@ -22,15 +22,20 @@ function rows(name, hint, l, make, fresh, add, redraw) {
 
 const modes = [['', 'No domain'], ['forest', 'Create a new domain'], ['replica', 'Be an extra domain controller of an existing domain'], ['join', 'Be a member of an existing domain']];
 
+// makesDC says whether the server becomes a domain controller.
+const makesDC = o => o.ad && (o.ad.mode === 'forest' || o.ad.mode === 'replica');
+
+// c.now is the domain that a running server is in, and c.dc whether it is a domain controller.
 export function domainFields(o, redraw, c) {
-  const a = o.ad, mode = select(a?.mode || '', modes);
+  const a = o.ad, mode = select(a?.mode || '', c.now ? [['present', `Stay in ${c.now}`], ...(c.dc ? [] : [['replica', `Become an extra domain controller of ${c.now}`]])] : modes);
   mode.addEventListener('change', () => {
-    const d = a || { domain: '', netbios: '', dns: '', user: '', ou: '' };
+    const d = a || { domain: c.now || '', netbios: '', dns: '', user: '', ou: '' };
     if (mode.value) o.ad = { ...d, mode: mode.value }; else delete o.ad;
     redraw();
   });
   const parts = [field('This server should', mode)];
   if (!a) return parts;
+  if (a.mode === 'present') return [...parts, field('Account', type(a, 'user', { placeholder: 'Administrator' }), 'A domain administrator. Only needed for a certificate authority of the domain, the DHCP server, and a network policy server that checks accounts. Its password is asked for in the last step, and is kept only until the roles are set up.')];
   const nb = a.mode === 'forest' ? type(a, 'netbios', { required: true, maxlength: 15, placeholder: 'AD', pattern: '[A-Za-z0-9\\-]{1,15}', title: 'up to 15 letters, digits and dashes' }) : null;
   const dom = type(a, 'domain', { required: true, placeholder: 'ad.example.com', pattern: '\\s*([A-Za-z0-9\\-]+\\.)+[A-Za-z0-9\\-]+\\s*', title: 'a name with a dot, such as ad.example.com' });
   if (nb) dom.addEventListener('input', () => { if (nb.dataset.own) return; a.netbios = nb.value = a.domain.trim().split('.')[0].toUpperCase().slice(0, 15); });
@@ -57,10 +62,10 @@ const roles = [
     field('Valid for (years)', type(r, 'years', { min: 1, max: 50, required: true }, number)),
     field('Key', (() => { const s = select(String(r.keyBits), [['4096', '4096 bits'], ['2048', '2048 bits, for old devices']]); s.addEventListener('change', () => { r.keyBits = Number(s.value); }); return s; })()),
     flag(r, 'web', 'Web pages for requests', 'Older way to ask for certificates in a browser.')] },
-  { id: 'nps', name: 'Network policy server (RADIUS)', hint: 'Checks sign-ins for Wi-Fi access points, switches and VPN servers (NPS).', make: o => ({ clients: [], register: !!o.ad, group: '' }), fields: (r, redraw) => [
+  { id: 'nps', name: 'Network policy server (RADIUS)', hint: 'Checks sign-ins for Wi-Fi access points, switches and VPN servers (NPS).', make: o => ({ clients: [], register: !!o.ad }), fields: (r, redraw) => [
     rows('Devices that may ask it', 'The shared secret of each device is asked for when you install the server.', r.clients, c => [field('Name', type(c, 'name', { required: true, placeholder: 'Access point 1' })), field('Address', type(c, 'address', { required: true, placeholder: '10.77.0.20 or 10.77.0.0/24' }))], () => ({ name: '', address: '' }), 'Add a device', redraw),
     flag(r, 'register', 'May check the accounts of the domain', 'Needed to let people sign in with their domain account.'),
-    field('Group that may connect', type(r, 'group', { placeholder: 'AD\\WiFi users' }), 'Optional. Makes a policy for this group with passwords (MS-CHAP v2), which suits VPN servers. The group must exist, so this works for a domain that is there already. Wi-Fi with PEAP or certificates also needs a certificate: finish it with the wizard in the NPS console.')] },
+    h('div', { class: 'note' }, h('span', {}, 'Who may connect is set afterwards in the Network Policy Server console, with its wizard for Wi-Fi or VPN. Install the Windows updates first, and check that a wrong password is refused.'))] },
   { id: 'dhcp', name: 'DHCP server', hint: 'Hands out addresses on another network. This orchestration server already does that on the client network.', make: () => ({ address: '', name: '', start: '', end: '', router: '', dns: '', domain: '', hours: 8 }), fields: r => [
     h('div', { class: 'note' }, h('span', {}, 'The server needs a second network adapter for this. You choose it when you install the server. The role is turned off on all other adapters.')),
     field('This server\'s address there', type(r, 'address', { required: true, placeholder: '192.168.50.1/24' })), field('Name of the range', type(r, 'name', { required: true, placeholder: 'Lab' })),
@@ -85,7 +90,7 @@ const roles = [
   { id: 'wsus', name: 'Update server', hint: 'Keeps Windows updates for your PCs (WSUS). Microsoft no longer develops it, but supports it. Needs internet and a lot of space.', make: () => ({ path: 'C:\\WSUS', languages: ['en'], at: '03:00' }), fields: r => [
     field('Folder for updates', type(r, 'path', { required: true })), field('Languages', listOf(r, 'languages', { required: true, placeholder: 'en, de' }), 'Short codes, separated by commas.'), field('Look for updates daily at', (() => { const i = h('input', { type: 'time', value: r.at }); i.addEventListener('input', () => { r.at = i.value; }); return i; })(), 'Leave it empty to start it by hand. Choose the products in the WSUS console afterwards.')] },
   { id: 'rds', name: 'Remote Desktop host', hint: 'Several people work on this server at the same time, for example from thin clients.', make: o => ({ mode: o.ad ? 'user' : 'device', users: '' }), fields: (r, redraw, o) => [
-    o.ad && o.ad.mode !== 'join' ? h('div', { class: 'note warn' }, h('span', {}, 'This server is also a domain controller. Microsoft advises against letting people work on one.')) : null,
+    makesDC(o) ? h('div', { class: 'note warn' }, h('span', {}, 'This server is also a domain controller. Microsoft advises against letting people work on one.')) : null,
     field('Licenses', pick(r, 'mode', [['user', 'Per user, needs a domain'], ['device', 'Per device']]), 'Without licenses from Microsoft it works for 120 days. Add them later with the Remote Desktop Licensing Manager.'),
     field('People', type(r, 'users', { placeholder: 'Only administrators' }), 'Users or groups that may sign in, separated by commas, such as AD\\Office. They must exist already.')] },
 ];
@@ -101,7 +106,7 @@ export function roleFields(o, redraw, c) {
 }
 
 // What each role with settings installs.
-const behind = o => [...(o.ad && o.ad.mode !== 'join' ? ['AD-Domain-Services', 'DNS'] : []), ...(o.ca ? ['ADCS-Cert-Authority', ...(o.ca.web ? ['ADCS-Web-Enrollment'] : [])] : []), ...(o.nps ? ['NPAS'] : []), ...(o.dhcp ? ['DHCP'] : []), ...(o.dns ? ['DNS'] : []),
+const behind = o => [...(makesDC(o) ? ['AD-Domain-Services', 'DNS'] : []), ...(o.ca ? ['ADCS-Cert-Authority', ...(o.ca.web ? ['ADCS-Web-Enrollment'] : [])] : []), ...(o.nps ? ['NPAS'] : []), ...(o.dhcp ? ['DHCP'] : []), ...(o.dns ? ['DNS'] : []),
   ...(o.files ? ['FS-FileServer', ...(o.files.quotas ? ['FS-Resource-Manager'] : []), ...(o.files.dedup ? ['FS-Data-Deduplication'] : [])] : []), ...(o.iis ? ['Web-Server', ...(o.iis.asp ? ['Web-Asp-Net45'] : [])] : []), ...(o.print ? ['Print-Server'] : []), ...(o.hyperv ? ['Hyper-V'] : []), ...(o.wsus ? ['UpdateServices'] : []), ...(o.rds ? ['RDS-RD-Server', 'RDS-Licensing'] : [])];
 
 // ---- the list of everything ----
@@ -175,7 +180,7 @@ export const stepRoles = (d, redraw) => roleFields(d.options.server, redraw, { c
 export const stepFeatures = d => [h('p', { class: 'lead' }, 'Optional. Everything that Windows Server 2025 offers.'), ...featureList(d.features, d.options.server, view(d), { core: d.options.image.core })];
 
 export function serverReview(o, features) {
-  const s = o.server, m = { forest: 'New domain', replica: 'Extra domain controller for', join: 'Member of' };
+  const s = o.server, m = { forest: 'New domain', replica: 'Extra domain controller for', join: 'Member of', present: 'Stays in' };
   return [['Address', s.address || 'By DHCP'], ['Active Directory', s.ad ? `${m[s.ad.mode]} ${s.ad.domain}` : 'None'], ['Roles', roles.filter(r => s[r.id]).map(r => r.name).join(', ') || 'None with settings'],
     ['Features', s.features.map(n => features.find(f => f.name === n)?.title || n).join(', ') || 'None'], ['Management tools', s.tools ? 'Yes' : 'No']];
 }
@@ -185,8 +190,8 @@ export function serverReview(o, features) {
 const label = { dsrm: 'Recovery password of Active Directory', join: a => `Password of ${a.user}` };
 function secretsOf(o) {
   const l = [], a = o.ad;
-  if (a && a.mode !== 'join') l.push(['dsrm', label.dsrm, 'For repairs of this domain controller (Directory Services Restore Mode). Write it down. At least 8 characters, with capitals, small letters and digits.']);
-  if (a && a.mode !== 'forest') l.push(['join', label.join(a), 'Only kept until the server is in the domain.']);
+  if (makesDC(o)) l.push(['dsrm', label.dsrm, 'For repairs of this domain controller (Directory Services Restore Mode). Write it down. At least 8 characters, with capitals, small letters and digits.']);
+  if (a && a.mode !== 'forest' && a.user) l.push(['join', label.join(a), 'Only kept until the server has its roles.']);
   for (const c of o.nps?.clients || []) l.push(['radius:' + c.name, `RADIUS secret of ${c.name}`, 'The same one that is set in the device. At least 8 characters.']);
   return l;
 }
@@ -195,7 +200,7 @@ function secretsOf(o) {
 export function askFor(o, c, { running = false } = {}) {
   const values = {}, seen = running && c.windows.status?.nics?.filter(n => !n.main).map(n => [n.mac, `${n.name}, ${n.mac}`]), nics = seen || (c.inventory?.nics || []).filter(n => n.mac !== c.bootMac && !n.boot).map(n => [n.mac, `${n.name}: ${n.model || n.mac}`]);
   const adapter = select('', [['', nics.length ? 'Choose an adapter' : 'This client has no second adapter'], ...nics], { required: true });
-  const addr = text(o.address, { placeholder: running ? 'As it is now' : 'By DHCP', required: !!o.ad && o.ad.mode !== 'join' });
+  const addr = text(o.address, { placeholder: running ? 'As it is now' : 'By DHCP', required: !!makesDC(o) });
   const el = [field('Address of this server', addr, running ? 'On the client network. Empty leaves it as it is now.' : 'On the client network.'),
     secretsOf(o).map(([id, name, hint]) => { const i = secret({ required: true }); i.addEventListener('input', () => { values[id] = i.value; }); return field(name, i, hint); }),
     o.dhcp ? field('Adapter for the DHCP role', adapter, `For the network of ${o.dhcp.address}. The adapter on the client network can't be used.`) : null];
@@ -221,7 +226,7 @@ async function rolesDialog(s, c, refresh) {
   let cat;
   try { cat = await loadCatalog(); } catch (e) { return toast(e.message, true); }
   titles ||= new Map(cat.features.map(f => [f.name, f]));
-  const o = { address: '', tools: true, features: [] }, remove = [], v = { search: '', open: new Set() }, have = c.windows.features, body = h('div'), err = h('p', { class: 'err', role: 'alert', hidden: true });
+  const now = c.windows.status?.domain, o = { address: '', tools: true, features: [], ...(now ? { ad: { mode: 'present', domain: now, user: '' } } : {}) }, remove = [], v = { search: '', open: new Set() }, have = c.windows.features, body = h('div'), err = h('p', { class: 'err', role: 'alert', hidden: true });
   let step = 0;
   const back = button('Back', () => { step--; draw(); }), next = h('button', { type: 'submit', class: 'btn primary' });
   let ask = null;
@@ -240,7 +245,7 @@ async function rolesDialog(s, c, refresh) {
   function draw() {
     const parts = [
       () => roleFields(o, draw, {}),
-      () => domainFields(o, draw, { domain: s.settings.domain }),
+      () => domainFields(o, draw, { domain: s.settings.domain, now, dc: have.includes('AD-Domain-Services') }),
       () => featureList(cat.features, o, v, { have, remove }),
       () => {
         ask = askFor(o, c, { running: true });

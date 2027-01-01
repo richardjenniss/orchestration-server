@@ -13,7 +13,7 @@ if (IsDC) {
 $boss = $null
 if ($o.ad) {
   if ($o.ad.mode -eq 'forest') { if ($Secrets.admin) { $boss = Login "$($o.ad.netbios)\Administrator" 'admin' } }
-  else { $boss = Login $o.ad.user 'join' }
+  elseif ($o.ad.user) { $boss = Login $o.ad.user 'join' }
 }
 # AsBoss runs a command with a real sign-in of the administrator, because
 # the system account of this server has no rights in the domain.
@@ -49,7 +49,7 @@ function People($text, $nobody) { # a list such as CORP\Office, CORP\anna
   ,$l
 }
 
-if ($o.ad -and $o.ad.mode -ne 'join' -and (IsDC) -or $o.dns) {
+if ($o.ad -and $o.ad.mode -notin 'join', 'present' -and (IsDC) -or $o.dns) {
   $forward = @($o.dns.forwarders | Where-Object { $_ })
   if (-not $forward) { $forward = @($C.server) }
   Step 'DNS forwarders' { Set-DnsServerForwarder -IPAddress $forward -UseRootHint $false; $forward -join ', ' }
@@ -81,14 +81,6 @@ if ($o.ca) {
   } }
 }
 
-# A policy of the network policy server: members of the group may connect with MS-CHAP v2.
-function NpsPolicy($name, $sid) {
-  netsh nps delete np name="$name" 2>&1 | Out-Null
-  $r = netsh nps add np name="$name" state="enable" processingorder="1" policysource="0" conditionid="0x1fb5" conditiondata="$sid" profileid="0x100f" profiledata="TRUE" profileid="0x1009" profiledata="0x4" profileid="0x7" profiledata="0x1" profileid="0x6" profiledata="0x2"
-  if ($LASTEXITCODE) { throw ($r -join ' ') }
-  'Made'
-}
-
 if ($o.nps) {
   foreach ($r in @($o.nps.clients | Where-Object { $_ })) {
     Step "RADIUS client $($r.name)" {
@@ -103,11 +95,8 @@ if ($o.nps) {
     $p = @{ Identity = $sid; Members = $me }
     if ($boss -and -not (IsDC)) { $p.Credential = $boss }
     Add-ADGroupMember @p
+    if (-not (IsDC)) { $script:Restart = $true } # a computer learns of its groups when it starts
     'May read the accounts'
-  } }
-  if ($o.nps.group) { Step "Network policy for $($o.nps.group)" {
-    $sid = (New-Object Security.Principal.NTAccount $o.nps.group).Translate([Security.Principal.SecurityIdentifier]).Value
-    NpsPolicy "Orchestration: $($o.nps.group)" $sid
   } }
 }
 
@@ -278,4 +267,6 @@ if ($o.rds) {
   # A domain controller lets only administrators sign in this way, unless it is told otherwise.
   if ((IsDC) -and $who) { Step 'Remote sign-in on this domain controller' { AllowRight 'SeRemoteInteractiveLogonRight' '*S-1-5-32-555'; 'Allowed for these people' } }
 }
+# It reads its devices and the addresses of this server only when it starts.
+if ($o.nps) { Step 'Network policy server restarted' { Restart-Service IAS -Force; "$((Get-Service IAS).Status)" } }
 Finish
