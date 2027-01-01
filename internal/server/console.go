@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -26,6 +27,7 @@ func Console(socket string) {
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		}}}}
+	_, install := bootArg(sysfs("/proc/cmdline"), "orch.install")
 	for {
 		v, err := c.state()
 		if err != nil {
@@ -33,8 +35,17 @@ func Console(socket string) {
 			time.Sleep(time.Second)
 			continue
 		}
+		if install { // chosen in the start menu
+			install = false
+			c.install(v)
+			continue
+		}
 		if !v.SetupDone {
 			c.firstBoot(v)
+			continue
+		}
+		if v.Host.StartGUI && firstTime(guiStarted) {
+			openGUI()
 			continue
 		}
 		c.welcome(v)
@@ -256,14 +267,19 @@ func (c *console) welcome(v *stateView) {
 	if v.Host.NoSave {
 		text += "\nWarning: " + noSaveText + "\n"
 	}
-	k, ok := dialog("--nocancel", "--menu", text, "0", "78", "7",
+	menu := []string{"--nocancel", "--menu", text, "0", "78", "9",
 		"refresh", "Update this screen",
+		"gui", "Open the web interface on this screen",
 		"address", "Change the server's address",
 		"adapter", "Choose the client network adapter",
 		"password", "Change the administrator password",
 		"erase", "Erase all settings and start over",
 		"reboot", "Restart the server",
-		"poweroff", "Shut down the server")
+		"poweroff", "Shut down the server"}
+	if !v.Host.System.Installed {
+		menu = slices.Insert(menu, 14, "install", "Install on a local drive, or repair an installed server")
+	}
+	k, ok := dialog(menu...)
 	if !ok {
 		return
 	}
@@ -274,6 +290,10 @@ func (c *console) welcome(v *stateView) {
 		c.chooseAdapter(v)
 	case "password":
 		c.changePassword()
+	case "gui":
+		openGUI()
+	case "install":
+		c.install(v)
 	case "erase":
 		if _, yes := dialog("--defaultno", "--yesno", "This deletes all settings, clients, VM hardware and the password on this server, and restarts it. Files on ISO storages stay.\n\nErase everything?", "12", "70"); yes {
 			if err := c.call("POST", "/api/server/erase", nil, nil); err != nil {

@@ -1,0 +1,8 @@
+#!/bin/sh
+# A browser in full screen and nothing else. It draws with the processor, so it
+# works with every graphics chip that Linux can show a picture on.
+export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 WLR_LIBINPUT_NO_DEVICES=1 HOME=/run/orch-gui
+export XDG_RUNTIME_DIR=/run/orch-gui LIBSEAT_BACKEND=seatd
+exec cage -s -m last -- chromium --ozone-platform=wayland --kiosk --disable-gpu --no-first-run --password-store=basic \
+  --user-data-dir=/run/orch-gui/profile --disk-cache-size=20000000 \
+  --ignore-certificate-errors-spki-list="$(cat /run/orch-gui/key)" https://127.0.0.1/

@@ -1,0 +1,35 @@
+{
+  "URLBlocklist": [
+    "*"
+  ],
+  "URLAllowlist": [
+    "https://127.0.0.1",
+    "blob:https://127.0.0.1/*",
+    "data:*"
+  ],
+  "DownloadRestrictions": 3,
+  "AllowFileSelectionDialogs": false,
+  "PrintingEnabled": false,
+  "DeveloperToolsAvailability": 2,
+  "IncognitoModeAvailability": 1,
+  "PasswordManagerEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "MetricsReportingEnabled": false,
+  "TranslateEnabled": false,
+  "SearchSuggestEnabled": false,
+  "NetworkPredictionOptions": 2,
+  "ComponentUpdatesEnabled": false,
+  "BackgroundModeEnabled": false,
+  "ExtensionInstallBlocklist": [
+    "*"
+  ],
+  "DefaultPopupsSetting": 2,
+  "AutomaticFullscreenAllowedForUrls": [
+    "https://127.0.0.1"
+  ],
+  "NewTabPageLocation": "https://127.0.0.1/",
+  "HomepageLocation": "https://127.0.0.1/"
+}

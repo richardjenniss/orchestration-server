@@ -46,7 +46,7 @@ const maxNetDevices = 500
 type glpiState struct {
 	mu      sync.Mutex
 	tasks   []*glpiTask
-	records map[int]*clientRecord // by client
+	records map[int]*clientRecord // by client, and serverRecord
 	scans   map[string]*deviceScan
 	send    sync.Mutex // one transfer at a time, so that two can't add the same model twice
 	library netscan.Library
@@ -325,8 +325,14 @@ func (s *Server) handleRecord(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
+	s.answerRecord(w, r, id, rec)
+}
+
+// answerRecord looks for the machine in GLPI and shows what would be sent. id
+// is the client's, or serverRecord.
+func (s *Server) answerRecord(w http.ResponseWriter, r *http.Request, id int, rec *proto.Record) {
 	var m *glpi.Match
-	err = s.withGLPI(r.Context(), func(c *glpi.Client) (err error) {
+	err := s.withGLPI(r.Context(), func(c *glpi.Client) (err error) {
 		m, err = c.FindComputer(r.Context(), &rec.Hardware)
 		return err
 	})
@@ -345,10 +351,13 @@ func (s *Server) handleRecord(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSendClient(w http.ResponseWriter, r *http.Request) {
-	id, found := s.pathClient(w, r)
-	if !found {
-		return
+	if id, found := s.pathClient(w, r); found {
+		s.sendRecord(w, r, id)
 	}
+}
+
+// sendRecord sends what answerRecord showed.
+func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, id int) {
 	var in struct {
 		Record  string `json:"record"` // the preview that was confirmed
 		Name    string `json:"name"`
@@ -364,7 +373,7 @@ func (s *Server) handleSendClient(w http.ResponseWriter, r *http.Request) {
 	cr := s.glpi.records[id]
 	s.glpi.mu.Unlock()
 	if cr == nil || cr.id != in.Record {
-		httpError(w, http.StatusConflict, errors.New("the preview is out of date. Read the client again"))
+		httpError(w, http.StatusConflict, errors.New("the preview is out of date. Read the machine again"))
 		return
 	}
 	rec := cr.record

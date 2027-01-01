@@ -239,6 +239,12 @@ td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px
 .picks { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .actions.tight { margin: 0; justify-content: flex-start; align-items: center; }
 td.mono { overflow-wrap: anywhere; }
+
+.kioskbar { position: fixed; top: 8px; right: 110px; z-index: 5; }
+.kioskbar .btn { background: transparent; color: var(--head-text); border-color: #ffffff55; }
+.kioskbar .btn:hover:not(:disabled) { background: #ffffff1c; }
+.kiosk .kioskbar:has(~ dialog[open]) { visibility: hidden; }
+.kiosk #app:has(.login) ~ .kioskbar .btn { color: var(--text); border-color: var(--line); background: var(--panel); }
 .planlist { max-height: 46vh; overflow: auto; }
 .conbar .filter { width: auto !important; max-width: 210px; } .conbar .check { padding: 0 4px 0 0; } .pages { align-items: center; margin: 0; }
 .tiles { --tile: 320px; flex: 1; min-height: 0; overflow: auto; padding: 8px; display: grid; gap: 10px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), 100%), 1fr)); background: var(--bg); }

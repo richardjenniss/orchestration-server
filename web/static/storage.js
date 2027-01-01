@@ -9,7 +9,7 @@ const fits = (name, accept) => !accept || accept.some(x => name.toLowerCase().en
 // ---- upload ----
 
 // XMLHttpRequest, because fetch can't tell how much was sent.
-function send(url, file, progress) {
+export function send(url, file, progress) {
   const x = new XMLHttpRequest();
   const done = new Promise((resolve, reject) => {
     x.upload.onprogress = e => progress(e.loaded);
@@ -230,14 +230,14 @@ function formatDialog(d, what, x, refresh) {
 }
 
 function drivesPanel(s, drives, refresh) {
-  const row = (d, x, free) => h('tr', { class: 'sub' }, h('td', {}, free ? 'Free space' : x.number ? `Partition ${x.number}` : 'Whole drive'), h('td', {}, free ? '' : content(x)), h('td', { class: 'num' }, bytes(x.size)),
+  const row = (d, x, free) => h('tr', { class: 'sub' }, h('td', {}, free ? 'Free space' : x.number ? `Partition ${x.number}` : 'Whole drive'), h('td', {}, free ? '' : x.system ? 'Part of the installed server' : content(x)), h('td', { class: 'num' }, bytes(x.size)),
     h('td', {}, free ? '' : s.storages.find(t => t.id === x.storageId)?.name || ''),
-    h('td', {}, d.blocked || x.storageId ? null : h('div', { class: 'actions tight' }, free ? button('New partition', () => formatDialog(d, 'free', x, refresh)) : [
+    h('td', {}, d.blocked || x.storageId || x.system ? null : h('div', { class: 'actions tight' }, free ? button('New partition', () => formatDialog(d, 'free', x, refresh)) : [
       x.usable ? button('Use as storage', () => editStorage(null, refresh, { fsUuid: x.fsUuid, name: x.label }), 'primary') : null, x.number ? button('Format', () => formatDialog(d, 'partition', x, refresh)) : null])));
   return panel('Drives in this server', table(['Drive', 'Content', '#Size', 'Storage', ''], (drives || []).flatMap(d => [
     h('tr', {}, h('td', {}, h('strong', {}, d.model || 'Drive'), h('div', { class: 'muted' }, [d.device, d.usb ? 'USB' : 'internal', d.serial].filter(Boolean).join(', '))),
-      h('td', {}, d.blocked ? sentence(d.blocked) : d.parts.length ? '' : 'Empty'), h('td', { class: 'num' }, bytes(d.size)), h('td', {}),
-      h('td', {}, d.blocked ? null : h('div', { class: 'actions tight' }, button('Erase and format', () => formatDialog(d, 'drive', null, refresh), 'danger', { disabled: d.parts.some(p => p.storageId) })))),
+      h('td', {}, d.blocked ? sentence(d.blocked) : d.system ? 'The server is installed on this drive' : d.parts.length ? '' : 'Empty'), h('td', { class: 'num' }, bytes(d.size)), h('td', {}),
+      h('td', {}, d.blocked || d.system ? null : h('div', { class: 'actions tight' }, button('Erase and format', () => formatDialog(d, 'drive', null, refresh), 'danger', { disabled: d.parts.some(p => p.storageId) })))),
     d.blocked ? [] : [...d.parts.map(p => row(d, p)), ...d.free.map(f => row(d, f, true))]])
   , drives ? 'No drive found.' : 'Looking for drives.'));
 }

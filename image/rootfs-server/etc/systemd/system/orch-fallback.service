@@ -1,0 +1,9 @@
+# The server writes the file when a new version has run for a minute. The boot
+# loader starts the old version again unless that happened.
+[Unit]
+Description=Go back to the version before
+ConditionPathExists=!/run/orch-ready
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block reboot

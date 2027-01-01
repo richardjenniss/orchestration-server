@@ -57,6 +57,10 @@ type Server struct {
 	auth    *sessions
 	shares  smbShares
 	win     winHub
+	host    *hostMonitor
+	install *progress // an installation or an update of the server itself
+	relMu   sync.Mutex
+	latest  *release
 
 	applyKick chan struct{}
 	applyMu   sync.Mutex
@@ -92,6 +96,14 @@ type Server struct {
 }
 
 func New(cfg Config) (*Server, error) {
+	if cfg.BootDir == "" {
+		cfg.BootDir = bootDir()
+	}
+	if !cfg.Dev {
+		if err := settleSettings(cfg.DataDir, trying(), wentBack()); err != nil {
+			return nil, err
+		}
+	}
 	store, err := OpenStore(cfg.DataDir)
 	if err != nil {
 		return nil, err
@@ -121,6 +133,7 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.win.m = map[int]*winConn{}
+	s.host, s.install = newHostMonitor(sys), &progress{}
 	return s, err
 }
 
@@ -248,6 +261,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.ctx = ctx
 	s.changed()
 	go s.applyLoop()
+	go s.host.run(ctx)
 	go s.storage.Run(ctx, s.store.Get)
 	go s.watchVMShares()
 	s.watchWaiting()
@@ -282,6 +296,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go func() { errc <- local.Serve(ul) }()
 	go func() { errc <- web.ServeTLS(tl, "", "") }()
 	go func() { errc <- plain.Serve(hl) }()
+	go s.watchUpdate()
 	log.Printf("orchestration server %s: web interface on %s, boot files on %s", Version, s.cfg.HTTPSAddr, s.cfg.HTTPAddr)
 	select {
 	case err := <-errc:
