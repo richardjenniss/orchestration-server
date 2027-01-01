@@ -83,6 +83,9 @@ const bootLocal = "local"
 
 // clientMode is what a client should run now. Installing Windows needs the hypervisor.
 func clientMode(c *Client) string {
+	if c.Deploy.active() && c.Deploy.linux() {
+		return bootLocal
+	}
 	if c.Deploy.active() {
 		return proto.ModeHypervisor
 	}

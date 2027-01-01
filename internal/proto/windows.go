@@ -20,7 +20,8 @@ const (
 // WinHello introduces a PC. The key of the connection is in the request's
 // Authorization header.
 type WinHello struct {
-	EnrollKey string   `json:"enrollKey"` // proves that the agent came from this server
+	EnrollKey string   `json:"enrollKey"`       // proves that the agent came from this server
+	Linux     bool     `json:"linux,omitempty"` // the same agent, on a Linux that this server installed
 	Hostname  string   `json:"hostname"`
 	UUID      string   `json:"uuid"` // as the firmware reports it, like iPXE does
 	MACs      []string `json:"macs"`

@@ -282,6 +282,7 @@ type stateView struct {
 	Answers    []answerView  `json:"answers"`
 	Software   Software      `json:"software"`
 	GLPI       glpiView      `json:"glpi"`
+	Linux      linuxView     `json:"linux"`
 }
 
 func memInfo() map[string]uint64 {
@@ -334,7 +335,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, GLPI: s.glpiView(st), Software: st.Software.view()}
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view()}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -346,11 +347,7 @@ func (s *Server) view() stateView {
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
-		if c.Deploy != nil {
-			d := *c.Deploy
-			d.Token = ""
-			cv.Deploy = &d
-		}
+		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		if c.Inventory != nil {
 			cv.MaxMemoryMB = maxVMMemory(c.Inventory)
 		}
@@ -487,6 +484,7 @@ func (s *Server) api() http.Handler {
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
 	s.windowsRoutes(mux)
 	s.softwareRoutes(mux)
+	s.linuxRoutes(mux)
 	s.glpiRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)

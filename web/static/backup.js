@@ -1,7 +1,7 @@
 // The Backup tab of a client: copy a drive, and write a copy back.
 import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, form, confirmBox } from './ui.js';
 import { jobOf, vmBusy, result, lost, cancelButton } from './client.js';
-import { winOnly, usersOf } from './winagent.js';
+import { osOf, winOnly, usersOf } from './winagent.js';
 
 const methods = {
   'qemu-img': {
@@ -47,7 +47,7 @@ function jobPanel(c, j, refresh) {
   const isBackup = j.kind === 'backup', run = j.state === 'running', what = isBackup ? 'backup' : 'restore';
   if (j.state === 'waiting') {
     return panel(isBackup ? 'Backup waits for the restart' : 'Restore waits for the restart', h('div', { class: 'in' },
-      h('p', { style: 'margin-top:0' }, `The PC restarts into the hypervisor, and then the ${what} starts by itself. People who are signed in to Windows have one minute to save their work.${c.boot.returning ? ` Afterwards the PC goes back to ${c.boot.back}.` : ''}`),
+      h('p', { style: 'margin-top:0' }, `The PC restarts into the hypervisor, and then the ${what} starts by itself. People who are signed in have one minute to save their work.${c.boot.returning ? ` Afterwards the PC goes back to ${c.boot.back}.` : ''}`),
       list([['Drive', j.drive], [isBackup ? 'Written to' : 'Backup', `${j.target}, ${j.file}`], ['Requested', when(j.at)]])),
     cancelButton(c, refresh, what, ' If the PC is restarting already, it goes back to what it ran before.'));
   }
@@ -65,12 +65,12 @@ function jobPanel(c, j, refresh) {
 }
 
 // A PC that runs Windows with our agent restarts for the job, and back.
-const restarts = (c, what) => `This PC runs Windows now. It restarts into the hypervisor for the ${what}${c.boot.back ? `, and goes back to ${c.boot.back} afterwards` : ' and stays there'}.`;
+const restarts = (c, what) => `This PC runs ${osOf(c)} now. It restarts into the hypervisor for the ${what}${c.boot.back ? `, and goes back to ${c.boot.back} afterwards` : ' and stays there'}.`;
 const restartNote = (c, what) => winOnly(c) ? h('div', { class: 'note' }, h('div', {}, restarts(c, what), h('div', { class: 'muted' }, `The drives are listed as of ${when(c.inventoryAt)}, when the hypervisor last ran.`),
-  c.windows.status?.restartNeeded ? h('div', {}, 'Windows still has updates to finish. Restart Windows first, so that they are complete.') : null)) : null;
+  c.windows.status?.restartNeeded ? h('div', {}, `${osOf(c)} still has updates to finish. Restart it first, so that they are complete.`) : null)) : null;
 function restartText(c, what) {
   const users = usersOf(c);
-  return h('div', {}, h('p', {}, restarts(c, what)), h('p', {}, users.length ? `${users.join(', ')} ${users.length > 1 ? 'are' : 'is'} signed in. Windows shows a warning and restarts after one minute. Work that is not saved is lost.` : 'Nobody is signed in.'));
+  return h('div', {}, h('p', {}, restarts(c, what)), h('p', {}, users.length ? `${users.join(', ')} ${users.length > 1 ? 'are' : 'is'} signed in. ${osOf(c)} shows a warning and restarts after one minute. Work that is not saved is lost.` : 'Nobody is signed in.'));
 }
 
 const blocked = (c, job, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : vmBusy(c) ? `Shut the VM down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';

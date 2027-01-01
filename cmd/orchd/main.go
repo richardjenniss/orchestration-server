@@ -26,6 +26,7 @@ func main() {
 	fs.StringVar(&c.DataDir, "data", "/var/lib/orchestration", "save area")
 	fs.StringVar(&c.BootDir, "boot", "/run/live/medium/client", "client boot images")
 	fs.StringVar(&c.WinAgent, "winagent", "/usr/local/share/orchestration/orch-agent.exe", "agent for Windows PCs")
+	fs.StringVar(&c.LinuxAgent, "linuxagent", "/usr/local/share/orchestration/orch-linux-agent", "agent for Linux that this server installs")
 	fs.StringVar(&c.TFTPDir, "tftp", "/srv/tftp", "TFTP directory")
 	fs.StringVar(&c.StorageDir, "storage", "/srv/storage", "where ISO storages are mounted")
 	fs.StringVar(&c.HTTPAddr, "http", ":80", "address for boot files")

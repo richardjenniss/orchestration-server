@@ -169,6 +169,7 @@ func (s *Software) view() Software {
 
 type winRequest struct {
 	Clients  []int                   `json:"clients"`
+	Linux    bool                    `json:"linux"` // the clients run Linux: only commands
 	Kind     string                  `json:"kind"`
 	List     string                  `json:"list"`     // software: a package list
 	Packages []string                `json:"packages"` // or these
@@ -292,8 +293,11 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 			return
 		}
 		name, j, err := in.job(s.store.Get().Software)
+		if err == nil && in.Linux && j.Kind != proto.WinCommand {
+			err = errors.New("only commands can run on Linux")
+		}
 		if err == nil {
-			err = s.queueWindows(in.Clients, name, j)
+			err = s.queueJobs(in.Clients, name, j, in.Linux)
 		}
 		if err != nil {
 			httpError(w, http.StatusBadRequest, err)

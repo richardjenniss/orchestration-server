@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -48,17 +49,27 @@ func newAgent(dir, exe string, m machine) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, _ := hex.DecodeString(c.Fingerprint)
-	// The server's certificate is self-signed. It is trusted because it is
-	// the exact one named in the configuration.
+	h, err := PinnedClient(c.Fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	return &Agent{dir: dir, exe: exe, cfg: *c, m: m, jobs: newJobRunner(dir, m), http: h}, nil
+}
+
+// PinnedClient talks to one server only. Its certificate is self-signed, and
+// trusted because it is the exact one with this fingerprint.
+func PinnedClient(fingerprint string) (*http.Client, error) {
+	want, err := hex.DecodeString(fingerprint)
+	if err != nil || len(want) != sha256.Size {
+		return nil, errors.New("the configuration names no server")
+	}
 	tc := &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
 		if h := sha256.Sum256(cs.PeerCertificates[0].Raw); string(h[:]) != string(want) {
 			return errors.New("this is not the server that this agent belongs to")
 		}
 		return nil
 	}}
-	return &Agent{dir: dir, exe: exe, cfg: *c, m: m, jobs: newJobRunner(dir, m),
-		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext}}}, nil
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext}}, nil
 }
 
 // errUpdated ends the agent, and Windows then starts the new version.
@@ -255,7 +266,7 @@ func (a *Agent) command(m *proto.Message) error {
 // selfUpdate replaces the program with the server's version. A job is never
 // interrupted for it.
 func (a *Agent) selfUpdate(ctx context.Context, addr, want string) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+addr+"/winagent/program", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+addr+"/winagent/program?system="+runtime.GOOS, nil)
 	if err != nil {
 		return err
 	}

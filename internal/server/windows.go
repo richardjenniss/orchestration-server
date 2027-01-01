@@ -31,7 +31,7 @@ const (
 	DeployFailed     = "failed"
 )
 
-// Deploy is a client's last Windows installation.
+// Deploy is a client's last installation of Windows or Linux on its own drive.
 type Deploy struct {
 	ID        string    `json:"id"`
 	Token     string    `json:"token,omitempty"` // lets the new Windows report back
@@ -48,6 +48,8 @@ type Deploy struct {
 	BIOSDrive string    `json:"biosDrive,omitempty"`
 	Software  string    `json:"software,omitempty"` // package list to install in the end
 	SignsIn   bool      `json:"signsIn,omitempty"`  // it signs in once by itself, and reports when that is done
+
+	Linux *LinuxInstall `json:"linux,omitempty"` // it installs Linux, see linux.go
 }
 
 func (d *Deploy) active() bool {
@@ -58,6 +60,7 @@ func (d *Deploy) stage(s string) { d.Stage, d.Error, d.Changed = s, "", time.Now
 
 func (d *Deploy) fail(err error) {
 	d.Stage, d.Error, d.Changed = DeployFailed, err.Error(), time.Now()
+	d.Linux.forget()
 }
 
 func (s *State) answer(id string) *Answer {
@@ -187,7 +190,7 @@ func (s *Server) windowsRoutes(mux *http.ServeMux) {
 		id, found := s.pathClient(w, r)
 		if found && s.save(w, func(st *State) error {
 			c := st.client(id)
-			if c == nil || c.Deploy == nil || c.Deploy.Stage != DeployWaiting {
+			if c == nil || c.Deploy == nil || c.Deploy.linux() || c.Deploy.Stage != DeployWaiting {
 				return errors.New("no installation is waiting. Stop the VM to end one that is running")
 			}
 			c.Deploy.fail(errors.New("cancelled before it started"))
@@ -278,7 +281,7 @@ func (s *Server) updateDeploy(id int, deploy string, fn func(*Client, *Deploy) e
 
 func (s *Server) startInstall(id int) {
 	c := s.store.Get().client(id)
-	if c == nil || c.Deploy == nil || c.Deploy.Stage != DeployWaiting {
+	if c == nil || c.Deploy == nil || c.Deploy.linux() || c.Deploy.Stage != DeployWaiting {
 		return
 	}
 	did := c.Deploy.ID
@@ -383,6 +386,10 @@ func (s *Server) deployOnConnect(c *Client, mode string, firstBoot bool) {
 	if !d.active() {
 		return
 	}
+	if d.linux() {
+		s.linuxOnConnect(c, firstBoot)
+		return
+	}
 	switch {
 	case d.Stage == DeployInstalling && firstBoot:
 		err := errors.New("the client restarted before Windows was copied to its drive")
@@ -400,7 +407,7 @@ func (s *Server) deployOnConnect(c *Client, mode string, firstBoot bool) {
 func (s *Server) handleWindowsReady(w http.ResponseWriter, r *http.Request) {
 	t := r.PathValue("token")
 	for _, c := range s.store.Get().Clients {
-		if d := c.Deploy; tokenRE.MatchString(t) && d != nil && d.Token == t {
+		if d := c.Deploy; tokenRE.MatchString(t) && d != nil && !d.linux() && d.Token == t {
 			s.deployReady(c.ID, d.ID)
 			w.WriteHeader(http.StatusNoContent)
 			return

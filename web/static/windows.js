@@ -314,10 +314,11 @@ export const installing = c => !!c.deploy && ['waiting', 'installing'].includes(
 
 // deployState is the client's state in a few words, or null when Windows has no part in it.
 export function deployState(c) {
-  const d = c.deploy;
-  if (d?.stage === 'waiting') return c.online ? 'Windows installation starts' : 'Offline, Windows installation waits';
+  const d = c.deploy, os = d?.linux ? 'Linux' : 'Windows';
+  if (d?.linux && d.stage === 'installing') return `Installing Linux, ${d.linux.percent || 0}%`;
+  if (d?.stage === 'waiting') return c.online ? `${os} installation starts` : `Offline, ${os} installation waits`;
   if (d?.stage === 'installing' && c.online) return 'Installing Windows';
-  if (d?.stage === 'starting' && c.orchestration === 'drive:' + d.disk && !c.online) return 'Windows is finishing its setup';
+  if (d?.stage === 'starting' && c.orchestration === 'drive:' + d.disk && !c.online) return d.linux ? 'Starting Linux' : 'Windows is finishing its setup';
   return null;
 }
 
@@ -331,7 +332,7 @@ const helpFor = (c, d) => ({
 
 function progress(c, refresh) {
   const d = c.deploy;
-  if (!d) return null;
+  if (!d || d.linux) return null;
   const at = d.stage === 'failed' ? -1 : stages.findIndex(s => s[0] === d.stage);
   return panel('Installation', h('div', { class: 'in' },
     d.stage === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The installation did not finish: ' + sentence(d.error)))
@@ -350,13 +351,13 @@ export const clientWindows = {
     let shown = '';
     return {
       update(s, c) {
-        swap(top, agentPanels(s, c, refresh), progress(c, refresh));
+        swap(top, c.windows?.linux ? null : agentPanels(s, c, refresh), progress(c, refresh));
         const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive);
         const key = JSON.stringify([s.answers, disks, installing(c), c.deploy?.id]);
         if (key === shown) return;
         shown = key;
         if (!inv) return bottom.replaceChildren(h('div', { class: 'note' }, 'Installing Windows from here becomes possible after the client has started once from its iPXE drive.'));
-        if (installing(c)) return bottom.replaceChildren();
+        if (installing(c)) return bottom.replaceChildren(c.deploy.linux ? h('div', { class: 'note' }, 'Linux is being installed on this client.') : '');
         if (!s.answers.length) return bottom.replaceChildren(h('div', { class: 'note' }, h('span', {}, 'Windows is installed with an answer file. The wizard makes one.'), button('Open the wizard', () => { location.hash = 'server/windows'; }, 'primary')));
         const prev = bottom.querySelectorAll('select');
         const ans = select(prev[0]?.value || c.deploy?.answer, [['', 'Choose an answer file'], ...s.answers.map(a => [a.id, `${a.name} (${a.edition})`])], { required: true });

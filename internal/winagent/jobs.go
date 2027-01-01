@@ -270,16 +270,28 @@ func (r *jobRunner) powershell(ctx context.Context, env []string, script string,
 	return r.m.run(ctx, env, line, "powershell.exe", append(append([]string{}, powershellArgs...), call)...)
 }
 
+// scripter is a machine with its own way to run commands instead of PowerShell.
+type scripter interface {
+	script(ctx context.Context, text string, line func(string)) (int, error)
+}
+
 func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 	r.set(false, func(s *proto.WinJobStatus) { s.Step = "Running the command" })
 	limit := time.Duration(max(1, j.Minutes)) * time.Minute
 	tctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	out := &tail{max: jobOutput}
-	code, err := r.powershell(tctx, nil, j.Script, func(l string) {
+	line := func(l string) {
 		out.add(l)
 		r.set(false, func(s *proto.WinJobStatus) { s.Output = out.String() })
-	})
+	}
+	var code int
+	var err error
+	if m, ok := r.m.(scripter); ok {
+		code, err = m.script(tctx, j.Script, line)
+	} else {
+		code, err = r.powershell(tctx, nil, j.Script, line)
+	}
 	if ctx.Err() == nil && tctx.Err() != nil {
 		return fmt.Errorf("the command was stopped, because it took longer than %d minutes", j.Minutes)
 	}
