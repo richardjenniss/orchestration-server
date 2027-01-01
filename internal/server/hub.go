@@ -277,15 +277,27 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.startFailed(cl.ID)
 	}
 	go s.keepAlive(ctx, cancel, ws)
+	count := false // the menu on its monitor starts the usual VM after a while
 	if reg.mustBoot {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
 	} else if cl.Deploy.active() {
 		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
 	} else if s.driveJobOnConnect(cl, &hello) {
-	} else if mode == proto.ModeHypervisor && hello.FirstBoot && cl.VM.AutoStart && !hello.Fallback && (cl.Orchestration == OrchHypervisor || hello.Once) {
-		go s.startVM(cl.ID)
+	} else if mode == proto.ModeHypervisor {
+		choice := cl.Orchestration
+		if hello.Once && cl.LastStart != nil {
+			choice = cl.LastStart.Choice
+		}
+		fresh := hello.FirstBoot && !hello.Fallback
+		count = fresh && !hello.Once && cl.Menu.On && bootsVM(choice)
+		if r := cl.vmOf(choice); r != nil && fresh && !count && r.Config.AutoStart {
+			go s.startVMByID(cl.ID, r.ID)
+		}
 	} else if mode == proto.ModeStorage {
 		go s.applySAN(cl.ID) // changes nothing when it exports them already
+	}
+	if cl.Menu.On || !hello.FirstBoot { // otherwise it has none that could be out of date
+		go s.sendMenu(cl.ID, count, "")
 	}
 
 	for {
@@ -317,13 +329,20 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal(in.Data, &nv) == nil && len(nv) <= 1<<20 {
 				err := s.store.Update(func(st *State) error {
 					if c := st.client(cl.ID); c != nil {
-						c.NVRAM = nv
+						if r := c.vm(in.Name); r != nil {
+							*r.NVRAM = nv
+						}
 					}
 					return nil
 				})
 				if err != nil {
 					s.events.add(cl.ID, "Save UEFI settings", err)
 				}
+			}
+		case proto.MsgMenu:
+			var m proto.MenuPick
+			if json.Unmarshal(in.Data, &m) == nil {
+				go s.menuPicked(cl.ID, m.ID)
 			}
 		case proto.MsgResult:
 			conn.mu.Lock()
@@ -366,38 +385,55 @@ func (s *Server) command(id int, what, name string, data any, timeout time.Durat
 	return err
 }
 
+// startVM starts the usual VM of a client.
 func (s *Server) startVM(id int) error {
+	c := s.store.Get().client(id)
+	if c == nil {
+		return errors.New("no such client")
+	}
+	return s.startVMByID(id, c.usualVM().ID)
+}
+
+func (s *Server) startVMByID(id int, vm string) error {
 	st := s.store.Get()
 	c := st.client(id)
 	if c == nil {
 		return errors.New("no such client")
 	}
-	fail := func(err error) error { s.events.add(id, "Start VM", err); return err }
+	what := "Start VM"
+	ref := c.vm(vm)
+	if ref != nil && len(c.MoreVMs) > 0 {
+		what += " (" + ref.Name + ")"
+	}
+	fail := func(err error) error { s.events.add(id, what, err); return err }
+	if ref == nil {
+		return fail(errors.New("that VM does not exist any more"))
+	}
 	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
 		return fail(errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client"))
 	}
 	if a := s.hub.get(id); a != nil && a.version != Version {
 		return fail(fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version))
 	}
-	req := proto.StartVM{Config: c.VM, Console: c.Console, Unlock: st.unlockKeys(c)}
-	if c.VM.Firmware == "uefi" {
-		req.NVRAM = c.NVRAM
+	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: c.Console, Unlock: st.unlockKeys(c, ref.Config)}
+	if ref.Config.Firmware == "uefi" {
+		req.NVRAM = *ref.NVRAM
 	}
-	if !slices.ContainsFunc(c.VM.Disks, func(d proto.VMDisk) bool { return !d.Empty() }) {
+	if !slices.ContainsFunc(ref.Config.Disks, func(d proto.VMDisk) bool { return !d.Empty() }) {
 		return fail(errors.New("the VM has nothing to start from. Add a drive or insert a disc, under Hardware"))
 	}
 	if a := s.hub.get(id); a == nil {
 		return fail(errOffline)
 	} else if a.vmRuns() {
-		return fail(errors.New("the VM is already running"))
+		return fail(errors.New("a VM is already running on this client"))
 	}
 	s.setStarting(id, true)
 	defer s.setStarting(id, false)
 	var err error
-	if req.Sources, err = s.openDisks(id, &c.VM); err != nil {
+	if req.Sources, err = s.openDisks(id, ref.Config); err != nil {
 		return fail(err)
 	}
-	err = s.command(id, "Start VM", proto.CmdVMStart, req, 2*time.Minute)
+	err = s.command(id, what, proto.CmdVMStart, req, 2*time.Minute)
 	if a := s.hub.get(id); err != nil && a != nil && !a.vmRuns() {
 		s.releaseDisks(id)
 	}

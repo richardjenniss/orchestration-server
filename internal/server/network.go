@@ -596,7 +596,7 @@ func (s *Server) networkView() netView {
 		for _, m := range append([]string{c.BootMAC}, c.MACs...) {
 			known[strings.ToLower(m)] = netMachine{Client: c.ID, Name: c.Name}
 		}
-		for _, x := range c.VM.NICs {
+		for _, x := range c.vmNICs() {
 			known[strings.ToLower(x.MAC)] = netMachine{Client: c.ID, Name: c.Name, VM: true}
 		}
 	}

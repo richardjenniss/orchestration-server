@@ -1,0 +1,817 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// A client has one or more VMs and runs one of them at a time. The first is
+// Client.VM, which is always there. The others are in Client.MoreVMs, and some
+// of them come from a profile that many clients share.
+
+// choiceVM and the ID of a VM is what a client boots when it is not its first
+// VM. That one is OrchHypervisor.
+const choiceVM = "vm:"
+
+const firstVMName = "VM"
+
+// ClientVM is a VM besides the first one.
+type ClientVM struct {
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	Profile bool           `json:"profile,omitempty"` // it follows the profile with this ID
+	Config  proto.VMConfig `json:"config"`
+	NVRAM   []byte         `json:"nvram,omitempty"`
+}
+
+// Profile is a VM that many clients can have. Its configuration is copied to
+// each of them, see derive.
+type Profile struct {
+	ID     string         `json:"id"`
+	Name   string         `json:"name"`
+	Config proto.VMConfig `json:"config"`
+}
+
+// Network adapters in a profile, which has to fit different clients.
+const (
+	nicBoot  = "boot"  // the one that the client starts from
+	nicOther = "other" // the next one of the others, for each adapter with this
+)
+
+// vmRef is any VM of a client.
+type vmRef struct {
+	ID      string // empty for the first one
+	Name    string
+	Profile bool
+	Config  *proto.VMConfig
+	NVRAM   *[]byte
+}
+
+func (r vmRef) choice() string {
+	if r.ID == "" {
+		return OrchHypervisor
+	}
+	return choiceVM + r.ID
+}
+
+func (c *Client) vms() []vmRef {
+	l := []vmRef{{Name: cmp.Or(c.VMName, firstVMName), Config: &c.VM, NVRAM: &c.NVRAM}}
+	for _, v := range c.MoreVMs {
+		l = append(l, vmRef{v.ID, v.Name, v.Profile, &v.Config, &v.NVRAM})
+	}
+	return l
+}
+
+// vm finds a VM by its ID.
+func (c *Client) vm(id string) *vmRef {
+	for _, r := range c.vms() {
+		if r.ID == id {
+			return &r
+		}
+	}
+	return nil
+}
+
+// vmOf is the VM that a boot choice starts, or nil.
+func (c *Client) vmOf(choice string) *vmRef {
+	if choice == OrchHypervisor {
+		return c.vm("")
+	}
+	if id, ok := strings.CutPrefix(choice, choiceVM); ok && id != "" {
+		return c.vm(id)
+	}
+	return nil
+}
+
+// usualVM is the one that "start the VM" means.
+func (c *Client) usualVM() *vmRef {
+	if r := c.vmOf(c.Orchestration); r != nil {
+		return r
+	}
+	return c.vm("")
+}
+
+// shownVM is the one that runs, or else the usual one.
+func (c *Client) shownVM(a *agentConn) *vmRef {
+	if a != nil {
+		if id, runs := a.vmID(); runs {
+			if r := c.vm(id); r != nil {
+				return r
+			}
+		}
+	}
+	return c.usualVM()
+}
+
+// vmID is the VM that runs on the client now.
+func (a *agentConn) vmID() (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.status == nil || a.status.VM.State == proto.VMStopped {
+		return "", false
+	}
+	return a.status.VM.VMID, true
+}
+
+func bootsVM(choice string) bool {
+	return choice == OrchHypervisor || strings.HasPrefix(choice, choiceVM)
+}
+
+func (c *Client) vmNICs() []proto.VMNIC {
+	var l []proto.VMNIC
+	for _, r := range c.vms() {
+		l = append(l, r.Config.NICs...)
+	}
+	return l
+}
+
+func (s *State) macFree(client int, vm, mac string) error {
+	for _, x := range s.Clients {
+		for _, r := range x.vms() {
+			if (x.ID != client || r.ID != vm) && slices.ContainsFunc(r.Config.NICs, func(n proto.VMNIC) bool { return n.MAC == mac }) {
+				return fmt.Errorf("MAC address %s is already used by the VM %s on %s", mac, r.Name, x.Name)
+			}
+		}
+	}
+	return nil
+}
+
+func vmName(n string) (string, error) {
+	n = strings.Join(strings.Fields(n), " ")
+	if n == "" || len(n) > 40 || unsafeText.MatchString(n) {
+		return "", errors.New("give the VM a name of up to 40 letters, digits and spaces")
+	}
+	return n, nil
+}
+
+func (c *Client) checkVMName(id, n string) error {
+	for _, r := range c.vms() {
+		if r.ID != id && strings.EqualFold(r.Name, n) {
+			return fmt.Errorf("%s already has a VM with the name %s", c.Name, n)
+		}
+	}
+	return nil
+}
+
+const maxVMs = 20 // for one client
+
+// dropVM takes a VM off a client, which then starts its first one instead.
+func (c *Client) dropVM(id string) {
+	c.MoreVMs = slices.DeleteFunc(c.MoreVMs, func(v *ClientVM) bool { return v.ID == id })
+	gone := choiceVM + id
+	if c.Orchestration == gone {
+		c.Orchestration = OrchHypervisor
+	}
+	if c.Next != nil && c.Next.Choice == gone {
+		c.Next = nil
+	}
+	if c.Back != nil && c.Back.Choice == gone {
+		c.Back.Choice = OrchHypervisor
+	}
+}
+
+// ---- profiles ----
+
+var profileIDRE = regexp.MustCompile(`^p[0-9a-f]{8}$`)
+
+// checkVMs is for settings that come from a backup.
+func (s *State) checkVMs() error {
+	ids := map[string]bool{}
+	for _, p := range s.Profiles {
+		if p == nil || !profileIDRE.MatchString(p.ID) || ids[p.ID] {
+			return errors.New("its list of VM profiles is damaged")
+		}
+		ids[p.ID] = true
+	}
+	for _, c := range s.Clients {
+		ids := map[string]bool{}
+		for _, v := range c.MoreVMs {
+			if v == nil || v.ID == "" || ids[v.ID] || v.Profile && s.profile(v.ID) == nil {
+				return errors.New("its list of VMs is damaged")
+			}
+			ids[v.ID] = true
+		}
+	}
+	return nil
+}
+
+func (s *State) profile(id string) *Profile {
+	for _, p := range s.Profiles {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// derive makes the configuration of one client from a profile. What belongs to
+// the client alone stays: its identifiers and whether the VM starts by itself.
+// With keepDiscs, so does what somebody put into the CD/DVD drives meanwhile.
+func (c *Client) derive(p *Profile, old *proto.VMConfig, keepDiscs bool) proto.VMConfig {
+	b, _ := json.Marshal(p.Config)
+	var v proto.VMConfig
+	json.Unmarshal(b, &v)
+	v.UUID, v.AutoStart = cmp.Or(old.UUID, newUUID()), old.AutoStart
+	for i := range v.Disks {
+		if o := old.Disk(v.Disks[i].ID); keepDiscs && o != nil && o.CDROM && v.Disks[i].CDROM {
+			v.Disks[i] = *o
+		}
+	}
+	var other []string
+	if inv := c.Inventory; inv != nil {
+		v.Cores = min(v.Cores, max(1, inv.Threads))
+		v.MemoryMB = min(v.MemoryMB, maxVMMemory(inv))
+		for _, n := range inv.NICs {
+			if n.MAC != c.BootMAC {
+				other = append(other, n.MAC)
+			}
+		}
+	}
+	nics := []proto.VMNIC{}
+	for _, n := range v.NICs {
+		if n.Adapter == nicOther {
+			if len(other) == 0 {
+				continue // this client has no such adapter
+			}
+			n.Adapter, other = other[0], other[1:]
+		} else {
+			n.Adapter = c.BootMAC
+		}
+		if n.MAC = newMAC(); len(nics) < len(old.NICs) {
+			n.MAC = old.NICs[len(nics)].MAC
+		}
+		nics = append(nics, n)
+	}
+	v.NICs = nics
+	return v
+}
+
+// addProfile gives a client the VM of a profile, unless it has it, and returns
+// the boot choice that starts it.
+func (s *State) addProfile(c *Client, id string) (string, error) {
+	p := s.profile(id)
+	if p == nil {
+		return "", errors.New("that VM profile does not exist any more")
+	}
+	if c.vm(id) == nil {
+		if c.Inventory == nil {
+			return "", fmt.Errorf("%s has no hardware inventory yet", c.Name)
+		}
+		if len(c.MoreVMs)+1 >= maxVMs {
+			return "", fmt.Errorf("a client can have at most %d VMs", maxVMs)
+		}
+		if err := c.checkVMName(id, p.Name); err != nil {
+			return "", err
+		}
+		c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: p.ID, Name: p.Name, Profile: true, Config: c.derive(p, &proto.VMConfig{}, false)})
+	}
+	return choiceVM + id, nil
+}
+
+// followProfiles brings the VMs of a client up to date with their profiles and its hardware.
+func (s *State) followProfiles(c *Client, keepDiscs bool) {
+	for _, v := range c.MoreVMs {
+		if p := s.profile(v.ID); v.Profile && p != nil {
+			v.Name, v.Config = p.Name, c.derive(p, &v.Config, keepDiscs)
+			if v.Config.Firmware == "bios" {
+				v.NVRAM = nil
+			}
+		}
+	}
+}
+
+func (s *State) putProfile(p *Profile) error {
+	n, err := vmName(p.Name)
+	if err != nil {
+		return err
+	}
+	p.Name = n
+	v := &p.Config
+	v.UUID, v.AutoStart = "", false
+	if v.Cores < 1 || v.Cores > 512 {
+		return errors.New("processors must be between 1 and 512")
+	}
+	if v.MemoryMB < 128 || v.MemoryMB > 4<<20 {
+		return errors.New("memory must be 128 MB or more")
+	}
+	if v.Firmware != "bios" && v.Firmware != "uefi" {
+		return errors.New("firmware must be BIOS or UEFI")
+	}
+	if v.Screen = cmp.Or(v.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
+		return errors.New("unknown screen size")
+	}
+	if v.Disks == nil {
+		v.Disks = []proto.VMDisk{}
+	}
+	for _, d := range v.Disks {
+		if d.Kind == proto.DiskDrive || d.Kind == proto.DiskLocal {
+			return errors.New("a profile can't use drives of a client, because they differ. Use a storage or a connection")
+		}
+	}
+	if err := validateDisks(s, &Client{Inventory: &proto.Inventory{}}, v); err != nil {
+		return err
+	}
+	if v.NICs == nil {
+		v.NICs = []proto.VMNIC{}
+	}
+	if len(v.NICs) > 8 {
+		return errors.New("at most eight network adapters are supported")
+	}
+	for i := range v.NICs {
+		x := &v.NICs[i]
+		if x.Adapter != nicBoot && x.Adapter != nicOther {
+			return errors.New("unknown network adapter")
+		}
+		if x.Model != "e1000e" && x.Model != "virtio" {
+			return errors.New("unknown network adapter model")
+		}
+		x.MAC = ""
+	}
+	for _, x := range s.Profiles {
+		if x.ID != p.ID && strings.EqualFold(x.Name, p.Name) {
+			return errors.New("another profile already has that name")
+		}
+	}
+	for _, c := range s.Clients {
+		if c.vm(p.ID) != nil {
+			if err := c.checkVMName(p.ID, p.Name); err != nil {
+				return err
+			}
+		}
+	}
+	if i := slices.IndexFunc(s.Profiles, func(x *Profile) bool { return x.ID == p.ID }); i >= 0 {
+		s.Profiles[i] = p
+	} else {
+		s.Profiles = append(s.Profiles, p)
+	}
+	for _, c := range s.Clients {
+		s.followProfiles(c, false)
+	}
+	return nil
+}
+
+type profileView struct {
+	*Profile
+	Clients []int `json:"clients"`
+	// Shared are the disks that all clients would share, because their names have no placeholder.
+	Shared []string `json:"shared"`
+}
+
+func (s *State) profileViews() []profileView {
+	out := []profileView{}
+	for _, p := range s.Profiles {
+		v := profileView{Profile: p, Clients: []int{}, Shared: []string{}}
+		for _, c := range s.Clients {
+			if c.vm(p.ID) != nil {
+				v.Clients = append(v.Clients, c.ID)
+			}
+		}
+		for _, d := range p.Config.Disks {
+			if d.CDROM {
+				continue
+			}
+			if d.Kind == proto.DiskFile && !strings.Contains(d.File, "{") {
+				v.Shared = append(v.Shared, d.File)
+			} else if x := s.connection(d.Connection); d.Kind == proto.DiskSAN && x != nil && !strings.Contains(x.Target+x.Image, "{") && len(x.Exceptions) == 0 {
+				v.Shared = append(v.Shared, x.Name)
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// ---- web interface ----
+
+type vmView struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Profile   bool              `json:"profile"`
+	Choice    string            `json:"choice"`
+	Config    proto.VMConfig    `json:"config"`
+	DiskNames map[string]string `json:"diskNames"`
+}
+
+func (s *State) vmViews(c *Client) []vmView {
+	var out []vmView
+	for _, r := range c.vms() {
+		out = append(out, vmView{r.ID, r.Name, r.Profile, r.choice(), *r.Config, s.diskLabels(c, r.Config)})
+	}
+	return out
+}
+
+// runsVM tells that a client runs this VM now, or is about to start one. A client
+// that disappeared may still run the one whose disks are reserved.
+func (s *Server) runsVM(client int, vm string) bool {
+	if s.isStarting(client) {
+		return true
+	}
+	a := s.hub.get(client)
+	if a == nil {
+		c := s.store.Get().client(client)
+		if c == nil || c.vm(vm) == nil {
+			return false
+		}
+		return slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.VM == "" || u.VM == c.vm(vm).Config.UUID })
+	}
+	id, runs := a.vmID()
+	return runs && id == vm
+}
+
+// ownFiles are the disk files on storages that belong to one VM of a client.
+func (s *State) ownFiles(c *Client, cfg *proto.VMConfig) []DiskUse {
+	var l []DiskUse
+	for _, d := range cfg.Disks {
+		if f, err := c.expand(d.File); !d.CDROM && d.Kind == proto.DiskFile && err == nil {
+			l = append(l, DiskUse{Storage: d.Storage, File: f})
+		}
+	}
+	return l
+}
+
+// deleteDisks deletes files that no VM needs any more. It is called after the VMs are gone.
+func (s *Server) deleteDisks(client int, l []DiskUse) error {
+	var failed []string
+	for _, f := range l {
+		err := s.deleteFile(f.Storage, f.File)
+		if errors.Is(err, errNoFile) {
+			err = nil // it was never made
+		} else {
+			s.events.add(client, "Deleted "+f.File, err)
+		}
+		if err != nil {
+			failed = append(failed, f.File+": "+err.Error())
+		}
+	}
+	s.store.Update(func(st *State) error {
+		for _, c := range st.Clients { // a file that is made again later must not look lost
+			c.MadeDisks = slices.DeleteFunc(c.MadeDisks, func(m string) bool {
+				return slices.ContainsFunc(l, func(f DiskUse) bool { return m == f.Storage+"|"+f.File })
+			})
+		}
+		return nil
+	})
+	if len(failed) > 0 {
+		return errors.New("not every disk could be deleted. " + strings.Join(failed, ". "))
+	}
+	return nil
+}
+
+func (s *Server) profileRoutes(mux *http.ServeMux) {
+	ok := map[string]bool{"ok": true}
+	// Further VMs of one client.
+	mux.HandleFunc("POST /api/clients/{id}/vms", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		var in struct {
+			Name string `json:"name"`
+			From string `json:"from"` // a VM of the client to copy the hardware from, "-" for a new one
+		}
+		if !found || !readJSON(w, r, &in) {
+			return
+		}
+		vm := ""
+		if s.save(w, func(st *State) error {
+			c := st.client(id)
+			n, err := vmName(in.Name)
+			if err != nil {
+				return err
+			}
+			if c == nil || c.Inventory == nil {
+				return errors.New("this client has no hardware inventory yet")
+			}
+			if len(c.MoreVMs)+1 >= maxVMs {
+				return fmt.Errorf("a client can have at most %d VMs", maxVMs)
+			}
+			if err := c.checkVMName("-", n); err != nil {
+				return err
+			}
+			cfg := defaultVM(c)
+			if in.From != "-" {
+				o := c.vm(in.From)
+				if o == nil {
+					return errors.New("that VM does not exist any more")
+				}
+				p := Profile{Config: *o.Config}
+				b := cfg.UUID
+				cfg = p.Config
+				cfg.UUID, cfg.AutoStart = b, false
+				cfg.Disks, cfg.NICs = slices.Clone(cfg.Disks), slices.Clone(cfg.NICs)
+				for i := range cfg.NICs {
+					cfg.NICs[i].MAC = newMAC()
+				}
+			}
+			vm = "v" + randomHex(4)
+			c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: vm, Name: n, Config: cfg})
+			return nil
+		}) {
+			s.events.add(id, "VM "+in.Name+" added", nil)
+			s.menuChanged(id)
+			writeJSON(w, map[string]string{"id": vm})
+		}
+	})
+	mux.HandleFunc("PUT /api/clients/{id}/vms/{vm...}", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		var in struct {
+			Name string `json:"name"`
+		}
+		if !found || !readJSON(w, r, &in) {
+			return
+		}
+		if s.save(w, func(st *State) error {
+			c, vm := st.client(id), r.PathValue("vm")
+			n, err := vmName(in.Name)
+			if err != nil {
+				return err
+			}
+			if c == nil || c.vm(vm) == nil {
+				return errors.New("that VM does not exist any more")
+			}
+			if c.vm(vm).Profile {
+				return errors.New("this VM comes from a profile. Change the name there")
+			}
+			if err := c.checkVMName(vm, n); err != nil {
+				return err
+			}
+			if vm == "" {
+				c.VMName = n
+			}
+			for _, v := range c.MoreVMs {
+				if v.ID == vm {
+					v.Name = n
+				}
+			}
+			return nil
+		}) {
+			s.events.add(id, "VM name changed to "+in.Name, nil)
+			s.menuChanged(id)
+			writeJSON(w, ok)
+		}
+	})
+	mux.HandleFunc("DELETE /api/clients/{id}/vms/{vm}", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		if !found {
+			return
+		}
+		name := ""
+		var files []DiskUse
+		if !s.save(w, func(st *State) error {
+			c, vm := st.client(id), r.PathValue("vm")
+			if c == nil || vm == "" || c.vm(vm) == nil {
+				return errors.New("that VM does not exist any more")
+			}
+			if s.runsVM(id, vm) {
+				return errors.New("this VM is running, or its client was not shut down properly")
+			}
+			name, files = c.vm(vm).Name, st.ownFiles(c, c.vm(vm).Config)
+			c.dropVM(vm)
+			return nil
+		}) {
+			return
+		}
+		s.events.add(id, "VM "+name+" deleted", nil)
+		s.menuChanged(id)
+		if r.URL.Query().Get("disks") != "" {
+			if err := s.deleteDisks(id, files); err != nil {
+				httpError(w, http.StatusConflict, fmt.Errorf("the VM is deleted, but %w", err))
+				return
+			}
+		}
+		writeJSON(w, ok)
+	})
+
+	// Profiles for many clients.
+	put := func(w http.ResponseWriter, r *http.Request) {
+		var p Profile
+		if !readJSON(w, r, &p) {
+			return
+		}
+		p.ID = r.PathValue("id")
+		isNew := p.ID == ""
+		if isNew {
+			p.ID = "p" + randomHex(4)
+		}
+		if s.save(w, func(st *State) error {
+			if !isNew && st.profile(p.ID) == nil {
+				return errors.New("that VM profile does not exist any more")
+			}
+			return st.putProfile(&p)
+		}) {
+			s.events.add(0, "VM profile "+p.Name+" saved", nil)
+			s.menuChanged(0)
+			writeJSON(w, map[string]string{"id": p.ID})
+		}
+	}
+	mux.HandleFunc("POST /api/profiles", put)
+	mux.HandleFunc("PUT /api/profiles/{id}", put)
+	// drop takes a profile off clients. It returns the files of its disks.
+	drop := func(st *State, id string, gone func(int) bool) ([]DiskUse, error) {
+		var files []DiskUse
+		for _, c := range st.Clients {
+			v := c.vm(id)
+			if v == nil || !gone(c.ID) {
+				continue
+			}
+			if s.runsVM(c.ID, id) {
+				return nil, fmt.Errorf("the VM still runs on %s, or that client was not shut down properly", c.Name)
+			}
+			files = append(files, st.ownFiles(c, v.Config)...)
+			c.dropVM(id)
+		}
+		slices.SortFunc(files, func(a, b DiskUse) int { return strings.Compare(a.Storage+a.File, b.Storage+b.File) })
+		return slices.Compact(files), nil
+	}
+	mux.HandleFunc("PUT /api/profiles/{id}/clients", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Clients []int `json:"clients"` // who has it from now on
+			Disks   bool  `json:"disks"`   // delete the disks of the others
+		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		var files []DiskUse
+		id, name := r.PathValue("id"), ""
+		if !s.save(w, func(st *State) (err error) {
+			p := st.profile(id)
+			if p == nil {
+				return errors.New("that VM profile does not exist any more")
+			}
+			name = p.Name
+			if files, err = drop(st, id, func(c int) bool { return !slices.Contains(in.Clients, c) }); err != nil {
+				return err
+			}
+			for _, n := range in.Clients {
+				c := st.client(n)
+				if c == nil {
+					return errors.New("a chosen client does not exist any more")
+				}
+				if _, err := st.addProfile(c, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		}) {
+			return
+		}
+		s.events.add(0, "Clients of the VM profile "+name+" changed", nil)
+		s.menuChanged(0)
+		if in.Disks {
+			if err := s.deleteDisks(0, files); err != nil {
+				httpError(w, http.StatusConflict, err)
+				return
+			}
+		}
+		writeJSON(w, ok)
+	})
+	mux.HandleFunc("DELETE /api/profiles/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var files []DiskUse
+		id, name := r.PathValue("id"), ""
+		if !s.save(w, func(st *State) (err error) {
+			p := st.profile(id)
+			if p == nil {
+				return errors.New("that VM profile does not exist any more")
+			}
+			name = p.Name
+			if files, err = drop(st, id, func(int) bool { return true }); err != nil {
+				return err
+			}
+			st.Profiles = slices.DeleteFunc(st.Profiles, func(x *Profile) bool { return x.ID == id })
+			return nil
+		}) {
+			return
+		}
+		s.events.add(0, "VM profile "+name+" deleted", nil)
+		s.menuChanged(0)
+		if r.URL.Query().Get("disks") != "" {
+			if err := s.deleteDisks(0, files); err != nil {
+				httpError(w, http.StatusConflict, fmt.Errorf("the profile is deleted, but %w", err))
+				return
+			}
+		}
+		writeJSON(w, ok)
+	})
+	mux.HandleFunc("PUT /api/clients/{id}/menu", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		var in LocalMenu
+		if !found || !readJSON(w, r, &in) {
+			return
+		}
+		if in.Seconds < 3 || in.Seconds > 600 {
+			httpError(w, http.StatusBadRequest, errors.New("the countdown must be between 3 and 600 seconds"))
+			return
+		}
+		if s.save(w, func(st *State) error {
+			c := st.client(id)
+			if c == nil {
+				return errors.New("no such client")
+			}
+			c.Menu = in
+			return nil
+		}) {
+			s.events.add(id, "Menu on the client's monitor changed", nil)
+			go s.sendMenu(id, false, "")
+			writeJSON(w, ok)
+		}
+	})
+}
+
+// ---- the menu on the client's own monitor ----
+
+// LocalMenu lets whoever sits at a client choose what it runs.
+type LocalMenu struct {
+	On      bool `json:"on"`
+	Seconds int  `json:"seconds"` // until the usual choice starts
+}
+
+const (
+	menuRestart  = "restart"
+	menuPowerOff = "poweroff"
+)
+
+// menuFor lists what can be chosen at the client. Every entry has an ID that
+// only the server understands, so new kinds of entries need no change there.
+func (s *State) menuFor(c *Client) proto.Menu {
+	m := proto.Menu{}
+	if !c.Menu.On {
+		return m
+	}
+	for _, r := range c.vms() {
+		hint := ""
+		for _, d := range r.Config.Disks {
+			if !d.Empty() {
+				hint = "starts from " + s.diskLabels(c, r.Config)[d.ID]
+				break
+			}
+		}
+		if hint != "" || r.choice() == c.Orchestration {
+			m.Entries = append(m.Entries, proto.MenuEntry{ID: r.choice(), Name: r.Name, Hint: hint})
+		}
+	}
+	if own, err := c.mainLocal(); err == nil {
+		m.Entries = append(m.Entries, proto.MenuEntry{ID: own, Name: c.choiceName(own), Hint: "restarts this computer, without a VM"})
+	}
+	m.Entries = append(m.Entries, proto.MenuEntry{ID: menuRestart, Name: "Restart this computer"}, proto.MenuEntry{ID: menuPowerOff, Name: "Turn this computer off"})
+	m.Default = c.usualVM().choice()
+	return m
+}
+
+// sendMenu brings the menu on the client's monitor up to date. With count, the
+// countdown to the usual choice starts.
+func (s *Server) sendMenu(id int, count bool, note string) {
+	st := s.store.Get()
+	c, a := st.client(id), s.hub.get(id)
+	if c == nil || a == nil || a.mode != proto.ModeHypervisor {
+		return
+	}
+	m := st.menuFor(c)
+	if m.Note = note; count {
+		m.Seconds = c.Menu.Seconds
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
+	defer cancel()
+	a.call(ctx, proto.CmdMenu, m)
+}
+
+// menuChanged is sendMenu for one client or, with 0, for all that show a menu.
+func (s *Server) menuChanged(id int) {
+	for _, c := range s.store.Get().Clients {
+		if c.Menu.On && (id == 0 || c.ID == id) {
+			go s.sendMenu(c.ID, false, "")
+		}
+	}
+}
+
+// menuPicked does what somebody chose at the client.
+func (s *Server) menuPicked(id int, entry string) {
+	st := s.store.Get()
+	c := st.client(id)
+	if c == nil || !slices.ContainsFunc(st.menuFor(c).Entries, func(e proto.MenuEntry) bool { return e.ID == entry }) {
+		s.sendMenu(id, false, "That is not available any more.")
+		return
+	}
+	var err error
+	switch r := c.vmOf(entry); {
+	case r != nil:
+		err = s.startVMByID(id, r.ID)
+	case entry == menuRestart:
+		err = s.command(id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
+	case entry == menuPowerOff:
+		err = s.command(id, "Turn off client, chosen at its monitor", proto.CmdPowerOff, nil, 20*time.Second)
+	default:
+		if err = s.bootOnce(id, entry); err == nil {
+			err = s.command(id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
+		}
+	}
+	if err != nil {
+		s.sendMenu(id, false, "It could not be started: "+err.Error())
+	}
+}

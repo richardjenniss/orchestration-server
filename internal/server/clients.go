@@ -132,6 +132,7 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 	if c.VM.UUID == "" {
 		c.VM = defaultVM(c)
 	}
+	s.followProfiles(c, true)
 	return reg, nil
 }
 
@@ -154,12 +155,13 @@ func defaultVM(c *Client) proto.VMConfig {
 	}
 }
 
-func validateVM(st *State, c *Client, v *proto.VMConfig) error {
+// validateVM checks new settings for a VM of a client, whose settings are old now.
+func validateVM(st *State, c *Client, old, v *proto.VMConfig) error {
 	inv := c.Inventory
 	if inv == nil {
 		return errors.New("this client has no hardware inventory yet")
 	}
-	v.UUID = c.VM.UUID
+	v.UUID = old.UUID
 	if v.Cores < 1 || v.Cores > max(1, inv.Threads) {
 		return fmt.Errorf("processors must be between 1 and %d", max(1, inv.Threads))
 	}
@@ -169,7 +171,7 @@ func validateVM(st *State, c *Client, v *proto.VMConfig) error {
 	if v.Firmware != "bios" && v.Firmware != "uefi" {
 		return errors.New("firmware must be BIOS or UEFI")
 	}
-	if v.Screen = cmp.Or(v.Screen, c.VM.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
+	if v.Screen = cmp.Or(v.Screen, old.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
 		return errors.New("unknown screen size")
 	}
 	if v.Disks == nil {

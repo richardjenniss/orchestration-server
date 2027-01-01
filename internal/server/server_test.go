@@ -141,7 +141,7 @@ func TestValidateVM(t *testing.T) {
 		var v proto.VMConfig
 		json.Unmarshal(b, &v)
 		f(&v)
-		return validateVM(s, c, &v)
+		return validateVM(s, c, &c.VM, &v)
 	}
 	if err := try(func(*proto.VMConfig) {}); err != nil {
 		t.Errorf("defaults rejected: %v", err)

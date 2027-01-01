@@ -47,6 +47,7 @@ type vmManager struct {
 	diskDown  bool   // the VM is halted because a disk did not answer
 	nvram     []byte // last copy the server has
 	nvramNew  []byte // waiting to be sent
+	vmID      string // which of the client's VMs runs or ran last
 	rates     map[string]*rate
 	inst      *installation // the running or last installation
 
@@ -66,6 +67,7 @@ type vmManager struct {
 
 // session is what belongs to one run of the VM, besides its hardware.
 type session struct {
+	VMID    string               `json:"vmId"`
 	Console proto.Console        `json:"console"`
 	Unlock  []proto.BitLockerKey `json:"unlock"`
 	Sound   string               `json:"sound"`
@@ -102,6 +104,7 @@ func (v *vmManager) recover() {
 	v.loadInstall()
 	if b, err := os.ReadFile(v.file("session.json")); err == nil {
 		json.Unmarshal(b, &v.session)
+		v.vmID = v.session.VMID
 	}
 	err = v.attach(&cfg)
 	for i := 0; err != nil && v.pid() > 0 && i < 10; i++ { // QEMU can be waiting for a disk on the network
@@ -317,7 +320,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		v.mu.Unlock()
 	}
 	args := qemuArgs(&in.Config, disks, v.dir, hasKVM())
-	ses := session{Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
+	ses := session{VMID: in.VMID, Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
 	for _, d := range disks {
 		if s := sources[d.ID]; s != nil {
 			ses.Labels[d.ID] = s.Label
@@ -330,6 +333,9 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		a, ses.Sound = soundArgs(ctx)
 		args = append(args, a...)
 	}
+	v.mu.Lock()
+	v.vmID = in.VMID
+	v.mu.Unlock()
 	if err := v.setSession(ses); err != nil {
 		return err
 	}
@@ -461,7 +467,7 @@ func (v *vmManager) status() proto.VMStatus {
 	st := v.st
 	st.LastError = v.lastError
 	if st.State != proto.VMStopped {
-		st.Width, st.Height = v.width, v.height
+		st.VMID, st.Width, st.Height = v.vmID, v.width, v.height
 		st.Unlock, st.Screen, st.Sound = v.unlock, v.onLocal, v.session.Sound
 		if v.typing != nil {
 			t := v.typing.Typing
@@ -488,12 +494,13 @@ func (v *vmManager) saveNVRAM() {
 	}
 }
 
-func (v *vmManager) takeNVRAM() []byte {
+// takeNVRAM returns UEFI variables for the server and the VM they belong to.
+func (v *vmManager) takeNVRAM() ([]byte, string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	b := v.nvramNew
 	v.nvramNew = nil
-	return b
+	return b, v.vmID
 }
 
 func (v *vmManager) returnNVRAM() {

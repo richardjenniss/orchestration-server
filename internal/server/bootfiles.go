@@ -66,10 +66,10 @@ boot
 }
 
 func bootMode(orchestration string) string {
-	switch orchestration {
-	case OrchHypervisor:
+	if bootsVM(orchestration) {
 		return proto.ModeHypervisor
-	case OrchStorage:
+	}
+	if orchestration == OrchStorage {
 		return proto.ModeStorage
 	}
 	if bootsLocally(orchestration) {

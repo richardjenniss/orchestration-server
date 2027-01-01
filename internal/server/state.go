@@ -55,6 +55,7 @@ type State struct {
 
 	Groups []*Group `json:"groups,omitempty"`
 
+	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
 }
 
@@ -96,6 +97,9 @@ type Client struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
+	VMName        string           `json:"vmName,omitempty"`
+	MoreVMs       []*ClientVM      `json:"moreVms,omitempty"` // besides VM, see profiles.go
+	Menu          LocalMenu        `json:"menu"`              // on its own monitor
 	Deploy        *Deploy          `json:"deploy,omitempty"`
 	Test          *JobRecord       `json:"test,omitempty"`    // the last hardware test
 	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup

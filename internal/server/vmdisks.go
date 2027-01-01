@@ -29,6 +29,7 @@ type DiskUse struct {
 	Label   string `json:"label"`
 	Storage string `json:"storage,omitempty"`
 	File    string `json:"file,omitempty"`
+	VM      string `json:"vm,omitempty"`  // its UUID
 	Via     string `json:"via,omitempty"` // how the client writes to a storage of this server: nfs or smb
 }
 
@@ -45,9 +46,11 @@ var (
 )
 
 func (c *Client) usesDisk(f func(*proto.VMDisk) bool) bool {
-	for i := range c.VM.Disks {
-		if f(&c.VM.Disks[i]) {
-			return true
+	for _, r := range c.vms() {
+		for i := range r.Config.Disks {
+			if f(&r.Config.Disks[i]) {
+				return true
+			}
 		}
 	}
 	return false
@@ -363,6 +366,7 @@ func (s *Server) openDisks(id int, cfg *proto.VMConfig) (map[string]*proto.DiskS
 			if slices.ContainsFunc(uses, func(u DiskUse) bool { return u.Key == p.use.Key }) {
 				return nil, fmt.Errorf("two drives of the VM are the same disk: %s", p.use.Label)
 			}
+			p.use.VM = cfg.UUID
 			uses = append(uses, *p.use)
 		}
 		plans = append(plans, p)
@@ -709,7 +713,11 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			return
 		}
 		in.ID, in.CDROM = r.PathValue("disk"), true
-		if err := s.changeMedia(id, in); err != nil {
+		vm := s.store.Get().client(id).shownVM(s.hub.get(id)).ID
+		if q := r.URL.Query(); q.Has("vm") {
+			vm = q.Get("vm")
+		}
+		if err := s.changeMedia(id, vm, in); err != nil {
 			fail(w, err)
 			return
 		}
@@ -763,12 +771,15 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 	})
 }
 
-// changeMedia puts another disc into a CD/DVD drive, in the settings and in the running VM.
-func (s *Server) changeMedia(id int, d proto.VMDisk) error {
+// changeMedia puts another disc into a CD/DVD drive of a VM, in the settings and while it runs.
+func (s *Server) changeMedia(id int, vm string, d proto.VMDisk) error {
 	st := s.store.Get()
 	c := st.client(id)
-	have := c.VM.Disk(d.ID)
-	if have == nil || !have.CDROM {
+	ref := c.vm(vm)
+	if ref == nil {
+		return errors.New("that VM does not exist any more")
+	}
+	if have := ref.Config.Disk(d.ID); have == nil || !have.CDROM {
 		return errors.New("the VM has no such CD/DVD drive")
 	}
 	if err := validateDisk(st, c, &d); err != nil {
@@ -778,7 +789,7 @@ func (s *Server) changeMedia(id int, d proto.VMDisk) error {
 	if err != nil {
 		return err
 	}
-	if a := s.hub.get(id); a != nil && a.vmRuns() {
+	if a := s.hub.get(id); a != nil && s.runsVM(id, vm) {
 		what := "Eject disc"
 		if p.source != nil {
 			what = "Insert " + p.source.Label
@@ -789,8 +800,10 @@ func (s *Server) changeMedia(id int, d proto.VMDisk) error {
 	}
 	err = s.store.Update(func(st *State) error {
 		if c := st.client(id); c != nil {
-			if x := c.VM.Disk(d.ID); x != nil && x.CDROM {
-				*x = d
+			if r := c.vm(vm); r != nil {
+				if x := r.Config.Disk(d.ID); x != nil && x.CDROM {
+					*x = d
+				}
 			}
 		}
 		return nil

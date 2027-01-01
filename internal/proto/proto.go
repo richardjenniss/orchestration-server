@@ -26,6 +26,7 @@ const (
 	MsgResult  = "result"  // agent -> server
 
 	MsgInventory = "inventory" // agent -> server, the hardware changed
+	MsgMenu      = "menu"      // agent -> server, somebody chose an entry (MenuPick)
 )
 
 // Commands the server sends.
@@ -56,6 +57,7 @@ const (
 	CmdUSB           = "vm.usb"         // hand a USB device to the VM or take it back
 	CmdConsole       = "console.set"    // new console settings
 
+	CmdMenu     = "menu.show" // Menu for the client's own monitor
 	CmdMedia    = "vm.media"  // change or eject the disc in a CD/DVD drive
 	CmdDiskTest = "disk.test" // open a disk for a moment. Answers with a DiskInfo
 	CmdDiskMake = "disk.make" // make a disk file on the client's own drive
@@ -270,6 +272,7 @@ type ISOSource struct {
 }
 
 type StartVM struct {
+	VMID   string   `json:"vmId,omitempty"` // tells several VMs of a client apart, empty for the first
 	Config VMConfig `json:"config"`
 	// Sources say how to open the disks that are not whole local drives, by VMDisk.ID.
 	Sources map[string]*DiskSource `json:"sources,omitempty"`
@@ -280,6 +283,25 @@ type StartVM struct {
 
 	Console Console        `json:"console"`
 	Unlock  []BitLockerKey `json:"unlock,omitempty"` // for the drives of this VM
+}
+
+// Menu is shown on the client's own monitor while no VM runs. Without entries there is none.
+type Menu struct {
+	Entries []MenuEntry `json:"entries"`
+	Default string      `json:"default"`           // an entry's ID
+	Seconds int         `json:"seconds,omitempty"` // until the default is taken, 0 for no countdown
+	Note    string      `json:"note,omitempty"`    // such as why the last choice failed
+}
+
+// MenuEntry is one line. The client only sends back its ID.
+type MenuEntry struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Hint string `json:"hint,omitempty"`
+}
+
+type MenuPick struct {
+	ID string `json:"id"`
 }
 
 // BitLockerKey is a recovery key that the client may have to type.
@@ -477,6 +499,7 @@ const (
 )
 
 type VMStatus struct {
+	VMID       string     `json:"vmId,omitempty"` // StartVM.VMID of the one that runs
 	State      string     `json:"state"`
 	Detail     string     `json:"detail,omitempty"` // QEMU's own run state when it is unusual
 	LastError  string     `json:"lastError,omitempty"`
