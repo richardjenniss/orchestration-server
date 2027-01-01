@@ -282,6 +282,13 @@ The choice of settings was compared with the titles of the CIS benchmark for sta
 ([list at Tenable](https://www.tenable.com/audits/CIS_Microsoft_Windows_11_Stand-alone_v5.0.1_L1)). That version has no
 settings for Microsoft Defender Antivirus, so these lists have none either.
 
+## Groups of clients
+
+A group is a name and a list of clients (`internal/server/groups.go`). What an administrator does once, such as installing
+software, goes to the clients that were ticked. Settings that are kept, such as a schedule, save `Targets`, which names groups
+and single clients, and ask `State.targets` for the clients each time. So a client that joins the group later is included.
+Deleted groups and clients simply drop out. In the web interface `targetPicker` in `groups.js` chooses such targets.
+
 ## GLPI
 
 The server talks to GLPI through its legacy REST API (`apirest.php`), the clients never do. `internal/glpi`
