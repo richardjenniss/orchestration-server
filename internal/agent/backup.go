@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/image"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -32,7 +35,7 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	if !backupDirRE.MatchString(in.Dir) || in.File != filepath.Base(in.File) || strings.HasPrefix(in.File, ".") {
 		return errors.New("the backup target is not valid")
 	}
-	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time}
+	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time, Source: in.Source, ClientID: in.ClientID, Schedule: in.Schedule}
 	if err := describe(in.Source, &info); err != nil {
 		return err
 	}
@@ -71,8 +74,8 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 
 	a.step(j, "Copying")
 	if err := runCopy(ctx, j, in.Dir, in.Command, info.DriveBytes); err != nil {
-		var fs syscall.Statfs_t
-		if !errors.Is(err, errCanceled) && syscall.Statfs(in.Dir, &fs) == nil && fs.Bavail*uint64(fs.Bsize) < 64<<20 {
+		var sp syscall.Statfs_t
+		if !errors.Is(err, errCanceled) && syscall.Statfs(in.Dir, &sp) == nil && sp.Bavail*uint64(sp.Bsize) < 64<<20 {
 			return errors.New("the target is full")
 		}
 		return err
@@ -89,6 +92,17 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	if err := finishInfo(file, fi.IsDir(), info); err != nil {
 		return fmt.Errorf("the description of the backup could not be saved: %w", err)
 	}
+	if in.Check {
+		// What is still in memory would not tell how it got onto the target.
+		a.step(j, "Checking the backup")
+		dropCaches(file)
+		cmd := checkCommand(in.Method, in.Source, file)
+		if err := runCopy(ctx, j, in.Dir, cmd, info.DriveBytes); errors.Is(err, errCanceled) {
+			return err
+		} else if err != nil {
+			return fmt.Errorf("the backup was written, but reading it again failed, so it was deleted: %w", err)
+		}
+	}
 	size, boot := uint64(fi.Size()), info.Boot
 	if root, err := os.OpenRoot(in.Dir); err == nil {
 		if f, err := image.Read(root, in.File); err == nil {
@@ -98,6 +112,37 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	}
 	j.update(func(st *proto.JobStatus) { st.Bytes, st.Boot = size, boot })
 	return nil
+}
+
+// checkCommand reads a backup again. VHDX files and full copies are compared with
+// the drive, partclone's files with the checksums of what was read from it.
+func checkCommand(method, source, file string) string {
+	source, file = quote(source), quote(file)
+	switch method {
+	case image.QemuImg:
+		return "qemu-img compare -p -f raw -F vhdx " + source + " " + file
+	case image.Partclone:
+		return "drive-image check " + file
+	}
+	return "zstd -q -d -c " + file + " | dd bs=4M iflag=fullblock status=progress | cmp - " + source
+}
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// dropCaches makes the next reads come from the target itself. On a share the
+// server may still answer from its memory.
+func dropCaches(file string) {
+	filepath.WalkDir(file, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if f, err := os.Open(p); err == nil {
+			f.Sync()
+			unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED)
+			f.Close()
+		}
+		return nil
+	})
 }
 
 // finishInfo saves where a backup came from. drive-image has already written
@@ -118,7 +163,7 @@ func finishInfo(file string, dir bool, info image.Info) error {
 	if err := json.Unmarshal(b, &x); err != nil {
 		return err
 	}
-	x.Client, x.Drive, x.Made = info.Client, info.Drive, info.Made
+	x.Client, x.Drive, x.Made, x.Source, x.ClientID, x.Schedule = info.Client, info.Drive, info.Made, info.Source, info.ClientID, info.Schedule
 	return x.Write(p)
 }
 

@@ -77,7 +77,9 @@ func openBackup(b []byte) ([]byte, error) {
 	return plain, nil
 }
 
-func (s *Server) sendBackup(w http.ResponseWriter, password string) {
+// settingsBackup is everything that is saved on this server. With a password it
+// is encrypted, and only then complete.
+func (s *Server) settingsBackup(password string) ([]byte, error) {
 	st := *s.store.Get()
 	if password == "" {
 		st.BitLocker = nil
@@ -94,6 +96,11 @@ func (s *Server) sendBackup(w http.ResponseWriter, password string) {
 	if err == nil && password != "" {
 		b, err = sealBackup(b, password)
 	}
+	return b, err
+}
+
+func (s *Server) sendBackup(w http.ResponseWriter, password string) {
+	b, err := s.settingsBackup(password)
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, err)
 		return

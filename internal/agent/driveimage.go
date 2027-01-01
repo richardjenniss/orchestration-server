@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +25,7 @@ const driveImageUsage = `drive-image copies a drive partition by partition with 
 
   drive-image save [-level N] [-skip 2,3] DRIVE FOLDER
   drive-image restore FOLDER DRIVE
+  drive-image check FOLDER
 
   -level N    zstd compression from 1 (fast) to 19 (small), 0 for none
   -skip 2,3   numbers of partitions whose content is left out`
@@ -36,7 +39,7 @@ func DriveImage(args []string) error {
 	f := flag.NewFlagSet("drive-image", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	level, skip := f.Int("level", 3, ""), f.String("skip", "", "")
-	if err := f.Parse(args[1:]); err != nil || f.NArg() != 2 || *level < 0 || *level > 19 {
+	if err := f.Parse(args[1:]); err != nil || f.NArg() != 2 && !(args[0] == "check" && f.NArg() == 1) || *level < 0 || *level > 19 {
 		return usage
 	}
 	switch args[0] {
@@ -50,6 +53,10 @@ func DriveImage(args []string) error {
 			no[n] = true
 		}
 		return saveDrive(f.Arg(0), f.Arg(1), *level, no)
+	case "check":
+		if f.NArg() == 1 {
+			return checkImage(f.Arg(0))
+		}
 	case "restore":
 		return restoreDrive(f.Arg(0), f.Arg(1))
 	}
@@ -157,7 +164,7 @@ func saveDrive(path, dir string, level int, skip map[int]bool) error {
 				p.File += ".zst"
 			}
 			pr := newProgress(p.Number, done, p.used, total)
-			if p.Stream, err = p.save(filepath.Join(dir, p.File), level, pr); err != nil {
+			if p.Stream, p.Sum, err = p.save(filepath.Join(dir, p.File), level, pr); err != nil {
 				return fmt.Errorf("partition %d: %w", p.Number, err)
 			}
 			done += p.used
@@ -322,10 +329,10 @@ func (p *progress) Write(b []byte) (int, error) {
 }
 
 // save writes one partition and returns the uncompressed length.
-func (p *savePart) save(file string, level int, pr *progress) (n uint64, err error) {
+func (p *savePart) save(file string, level int, pr *progress) (n uint64, sum string, err error) {
 	out, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer func() {
 		if cerr := out.Close(); err == nil {
@@ -339,10 +346,10 @@ func (p *savePart) save(file string, level int, pr *progress) (n uint64, err err
 		var msg bytes.Buffer
 		z.Stdout, z.Stderr = out, &msg
 		if w, err = z.StdinPipe(); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		if err := z.Start(); err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		finish = func() error {
 			w.Close()
@@ -358,7 +365,7 @@ func (p *savePart) save(file string, level int, pr *progress) (n uint64, err err
 		f, err := os.Open(p.dev)
 		if err != nil {
 			finish()
-			return 0, err
+			return 0, "", err
 		}
 		defer f.Close()
 		in = f
@@ -372,7 +379,7 @@ func (p *savePart) save(file string, level int, pr *progress) (n uint64, err err
 		}
 		if err != nil {
 			finish()
-			return 0, err
+			return 0, "", err
 		}
 		in = r
 		wait = func() error {
@@ -383,19 +390,20 @@ func (p *savePart) save(file string, level int, pr *progress) (n uint64, err err
 			return nil
 		}
 	}
-	m, cerr := io.CopyBuffer(struct{ io.Writer }{io.MultiWriter(w, pr)}, struct{ io.Reader }{in}, make([]byte, 1<<20))
+	hash := sha256.New()
+	m, cerr := io.CopyBuffer(struct{ io.Writer }{io.MultiWriter(w, hash, pr)}, struct{ io.Reader }{in}, make([]byte, 1<<20))
 	// The end of the chain knows best why it broke.
 	if err := finish(); err != nil {
 		wait()
-		return 0, err
+		return 0, "", err
 	}
 	if err := wait(); err != nil && cerr == nil {
-		return 0, err
+		return 0, "", err
 	}
 	if cerr != nil {
-		return 0, cerr
+		return 0, "", cerr
 	}
-	return uint64(m), out.Sync()
+	return uint64(m), hex.EncodeToString(hash.Sum(nil)), out.Sync()
 }
 
 // lastBytes keeps the end of a program's messages.
@@ -407,6 +415,42 @@ func (l *lastBytes) Write(p []byte) (int, error) {
 		l.b = append([]byte{}, l.b[len(l.b)-8<<10:]...)
 	}
 	return len(p), nil
+}
+
+// checkImage reads a backup folder and compares it with its checksums.
+func checkImage(dir string) error {
+	b, err := os.ReadFile(filepath.Join(dir, image.InfoFile))
+	var info image.Info
+	if err != nil || json.Unmarshal(b, &info) != nil || info.Method != image.Partclone {
+		return errors.New("this folder is not a finished backup")
+	}
+	var total, done uint64
+	for _, p := range info.Parts {
+		total += p.Stream
+	}
+	for _, p := range info.Parts {
+		if p.File == "" {
+			continue
+		}
+		if p.File != filepath.Base(p.File) {
+			return errors.New("the backup's description is damaged")
+		}
+		hash := sha256.New()
+		in, wait, err := openPart(filepath.Join(dir, p.File))
+		if err != nil {
+			return err
+		}
+		n, cerr := io.CopyBuffer(struct{ io.Writer }{io.MultiWriter(hash, newProgress(p.Number, done, p.Stream, total))}, struct{ io.Reader }{in}, make([]byte, 1<<20))
+		if err := errors.Join(wait(), cerr); err != nil {
+			return fmt.Errorf("partition %d: %w", p.Number, err)
+		}
+		if uint64(n) != p.Stream || p.Sum != "" && p.Sum != hex.EncodeToString(hash.Sum(nil)) {
+			return fmt.Errorf("partition %d: the backup file is damaged", p.Number)
+		}
+		done += p.Stream
+	}
+	fmt.Println("Done (100/100%)")
+	return nil
 }
 
 func restoreDrive(dir, path string) error {
@@ -539,32 +583,9 @@ func partitionDevice(dev string, number int) (string, error) {
 }
 
 func restorePart(p image.Part, file, dev string, pr *progress) error {
-	f, err := os.Open(file)
+	in, wait, err := openPart(file)
 	if err != nil {
 		return err
-	}
-	defer f.Close()
-	var in io.Reader = f
-	wait := func() error { return nil }
-	if strings.HasSuffix(file, ".zst") {
-		z := exec.Command("zstd", "-q", "-d", "-c")
-		var msg bytes.Buffer
-		z.Stdin, z.Stderr = f, &msg
-		r, err := z.StdoutPipe()
-		if err != nil {
-			return err
-		}
-		if err := z.Start(); err != nil {
-			return err
-		}
-		in = r
-		wait = func() error {
-			r.Close()
-			if z.Wait() != nil {
-				return fmt.Errorf("the backup file is damaged: %s", strings.TrimSpace(msg.String()))
-			}
-			return nil
-		}
 	}
 	var w io.WriteCloser
 	finish := func() error { return nil }
@@ -610,4 +631,35 @@ func restorePart(p image.Part, file, dev string, pr *progress) error {
 		return cerr
 	}
 	return werr
+}
+
+// openPart reads a partition's file without its compression. wait ends that and
+// says whether the file was whole.
+func openPart(file string) (in io.Reader, wait func() error, err error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !strings.HasSuffix(file, ".zst") {
+		return f, f.Close, nil
+	}
+	z := exec.Command("zstd", "-q", "-d", "-c")
+	var msg bytes.Buffer
+	z.Stdin, z.Stderr = f, &msg
+	r, err := z.StdoutPipe()
+	if err == nil {
+		err = z.Start()
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return r, func() error {
+		defer f.Close()
+		r.Close()
+		if z.Wait() != nil {
+			return fmt.Errorf("the backup file is damaged: %s", strings.TrimSpace(msg.String()))
+		}
+		return nil
+	}, nil
 }

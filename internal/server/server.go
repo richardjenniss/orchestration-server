@@ -75,6 +75,9 @@ type Server struct {
 
 	glpi glpiState
 
+	visits holds
+	sched  scheduler
+
 	driveMu sync.Mutex // one change to the server's drives at a time
 
 	certMu sync.Mutex
@@ -243,6 +246,8 @@ func (s *Server) Run(ctx context.Context) error {
 	s.watchWaiting()
 	go s.watchLinux()
 	go s.watchStorages()
+	s.holdClients()
+	go s.runSchedules()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

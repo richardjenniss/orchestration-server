@@ -314,6 +314,24 @@ uses the built-in copy (`internal/netscan/library.json.gz`) when it can't be rea
 
 `TestLive` in `internal/glpi` sends a saved record to a real GLPI server; the file says how.
 
+## Schedules
+
+`schedule.go` decides when something runs. Each time makes a `Run` with one item per client, and then one per drive.
+It is saved at every step, so a run goes on after a restart of the server: a backup that is being written continues on
+the client, and the server finds it again by the ID of the job. A time that the server missed by more than ten minutes
+is reported instead of made up for, because a late start would shut down VMs while people work.
+
+`visit.go` borrows a client and gives it back. It turns the client on, or restarts it from its own system into the
+hypervisor once nobody is signed in, waits for other jobs, and shuts the VM down properly. It never forces
+anything. What it did is kept in `Visit`, and undone in the end: off again, back into its own system, or the VM started
+again. While it lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
+
+A scheduled backup is read again before it counts. The client drops the file from its memory first, so that it
+comes from the storage. VHDX and dd files are compared with the drive, and the partition
+files of partclone are compared with the checksums that were made while they were written. Only then does the server delete the oldest
+backups that the same schedule made of that drive. The description of a backup holds the schedule, the client and the drive, so
+backups made by hand are never deleted.
+
 ## Notifications and the clock
 
 `alert` in `internal/server/mail.go` is the only way to report a problem by email. A problem has a key and is mailed once,
@@ -357,6 +375,7 @@ same drive normally leaves that area alone, and the server finds its settings ag
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
 - A VM with an adapter on the client network is on that network too.
+- The password of a scheduled settings backup is stored readable in the save area, because the server needs it at night.
 - An administrator can run any command as root on a client, through the backup and restore commands.
 - An administrator can also run anything on a PC with the Windows agent. The saved keys in the state and in backups let
   their holder connect as such a PC, and the enrollment key lets a machine register as one. The program for other PCs

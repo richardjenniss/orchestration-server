@@ -128,7 +128,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			s.shares.adopt(s.storage, id, end.Storage, kind == proto.JobBackup)
 			go s.closeShare(id)
 		}
-		if kind != proto.JobTest {
+		if kind != proto.JobTest && !s.held(id) {
 			go s.goBack(id, &end)
 		}
 	}

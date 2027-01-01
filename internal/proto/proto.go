@@ -409,6 +409,11 @@ type StartBackup struct {
 	Client string    `json:"client"`
 	Drive  string    `json:"drive"`
 	Time   time.Time `json:"time"`
+
+	// Scheduled backups. Check reads the backup again and compares it with the drive.
+	Check    bool   `json:"check,omitempty"`
+	ClientID int    `json:"clientId,omitempty"`
+	Schedule string `json:"schedule,omitempty"`
 }
 
 // StartRestore writes a backup to a drive, with a command like StartBackup's.

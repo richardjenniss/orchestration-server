@@ -11,4 +11,6 @@ chroot "$r" systemctl --quiet disable smbd nmbd 2>/dev/null || true
 # DHCP and DNS start only when the orchestration server has configured them.
 chroot "$r" systemctl --quiet disable kea-dhcp4-server named 2>/dev/null || true
 chroot "$r" systemctl --quiet mask systemd-networkd-wait-online.service getty@tty1.service nfs-blkmap.service nmbd.service named-resolvconf.service
+# The orchestration server runs these itself.
+chroot "$r" systemctl --quiet mask clamav-freshclam.service clamav-freshclam-once.timer fwupd-refresh.timer
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-setup orchd orch-console tftpd-hpa nfs-server

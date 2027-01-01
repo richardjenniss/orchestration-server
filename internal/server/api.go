@@ -303,6 +303,8 @@ type stateView struct {
 	Linux      linuxView        `json:"linux"`
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
+	Schedules  []scheduleView   `json:"schedules"`
+	Runs       []*Run           `json:"runs"`
 	Groups     []*Group         `json:"groups"`
 }
 
@@ -357,7 +359,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...)}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Groups: append([]*Group{}, st.Groups...)}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -529,6 +531,7 @@ func (s *Server) api() http.Handler {
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
 	s.mailRoutes(mux)
+	s.scheduleRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
@@ -599,6 +602,11 @@ func (s *Server) api() http.Handler {
 				}
 				if c.Deploy.active() && c.Deploy.linux() && c.Deploy.Linux.ISO.Storage == id {
 					return fmt.Errorf("Linux is being installed on %s from this storage", c.Name)
+				}
+			}
+			for _, x := range st.Schedules {
+				if x.Storage == id {
+					return fmt.Errorf("the schedule %q still uses this storage", x.Name)
 				}
 			}
 			for _, a := range st.Answers {
@@ -762,7 +770,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"unlock":   {"Type BitLocker key", proto.CmdUnlock},
 	}
 	var err error
-	if in.Action == "start" {
+	if in.Action == "start" && s.held(id) {
+		err = errHeld
+	} else if in.Action == "start" {
 		err = s.startVM(id)
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
 		err = s.windowsPower(id, in.Action == "reboot", in.Force)
@@ -831,6 +841,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 				c.Deploy.fail(errors.New("the server's settings were restored from a backup in the meantime"))
 			}
 		}
+		in.forgetRuns()
 		in.keepBitLockerKeys(st)
 		*st = *in
 		return nil
@@ -896,6 +907,9 @@ func checkBackup(s *State) error {
 		if err := s.Mail.validate(); err != nil {
 			return err
 		}
+	}
+	if err := s.checkSchedules(); err != nil {
+		return err
 	}
 	if err := s.checkGroups(); err != nil {
 		return err

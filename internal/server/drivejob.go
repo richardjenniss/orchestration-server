@@ -66,6 +66,9 @@ func (s *Server) planDriveJob(id int, r driveRequest) (*driveJob, error) {
 }
 
 func (s *Server) startDriveJob(id int, r driveRequest) error {
+	if s.held(id) {
+		return errHeld
+	}
 	j, err := s.planDriveJob(id, r)
 	if err != nil {
 		return err
@@ -271,7 +274,7 @@ func (s *Server) windowsSeen(id int, uptime time.Duration) {
 	w := c.Waiting
 	switch {
 	case w == nil:
-		if c.Back != nil {
+		if c.Back != nil && !s.held(id) {
 			s.store.Update(func(st *State) error {
 				if c := st.client(id); c != nil && c.Waiting == nil {
 					c.Back = nil
@@ -294,6 +297,9 @@ func (s *Server) driveJobOnConnect(c *Client, h *proto.Hello) bool {
 	if c.Waiting != nil {
 		go s.runWaiting(c.ID, c.Waiting, h.Mode)
 		return true
+	}
+	if s.held(c.ID) {
+		return true // what comes next is up to the scheduled job
 	}
 	if c.Back == nil || !h.FirstBoot {
 		return false

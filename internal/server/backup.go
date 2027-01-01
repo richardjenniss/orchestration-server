@@ -121,6 +121,8 @@ type backupRequest struct {
 	File    string `json:"file"`
 	Method  string `json:"method"`
 	Command string `json:"command"`
+
+	schedule string // the schedule that asks for it. Then the backup is checked
 }
 
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +170,10 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 		return nil, errors.New("enter the backup command")
 	}
 	req := proto.StartBackup{ID: randomHex(8), Source: in.Drive, Device: t.device, Dir: t.Dir, File: in.File, Command: command,
-		Method: in.Method, Client: c.Name, Drive: name, Time: time.Now()}
+		Method: in.Method, Client: c.Name, Drive: name, Time: time.Now(), Schedule: in.schedule}
+	if in.schedule != "" {
+		req.Check, req.ClientID = true, id
+	}
 	return &driveJob{cmd: proto.CmdBackup, what: "Start backup of " + name, storage: t.storage, write: true,
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req },

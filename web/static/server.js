@@ -5,6 +5,7 @@ import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { mailPage } from './mail.js';
+import { schedulePage } from './schedule.js';
 import { clientsPage } from './clients.js';
 
 const live = draw => ({
@@ -130,6 +131,6 @@ const admin = {
 
 export const serverTabs = [
   { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
-  { id: 'network', name: 'Network', ...network }, { id: 'mail', name: 'Notifications', ...mailPage },
+  { id: 'network', name: 'Network', ...network }, { id: 'schedules', name: 'Schedules', ...schedulePage }, { id: 'mail', name: 'Notifications', ...mailPage },
   { id: 'admin', name: 'Administration', ...admin },
 ];

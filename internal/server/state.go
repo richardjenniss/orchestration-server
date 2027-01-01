@@ -52,6 +52,9 @@ type State struct {
 	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
 	TimeZone string               `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
 
+	Schedules []*Schedule `json:"schedules,omitempty"`
+	Runs      []*Run      `json:"runs,omitempty"` // oldest first
+
 	Groups []*Group `json:"groups,omitempty"`
 }
 
