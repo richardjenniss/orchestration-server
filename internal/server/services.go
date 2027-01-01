@@ -171,8 +171,15 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 	if c.Router != "" {
 		opts = append(opts, m{"name": "routers", "data": c.Router})
 	}
+	// Kea wants one entry for each machine. A reservation that no longer fits the network is left out.
+	res, seen, kept := []m{}, map[string]bool{}, map[string]m{}
+	for _, r := range s.Reservations {
+		if c.canReserve(r.Address) == nil {
+			kept[r.MAC] = m{"hw-address": r.MAC, "ip-address": r.Address}
+			res = append(res, kept[r.MAC])
+		}
+	}
 	// Per-client DNS applies to the client itself and to its VM's adapters.
-	res, seen := []m{}, map[string]bool{}
 	for _, cl := range s.Clients {
 		var o []m
 		if len(cl.DNS.Servers) > 0 {
@@ -191,6 +198,10 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 		for _, mac := range macs {
 			if macRE.MatchString(mac) && !seen[mac] {
 				seen[mac] = true
+				if k := kept[mac]; k != nil {
+					k["option-data"] = o
+					continue
+				}
 				res = append(res, m{"hw-address": mac, "option-data": o})
 			}
 		}
@@ -206,6 +217,8 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 		"valid-lifetime":               c.LeaseSeconds,
 		"lease-database":               m{"type": "memfile", "persist": true, "name": "/var/lib/kea/kea-leases4.csv", "lfc-interval": 3600},
 		"host-reservation-identifiers": []string{"hw-address"},
+		"control-socket":               m{"socket-type": "unix", "socket-name": keaSocket},
+		"hooks-libraries":              []m{{"library": keaLeaseCmds}},
 		"subnet4": []m{{
 			"id": 1, "subnet": p.Masked().String(),
 			"pools":        []m{{"pool": c.DHCPStart + " - " + c.DHCPEnd}},

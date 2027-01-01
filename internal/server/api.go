@@ -356,6 +356,7 @@ type stateView struct {
 	USB         []usbView        `json:"usb"`
 	USBNotes    []usbNote        `json:"usbNotes"`
 	Printers    []printerView    `json:"printers"`
+	Reach       reachView        `json:"reach"` // the internet and DNS
 }
 
 func memInfo() map[string]uint64 {
@@ -415,6 +416,7 @@ func (s *Server) view() stateView {
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
+	v.Reach = s.reachView(st.Settings)
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -533,10 +535,13 @@ func (s *Server) api() http.Handler {
 			httpError(w, http.StatusBadRequest, err)
 			return
 		}
+		s.reachSaved()
 		if s.save(w, func(st *State) error { st.Settings = in; return nil }) {
 			s.events.add(0, "Network settings changed", nil)
 			s.storage.Kick()
 			writeJSON(w, ok)
+		} else {
+			s.reachApplied()
 		}
 	})
 
@@ -615,6 +620,8 @@ func (s *Server) api() http.Handler {
 	s.poolRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
+	s.reachRoutes(mux)
+	s.leaseRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
@@ -1063,6 +1070,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {
+		return err
+	}
+	if err := s.checkReservations(); err != nil {
 		return err
 	}
 	for _, st := range s.Storages {
