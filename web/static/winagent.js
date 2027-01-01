@@ -3,6 +3,7 @@ import { h, api, toast, sentence, bytes, pct, duration, when, button, panel, lis
 import { chart } from './chart.js';
 import { bootNotes } from './boot.js';
 import { pickFile } from './storage.js';
+import { groupButtons } from './groups.js';
 
 export const osOf = c => c.windows?.linux ? 'Linux' : 'Windows';
 const page = c => `client/${c.id}/${c.windows?.linux ? 'linux' : 'windows'}`; // where its agent is shown
@@ -46,7 +47,7 @@ function clientPicker(s, chosen, linux) {
   const l = withAgent(s, linux);
   const boxes = l.map(c => check(h('span', {}, `${c.id} (${c.name})`, c.windows.online ? null : h('span', { class: 'muted' }, ', offline: waits until it starts')), chosen.includes(c.id) || l.length === 1, { 'data-id': c.id }));
   const box = h('div', {}, boxes.length ? boxes : h('div', { class: 'muted plain' }, `No client has the ${linux ? 'Linux' : 'Windows'} agent yet.`));
-  if (boxes.length > 2) box.prepend(button('Check all', () => boxes.forEach(b => { b.input.checked = true; })));
+  if (boxes.length > 2) box.prepend(groupButtons(s, boxes));
   return { box, ids: () => boxes.filter(b => b.input.checked).map(b => Number(b.input.dataset.id)) };
 }
 

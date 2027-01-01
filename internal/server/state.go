@@ -47,6 +47,8 @@ type State struct {
 
 	GLPI       *GLPISettings `json:"glpi,omitempty"`
 	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
+
+	Groups []*Group `json:"groups,omitempty"`
 }
 
 type Settings struct {
