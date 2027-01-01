@@ -1,5 +1,5 @@
 // The views of the server itself: summary, clients, storage, network, backup.
-import { h, api, toast, button, panel, field, text, number, select, form, confirmBox } from './ui.js';
+import { h, api, toast, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
 import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
