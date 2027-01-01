@@ -40,6 +40,8 @@ type State struct {
 	Storages  []*Storage `json:"storages"`
 	NextID    int        `json:"nextId"`
 	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
+	WinKey    string     `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
+	Software  *Software  `json:"software,omitempty"`
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 
@@ -89,6 +91,7 @@ type Client struct {
 	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup
 	Restore       *JobRecord       `json:"restore,omitempty"` // the last drive restore
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
+	Windows       *WinPC           `json:"windows,omitempty"` // when our agent runs in it
 	Console       proto.Console    `json:"console"`
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
 	LastStart     *LastStart       `json:"lastStart,omitempty"`

@@ -163,7 +163,35 @@ Limits:
 - The drive needs 32 GB or more. Drives behind Intel VMD (RST or RAID mode) are refused, because Windows has no
   driver for them on its ISO. Turn VMD off in the BIOS setup.
 - The script replaces Setup's own pages, so Microsoft's hardware requirements (TPM, processor) are not checked.
-- While Windows runs, the server has no status, console or measurements for that client.
+- While Windows runs, the server has no console for that client.
+
+## The Windows agent
+
+`orch-agent.exe` is a Windows service. Like the Linux agent it dials the server and trusts only the certificate it was
+told, so the PC needs no open port and the server no Windows password. It reaches the server by address, and after the
+address was changed by the name `server.<domain>`. When the server has another version of it, the agent replaces itself
+as soon as no job runs.
+
+- **Windows from the wizard:** the agent is on the CD with the answer file, together with a key for this client. It is
+  set up before the first sign-in and needs no network for that.
+- **Other PCs:** the server hands out the program with its address, its certificate's fingerprint and an enrollment key
+  attached. The PC becomes the client with the same UUID and network adapter, or a new one.
+
+The server keeps the jobs of each PC in line and hands over one at a time. The agent writes each job and its progress to
+disk, so the outcome survives a restart, and the same job never runs twice. After a restart in the middle of a package
+list the agent goes on with the next package. Other jobs then count as failed.
+
+**winget** is made for people who are signed in, and the command does not exist for a service. The agent starts the
+program from its folder instead, with the libraries it needs on the path. Microsoft does not support winget in this way,
+though it is widely used. If winget is missing or too old, the agent installs the current one from Microsoft's GitHub
+releases. The agent asks for an installer for the whole PC first. If the package does not say what its installer does, it
+runs without that question, and the agent then checks that the program did not end up in the system account, where nobody
+could use it. In that case the package counts as failed. Packages that only install for one person can't be installed.
+
+**Windows updates** go through the Windows Update Agent, one update at a time. After a restart that the server
+arranged, it searches again, up to three more times.
+
+Commands run in Windows PowerShell as the system account.
 
 ## GLPI
 
@@ -222,6 +250,9 @@ same drive normally leaves that area alone, and the server finds its settings ag
 - iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
 - A VM with an adapter on the client network is on that network too.
 - An administrator can run any command as root on a client, through the backup and restore commands.
+- An administrator can also run anything on a PC with the Windows agent. The saved keys in the state and in backups let
+  their holder connect as such a PC, and the enrollment key lets a machine register as one. The program for other PCs
+  contains that key. It is loaded without encryption, but the command that loads it checks its checksum.
 - Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are
   stored readable in the save area and in backups, and Windows itself needs them that way in the file. The script
   that ends the setup removes the file from the new computer.

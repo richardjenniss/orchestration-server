@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/unattend"
 	"github.com/richardjenniss/orchestration-server/web"
 )
@@ -41,6 +42,7 @@ type Config struct {
 	Socket     string // local control socket for the console
 	Root       string // prefix for system configuration, development only
 	Dev        bool
+	WinAgent   string // the agent for PCs that run Windows
 }
 
 type Server struct {
@@ -53,6 +55,7 @@ type Server struct {
 	events  *eventLog
 	auth    *sessions
 	shares  smbShares
+	win     winHub
 
 	applyKick chan struct{}
 	applyMu   sync.Mutex
@@ -61,6 +64,10 @@ type Server struct {
 
 	imgMu  sync.Mutex
 	images map[string][]unattend.Image // editions found in ISOs
+
+	winMu   sync.Mutex
+	winFile []byte
+	winHash string
 
 	glpi glpiState
 
@@ -90,11 +97,15 @@ func New(cfg Config) (*Server, error) {
 			st.Secret = make([]byte, 32)
 			rand.Read(st.Secret)
 		}
+		if st.WinKey == "" {
+			st.WinKey = randomHex(16)
+		}
 		if st.Settings.Interface == "" {
 			st.Settings.Interface = guessInterface()
 		}
 		return nil
 	})
+	s.win.m = map[int]*winConn{}
 	return s, err
 }
 
@@ -268,6 +279,8 @@ func (s *Server) webHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /agent", s.handleAgent)
 	mux.HandleFunc("GET /agent/tunnel", s.handleTunnel)
+	mux.HandleFunc("GET /winagent", s.handleWinAgent)
+	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
 	mux.Handle("/api/", s.requireLogin(s.api()))
 	sub, err := fs.Sub(web.Static, "static")
 	if err != nil {
@@ -299,6 +312,7 @@ func (s *Server) plainHandler() http.Handler {
 	mux.HandleFunc("GET /iso/{token}/{storage}/{path...}", s.storage.serveISO(func() []byte { return s.store.Get().Secret }))
 	mux.HandleFunc("GET /start/{token}/{id}", s.handleStart)
 	mux.HandleFunc("POST /windows/{token}/ready", s.handleWindowsReady)
+	mux.HandleFunc("GET /windows/agent/{key}/"+proto.WinAgentFile, s.handleWinSetup)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {

@@ -327,6 +327,11 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := a.jobs.busy(); err != nil {
 			return err
 		}
+		if in.Install != nil && in.Install.WinAgent {
+			if err := a.fetchWinAgent(); err != nil {
+				return fmt.Errorf("the Windows agent could not be loaded from the server: %w", err)
+			}
+		}
 		return a.vm.start(&in)
 	case proto.CmdVMShutdown:
 		return a.vm.shutdown()

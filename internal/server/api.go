@@ -236,6 +236,7 @@ type clientView struct {
 	Restore       *JobRecord       `json:"restore"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
+	Windows       *winView         `json:"windows"`
 	Boot          bootView         `json:"boot"`
 	SAN           *SAN             `json:"san"`
 	SANTargets    []sanTarget      `json:"sanTargets"`
@@ -279,6 +280,7 @@ type stateView struct {
 	Storages   []storageView `json:"storages"`
 	Events     []Event       `json:"events"`
 	Answers    []answerView  `json:"answers"`
+	Software   Software      `json:"software"`
 	GLPI       glpiView      `json:"glpi"`
 }
 
@@ -332,7 +334,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, GLPI: s.glpiView(st)}
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, GLPI: s.glpiView(st), Software: st.Software.view()}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -343,7 +345,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
 		if c.Deploy != nil {
 			d := *c.Deploy
 			d.Token = ""
@@ -476,6 +478,7 @@ func (s *Server) api() http.Handler {
 			return nil
 		}) {
 			s.hub.forget(id)
+			s.win.forget(id)
 			s.closeShare(id)
 			s.events.add(id, "Client deleted", nil)
 			writeJSON(w, ok)
@@ -483,6 +486,7 @@ func (s *Server) api() http.Handler {
 	})
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
 	s.windowsRoutes(mux)
+	s.softwareRoutes(mux)
 	s.glpiRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
@@ -719,6 +723,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	var err error
 	if in.Action == "start" {
 		err = s.startVM(id)
+	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
+		err = s.windowsPower(id, in.Action == "reboot", in.Force)
 	} else if c, known := cmds[in.Action]; known {
 		if (in.Action == "reboot" || in.Action == "poweroff") && !in.Force {
 			if err := s.busy(id); err != nil {
@@ -762,6 +768,10 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	if !s.save(w, func(st *State) error {
 		// Whoever restores is signed in here, so this server's password stays.
 		in.AdminHash = st.AdminHash
+		if in.WinKey == "" {
+			in.WinKey = st.WinKey
+		}
+		restoreWindows(in)
 		nics := serverNICs()
 		has := func(mac string) bool {
 			return slices.ContainsFunc(nics, func(n proto.NIC) bool { return n.MAC == mac })
@@ -784,6 +794,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.dropAll() // clients introduce themselves again
+	s.win.dropAll()
 	s.storage.Kick()
 	s.events.add(0, "Backup restored", nil)
 	writeJSON(w, map[string]bool{"ok": true})
@@ -797,6 +808,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.Settings.validate(); err != nil {
+		return err
+	}
+	if err := checkWindows(s); err != nil {
 		return err
 	}
 	ids := map[int]bool{}

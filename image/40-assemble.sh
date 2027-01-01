@@ -20,6 +20,7 @@ rootfs() { # name binary
   chown -R root:root "$r/etc/systemd" "$r/usr/local"
   install -m 755 "$A/$2" "$r/usr/local/bin/$2"
   echo "$VERSION" > "$r/etc/orchestration-version"
+  if [ "$1" = server ]; then install -D -m 644 "$A/orch-agent.exe" "$r/usr/local/share/orchestration/orch-agent.exe"; fi
   sh "$HERE/rootfs-$1.setup" "$r"
   mkdir -p "$A/$1-boot"
   cp "$r"/boot/vmlinuz-* "$A/$1-boot/vmlinuz"
@@ -27,6 +28,9 @@ rootfs() { # name binary
   mksquashfs "$r" "$A/$1-boot/filesystem.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" \
     -noappend -quiet -no-progress -wildcards -e 'boot/*' 'var/lib/apt/lists/*' 'var/cache/apt/*'
 }
+(cd "$TOP" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath \
+  -ldflags "-s -w -X $P/winagent.Version=$VERSION" -o "$A/orch-agent.exe" ./cmd/orch-winagent)
+
 echo "== root file systems"
 cp "$WORK/server-base/usr/lib/shim/shimx64.efi.signed" "$A/shimx64.efi"
 cp "$WORK/server-base/usr/lib/shim/mmx64.efi.signed" "$A/mmx64.efi"

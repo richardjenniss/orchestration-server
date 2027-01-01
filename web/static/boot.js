@@ -1,17 +1,19 @@
 // What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
 import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, check, form, confirmBox } from './ui.js';
+import { winOnly, windowsPower } from './winagent.js';
 
 export const bootsLocally = c => c.boot.local;
 export const isStorage = c => c.online && c.mode === 'storage';
 const own = l => !!l && ['drive:', 'efi:', 'usb'].some(x => l.choice.startsWith(x));
 const connected = c => (c.status?.san?.targets || []).reduce((n, t) => n + t.computers.length, 0);
+const up = c => c.online || winOnly(c); // it can be restarted from here
 const vmOn = c => c.online && c.mode === 'hypervisor' && !!c.status && c.status.vm.state !== 'stopped';
 
 // bootState describes a client that runs something other than the hypervisor.
 export function bootState(c) {
   if (isStorage(c)) { const n = connected(c); return n ? `iSCSI storage, ${n} connected` : 'iSCSI storage'; }
   const l = c.boot.last;
-  if (c.online || !own(l) || l.failed) return null;
+  if (up(c) || !own(l) || l.failed) return null;
   return 'Started its own system';
 }
 
@@ -21,6 +23,7 @@ export const wakeButton = (c, refresh, cls = '') => button('Turn on', async () =
 }, cls, { 'data-k': 'wake', title: 'Sends a Wake-on-LAN signal' });
 
 async function restart(c, refresh) {
+  if (winOnly(c)) return windowsPower(c, true, refresh);
   const why = vmOn(c) ? 'The VM on this client is still running. Restarting is like pulling its power plug.'
     : connected(c) ? 'Other computers still use this client\'s drives over iSCSI. They lose them, and data they have not written yet is lost.' : '';
   if (why && !await confirmBox('Restart the client', why, 'Restart client', true)) return;
@@ -31,7 +34,7 @@ async function restart(c, refresh) {
 export function bootNotes(c, refresh) {
   const b = c.boot, out = [];
   if (c.online && b.fallback) out.push(h('div', { class: 'note bad' }, h('span', {}, `Nothing could be started from ${b.last?.failed ? b.last.name : 'the chosen drive'}, so the QEMU hypervisor started instead. Check the boot menu, or restart the client to try again.`), button('Boot menu', () => { location.hash = `client/${c.id}/boot`; })));
-  if (b.hasNext) out.push(h('div', { class: 'note' }, h('span', {}, `Next start only: ${b.next}. After that: ${b.name}.`), c.online ? button('Restart now', () => restart(c, refresh), 'primary') : null));
+  if (b.hasNext) out.push(h('div', { class: 'note' }, h('span', {}, `Next start only: ${b.next}. After that: ${b.name}.`), up(c) ? button('Restart now', () => restart(c, refresh), 'primary') : null));
   else if (c.online && b.once) out.push(h('div', { class: 'note' }, h('span', {}, `This was chosen for one start. The next start is ${b.name} again.`)));
   return out;
 }
@@ -54,8 +57,8 @@ export const bootMenu = {
           refresh();
         }, '', { 'data-k': 'unset' })) : 'Not set'], ...bootFacts(c).slice(2),
         ['Boot file', h('div', { class: 'mono' }, c.bootFiles.map(f => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + f)))]])),
-        c.online ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
-        const key = JSON.stringify([b.choices, c.orchestration, !!c.san, c.online, !!c.inventory]);
+        up(c) ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
+        const key = JSON.stringify([b.choices, c.orchestration, !!c.san, up(c), !!c.inventory]);
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
@@ -71,7 +74,7 @@ export const bootMenu = {
           await api('POST', `/clients/${c.id}/boot`, { choice, once });
           delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
           if (go) await restart(c, refresh); else refresh();
-        }, 'Save', c.online ? [button('Save and restart client', () => { now = true; f.requestSubmit(); })] : []);
+        }, 'Save', up(c) ? [button('Save and restart client', () => { now = true; f.requestSubmit(); })] : []);
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
         box.replaceChildren(panel('What to boot', h('div', { class: 'in' }, f)));
       },

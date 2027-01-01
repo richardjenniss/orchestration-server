@@ -282,6 +282,9 @@ type USBAction struct {
 type Install struct {
 	ID     string `json:"id"`
 	Answer []byte `json:"answer"` // autounattend.xml
+	// WinAgent asks for the Windows agent next to the answer file. The client
+	// gets that program from the server itself.
+	WinAgent bool `json:"winAgent,omitempty"`
 }
 
 // InstallMarker is a file on the Windows partition. The answer file has the
