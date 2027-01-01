@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/winserver"
 )
 
 //go:embed data
@@ -84,6 +85,9 @@ type Options struct {
 	Software    string   `json:"software"`    // package list that the server installs in the end
 	UpdateFiles []string `json:"updateFiles"` // packages with updates from a storage, installed first
 	Updates     Updates  `json:"updates"`
+
+	// Server is what a Windows Server gets on top. Nil for other editions.
+	Server *winserver.Options `json:"server,omitempty"`
 }
 
 // Updates is what the server installs from Windows Update before the software.
@@ -130,6 +134,7 @@ type Image struct {
 	Arch      string   `json:"arch"`
 	Languages []string `json:"languages"`
 	Bytes     uint64   `json:"bytes"`
+	Core      bool     `json:"core,omitempty"` // a server without a desktop
 }
 
 type Locale struct {
@@ -181,6 +186,15 @@ func Defaults() Options {
 	}
 }
 
+// ServerDefaults is where a new answer file for a Windows Server starts.
+func ServerDefaults() Options {
+	o := Defaults()
+	o.KeyMode, o.SkipNetCheck = "none", false
+	o.Accounts, o.Logon = []Account{}, "administrator"
+	o.Server = &winserver.Options{Tools: true, Features: []string{}}
+	return o
+}
+
 // ---- catalog ----
 
 type named struct {
@@ -220,6 +234,9 @@ type catalog struct {
 	Apps     []app   `json:"apps"`
 	Tweaks   []tweak `json:"tweaks"`
 	Defaults Options `json:"defaults"`
+
+	ServerDefaults Options             `json:"serverDefaults"`
+	Features       []winserver.Feature `json:"features"`
 }
 
 var cat = func() *catalog {
@@ -228,6 +245,7 @@ var cat = func() *catalog {
 		panic(err)
 	}
 	c.Tweaks, c.Defaults = tweaks, Defaults()
+	c.ServerDefaults, c.Features = ServerDefaults(), winserver.Features()
 	return c
 }()
 
@@ -300,6 +318,13 @@ func (o *Options) Validate() error {
 		if _, ok := keyboard(l.Keyboard); !ok {
 			return errors.New("choose a keyboard")
 		}
+	}
+	if o.IsServer() {
+		if err := o.validateServer(); err != nil {
+			return err
+		}
+	} else if o.Server != nil {
+		return errors.New("this answer file is for a Windows Server. Choose an ISO with one, or make a new answer file")
 	}
 	byID := func(n named) string { return n.ID }
 	if err := known("the country", []string{o.Country}, cat.Countries, byID); err != nil {
@@ -407,6 +432,38 @@ func (o *Options) Validate() error {
 
 // IsServer says whether the chosen edition is a Windows Server.
 func (o *Options) IsServer() bool { return strings.HasPrefix(o.Image.Edition, "Server") }
+
+// serverTweaks are the settings that make sense on a server.
+var serverTweaks = []string{"showExtensions", "remoteDesktop", "longPaths", "noUpdateRestart", "noWpbt", "noDeviceEncryption", "auditProcesses"}
+
+// validateServer leaves out what only belongs to a PC for people.
+func (o *Options) validateServer() error {
+	d := ServerDefaults()
+	if o.Server == nil {
+		o.Server = d.Server
+	}
+	if o.KeyMode == "firmware" {
+		o.KeyMode = "none"
+	}
+	o.AccountMode, o.Accounts, o.Logon, o.SkipNetCheck = "local", []Account{}, "administrator", false
+	o.Privacy, o.Wifi, o.Hidden, o.Search, o.Effects, o.Theme, o.Wallpaper = d.Privacy, d.Wifi, d.Hidden, d.Search, d.Effects, d.Theme, ""
+	o.DesktopIcons, o.StartFolders, o.NumLock, o.CapsLock, o.Remove = nil, nil, d.NumLock, d.CapsLock, []string{}
+	for _, t := range o.Tweaks {
+		if !slices.Contains(serverTweaks, t) {
+			return fmt.Errorf("the setting %q is not for servers", t)
+		}
+	}
+	if !winserver.StrongPassword(o.AdminPassword) {
+		return errors.New("the Administrator password needs at least 8 characters, and three of these: capitals, small letters, digits, and other characters")
+	}
+	if err := o.Server.Validate(); err != nil {
+		return err
+	}
+	if o.Image.Core && o.Server.RDS != nil {
+		return errors.New("Server Core can't be a Remote Desktop host. Choose an edition with a desktop")
+	}
+	return nil
+}
 
 func (o *Options) validateAccounts() error {
 	if o.AccountMode != "local" {

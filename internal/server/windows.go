@@ -11,6 +11,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/unattend"
+	"github.com/richardjenniss/orchestration-server/internal/winserver"
 )
 
 // Answer is a saved set of choices from the wizard. The autounattend.xml is
@@ -61,6 +62,9 @@ type Deploy struct {
 	VMD         []string             `json:"vmd,omitempty"`         // Intel controllers that the drivers of the answer file know
 	Drivers     int                  `json:"drivers,omitempty"`     // how many were added
 
+	Server *ServerSetup `json:"server,omitempty"` // what a Windows Server gets afterwards
+	InVM   bool         `json:"inVm,omitempty"`   // it then runs in the client's VM, and not on the machine itself
+
 	Linux *LinuxInstall `json:"linux,omitempty"` // it installs Linux, see linux.go
 }
 
@@ -78,6 +82,7 @@ func (d *Deploy) stage(s string) { d.Stage, d.Error, d.Changed = s, "", time.Now
 func (d *Deploy) fail(err error) {
 	d.Stage, d.Error, d.Changed = DeployFailed, err.Error(), time.Now()
 	d.Linux.forget()
+	d.Server = nil
 }
 
 func (s *State) answer(id string) *Answer {
@@ -245,6 +250,8 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Answer string `json:"answer"`
 		Disk   string `json:"disk"`
+		InVM   bool   `json:"inVm"`
+		serverInput
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -287,9 +294,23 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		if maxVMMemory(c.Inventory) < 2048 {
 			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
 		}
+		setup, err := checkServer(st, c, a.Options.Server, &in.serverInput)
+		if err != nil {
+			return err
+		}
+		if setup != nil {
+			if _, _, err := s.winProgram(); err != nil && !setup.Options.Empty() {
+				return errors.New("this server has no Windows agent, which sets up the roles")
+			}
+			setup.Secrets[winserver.SecretAdmin] = a.Options.AdminPassword
+		}
+		if in.InVM && len(c.VM.Disks) > 4 {
+			return errors.New("the VM of this client has no room for another drive")
+		}
+		st.dropDomains(c.ID)
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
 			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
-			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none", VirtIO: a.Options.VirtIO, Paused: a.Options.Pause, VMD: vmd}
+			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none", VirtIO: a.Options.VirtIO, Paused: a.Options.Pause, VMD: vmd, Server: setup, InVM: in.InVM}
 		if u := a.Options.Updates; u.Install {
 			c.Deploy.Updates = &proto.WinUpdateOptions{Optional: u.Optional, Drivers: u.Drivers, Restart: proto.RestartAlways}
 		}
@@ -420,7 +441,14 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 		if biosDriveRE.MatchString(in.BIOSDrive) {
 			d.BIOSDrive = in.BIOSDrive
 		}
-		c.Orchestration, c.Next = choiceDrive+d.Disk, nil
+		c.Next = nil
+		if d.InVM {
+			c.Orchestration = OrchHypervisor
+			c.VM = installedVM(c, d)
+			c.NVRAM = nil // a new one finds Windows by itself
+			return nil
+		}
+		c.Orchestration = choiceDrive + d.Disk
 		return nil
 	})
 	if err == nil && in.State != proto.InstallDone {
@@ -432,6 +460,10 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 		go func() {
 			// Setup made a new partition table, and the boot file names it.
 			s.command(id, "Refresh hardware", proto.CmdRefresh, nil, 40*time.Second)
+			if c := s.store.Get().client(id); c != nil && c.Deploy != nil && c.Deploy.InVM {
+				s.startVM(id)
+				return
+			}
 			s.command(id, "Restart client to start Windows", proto.CmdReboot, nil, 20*time.Second)
 		}()
 	}

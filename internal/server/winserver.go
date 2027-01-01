@@ -1,0 +1,343 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/winserver"
+)
+
+// A Windows Server gets its roles after Windows has set itself up. That takes
+// up to three jobs for the agent, with restarts in between: the features, the
+// domain, and the settings of the roles.
+
+// ServerSetup is what a server still gets. The passwords are only kept until
+// the last of its jobs has ended. They go to the server in the environment of
+// the job, and are neither in its script nor on its drive.
+type ServerSetup struct {
+	Options *winserver.Options `json:"options"`
+	Secrets map[string]string  `json:"secrets,omitempty"`
+	Adapter string             `json:"adapter,omitempty"` // MAC of the one for the DHCP role
+	Remove  []string           `json:"remove,omitempty"`
+}
+
+// serverInput is what the administrator enters when a server is made, or gets more roles.
+type serverInput struct {
+	Address string            `json:"address"`
+	Secrets map[string]string `json:"secrets"`
+	Adapter string            `json:"adapter"` // MAC of the client's own adapter
+}
+
+const serverJob = "server-"
+
+// domainServer is a DNS server of a Windows domain. Our own DNS server
+// forwards questions about the domain to it, so that every client finds it.
+type domainServer struct {
+	Domain  string `json:"domain"`
+	Address string `json:"address"`
+	Client  int    `json:"client,omitempty"` // one of ours, or 0 for a server somewhere else
+}
+
+// addDomain needs to run in an update of the state.
+func (s *State) addDomain(d domainServer) {
+	if !slices.ContainsFunc(s.Domains, func(x domainServer) bool { return x.Domain == d.Domain && x.Address == d.Address }) {
+		s.Domains = append(s.Domains, d)
+	}
+}
+
+func (s *State) dropDomains(client int) {
+	s.Domains = slices.DeleteFunc(s.Domains, func(d domainServer) bool { return d.Client == client })
+}
+
+// forwardZones is the part of BIND's configuration for these domains.
+func forwardZones(l []domainServer) string {
+	m := map[string][]string{}
+	for _, d := range l {
+		m[d.Domain] = append(m[d.Domain], d.Address)
+	}
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		fmt.Fprintf(&b, "zone \"%s\" { type forward; forward only; forwarders { %s; }; };\n", k, strings.Join(m[k], "; "))
+	}
+	return b.String()
+}
+
+// checkServer makes sure that the options fit this network and this client.
+func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput) (*ServerSetup, error) {
+	if o == nil {
+		return nil, nil
+	}
+	b, _ := json.Marshal(o) // the address can be another one than in the answer file
+	o = &winserver.Options{}
+	if err := json.Unmarshal(b, o); err != nil {
+		return nil, err
+	}
+	if in.Address != "" {
+		o.Address = in.Address
+	}
+	if err := o.Validate(); err != nil {
+		return nil, err
+	}
+	net, err := netip.ParsePrefix(st.Settings.Address)
+	if err != nil {
+		return nil, err
+	}
+	if o.Address != "" {
+		a := netip.MustParseAddr(o.Address)
+		if !net.Contains(a) || a == net.Masked().Addr() || a == broadcast(net) {
+			return nil, fmt.Errorf("the address of the server must be in the client network %s", net.Masked())
+		}
+		lo, _ := netip.ParseAddr(st.Settings.DHCPStart)
+		hi, _ := netip.ParseAddr(st.Settings.DHCPEnd)
+		if lo.IsValid() && hi.IsValid() && !a.Less(lo) && !hi.Less(a) {
+			return nil, fmt.Errorf("the address %s is one that this server hands out to clients (%s to %s). Choose one outside of that range", a, lo, hi)
+		}
+		if o.Address == st.Settings.IP() || o.Address == st.Settings.Router {
+			return nil, fmt.Errorf("the address %s is taken by this server or the router", a)
+		}
+		for _, x := range st.Clients {
+			if x.ID != c.ID && (x.LastIP == o.Address || x.Windows != nil && x.Windows.Setup != nil && x.Windows.Setup.Options.Address == o.Address ||
+				x.Deploy.active() && x.Deploy.Server != nil && x.Deploy.Server.Options.Address == o.Address) {
+				return nil, fmt.Errorf("the address %s already belongs to %s", a, x.Name)
+			}
+		}
+	}
+	if o.AD != nil && strings.EqualFold(o.AD.Domain, st.Settings.Domain) {
+		return nil, fmt.Errorf("%s is the DNS domain of this orchestration server. The Windows domain needs another name, such as ad.%s", o.AD.Domain, st.Settings.Domain)
+	}
+	setup := &ServerSetup{Options: o}
+	if setup.Secrets, err = o.CheckSecrets(in.Secrets); err != nil {
+		return nil, err
+	}
+	if o.DHCP != nil {
+		if p, _ := netip.ParsePrefix(o.DHCP.Address); p.Overlaps(net) {
+			return nil, errors.New("this server hands out the addresses in the client network. The DHCP role needs another network")
+		}
+		setup.Adapter = strings.ToLower(in.Adapter)
+		if c.Inventory == nil || !slices.ContainsFunc(c.Inventory.NICs, func(n proto.NIC) bool { return n.MAC == setup.Adapter }) {
+			return nil, errors.New("choose the network adapter for the DHCP role")
+		}
+		if setup.Adapter == c.BootMAC {
+			return nil, errors.New("this adapter is on the client network, where this server hands out the addresses. The DHCP role needs another adapter")
+		}
+	}
+	return setup, nil
+}
+
+func broadcast(p netip.Prefix) netip.Addr {
+	a := p.Masked().Addr().As4()
+	for i := p.Bits(); i < 32; i++ {
+		a[i/8] |= 1 << (7 - i%8)
+	}
+	return netip.AddrFrom4(a)
+}
+
+// jobs are the steps that this server needs, in their order.
+func (x *ServerSetup) jobs() (features, rest []*WinRecord) {
+	job := func(step, name string) *WinRecord {
+		return &WinRecord{Name: name, Job: proto.WinJob{Kind: proto.WinCommand, Builtin: serverJob + step, Settings: true, Minutes: 180, Restart: proto.RestartAlways}}
+	}
+	o := x.Options
+	if o.Address != "" || len(o.All()) > 0 || len(x.Remove) > 0 {
+		features = append(features, job(winserver.StepFeatures, "Roles and features"))
+	}
+	if o.AD != nil {
+		rest = append(rest, job(winserver.StepDomain, "Domain "+o.AD.Domain))
+	}
+	if o.HasRoles() {
+		rest = append(rest, job(winserver.StepRoles, "Settings of the roles"))
+	}
+	return features, rest
+}
+
+// serverScript fills in a step when the server is about to get it.
+func (s *Server) serverScript(id int, job *proto.WinJob) error {
+	st := s.store.Get()
+	c := st.client(id)
+	if c == nil || c.Windows == nil || c.Windows.Setup == nil {
+		return errors.New("the settings for this server are gone")
+	}
+	x, step := c.Windows.Setup, strings.TrimPrefix(job.Builtin, serverJob)
+	p, err := netip.ParsePrefix(st.Settings.Address)
+	if err != nil {
+		return err
+	}
+	if a := x.Options.AD; step == winserver.StepDomain && a != nil && a.DNS != "" {
+		// From now on everybody here finds the domain, this server first of all.
+		if err := s.store.Update(func(st *State) error { st.addDomain(domainServer{Domain: a.Domain, Address: a.DNS}); return nil }); err != nil {
+			return err
+		}
+		s.changed()
+		time.Sleep(3 * time.Second) // BIND takes the new zone
+	}
+	adapter := x.Adapter
+	if s.hub.get(id) != nil { // it runs in the client's VM, whose adapters have addresses of their own
+		for _, n := range c.VM.NICs {
+			if n.Adapter == x.Adapter {
+				adapter = n.MAC
+			}
+		}
+	}
+	if job.Script, err = winserver.Script(step, winserver.Context{Options: x.Options, Server: st.Settings.IP(), Prefix: p.Bits(), Gateway: st.Settings.Router,
+		DNS: []string{st.Settings.IP()}, Adapter: adapter, Remove: x.Remove}); err != nil {
+		return err
+	}
+	if len(x.Secrets) > 0 {
+		b, err := json.Marshal(x.Secrets)
+		if err != nil {
+			return err
+		}
+		job.Secrets = string(b)
+	}
+	return nil
+}
+
+// installedVM is the VM for a Windows that was just put on one of the
+// client's drives. Other drives stay as they are, behind the new one.
+func installedVM(c *Client, d *Deploy) proto.VMConfig {
+	v := defaultVM(c)
+	v.UUID, v.Screen, v.Boot, v.AutoStart, v.LocalTime = c.VM.UUID, c.VM.Screen, "disk", true, true
+	bus, model := "sata", "e1000e"
+	if d.VirtIO && d.Drivers > 0 {
+		bus, model = "virtio", "virtio"
+	}
+	v.Disks = []proto.VMDisk{{Path: d.Disk, Bus: bus}}
+	for _, x := range c.VM.Disks {
+		if x.Path != d.Disk {
+			v.Disks = append(v.Disks, x)
+		}
+	}
+	v.NICs[0].Model = model
+	if d.Server != nil && d.Server.Adapter != "" {
+		v.NICs = append(v.NICs, proto.VMNIC{Adapter: d.Server.Adapter, Model: model, MAC: newMAC()})
+	}
+	return v
+}
+
+var installedRE = regexp.MustCompile(`(?m)^Installed: ([A-Za-z0-9_,.-]+)\r?$`)
+
+// serverStepDone runs in the update that saves the outcome of a job.
+func serverStepDone(st *State, c *Client, r *WinRecord, j *proto.WinJobStatus) {
+	w := c.Windows
+	if m := installedRE.FindStringSubmatch(j.Output); m != nil {
+		w.Features = strings.Split(m[1], ",")
+	}
+	if x := w.Setup; x != nil && x.Options.AD != nil && r.Job.Builtin == serverJob+winserver.StepDomain && j.State == proto.JobPassed && x.Options.AD.Mode != "join" {
+		st.addDomain(domainServer{Domain: x.Options.AD.Domain, Address: x.Options.Address, Client: c.ID})
+	}
+	w.forgetSetup()
+}
+
+// forgetSetup drops the passwords once no job needs them any more.
+func (p *WinPC) forgetSetup() {
+	if p.Setup != nil && !slices.ContainsFunc(p.Jobs, func(r *WinRecord) bool { return r.open() && strings.HasPrefix(r.Job.Builtin, serverJob) }) {
+		p.Setup = nil
+	}
+}
+
+func (p *WinPC) isServer() bool { return p != nil && !p.Linux && strings.Contains(p.OS, "Server") }
+
+// handleRoles adds or removes roles of a server that runs. Without any it
+// only asks which ones the server has.
+func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
+	id, found := s.pathClient(w, r)
+	if !found {
+		return
+	}
+	var in struct {
+		serverInput
+		Options winserver.Options `json:"options"`
+		Remove  []string          `json:"remove"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !s.save(w, func(st *State) error {
+		c := st.client(id)
+		if c == nil || !c.Windows.isServer() {
+			return errors.New("this client has no Windows Server with our agent")
+		}
+		if c.Windows.Setup != nil {
+			return errors.New("this server is still being set up. Wait until that has finished")
+		}
+		for _, f := range in.Remove {
+			if !winserver.Known(f) {
+				return fmt.Errorf("the feature %q is not known", f)
+			}
+		}
+		x, err := checkServer(st, c, &in.Options, &in.serverInput)
+		if err != nil {
+			return err
+		}
+		x.Remove = in.Remove
+		first, rest := x.jobs()
+		name := "Roles and features"
+		if len(first) == 0 {
+			first, _ = (&ServerSetup{Options: &winserver.Options{Address: "-"}}).jobs()
+			name = "Look which roles are installed"
+		}
+		first[0].Name = name
+		c.Windows.Setup = x
+		for _, j := range append(first, rest...) {
+			c.Windows.add(j)
+		}
+		return nil
+	}) {
+		return
+	}
+	s.events.add(id, "Roles and features requested", nil)
+	go s.pumpWindows(id)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- domains that our DNS server forwards ----
+
+func (s *Server) domainRoutes(mux *http.ServeMux) {
+	ok := map[string]bool{"ok": true}
+	mux.HandleFunc("POST /api/clients/{id}/windows/roles", s.handleRoles)
+	mux.HandleFunc("POST /api/windows/domains", func(w http.ResponseWriter, r *http.Request) {
+		var in domainServer
+		if !readJSON(w, r, &in) {
+			return
+		}
+		in.Client, in.Domain = 0, strings.ToLower(strings.TrimSpace(in.Domain))
+		if s.save(w, func(st *State) error {
+			a, err := netip.ParseAddr(strings.TrimSpace(in.Address))
+			if err != nil || !a.Is4() {
+				return errors.New("the address of the DNS server must look like 10.77.0.5")
+			}
+			if in.Address = a.String(); in.Address == st.Settings.IP() {
+				return errors.New("that is this server itself")
+			}
+			if !winserver.ValidDomain(in.Domain) || in.Domain == st.Settings.Domain {
+				return errors.New("enter the name of the Windows domain, such as ad.example.com. It can't be this server's own domain")
+			}
+			st.addDomain(in)
+			return nil
+		}) {
+			s.changed()
+			s.events.add(0, "DNS questions about "+in.Domain+" go to "+in.Address, nil)
+			writeJSON(w, ok)
+		}
+	})
+	mux.HandleFunc("DELETE /api/windows/domains/{domain}/{address}", func(w http.ResponseWriter, r *http.Request) {
+		d, a := r.PathValue("domain"), r.PathValue("address")
+		if s.save(w, func(st *State) error {
+			st.Domains = slices.DeleteFunc(st.Domains, func(x domainServer) bool { return x.Domain == d && x.Address == a })
+			return nil
+		}) {
+			s.changed()
+			s.events.add(0, "DNS questions about "+d+" don't go to "+a+" any more", nil)
+			writeJSON(w, ok)
+		}
+	})
+}

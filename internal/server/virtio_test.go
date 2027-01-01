@@ -9,7 +9,10 @@ import (
 
 func TestPrepareVirtIO(t *testing.T) {
 	s := driverServer(t)
-	s.store.Update(func(st *State) error { st.Clients[0].VM.Disks = []proto.VMDisk{{Path: "/dev/sda", Bus: "sata"}}; return nil })
+	s.store.Update(func(st *State) error {
+		st.Clients[0].VM.Disks = []proto.VMDisk{{Path: "/dev/sda", Bus: "sata"}}
+		return nil
+	})
 	_, ts := testServer(t)
 	ts.Config.Handler = s.webHandler()
 	api := s.localOnly(s.api())

@@ -41,6 +41,7 @@ type jobRunner struct {
 	began   time.Time
 	stop    context.CancelFunc
 	retired bool
+	secrets string // of the job. They are only kept here
 	ctx     context.Context
 }
 
@@ -109,6 +110,7 @@ func (r *jobRunner) start(j proto.WinJob) error {
 	if r.retired {
 		return errors.New("the agent is being updated. Try again in a moment")
 	}
+	r.secrets, j.Secrets = j.Secrets, ""
 	s := &savedJob{Job: j, Status: proto.WinJobStatus{ID: j.ID, Kind: j.Kind, State: proto.JobRunning}}
 	for _, p := range j.Packages {
 		s.Status.Items = append(s.Status.Items, proto.WinItem{ID: p.ID, Name: p.Name, State: proto.JobWaiting})
@@ -274,6 +276,8 @@ func (r *jobRunner) powershell(ctx context.Context, env []string, script string,
 	return r.m.run(ctx, env, line, "powershell.exe", append(append([]string{}, powershellArgs...), call)...)
 }
 
+const restartCode = 3010 // the usual one of installers that need a restart
+
 // scripter is a machine with its own way to run commands instead of PowerShell.
 type scripter interface {
 	script(ctx context.Context, text string, line func(string)) (int, error)
@@ -281,6 +285,12 @@ type scripter interface {
 
 func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 	env := []string{"ORCH_DIR=" + r.m.tempDir()} // a script can keep files there. Only administrators can read it
+	r.mu.Lock()
+	if r.secrets != "" {
+		env = append(env, "ORCH_SECRETS="+r.secrets)
+		r.secrets = ""
+	}
+	r.mu.Unlock()
 	if j.VirtIO {
 		r.set(false, func(s *proto.WinJobStatus) { s.Step = "Loading the drivers" })
 		dir, err := os.MkdirTemp(r.m.tempDir(), "job-")
@@ -320,6 +330,14 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 		return err
 	}
 	r.set(false, func(s *proto.WinJobStatus) { s.ExitCode = &code })
+	if code == restartCode && j.Restart != "" {
+		code = 0
+		how, err := r.restartAfterUpdates(proto.WinUpdateOptions{Restart: j.Restart})
+		if err != nil {
+			return err
+		}
+		r.set(false, func(s *proto.WinJobStatus) { s.Restart = how })
+	}
 	if j.Settings && code == 0 {
 		return settingsResult(r.status().Items)
 	}

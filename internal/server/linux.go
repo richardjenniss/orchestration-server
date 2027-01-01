@@ -75,7 +75,7 @@ func (s *Server) shownDeploy(id int, d *Deploy) *Deploy {
 		return nil
 	}
 	x := *d
-	x.Token = ""
+	x.Token, x.Server = "", nil
 	if d.Linux != nil {
 		l := *d.Linux
 		l.forget()

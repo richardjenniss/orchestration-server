@@ -78,10 +78,14 @@ type WinJob struct {
 	// Settings means that the command reports single settings, as lines such
 	// as "[changed] Name | detail". They become the job's items.
 	Settings bool `json:"settings,omitempty"`
+	// Secrets are for the environment of the script, as ORCH_SECRETS. The agent
+	// never writes them to the drive.
+	Secrets string `json:"secrets,omitempty"`
 	// VirtIO means that the script needs the server's VirtIO drivers. They are
 	// in the folder that ORCH_DRIVERS names.
 	VirtIO bool `json:"virtio,omitempty"`
-	// Restart is what to do when packages from files need a restart.
+	// Restart is what to do when packages from files need a restart, or when a
+	// script ends with the exit code 3010, which says the same.
 	Restart string `json:"restart,omitempty"`
 }
 

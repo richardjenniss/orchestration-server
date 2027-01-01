@@ -29,9 +29,11 @@ type WinPC struct {
 	Version  string       `json:"version"` // of the agent
 	IP       string       `json:"ip"`
 	LastSeen time.Time    `json:"lastSeen"`
-	Linux    bool         `json:"linux,omitempty"`  // it is a Linux that this server installed
-	VirtIO   bool         `json:"virtio,omitempty"` // it can start from a VirtIO drive
-	Jobs     []*WinRecord `json:"jobs"`             // oldest first
+	Linux    bool         `json:"linux,omitempty"`    // it is a Linux that this server installed
+	VirtIO   bool         `json:"virtio,omitempty"`   // it can start from a VirtIO drive
+	Features []string     `json:"features,omitempty"` // that a server had last
+	Setup    *ServerSetup `json:"setup,omitempty"`    // what a server still gets
+	Jobs     []*WinRecord `json:"jobs"`               // oldest first
 }
 
 type winConn struct {
@@ -448,6 +450,7 @@ func (s *Server) deployReady(id int, deploy string) {
 			problem = errors.New("the agent is missing")
 			return nil
 		}
+		c.Windows.Setup, d.Server = d.Server, nil
 		for _, j := range jobs {
 			j.Deploy = d.ID
 			c.Windows.add(j)
@@ -466,6 +469,10 @@ func (s *Server) deployReady(id int, deploy string) {
 func (d *Deploy) jobs(sw *Software) ([]*WinRecord, error) {
 	var out []*WinRecord
 	var err error
+	var last []*WinRecord
+	if d.Server != nil { // updates come after the roles, because they also change those
+		out, last = d.Server.jobs()
+	}
 	files := sw.updateFiles(d.UpdateFiles)
 	var rest []proto.WinPackage
 	name := ""
@@ -489,6 +496,7 @@ func (d *Deploy) jobs(sw *Software) ([]*WinRecord, error) {
 	if d.Updates != nil {
 		out = append(out, &WinRecord{Name: "Windows updates", Job: proto.WinJob{Kind: proto.WinUpdates, Updates: d.Updates}})
 	}
+	out = append(out, last...)
 	if len(rest) > 0 {
 		out = append(out, &WinRecord{Name: name, Job: proto.WinJob{Kind: proto.WinSoftware, Packages: rest, Restart: proto.RestartAuto}})
 	}
@@ -699,7 +707,9 @@ func (s *Server) pumpWindows(id int) {
 	}
 	job := r.Job
 	var err error
-	if job.Builtin != "" {
+	if strings.HasPrefix(job.Builtin, serverJob) {
+		err = s.serverScript(id, &job)
+	} else if job.Builtin != "" {
 		if job.Script = builtinScript(job.Builtin, job.CheckOnly); job.Script == "" {
 			err = errors.New("this server does not have this command any more")
 		}
@@ -774,6 +784,15 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 	if err != nil {
 		return
 	}
+	if strings.HasPrefix(r.Job.Builtin, serverJob) {
+		s.store.Update(func(st *State) error {
+			if c := st.client(id); c != nil && c.Windows != nil {
+				serverStepDone(st, c, r, j)
+			}
+			return nil
+		})
+		s.changed()
+	}
 	if r.Job.Builtin == virtioJob {
 		go s.virtioPrepared(id, j.State == proto.JobPassed)
 	}
@@ -832,6 +851,9 @@ func (s *Server) queueJobs(clients []int, name string, job proto.WinJob, linux b
 			if c.Windows.Linux != linux {
 				return fmt.Errorf("%s runs %s, so it can't do this", c.Name, c.Windows.system())
 			}
+			if builtin(job.Builtin) != nil && c.Windows.isServer() {
+				return fmt.Errorf("%s runs Windows Server. The hardening commands are made for Windows 10 and 11", c.Name)
+			}
 			n := 0
 			for _, r := range c.Windows.Jobs {
 				if r.Status.State == proto.JobWaiting {
@@ -864,11 +886,12 @@ func (s *Server) cancelWinJob(id int, job string) error {
 		return s.winCommand(id, proto.CmdWinCancel, proto.WinCancel{ID: job})
 	}
 	defer s.settleDeploy(id)
-	return s.updateWinJob(id, job, func(_ *WinPC, r *WinRecord) error {
+	return s.updateWinJob(id, job, func(p *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobWaiting {
 			return errors.New("this job has just started. Cancel it again")
 		}
 		r.Status.State, r.Finished = proto.JobCanceled, time.Now()
+		p.forgetSetup()
 		return nil
 	})
 }
@@ -900,8 +923,11 @@ type winView struct {
 	IP       string           `json:"ip"`
 	LastSeen time.Time        `json:"lastSeen"`
 	VirtIO   bool             `json:"virtio"`
-	Status   *proto.WinStatus `json:"status"` // without the job
-	Jobs     []winJobView     `json:"jobs"`   // newest first
+	Server   bool             `json:"server"`   // it is a Windows Server
+	Setup    bool             `json:"setup"`    // and still gets its roles
+	Features []string         `json:"features"` // that it had last
+	Status   *proto.WinStatus `json:"status"`   // without the job
+	Jobs     []winJobView     `json:"jobs"`     // newest first
 }
 
 // live is the record with the PC's current numbers.
@@ -924,7 +950,7 @@ func (s *Server) winView(c *Client) *winView {
 		return nil // prepared for an installation, but never connected
 	}
 	conn := s.win.get(c.ID)
-	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, Jobs: []winJobView{}}
+	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, Jobs: []winJobView{}}
 	if conn != nil {
 		if st := conn.last(); st != nil {
 			x := *st

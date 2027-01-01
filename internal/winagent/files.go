@@ -177,7 +177,7 @@ func (r *jobRunner) download(ctx context.Context, f proto.WinFile, to string, pr
 
 // Exit codes of Windows' own installers.
 const (
-	okRestart      = 3010 // ERROR_SUCCESS_REBOOT_REQUIRED
+	okRestart      = restartCode // ERROR_SUCCESS_REBOOT_REQUIRED
 	restartStarted = 1641
 	otherInstall   = 1618
 	otherVersion   = 1638

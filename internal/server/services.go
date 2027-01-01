@@ -290,8 +290,13 @@ func bindFiles(s *State) (options, local, fwd, rev string) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "options {\n\tdirectory \"/var/cache/bind\";\n\tlisten-on { 127.0.0.1; %s; };\n\tlisten-on-v6 { none; };\n", c.IP())
 	fmt.Fprintf(&b, "\tallow-query { localhost; %s; };\n\tallow-transfer { none; };\n\tdnssec-validation no;\n", p.Masked())
-	if f := forwarders(c); len(f) > 0 {
+	f := forwarders(c)
+	if len(f) > 0 {
 		fmt.Fprintf(&b, "\trecursion yes;\n\tforward only;\n\tforwarders { %s; };\n", strings.Join(f, "; "))
+	} else if len(s.Domains) > 0 {
+		// Only these domains can be looked up. Nothing listens on that port, so that
+		// questions about other names fail at once.
+		b.WriteString("\trecursion yes;\n\tforward only;\n\tforwarders { 127.0.0.1 port 1; };\n")
 	} else {
 		b.WriteString("\trecursion no;\n")
 	}
@@ -300,6 +305,7 @@ func bindFiles(s *State) (options, local, fwd, rev string) {
 	o := p.Addr().As4()
 	revZone := fmt.Sprintf("%d.%d.%d.in-addr.arpa", o[2], o[1], o[0])
 	local = fmt.Sprintf("zone \"%s\" { type primary; file \"/var/lib/bind/orch.zone\"; };\nzone \"%s\" { type primary; file \"/var/lib/bind/orch.rev\"; };\n", c.Domain, revZone)
+	local += forwardZones(s.Domains)
 
 	names := dnsNames(s)
 	keys := make([]string, 0, len(names))

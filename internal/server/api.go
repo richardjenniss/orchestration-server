@@ -497,6 +497,7 @@ func (s *Server) api() http.Handler {
 		}
 		if s.save(w, func(st *State) error {
 			st.dropBitLockerKeys(id)
+			st.dropDomains(id)
 			st.leaveGroups(id)
 			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
 			return nil
