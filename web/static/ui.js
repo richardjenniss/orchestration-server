@@ -109,7 +109,7 @@ export function modal(title, content, { question } = {}) {
   };
   const d = h('dialog', { 'aria-label': title }, h('header', {}, h('h2', {}, title), h('button', { type: 'button', class: 'x', 'aria-label': 'Close', title: 'Close', onclick: leave })), h('div', { class: 'in' }, content));
   const asks = () => question || !!d.querySelector('input,select,textarea');
-  for (const t of ['input', 'change']) d.addEventListener(t, () => { dirty = true; });
+  for (const t of ['input', 'change']) d.addEventListener(t, e => { if (e.target.type !== 'search') dirty = true; });
   d.addEventListener('cancel', e => { if (e.target === d) { e.preventDefault(); leave(); } }); // a file input sends this event too
   // Pressing and letting go both have to be outside, so that marking text closes nothing.
   d.addEventListener('pointerdown', e => { outside = e.target === d; });
