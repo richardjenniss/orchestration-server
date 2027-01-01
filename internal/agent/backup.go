@@ -66,7 +66,7 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	}()
 	if in.VMDisk != nil {
 		a.step(j, "Opening the disk")
-		if disk, err = a.vm.attachDisk(ctx, in.VMDisk.Disk, in.VMDisk.Source, false, in.Dir); err != nil {
+		if disk, err = a.attachDisk(ctx, in.VMDisk, false, in.Dir); err != nil {
 			return err
 		}
 		if err := describe(in.Source, &info); err != nil {
@@ -222,7 +222,7 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 	}()
 	if in.VMDisk != nil {
 		a.step(j, "Opening the disk")
-		if disk, err = a.vm.attachDisk(ctx, in.VMDisk.Disk, in.VMDisk.Source, true, ""); err != nil {
+		if disk, err = a.attachDisk(ctx, in.VMDisk, true, ""); err != nil {
 			return err
 		}
 		in.TargetLen = disk.size

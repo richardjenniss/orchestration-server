@@ -921,7 +921,7 @@ func (c *Client) hasDisk(d *proto.VMDisk) bool {
 
 // Backups name a disk of a VM like a drive: "vm:disk0" in the first VM of a
 // client and "vm:<VM>/disk0" in the others. Old backups of a schedule are found
-// by it, so two VMs must never share a name.
+// by it, so two VMs must never share a name. A container has one disk: "ct:<ID>".
 const vmDiskPrefix = "vm:"
 
 func vmDiskPath(vm, disk string) string {
@@ -953,6 +953,17 @@ func copyable(cfg *proto.VMConfig) []proto.VMDisk {
 // vmDisk finds the disk that a request names, and how to call it. Without the
 // prefix it returns nil.
 func (s *Server) vmDisk(st *State, c *Client, drive string) (*proto.VMDisk, string, error) {
+	if ct, ok := strings.CutPrefix(drive, choiceCT); ok {
+		x := c.container(ct)
+		if x == nil {
+			return nil, "", errors.New("that container does not exist any more")
+		}
+		if x.Config.Disk.Kind == "" {
+			return nil, "", errors.New("the container " + x.Name + " has no disk any more")
+		}
+		d := x.Config.Disk
+		return &d, "Container " + x.Name + ": " + st.diskLabels(c, &proto.VMConfig{Disks: []proto.VMDisk{d}})[d.ID], nil
+	}
 	vm, id, ok := splitVMDisk(drive)
 	if !ok {
 		return nil, "", nil
@@ -1035,11 +1046,12 @@ type vmDiskView struct {
 	Path  string `json:"path"` // for a backup request
 	ID    string `json:"id"`
 	Label string `json:"label"`
-	Live  bool   `json:"live"` // its VM can go on during a backup
-	Made  bool   `json:"made"` // false for a file that the first start of the VM makes
+	Live  bool   `json:"live"`                // its VM can go on during a backup
+	Made  bool   `json:"made"`                // false for a file that the first start of the VM makes
+	CT    string `json:"container,omitempty"` // the container that it belongs to
 }
 
-// vmDiskViews lists the disks of all VMs of a client. The VM that runs comes
+// vmDiskViews lists the disks of all VMs and containers of a client. The VM that runs comes
 // first, because the others need it to be off.
 func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 	out := []vmDiskView{}
@@ -1050,7 +1062,7 @@ func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 		for _, d := range copyable(cfg) {
 			path := vmDiskPath(vm, d.ID)
 			if _, name, err := s.vmDisk(st, c, path); err == nil {
-				out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name, runs && vm == now, c.hasDisk(&d)})
+				out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name, runs && vm == now, c.hasDisk(&d), ""})
 			}
 		}
 	}
@@ -1058,6 +1070,11 @@ func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 	for _, r := range c.vms() {
 		if r.ID != now {
 			add(r.ID, r.Config)
+		}
+	}
+	for _, x := range c.Containers {
+		if _, name, err := s.vmDisk(st, c, choiceCT+x.ID); err == nil {
+			out = append(out, vmDiskView{choiceCT + x.ID, x.fileName(), name, false, c.hasDisk(&x.Config.Disk), x.ID})
 		}
 	}
 	return out

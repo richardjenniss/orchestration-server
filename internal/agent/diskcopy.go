@@ -236,7 +236,28 @@ func dropSnapshot(q *qmp) {
 	}
 }
 
-// startDiskJob starts a backup of a VM's disk, for which the VM can go on.
+// attachDisk opens the disk of the VM, or of a container that does not run.
+func (a *Agent) attachDisk(ctx context.Context, in *proto.VMDiskJob, write bool, dir string) (*diskDevice, error) {
+	if in.Container == "" {
+		return a.vm.attachDisk(ctx, in.Disk, in.Source, write, dir)
+	}
+	if !ctIDRE.MatchString(in.Container) || in.Source == nil {
+		return nil, errors.New("the server sent an incomplete container")
+	}
+	defer a.ct.lock(in.Container)()
+	if c := a.ct.get(in.Container); c != nil && c.state != proto.CTStopped {
+		return nil, errors.New("the container is running. Stop it first")
+	}
+	c := a.ct.newContainer(proto.StartCT{ID: in.Container})
+	c.cleanup() // what a crash left
+	if err := os.MkdirAll(c.dir, 0o711); err != nil {
+		return nil, err
+	}
+	return c.disks.attachDisk(ctx, in.Disk, in.Source, write, "")
+}
+
+// startDiskJob starts a job for which the VM can go on: the backup of a disk of
+// the VM, and everything with the disk of a container.
 func (a *Agent) startDiskJob(st proto.JobStatus, f func(context.Context, *job) error) error {
 	a.gate.Lock()
 	defer a.gate.Unlock()

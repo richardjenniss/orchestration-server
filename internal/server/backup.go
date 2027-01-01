@@ -184,10 +184,10 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 		req.Check, req.ClientID = true, id
 	}
 	if vd != nil {
-		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd}
+		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd, Container: ctOfDrive(in.Drive)}
 	}
 	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Start backup of " + name, storage: t.storage, write: true,
-		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req },
 		plan: strings.ReplaceAll(strings.ReplaceAll(command, t.Dir+"/"+in.File, "{target}"), source, "{source}")}, nil
 }
@@ -336,7 +336,7 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 	if vd != nil {
 		source = proto.VMDiskDevice
 		if name != in.DriveModel {
-			return nil, errors.New("the VM has another disk in that place now. Choose the disk again")
+			return nil, errors.New("there is another disk in that place now. Choose the disk again")
 		}
 	} else {
 		i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Drive && !d.BootDrive })
@@ -367,9 +367,9 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 	}
 	req := proto.StartRestore{ID: randomHex(8), Target: source, TargetLen: in.DriveBytes, Device: t.device, Dir: t.Dir, File: in.File, Command: command}
 	if vd != nil {
-		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd}
+		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd, Container: ctOfDrive(in.Drive)}
 	}
 	return &driveJob{cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Start restore of " + in.File + " to " + name, storage: t.storage,
-		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req }}, nil
 }

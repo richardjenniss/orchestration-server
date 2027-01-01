@@ -46,6 +46,11 @@ var (
 	aptNameRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+$`)
 )
 
+// fileName is part of the names of its backups.
+func (x *ClientCT) fileName() string {
+	return "ct-" + strings.Trim(fileNameRE.ReplaceAllString(x.Name, "-")+"-"+x.ID, "-")
+}
+
 func (c *Client) container(id string) *ClientCT {
 	if c != nil {
 		for _, x := range c.Containers {
@@ -436,6 +441,21 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 }
 
 func (s *Server) startContainer(id int, ct string) error {
+	if s.held(id) {
+		what := "Start container"
+		if x := s.store.Get().client(id).container(ct); x != nil {
+			what += " " + x.Name
+		}
+		s.events.add(id, what, errHeld)
+		return errHeld
+	}
+	return s.runContainer(id, ct)
+}
+
+var errCopiesCT = errors.New("its disk is being backed up or restored")
+
+// runContainer starts a container also while a scheduled job has the client.
+func (s *Server) runContainer(id int, ct string) error {
 	c := s.store.Get().client(id)
 	x := c.container(ct)
 	what := "Start container"
@@ -450,8 +470,8 @@ func (s *Server) startContainer(id int, ct string) error {
 		switch {
 		case a == nil:
 			return errOffline
-		case s.held(id):
-			return errHeld
+		case c.copiesCT(ct):
+			return errCopiesCT
 		case a.mode != proto.ModeHypervisor:
 			return errors.New("this client is not running the QEMU hypervisor, which also runs containers. Assign it and restart the client")
 		case a.version != Version:
@@ -505,7 +525,7 @@ func (s *Server) ctReport(id int, st *proto.Status) {
 		return
 	}
 	for _, u := range c.Uses {
-		if ct, ok := strings.CutPrefix(u.VM, choiceCT); ok && !st.RunsCT(ct) && !s.ctIsStarting(id, ct) {
+		if ct, ok := strings.CutPrefix(u.VM, choiceCT); ok && !st.RunsCT(ct) && !s.ctIsStarting(id, ct) && !c.copiesCT(ct) {
 			s.releaseUses(id, u.VM)
 		}
 	}
@@ -641,6 +661,9 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 			if s.runsCT(id, ct) {
 				return errors.New("this container is running, or its client was not shut down properly")
 			}
+			if c.copiesCT(ct) {
+				return errCopiesCT
+			}
 			name, files = x.Name, st.ctFiles(c, x)
 			c.dropCT(ct)
 			return nil
@@ -739,6 +762,9 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 			}
 			if s.runsCT(c.ID, id) {
 				return nil, fmt.Errorf("the container still runs on %s, or that client was not shut down properly", c.Name)
+			}
+			if c.copiesCT(id) {
+				return nil, fmt.Errorf("the container on %s can't be deleted now: %w", c.Name, errCopiesCT)
 			}
 			files = append(files, st.ctFiles(c, x)...)
 			c.dropCT(id)

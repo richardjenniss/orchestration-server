@@ -27,7 +27,7 @@ type Schedule struct {
 	Targets Targets `json:"targets"` // of the kinds that visit clients
 
 	Drives      string `json:"drives"`            // DrivesAll or DrivesSystem
-	VMDisks     bool   `json:"vmDisks,omitempty"` // also the disks of VMs that are files or block storage
+	VMDisks     bool   `json:"vmDisks,omitempty"` // also the disks of VMs and containers that are files or block storage
 	Wake        bool   `json:"wake"`              // turn clients on that are off
 	SignedHours int    `json:"signedHours"`       // how long to wait for people to sign out
 	Parallel    int    `json:"parallel"`          // clients at the same time
@@ -50,7 +50,7 @@ type Schedule struct {
 const (
 	SchedDrives   = "drives"   // backs up the clients' drives
 	SchedSettings = "settings" // backs up this server's settings
-	SchedImages   = "images"   // backs up the root images (imagebackup.go)
+	SchedImages   = "images"   // backs up the root images and container templates (imagebackup.go)
 	SchedScan     = "scan"     // looks for viruses
 	schedAct      = "act"      // does something with findings. Only once, never in a schedule
 )
@@ -396,8 +396,8 @@ func (s *Server) newRun(id string, manual bool) (string, error) {
 		if x.Kind == SchedSettings {
 			r.Items = append(r.Items, &RunItem{Name: "Settings of this server", State: proto.JobWaiting})
 		} else if x.Kind == SchedImages {
-			if r.Items = st.imageItems(); len(r.Items) == 0 {
-				return errors.New("there is no finished root image yet")
+			if r.Items = append(st.imageItems(), st.templateItems()...); len(r.Items) == 0 {
+				return errors.New("there is no finished root image and no container template yet")
 			}
 		} else {
 			for _, c := range st.targets(x.Targets) {
@@ -474,7 +474,11 @@ func (s *Server) doRun(ctx context.Context, id string) {
 				break
 			}
 			s.doItem(r.ID, n, func(i *RunItem) error {
-				return s.backupImage(ctx, x, i, func(t string) { s.updateRun(id, func(r *Run) { r.Items[n].Note = t }) })
+				copyOne := s.backupImage
+				if strings.HasPrefix(i.Drive, templatePrefix) {
+					copyOne = s.backupTemplate
+				}
+				return copyOne(ctx, x, i, func(t string) { s.updateRun(id, func(r *Run) { r.Items[n].Note = t }) })
 			})
 		}
 	} else {
@@ -714,7 +718,13 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 				if x.VMDisks && i.Job == "" {
 					var err error
 					a := s.hub.get(client)
-					if vm, _, ok := splitVMDisk(i.Drive); ok && a != nil && !a.runsOther(vm) {
+					o := visitOptions{note: note}
+					if ct := ctOfDrive(i.Drive); ct != "" {
+						if err = s.awaitIdle(ctx, client, o); err == nil {
+							err = s.pauseContainer(ctx, client, ct, &v, saveVisit, o)
+						}
+						note("")
+					} else if vm, _, ok := splitVMDisk(i.Drive); ok && a != nil && !a.runsOther(vm) {
 						err = s.awaitIdle(ctx, client, visitOptions{note: note})
 					} else {
 						err = s.freeDrives(ctx, client, &v, saveVisit, visitOptions{signed: time.Duration(x.SignedHours) * time.Hour, note: note})
@@ -723,7 +733,11 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 						return err
 					}
 				}
-				return s.backupDrive(ctx, x, i, save)
+				err := s.backupDrive(ctx, x, i, save)
+				if ct := ctOfDrive(i.Drive); ct != "" && s.ctx.Err() == nil && !v.Woke {
+					s.resumeContainer(client, ct, &v, saveVisit)
+				}
+				return err
 			})
 			if x.Kind != SchedDrives {
 				continue
@@ -817,6 +831,11 @@ func (s *Server) startDriveBackup(x *Schedule, i *RunItem) error {
 	method, name, source := x.Method, "", i.Drive
 	if id, ok := strings.CutPrefix(i.Drive, vmDiskPrefix); ok {
 		name, source = "vm-"+strings.ReplaceAll(id, "/", "-"), proto.VMDiskDevice
+		if method == "" {
+			method = image.QemuImg
+		}
+	} else if x := c.container(ctOfDrive(i.Drive)); x != nil {
+		name, source = x.fileName(), proto.VMDiskDevice
 		if method == "" {
 			method = image.QemuImg
 		}

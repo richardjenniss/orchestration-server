@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,14 +14,15 @@ import (
 // JobRecord is the last hardware test, drive backup or drive restore of a client.
 type JobRecord struct {
 	proto.JobStatus
-	At       time.Time `json:"at"` // by the server's clock
-	Thorough bool      `json:"thorough,omitempty"`
-	Drive    string    `json:"drive,omitempty"`  // backup and restore: name of the drive
-	Target   string    `json:"target,omitempty"` // and of the place where the backup is
-	File     string    `json:"file,omitempty"`
-	Method   string    `json:"method,omitempty"`
-	Storage  string    `json:"storage,omitempty"` // through this server: the storage it uses
-	VMDisk   bool      `json:"vmDisk,omitempty"`  // Drive is a disk of the VM that is a file or block storage
+	At        time.Time `json:"at"` // by the server's clock
+	Thorough  bool      `json:"thorough,omitempty"`
+	Drive     string    `json:"drive,omitempty"`  // backup and restore: name of the drive
+	Target    string    `json:"target,omitempty"` // and of the place where the backup is
+	File      string    `json:"file,omitempty"`
+	Method    string    `json:"method,omitempty"`
+	Storage   string    `json:"storage,omitempty"`   // through this server: the storage it uses
+	VMDisk    bool      `json:"vmDisk,omitempty"`    // Drive is a disk of the VM that is a file or block storage
+	Container string    `json:"container,omitempty"` // the same for the disk of this container
 }
 
 // live is the record with the client's current numbers.
@@ -57,6 +59,13 @@ func (c *Client) usesVMDisk() bool {
 		}
 	}
 	return false
+}
+
+// copiesCT tells that a job works with the disk of a container.
+func (c *Client) copiesCT(id string) bool {
+	return c != nil && slices.ContainsFunc([]*JobRecord{c.Backup, c.Restore}, func(r *JobRecord) bool {
+		return r != nil && r.Container == id && r.State == proto.JobRunning
+	})
 }
 
 // busy says why a client should not be restarted now.

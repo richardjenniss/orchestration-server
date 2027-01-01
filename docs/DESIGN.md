@@ -467,6 +467,10 @@ anything. What it did is kept in `Visit`, and undone in the end: off again, back
 again. Disks of the running VM that are files or on a SAN come first, and the VM is shut down only if drives of the
 client or disks of its other VMs follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
 
+The disk of a container is copied while the container is stopped, because nothing can take a snapshot of it, and the container
+starts again as soon as its own copy is done. The VM and the other containers go on. Containers with their disk in a file on a drive of
+the client are also stopped when that drive is copied or scanned, until the end of the visit.
+
 A scheduled backup is read again before it counts. The client drops the file from its memory first, so that it
 comes from the storage. VHDX and dd files are compared with the drive, and the partition
 files of partclone are compared with the checksums that were made while they were written. Only then does the server delete the oldest
@@ -604,6 +608,9 @@ copy later (`imagebackup.go`). The server reads the image itself: with `qemu-img
 stream. **Put back** makes a lost volume again under its old name, so the copies that build on it work again. It refuses while the
 volume is there, and gives the new one its name only when it is complete.
 
+The same schedule copies the templates of containers (`templatebackup.go`), because the disk of a container is worth nothing without
+its template. The copy is the same squashfs file, and is compared with the template each time.
+
 **Deploying to many.** The wizard saves a VM profile and runs the command "deploy" on the chosen clients. It works like the
 other commands for many clients. With "new clients", a computer that the server has never seen gets the profile when it signs up.
 
@@ -641,6 +648,8 @@ read-only, so that many containers share it.
 differences. The disk is a file on a storage, a file on the client, or block storage, as for a VM, and is opened through `qemu-nbd` with ext4
 on it. Without a disk, a tmpfs takes its place. The server reserves the disk in `Client.Uses` with the owner `ct:<ID>`.
 `orchestration.json` on the disk says which template it belongs to, because the differences make no sense with another one.
+A backup or restore names this disk `ct:<ID>` and opens it as `/dev/nbd0`, like the disk of a VM. Meanwhile it stays reserved, and the
+container doesn't start (`Client.copiesCT`).
 
 **User IDs.** A container is unprivileged by default: its root is an ordinary user of the client without rights. Each has its own range of 65536 IDs,
 kept on its disk. Only the template is mounted with shifted IDs, as the kernel can't write to an overlay whose upper part is shifted. So
