@@ -1,5 +1,6 @@
 // Everything about GLPI: the settings, sending clients and network devices, and patch panel templates.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { runningVMs } from './client.js';
 
 const KEEP = '(unchanged)'; // stands for a saved application token
 const secret = (saved, attrs = {}) => h('input', { type: 'password', autocomplete: 'new-password', placeholder: saved ? 'Unchanged' : '', ...attrs });
@@ -303,7 +304,7 @@ export const glpiPage = {
           panel('Clients', table(['', 'Client', 'Machine', 'Serial number', 'State'], s.clients.map(c => h('tr', {},
             h('td', { style: 'width:1%' }, h('input', { type: 'checkbox', 'data-c': c.id, 'aria-label': `Choose ${c.name}`, checked: picked.has(c.id), disabled: !c.online, onchange: e => { e.target.checked ? picked.add(c.id) : picked.delete(c.id); redraw(); } })),
             h('td', {}, `${c.id} (${c.name})`), h('td', {}, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : ''), h('td', { class: 'mono' }, c.inventory?.serial || ''),
-            h('td', {}, !c.online ? 'Offline' : c.mode === 'storage' ? 'iSCSI storage, only the hardware can be read' : c.status?.vm && c.status.vm.state !== 'stopped' ? 'VM running, only the hardware can be read' : 'Ready'))), 'No clients yet.'),
+            h('td', {}, !c.online ? 'Offline' : c.mode === 'storage' ? 'iSCSI storage, only the hardware can be read' : runningVMs(c).length ? 'VM running, only the hardware can be read' : 'Ready'))), 'No clients yet.'),
           h('label', { class: 'check', style: 'padding:0' }, all, h('span', {}, 'All')), send),
           panel('Network devices', table(['Address', 'Name', 'Model', 'Last scan', 'Last sent', ''], g.devices.map(x => h('tr', {}, h('td', { class: 'mono' }, x.address), h('td', {}, x.name), h('td', {}, x.model), h('td', {}, x.scanAt ? when(x.scanAt) : 'Never'), h('td', {}, x.sentAt ? when(x.sentAt) : 'Never'),
             h('td', {}, h('div', { class: 'actions tight' }, button('Scan', () => scanDevice({ ...device(x.id) }, !!settings(), refresh), 'primary'), button('Edit', () => editDevice(device(x.id), !!settings(), refresh)), button('Remove', async () => {

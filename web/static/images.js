@@ -1,6 +1,7 @@
 // Root images: the page on the server, making one from a VM, and the wizard
 // that gives many clients a copy of one.
 import { h, api, toast, sentence, bytes, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox, meter } from './ui.js';
+import { runningVM } from './client.js';
 import { targetPicker, label, count } from './groups.js';
 
 const newest = x => [...x.versions].reverse().find(v => v.state === 'ready');
@@ -46,8 +47,8 @@ const command = 'C:\\Windows\\System32\\Sysprep\\sysprep.exe /generalize /oobe /
 export function makeImage(s, c, v, refresh) {
   const disks = v.config.disks.filter(d => !d.cdrom), where = places(s);
   if (!disks.length || !where.length) { toast(disks.length ? 'Add a storage on the server first, under Storage and devices' : 'This VM has no drive', true); return; }
-  const runs = c.status?.vm && c.status.vm.state !== 'stopped' && (c.status.vm.vmId || '') === v.id;
-  const agent = runs && s.clients.find(x => x.uuid === v.config.uuid && x.windows?.online && !x.windows.linux);
+  const runs = !!runningVM(c, v.id);
+  const agent = runs && s.clients.find(x => (x.uuid === v.config.uuid || x.id === c.id && x.windows?.vmId === v.id) && x.windows?.online && !x.windows.linux);
   const image = select('', [['', 'A new root image'], ...s.images.map(x => [x.id, `New version of ${x.name}`])]), name = text('', { maxlength: 60, placeholder: 'Windows 11 Office' });
   const disk = select(disks[0].id, disks.map(d => [d.id, v.diskNames[d.id] || d.id])), place = select(where[0][0], where);
   const how = select(agent ? 'agent' : runs ? 'wait' : 'done', [...(agent ? [['agent', 'Run sysprep now, through the Windows agent']] : []), ...(runs ? [['wait', 'I run sysprep in the VM myself']] : [['done', 'Sysprep has run in it, and the VM is shut down']]), ['none', 'It is not Windows']]);
@@ -152,7 +153,7 @@ export const imagesPage = {
           h('td', {}, h('div', { class: 'actions tight' }, v.state === 'ready' && v === newest(x) ? button('Deploy to clients', () => deployWizard(last, x, refresh), 'primary', { 'data-k': 'dep-' + x.id }) : null, v.state === 'ready' ? button('Put back', putBack(x, v), '', { 'data-k': `back-${x.id}-${v.n}`, title: 'Restore it from a backup when its disk was lost' }) : null,
             v.state === 'copying' ? button('Cancel', call('POST', `/clients/${v.client}/action`, { action: 'cancel' })) : button(v.state === 'waiting' ? 'Cancel' : 'Delete', v.state === 'ready' ? ask('Delete the root image', `Version ${v.n} of ${x.name} is deleted. This can't be undone.`, 'Delete', call('DELETE', `/images/${x.id}/${v.n}`)) : call('DELETE', `/images/${x.id}/${v.n}`), 'danger'))))));
         const copies = s.copies.map(k => {
-          const c = s.clients.find(y => y.id === k.client), x = s.images.find(y => y.id === k.image), top = x && newest(x), runs = c?.status?.vm && c.status.vm.state !== 'stopped' && (c.status.vm.vmId || '') === k.vm;
+          const c = s.clients.find(y => y.id === k.client), x = s.images.find(y => y.id === k.image), top = x && newest(x), runs = !!c && !!runningVM(c, k.vm);
           const gone = !c || !c.vms.some(v => v.id === k.vm);
           return h('tr', {}, h('td', {}, c ? h('a', { href: `#client/${c.id}/summary` }, label(c)) : `${k.name} (deleted)`, h('div', { class: 'muted' }, vmName(k))),
             h('td', {}, x ? x.name : 'Deleted', h('div', { class: 'muted' }, `Version ${k.version}${top && top.n > k.version ? `, version ${top.n} is newer` : ''}`)),

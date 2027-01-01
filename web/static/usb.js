@@ -1,5 +1,6 @@
 // USB devices that VMs and containers on other clients use, and shared printers.
 import { h, api, toast, sentence, bytes, when, button, panel, field, text, select, form, modal, table, confirmBox } from './ui.js';
+import { runningVM } from './client.js';
 
 const nameOf = (s, id) => id === 0 ? 'The server' : s.clients.find(c => c.id === id)?.name || 'A deleted client';
 // The same rule is in internal/proto.
@@ -36,7 +37,7 @@ export function usbEditor(c, state, mark, vm) {
   let list = structuredClone(vm.config.usb || []);
   const what = vm.ct ? 'container' : 'VM', owner = vm.ct ? 'ct:' + vm.id : vm.id;
   const saved = JSON.stringify(list), box = h('div', { class: 'disks' });
-  const on = () => { const x = state().clients.find(y => y.id === c?.id); if (vm.ct) return !!x?.online && x.status?.containers?.find(y => y.id === vm.id)?.state === 'running'; return !!x?.online && x.status?.vm && x.status.vm.state !== 'stopped' && (x.status.vm.vmId || '') === vm.id; };
+  const on = () => { const x = state().clients.find(y => y.id === c?.id); if (vm.ct) return !!x?.online && x.status?.containers?.find(y => y.id === vm.id)?.state === 'running'; return !!x && !!runningVM(x, vm.id); };
   let shown = '';
   const draw = () => {
     const s = state(), dirty = JSON.stringify(list) !== saved;

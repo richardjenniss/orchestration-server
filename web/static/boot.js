@@ -9,7 +9,7 @@ export const isStorage = c => c.online && c.mode === 'storage';
 const own = l => !!l && ['drive:', 'efi:', 'usb'].some(x => l.choice.startsWith(x));
 const connected = c => (c.status?.san?.targets || []).reduce((n, t) => n + t.computers.length, 0);
 const up = c => c.online || winOnly(c); // it can be restarted from here
-const vmOn = c => c.online && c.mode === 'hypervisor' && !!c.status && c.status.vm.state !== 'stopped';
+const vmOn = c => c.online && c.mode === 'hypervisor' && (c.status?.vms?.length ? c.status.vms : [c.status?.vm]).some(v => v && v.state !== 'stopped');
 
 // bootState describes a client that runs something other than the hypervisor.
 export function bootState(c) {

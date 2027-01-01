@@ -1,5 +1,6 @@
 // Saved connections to block storage, on the Storage page.
 import { h, api, toast, bytes, button, panel, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { vmOf, runningVMs } from './client.js';
 
 const names = { iscsi: 'iSCSI', nvme: 'NVMe over TCP', ceph: 'Ceph RBD' };
 const help = '{id}, {client}, {name}, {mac}, {uuid} and {serial} stand for a client\'s own values. {id} is the best choice: every client has one and it never changes.';
@@ -60,12 +61,12 @@ function editConnection(s, x, refresh) {
 }
 
 function showClients(s, x) {
-  const ready = c => c?.online && c.mode === 'hypervisor' && c.status?.vm?.state === 'stopped';
-  const d = modal(`Clients of ${x.name}`, [h('p', { class: 'lead' }, 'The test opens the disk from that client for a moment and changes nothing. Its VM has to be off.'), previewTable(s, x.preview, (c, p) => button('Test', async e => {
+  const ready = c => c?.online && c.mode === 'hypervisor' && !!vmOf(c) && !runningVMs(c).length;
+  const d = modal(`Clients of ${x.name}`, [h('p', { class: 'lead' }, 'The test opens the disk from that client for a moment and changes nothing. Its VMs have to be off.'), previewTable(s, x.preview, (c, p) => button('Test', async e => {
     const b = e.currentTarget, cell = b.closest('td');
     b.disabled = true; b.textContent = 'Testing';
     try { const r = await api('POST', `/connections/${x.id}/test/${p.client}`); cell.replaceChildren(h('span', { class: 'st' }, h('span', { class: 'dot run' }), `Works, ${bytes(r.bytes)}`)); } catch (err) { cell.replaceChildren(h('span', { class: 'fail' }, err.message), ' ', b); b.disabled = false; b.textContent = 'Test again'; }
-  }, '', { disabled: !ready(c) || !!p.error, title: ready(c) ? '' : 'The client has to run the QEMU hypervisor, with its VM off' })), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+  }, '', { disabled: !ready(c) || !!p.error, title: ready(c) ? '' : 'The client has to run the QEMU hypervisor, with its VMs off' })), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
   d.classList.add('wide');
 }
 

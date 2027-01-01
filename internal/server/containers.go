@@ -553,6 +553,7 @@ func (s *Server) ctReport(id int, st *proto.Status) {
 // ---- web interface ----
 
 type ctView struct {
+	OwnScreen   string         `json:"ownScreen"` // see ClientCT.Screen
 	ID          string         `json:"id"`
 	Name        string         `json:"name"`
 	Profile     bool           `json:"profile"`
@@ -566,7 +567,7 @@ type ctView struct {
 func (s *State) ctViews(c *Client) []ctView {
 	out := []ctView{}
 	for _, x := range c.Containers {
-		v := ctView{ID: x.ID, Name: x.Name, Profile: x.Profile, Choice: choiceCT + x.ID, Host: ctHost(c, x.Name), Config: x.Config, HasPassword: x.Config.Password != ""}
+		v := ctView{ID: x.ID, Name: x.Name, Profile: x.Profile, Choice: choiceCT + x.ID, Host: ctHost(c, x.Name), Config: x.Config, OwnScreen: x.Screen, HasPassword: x.Config.Password != ""}
 		v.Config.Password = ""
 		if x.Config.Disk.Kind != "" {
 			v.DiskName = s.diskLabels(c, &proto.VMConfig{Disks: []proto.VMDisk{x.Config.Disk}})[x.Config.Disk.ID]

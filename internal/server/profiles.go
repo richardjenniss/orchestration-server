@@ -513,6 +513,8 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		var in struct {
 			Name string `json:"name"`
 			From string `json:"from"` // a VM of the client to copy the hardware from, "-" for a new one
+			// Config is the hardware in place of From.
+			Config *proto.VMConfig `json:"config"`
 		}
 		if !found || !readJSON(w, r, &in) {
 			return
@@ -534,7 +536,18 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 				return err
 			}
 			cfg := defaultVM(c)
-			if in.From != "-" {
+			vm = "v" + randomHex(4)
+			if in.Config != nil {
+				if err := validateVM(st, c, &cfg, in.Config); err != nil {
+					return err
+				}
+				for _, n := range in.Config.NICs {
+					if err := st.macFree(id, vm, n.MAC); err != nil {
+						return err
+					}
+				}
+				cfg = *in.Config
+			} else if in.From != "-" {
 				o := c.vm(in.From)
 				if o == nil {
 					return errors.New("that VM does not exist any more")
@@ -548,7 +561,6 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 					cfg.NICs[i].MAC = newMAC()
 				}
 			}
-			vm = "v" + randomHex(4)
 			c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: vm, Name: n, Config: cfg})
 			return nil
 		}) {

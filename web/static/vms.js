@@ -1,20 +1,52 @@
 // The form for the hardware of a VM, the VMs of a client, and the VM profiles that many clients share.
 import { h, api, toast, bytes, button, panel, list, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { runningVM } from './client.js';
 import { diskEditor, diskText, diskKind } from './disks.js';
 import { usbEditor } from './usb.js';
 import { targetPicker, label, count } from './groups.js';
 
 // The same list is in internal/proto.
-const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080'];
-const nice = s => s.replace('x', ' x ');
+const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080', '1920x1200', '2560x1080', '2560x1440', '3440x1440', '3840x2160'];
+const nice = s => ({ auto: 'Automatic', full: 'Automatic, with full 4K' })[s] || s.replace('x', ' x ');
+export const monitorName = m => [m.name || 'Monitor', m.inches ? `${m.inches} inch` : ''].filter(Boolean).join(', ');
 
 // screenSlider has one stop for each size.
-export function screenSlider(value) {
+function screenSlider(value) {
   const at = h('output', { class: 'size' }), i = h('input', { type: 'range', min: 0, max: screenSizes.length - 1, step: 1, 'aria-label': 'Screen size', value: Math.max(0, screenSizes.indexOf(value)) });
   const show = () => { at.textContent = nice(screenSizes[i.value]); i.setAttribute('aria-valuetext', at.textContent); };
   i.addEventListener('input', show); show();
   const ticks = h('div', { class: 'ticks', 'aria-hidden': 'true' }, screenSizes.map(() => h('i')));
   return { el: h('div', { class: 'slider' }, h('div', { class: 'track' }, i, ticks), at), get value() { return screenSizes[i.value]; } };
+}
+
+// automatic is the size that a VM gets on a client. The same rule is in internal/proto.
+function automatic(mode, monitor) {
+  let [w, y] = (monitor || '').split('x').map(Number);
+  if (!(w >= 640 && y >= 480)) return '1280x1024';
+  for (let n = 1; ; n++) { const a = Math.floor(w / n), b = Math.floor(y / n); if (a <= 5120 && b <= 2160 && (mode === 'full' || Math.min(a, b) < 2160)) return `${a}x${b}`; }
+}
+
+// screenPicker chooses between a size that follows the monitor and a fixed one. c is the client, if it is for one.
+// With profile, the size of the VM profile, that is the first choice.
+export function screenPicker(value, c, profile) {
+  const fixed = /^\d/.test(value), slide = screenSlider(fixed ? value : profile && /^\d/.test(profile) ? profile : '1280x1024'), now = h('div', { class: 'hint' });
+  const mode = select(profile && !value ? 'profile' : fixed ? 'fixed' : value || 'auto', [...(profile ? [['profile', `As in the profile: ${nice(profile)}`]] : []), ['auto', 'Automatic: the best size of the monitor, and 1920 x 1080 scaled up on 4K'], ['full', 'Automatic, with full 4K'], ['fixed', 'Fixed size']], { 'aria-label': 'Screen size' });
+  const sync = () => {
+    slide.el.style.display = mode.value === 'fixed' ? '' : 'none';
+    const at = mode.value === 'profile' ? profile : mode.value, m = c?.inventory?.monitors?.[0];
+    now.textContent = at !== 'auto' && at !== 'full' ? '' : !c ? 'Each client uses the size of its own monitor. Without one, it is the size of the last monitor, or 1280 x 1024.'
+      : `On this client that is ${nice(automatic(at, c.lastMonitor))}. ${m ? `Its monitor: ${monitorName(m)}, ${m.width} x ${m.height}.` : c.lastMonitor ? 'No monitor is connected now, so the last one counts.' : 'The size of its monitor is not known yet.'}`;
+  };
+  mode.addEventListener('change', sync); sync();
+  return { el: h('div', { class: 'screensize' }, mode, slide.el, now), get value() { return { profile: '', fixed: slide.value }[mode.value] ?? mode.value; } };
+}
+
+// ownScreen lets one client differ from the screen size of a profile. at is the address of its VM or container.
+export function ownScreen(c, at, own, profile, refresh) {
+  const size = screenPicker(own, c, profile);
+  return panel('Screen on this client', h('div', { class: 'in' }, form([field('Screen size', size.el, 'Only this client uses what you choose here. It counts from the next start.')], async () => {
+    await api('PUT', `/clients/${c.id}/${at}/screen`, { screen: size.value }); toast('Screen size saved'); refresh();
+  })));
 }
 
 const nicModels = [['e1000e', 'Intel e1000e'], ['virtio', 'VirtIO (faster, needs driver)']];
@@ -23,7 +55,7 @@ const nicModels = [['e1000e', 'Intel e1000e'], ['virtio', 'VirtIO (faster, needs
 // network adapter; disks, from diskEditor; usb, from usbEditor; auto and mac, whether those can be set here; and hints.
 export function vmFields(v, o) {
   const cores = number(v.cores, { min: 1, max: o.maxCores || 512 }), mem = number(v.memoryMb, { min: 128, max: o.maxMemory || 4194304, step: 1 });
-  const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]), size = screenSlider(v.screen);
+  const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]), size = screenPicker(v.screen, o.client);
   const auto = o.auto ? check('Start this VM when the client starts', v.autoStart) : null, local = check('Clock in local time (for Windows)', v.localTime);
   const nics = h('div');
   const nicRow = n => {
@@ -37,7 +69,7 @@ export function vmFields(v, o) {
   return {
     els: [
       panel('System', h('div', { class: 'in' }, field('Processor cores', cores, o.coresHint), field('Memory (MB)', mem, o.memoryHint), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
-      panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
+      panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. With several monitors, the largest one counts. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
       o.disks.el, o.identity, o.usb.el,
       panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => { nicRow({ adapter: o.adapters[0][0], model: 'e1000e', mac: '' }); o.mark(); })))],
     get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: [...nics.children].map(r => r.read()) }),
@@ -59,7 +91,7 @@ export async function deleteVM(c, v, refresh, done) {
 // ---- VM profiles ----
 
 export const adapters = [['boot', 'The client network'], ['other', 'Another adapter, if the client has one']];
-const fresh = { cores: 4, memoryMb: 4096, firmware: 'uefi', screen: '1280x800', localTime: false, autoStart: false, disks: [{ id: 'cd0', cdrom: true }], nics: [{ adapter: 'boot', model: 'e1000e' }] };
+const fresh = { cores: 4, memoryMb: 4096, firmware: 'uefi', screen: 'auto', localTime: false, autoStart: false, disks: [{ id: 'cd0', cdrom: true }], nics: [{ adapter: 'boot', model: 'e1000e' }] };
 
 // profileFrom makes a VM of a client fit for others. Its own drives stay out.
 export function profileFrom(c, v) {
@@ -113,7 +145,7 @@ export const profilesPage = {
         last = s;
         // The page is drawn again only when it looks different, so a button asks for the latest profile.
         const now = ({ id, run }) => () => { const x = last.profiles.find(y => y.id === id); if (x) run(x); };
-        const running = p => s.clients.filter(c => c.online && c.status?.vm?.vmId === p.id && c.status.vm.state !== 'stopped').length;
+        const running = p => s.clients.filter(c => runningVM(c, p.id)).length;
         swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'A VM profile is a VM that many clients can have. Each client gets its own copy of the settings, and with {id} in a disk\'s name also a disk of its own. A change here reaches all of them at the VM\'s next start.'),
           panel('VM profiles', table(['Name', 'Hardware', 'Drives', 'Clients', ''], s.profiles.map(p => h('tr', {},
             h('td', {}, h('strong', {}, p.name)),
@@ -133,6 +165,6 @@ export function profileNote(state, c, v, refresh, usb) {
   const disks = diskEditor(c, state, () => {}, refresh, { id: v.id, config: v.config, fixed: true });
   const p = state().profiles.find(x => x.id === v.id);
   return [h('div', { class: 'note' }, h('span', {}, 'This VM comes from a VM profile on the server, so its hardware is changed there, for all clients that have it.'), p ? button('Edit VM profile', () => editProfile(state, p, refresh), 'primary') : null),
-    panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], ['Screen size', nice(v.config.screen)],
-      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac))) : 'None']]))), disks.el, usb.el];
+    panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], 
+      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac))) : 'None']]))), p ? ownScreen(c, `vms/${v.id}`, v.ownScreen, p.config.screen || '1280x1024', refresh) : null, disks.el, usb.el].filter(Boolean);
 }
