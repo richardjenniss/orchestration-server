@@ -14,17 +14,19 @@ export function bulkDialog(s, ids, refresh, action = 'boot') {
   const what = select(action, actions), choice = select('local', bootChoices(s)), time = select('next', [['next', 'Next start only'], ['every', 'Every start']]);
   const vm = check('Also start the VM each time the client starts', true), restart = check('Restart the clients now', true), wake = check('Turn on clients that are off (Wake-on-LAN)', true);
   const force = check('Stop a VM that does not shut down within 3 minutes', false), gap = number(2, { min: 0, max: 600 });
-  const rows = { choice: field('Boot', choice), time: field('When', time), vm: field('VM', vm), now: field('Now', restart), off: field('If off', wake), force: field('Running VMs', force, 'Like pulling the plug: unsaved work is lost. Without this, such a client is left alone and you can try again.') };
+  const profiles = (s.profiles || []).map(p => ['vm:' + p.id, `VM profile ${p.name}`]), which = select('', [['', 'The usual VM of each client'], ...profiles]);
+  const rows = { which: field('VM to start', which, 'A client without the chosen profile gets it. What the client boots stays as it is.'), choice: field('Boot', choice), time: field('When', time), vm: field('VM', vm), now: field('Now', restart), off: field('If off', wake), force: field('Running VMs', force, 'Like pulling the plug: unsaved work is lost. Without this, such a client is left alone and you can try again.') };
   const sync = () => {
     const a = what.value, boot = a === 'boot', starts = a === 'restart' || (boot && restart.input.checked);
-    const on = { choice: boot, time: boot, vm: boot && /^(qemu-hypervisor$|vm:)/.test(choice.value), now: boot, off: starts, force: starts || a === 'poweroff' || a === 'vm-shutdown' };
+    const swap = a === 'vm-start' && which.value;
+    const on = { which: a === 'vm-start' && profiles.length, choice: boot, time: boot, vm: boot && /^(qemu-hypervisor$|vm:)/.test(choice.value), now: boot, off: starts, force: starts || swap || a === 'poweroff' || a === 'vm-shutdown' };
     for (const k in rows) rows[k].style.display = on[k] ? '' : 'none';
   };
-  for (const x of [what, choice, restart.input]) x.addEventListener('change', sync);
+  for (const x of [what, which, choice, restart.input]) x.addEventListener('change', sync);
   sync();
-  const body = () => ({ groups: [], clients: ids, action: what.value, choice: what.value === 'boot' ? choice.value : '', every: time.value === 'every', startVm: rows.vm.style.display !== 'none' && vm.input.checked,
+  const body = () => ({ groups: [], clients: ids, action: what.value, choice: { boot: choice.value, 'vm-start': which.value }[what.value] || '', every: time.value === 'every', startVm: rows.vm.style.display !== 'none' && vm.input.checked,
     restart: restart.input.checked, wake: wake.input.checked, force: rows.force.style.display !== 'none' && force.input.checked, gap: Number(gap.value) });
-  const ask = form([field('Command', what), rows.choice, rows.time, rows.vm, rows.now, rows.off, rows.force, field('Pause between clients', gap, 'In seconds. Keeps many clients from loading everything at the same moment.')], async () => {
+  const ask = form([field('Command', what), rows.which, rows.choice, rows.time, rows.vm, rows.now, rows.off, rows.force, field('Pause between clients', gap, 'In seconds. Keeps many clients from loading everything at the same moment.')], async () => {
     const b = body(), plan = await api('POST', '/bulk/plan', b), can = plan.items.filter(i => !i.error), no = plan.items.length - can.length;
     b.clients = can.map(i => i.client);
     const back = button('Back', () => d.querySelector('.in').replaceChildren(ask));

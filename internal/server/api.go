@@ -326,6 +326,8 @@ type stateView struct {
 	Builtins   []BuiltinCommand `json:"builtinCommands"`
 	GLPI       glpiView         `json:"glpi"`
 	Linux      linuxView        `json:"linux"`
+	VirtIO     VirtIOView       `json:"virtio"`
+	Domains    []domainServer   `json:"domains"`
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
 	Schedules  []scheduleView   `json:"schedules"`
@@ -397,7 +399,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
@@ -407,6 +409,8 @@ func (s *Server) view() stateView {
 		v.ApplyError = s.bootErr
 	}
 	s.applyMu.Unlock()
+	v.VirtIO.ISO, v.VirtIO.Version = s.virtio()
+	v.VirtIO.Download = s.virtioGet.view()
 	for _, c := range st.Clients {
 		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
@@ -446,7 +450,7 @@ func (s *Server) view() stateView {
 		v.Storages = append(v.Storages, sv)
 	}
 	for _, a := range st.Answers {
-		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, KeyMode: a.Options.KeyMode, Updated: a.Updated})
+		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, KeyMode: a.Options.KeyMode, Server: a.Options.Server, Updated: a.Updated})
 	}
 	return v
 }
@@ -550,6 +554,7 @@ func (s *Server) api() http.Handler {
 		}
 		if s.save(w, func(st *State) error {
 			st.dropBitLockerKeys(id)
+			st.dropDomains(id)
 			st.leaveGroups(id)
 			st.dropExceptions(id)
 			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
@@ -803,7 +808,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 				return errors.New("that VM does not exist any more")
 			}
 			if r.Profile {
-				return errors.New("this VM comes from a profile. Change it there")
+				return errProfileVM
 			}
 			if err := validateVM(st, c, r.Config, in.VM); err != nil {
 				return err

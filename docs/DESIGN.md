@@ -206,10 +206,56 @@ by itself.
 
 Limits:
 
-- The drive needs 32 GB or more. Drives behind Intel VMD (RST or RAID mode) are refused, because Windows has no
-  driver for them on its ISO. Turn VMD off in the BIOS setup.
+- The drive needs 32 GB or more. Drives behind Intel VMD (RST or RAID mode) are refused unless the answer file adds
+  drivers, because Windows has none for them on its ISO.
 - The script replaces Setup's own pages, so Microsoft's hardware requirements (TPM, processor) are not checked.
 - While Windows runs, the server has no console for that client.
+
+### Drivers
+
+Setup runs in a VM, so a driver is not loaded there. It is added to the new Windows with DISM, before its first start on
+the real hardware. That needs drivers with an `.inf` file. The agent reads the chosen folders of the driver ISOs over
+the network, and puts them on a second CD together with the answer file. Each driver's result is read from DISM's log. One
+that Windows refuses is reported and does not stop the installation.
+
+The VirtIO drivers come from the `virtio-win` ISO of the Fedora project. The server downloads it to a storage once, and
+takes only the folders for the Windows version that is installed.
+
+With **the pause**, Setup's script waits before it touches the drive, until a certain file appears on a CD. When the
+administrator continues, the agent changes the CD of the running VM for one with the chosen drivers and this file.
+
+**Prepare for VirtIO** is for a Windows that was installed without these drivers and runs in the VM from a SATA drive:
+
+1. The Windows agent installs the drivers with `pnputil`.
+2. The client's agent plugs an empty VirtIO drive of 64 MB into the VM. Windows then sets up the storage driver for
+   it, which makes it start early. The PC reports when that is the case. The test drive has the same device ID as
+   the VM's real drives (1af4:1001), because Windows only starts from a kind of device that it has used before.
+3. The test drive is removed, and the server changes the drives of the VM to VirtIO. That counts from its next start.
+
+If a step fails, the VM stays on SATA. An agent that is set up in a Windows inside the VM belongs to that client,
+because the firmware of the VM reports the UUID from the VM's settings.
+
+### Windows Server
+
+`internal/winserver` has the options, checks and PowerShell scripts for roles. Windows gets its roles after it has set
+itself up, from the Windows agent in up to three jobs: the features, the domain, and the settings of the roles. The server
+restarts in between. A script asks for that by ending with exit code 3010. Each step can run again without harm, and reports
+what it did. One that fails doesn't stop the others.
+
+- **Passwords** for the domain, for repairs and for RADIUS are entered for each installation and are not in the answer
+  file. The server keeps them until the last job has ended, in its state. They reach the PC in the environment of the
+  job, so they are in no script, log or file there.
+- **DNS.** A new domain controller is its own DNS server. BIND on this server forwards questions about the domain to it, so
+  that every client finds it, and keeps a list of these domains under **Network**.
+- **DHCP** is refused on the client network, where this server does it. The role is only bound to the chosen other adapter.
+- **The feature list** in `internal/winserver/data/features.json` comes from the package descriptions
+  (`Windows\servicing\Packages\*.mum`) in the ISO of Windows Server 2025. Those that only the edition with a desktop
+  has are marked.
+- **More roles later.** The Windows agent reports the domain that the server is in. Roles that are entered in the domain
+  then need an account of a domain administrator, because the server's own account has no rights for that.
+- **NPS** gets its RADIUS clients and is registered in the domain. No policy is made that lets anyone in. In a test,
+  Server 2025 build 26100.1742 without updates accepted MS-CHAP v2 sign-ins with a wrong password, with its own policies too.
+- The hardening commands are for Windows 10 and 11 and are refused on servers.
 
 ## Linux on a client's own drive
 
@@ -310,7 +356,10 @@ client goes its own way, a few seconds after the one before it, and gets its own
   administrator allowed to stop it. Installations, tests, backups, restores and iSCSI connections are never interrupted.
 - People who are signed in to a PC with an agent get the usual minute.
 - "Done" means that the client was seen again: it connected, or it asked this server for the start of its own system and did not
-  come back as the hypervisor within 90 seconds. Without a sign of life for 15 minutes it counts as failed.
+  come back as the hypervisor within 90 seconds. Without a sign of life for 15 minutes it counts as failed. When the command
+  also starts a VM, "done" means that this VM runs.
+- **Start VM** starts the usual VM of each client, or that of a VM profile. That needs no restart and leaves the boot choice
+  alone. Clients without the profile get it, and another VM that runs shuts down first.
 - "Its own system" is the client's main local drive. That is set in its boot menu, or found: what it starts anyway, what was
   installed from here, or the only drive with a system.
 - The list of commands is kept in memory. A restart of the server ends a command between two clients.
