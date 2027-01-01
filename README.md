@@ -97,8 +97,11 @@ by the Center for Internet Security, and are no proof of compliance.
 | Network map | The switch, with a line and the Mbps to each client and to this server. Lines turn amber from 70% and red from 90%, which you can change. The clients report their own traffic, so this works with every switch. Add a switch or router over SNMP to see its ports, errors, other devices and, once you choose the port to your router, the internet traffic. |
 | Hardware list | Everything Linux finds on a client, and the Windows product key built into the PC, if it has one. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
-| Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
+| Drive backup | A client's drive, or a disk of its VM that is a file or on a SAN, to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
 | Drive restore | A backup back to a drive of the same or another client, after you confirm the drive. |
+| Schedules | Backs up the drives and VM disks of chosen clients or groups, or this server's settings, every day, week or month. Turns clients on for it and off again, checks every backup, and keeps as many as you choose. |
+| Virus scan | ClamAV checks the drives of clients from our Linux, where a virus can't hide, or Microsoft Defender checks them in the running Windows. At once or regularly. Infected files are reported, or put into quarantine or deleted by themselves if you choose that. |
+| Health | The server and each client are checked for known flaws in the firmware and processor, weak BIOS settings, failing drives, memory errors and heat: **Good**, **Needs attention** or **Act now**. Firmware updates from fwupd.org are shown and installed only when you press **Install**. |
 | Boot menu | What a client starts, every time or only the next time: the hypervisor, one of its own drives, an entry of its UEFI firmware, a USB drive, or iSCSI storage. If its own system can't be started, the hypervisor starts instead. |
 | Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
 | Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |
@@ -166,7 +169,8 @@ A change to the profile reaches all its clients, at the next start of the VM.
 
 ## Backing up and restoring drives
 
-Open **Backup** on the client. The VM must be stopped.
+Open **Backup** on the client. The VM must be stopped, except for a disk of the VM that is a file or on a SAN: that one
+can be backed up while the VM runs, and the copy is like the disk after a power cut.
 
 On a PC that runs Windows with the agent, this works too: the server restarts it into the hypervisor, starts the
 backup or restore, and restarts it into Windows when that is done. People who are signed in have one minute to save
@@ -197,6 +201,19 @@ that flag where it can, but copying the file can set it again.
 
 In Hyper-V, choose a Generation 2 virtual machine for a drive that starts with UEFI, and Generation 1 for one that
 starts with BIOS. The web interface shows the right one next to the backup.
+
+### Regularly
+
+Under **Schedules** on the server, choose the clients or groups, the storage and the time. At that time the server
+
+1. turns on the clients that are off, restarts PCs that run Windows or Linux into the hypervisor, and shuts VMs down,
+2. copies the drives, a few clients at once, and reads each copy again to check it,
+3. deletes the oldest copies beyond the number you want to keep, and
+4. leaves each client as it was: off, in its own system, or with its VM running.
+
+PCs are restarted only while nobody is signed in. Waking a client needs Wake-on-LAN in its BIOS setup. Choose your time
+zone at the bottom of the page first. Under **Notifications** the server can email you when a backup fails. **Run now** starts a
+schedule right away.
 
 ## Installing the server on a local drive
 

@@ -443,7 +443,7 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 			log.Print("hwclock: ", err)
 		}
 	}
-	if s.save(w, func(st *State) error { st.TimeZone = in.Zone; return nil }) {
+	if s.save(w, func(st *State) error { st.TimeZone = in.Zone; st.resetDue(); return nil }) {
 		writeJSON(w, map[string]bool{"ok": true})
 	}
 }

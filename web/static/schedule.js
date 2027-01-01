@@ -1,0 +1,133 @@
+// The Schedules tab of the server: what runs regularly, and how it went.
+import { h, api, toast, sentence, bytes, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { targetPicker, count } from './groups.js';
+import { clockPanel } from './mail.js';
+import { jobOf } from './client.js';
+
+const kinds = { drives: 'Back up drives of clients', settings: 'Back up the settings of this server', scan: 'Virus scan of clients' };
+const creates = { drives: 'New drive backup', settings: 'New settings backup', scan: 'New virus scan' };
+const methods = { '': 'Automatic: VHDX for Windows, partclone for everything else', 'qemu-img': 'qemu-img: one VHDX file, for Hyper-V and Windows', partclone: 'partclone: fast and small, one file per partition', dd: 'dd: exact copy of every byte, compressed' };
+const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], week = [1, 2, 3, 4, 5, 6, 0];
+const states = { waiting: 'Waiting', running: 'Running', passed: 'OK', failed: 'Failed', canceled: 'Canceled', skipped: 'Skipped' };
+const grid = (heads, rows, empty) => table(heads, rows.map(r => h('tr', {}, r.map(x => h('td', {}, x)))), empty);
+const inZone = (s, t) => new Date(t).toLocaleString([], { timeZone: s.timeZone || 'UTC', dateStyle: 'medium', timeStyle: 'short' });
+const word = x => h('span', { class: x.state === 'failed' ? 'fail' : x.state === 'passed' ? 'ok' : '' }, states[x.state] || x.state);
+
+const often = w => ({ day: 'Every day', week: `Every ${week.filter(d => w.days.includes(d)).map(d => days[d]).join(', ')}`, month: `Every month on day ${w.day}` })[w.every] + ` at ${w.at}`;
+function targetText(s, x) {
+  const t = x.targets;
+  return [...(t.groups || []).map(id => s.groups.find(g => g.id === id)?.name).filter(Boolean), ...(t.clients || []).map(id => s.clients.find(c => c.id === id)?.name).filter(Boolean)].join(', ') || 'No clients';
+}
+
+function whenFields(w) {
+  const every = select(w.every, [['day', 'Every day'], ['week', 'Every week'], ['month', 'Every month']]), at = h('input', { type: 'time', value: w.at, required: true });
+  const boxes = week.map(d => { const c = check(days[d], w.days?.includes(d)); c.day0 = d; return c; }), day = number(w.day || 1, { min: 1, max: 31 });
+  const onDays = field('On', h('div', { class: 'grid' }, boxes)), onDay = field('Day of the month', day, 'In shorter months it runs on the last day.');
+  const show = () => { onDays.hidden = every.value !== 'week'; onDay.hidden = every.value !== 'month'; };
+  every.addEventListener('change', show); show();
+  return { rows: [field('How often', every), onDays, onDay, field('Time', at)],
+    get value() { return { every: every.value, days: boxes.filter(b => b.input.checked).map(b => b.day0), day: Number(day.value), at: at.value.slice(0, 5) }; } };
+}
+
+// scanFields are shared with a scan that runs once.
+export function scanFields(s, x) {
+  const pick = targetPicker(s, x.targets), engine = select(x.engine, [['clamav', 'ClamAV, from our Linux'], ['defender', 'Microsoft Defender, in the running Windows']]), deep = select(x.thorough ? '1' : '', [['', 'Quick: the places that viruses use'], ['1', 'Full: every file']]);
+  const hint = h('div', { class: 'hint' }), wake = check('Turn on clients that are off, and turn them off again afterwards', x.wake), hours = number(x.signedHours, { min: 0, max: 72 }), par = number(x.parallel, { min: 1, max: 50 });
+  const wait = field('Wait for people to sign out (hours)', hours, 'If somebody is still signed in after this time, that PC is not scanned.');
+  const show = () => {
+    wait.hidden = engine.value !== 'clamav';
+    hint.textContent = engine.value === 'clamav' ? 'A PC restarts into our Linux for the scan and back afterwards, and a VM is shut down and started again, so a virus can\'t hide. Needs a client with at least 4 GB of memory.'
+      : 'Nothing restarts, and people can keep working. Needs the Windows agent. Defender decides by itself what to do with a virus, and reports it here.';
+  };
+  engine.addEventListener('change', show); show();
+  return { rows: [field('Clients', pick.el), field('Scanner', h('div', {}, engine, hint)), field('Files', deep), field('If a client is off', wake), wait, field('Clients at the same time', par)],
+    get value() { return { targets: pick.value, engine: engine.value, thorough: !!deep.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) }; } };
+}
+
+function edit(s, x, kind, refresh) {
+  const isNew = !x;
+  x ||= { kind, name: { settings: 'Settings', scan: 'Virus scan' }[kind] || '', engine: 'clamav', thorough: false, when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
+  const name = text(x.name, { maxlength: 60, required: true, placeholder: 'Weekly backup' }), on = check('Runs by itself', !x.off), w = whenFields(x.when);
+  const stores = s.storages.filter(t => t.use !== 'files');
+  const storage = select(x.storage || stores[0]?.id, stores.map(t => [t.id, t.name])), keep = number(x.keep, { min: 1, max: 1000 });
+  const rows = [field('Name', name)];
+  let body = () => ({});
+  if (x.kind === 'drives') {
+    const pick = targetPicker(s, x.targets), drives = select(x.drives, [['all', 'All internal drives'], ['system', 'Only the drives with an operating system'], ['none', 'None, only disks of VMs']]), method = select(x.method, Object.entries(methods));
+    const vms = check('Also back up the disks of VMs that are files or on a NAS or SAN', x.vmDisks);
+    const wake = check('Turn on clients that are off, and turn them off again afterwards', x.wake), hours = number(x.signedHours, { min: 0, max: 72 }), par = number(x.parallel, { min: 1, max: 50 });
+    rows.push(field('Clients', pick.el), field('Drives', drives, 'USB drives are never included. A VM on the client is shut down while its drives are copied, and started again.'), field('Disks of VMs', vms, 'The VM keeps running. The copy shows the disk as it was when the backup began, as after a power cut. The automatic method makes a VHDX file of it.'), field('Method', method), field('If a client is off', wake),
+      field('Wait for people to sign out (hours)', hours, 'A PC that runs Windows or Linux restarts into the hypervisor for the backup and back afterwards, but only while nobody is signed in. If somebody still is after this time, the backup of that PC fails.'),
+      field('Clients at the same time', par));
+    body = () => ({ targets: pick.value, drives: drives.value, vmDisks: vms.input.checked, method: method.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) });
+  } else if (x.kind === 'scan') {
+    const sc = scanFields(s, x);
+    rows.push(...sc.rows); body = () => sc.value;
+  } else {
+    const pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: x.hasPassword ? 'Unchanged' : '' }), none = x.hasPassword ? check('Save without a password from now on', false) : null;
+    rows.push(field('Password of the backup', h('div', {}, pass, none), 'With a password the file is encrypted, and it includes the saved BitLocker keys. Without one it leaves them out.'));
+    body = () => ({ targets: {}, password: none?.input.checked ? '' : pass.value || (x.hasPassword ? '(unchanged)' : '') });
+  }
+  if (x.kind !== 'scan') rows.push(field('Write to', storage, stores.length ? '' : h('span', {}, 'Add a storage for backups under ', h('a', { href: '#server/storage' }, 'Storage'), ' first.')),
+    field('Backups to keep', keep, x.kind === 'drives' ? 'For each drive. The oldest is deleted only after a new one was written and checked.' : 'The oldest is deleted only after a new one was written and checked.'));
+  rows.push(...w.rows, field('Active', on));
+  const d = modal(isNew ? kinds[x.kind] : `Schedule ${x.name}`, form(rows, async () => {
+    await api(isNew ? 'POST' : 'PUT', '/schedules' + (isNew ? '' : '/' + x.id), { kind: x.kind, name: name.value, off: !on.input.checked, when: w.value, ...(x.kind === 'scan' ? {} : { storage: storage.value, keep: Number(keep.value) }), ...body() });
+    d.close(); toast('Schedule saved'); refresh();
+  }, 'Save schedule', [button('Cancel', () => d.close())]));
+  name.focus();
+}
+
+const act = (f, done, refresh) => async () => { try { await f(); toast(done); } catch (e) { toast(e.message, true); } refresh(); };
+
+function runRows(s, r) {
+  return r.items.map(i => {
+    const c = s.clients.find(x => x.id === i.client), j = c && i.job && i.state === 'running' ? jobOf(c) : null;
+    const live = j && j.id === i.job && j.state === 'running';
+    return [i.client ? h('a', { href: `#client/${i.client}/summary` }, `${i.client} (${i.clientName})`) : 'Server', i.name || '',
+      live ? meter(j.step || 'Starting', `${j.percent.toFixed(0)}%`, j.percent / 100) : word(i),
+      h('div', {}, i.error ? sentence(i.error) : i.note || i.file || i.detail || '', i.found?.length ? h('div', {}, h('a', { href: '#server/virus', class: 'fail' }, count(i.found.length, 'infected file'))) : null, (i.notes || []).map(n => h('div', { class: 'muted' }, sentence(n))), i.bytes ? h('span', { class: 'muted' }, ` ${bytes(i.bytes)}`) : null), i.seconds ? duration(i.seconds) : ''];
+  });
+}
+
+const part = r => ({ scan: '', act: 'File', settings: '' })[r.kind] ?? 'Drive';
+export function runPanel(s, r, refresh) {
+  return panel(`${r.name}, running since ${when(r.started)}`, grid(['Client', part(r), 'State', 'Details', 'Took'], runRows(s, r)),
+    button('Cancel', async () => {
+      if (!await confirmBox(`Cancel ${r.name}`, (r.kind === 'drives' ? 'The backup that is being written is deleted. Finished ones stay. ' : '') + 'The clients go back to what they ran before.', 'Cancel the run', true)) return;
+      act(() => api('POST', `/runs/${r.id}/cancel`), 'Canceling', refresh)();
+    }, 'danger'));
+}
+
+export function showRun(s, r) {
+  modal(`${r.name}, ${when(r.started)}`, h('div', { class: 'in' }, r.error ? h('p', { class: 'fail' }, sentence(r.error)) : null, r.items.length ? grid(['Client', part(r), 'State', 'Details', 'Took'], runRows(s, r)) : null));
+}
+
+export const schedulePage = {
+  open(el, { refresh, swap }) {
+    let now; // swap keeps old buttons while nothing visible changed
+    return {
+      update(s) {
+        now = s;
+        const runs = [...s.runs].reverse(), last = x => runs.find(r => r.schedule === x.id && r.state !== 'running'), busy = x => runs.some(r => r.schedule === x.id && r.state === 'running');
+        const clock = { ...s, host: { ...s.host, time: new Date(Math.floor(new Date(s.host.time) / 60000) * 60000) } };
+        swap(el,
+          s.mail ? null : h('div', { class: 'note' }, h('span', {}, 'This server can email you when a backup fails. Set it up under ', h('a', { href: '#server/mail' }, 'Notifications'), '.')),
+          runs.filter(r => r.state === 'running').map(r => runPanel(s, r, refresh)),
+          panel('Schedules', grid(['Name', 'What', 'When', 'Next time', 'Last result', ''], s.schedules.map(x => {
+            const l = last(x);
+            return [h('strong', {}, x.name), h('div', {}, kinds[x.kind], x.kind !== 'settings' ? h('div', { class: 'muted' }, targetText(s, x)) : null), often(x.when), x.off ? 'Off' : inZone(s, x.due),
+              l ? h('div', {}, word(l), h('div', { class: 'muted' }, when(l.ended))) : 'Has not run yet',
+              h('div', { class: 'chips' }, button('Run now', act(() => api('POST', `/schedules/${x.id}/run`), 'Started', refresh), '', { disabled: busy(x), 'data-k': 'run' + x.id }),
+                button('Edit', () => edit(now, now.schedules.find(y => y.id === x.id), x.kind, refresh), '', { 'data-k': 'edit' + x.id }),
+                button('Delete', async () => {
+                  if (await confirmBox(`Delete the schedule ${x.name}`, 'The backups that it made stay on the storage.', 'Delete schedule', true)) act(() => api('DELETE', `/schedules/${x.id}`), 'Schedule deleted', refresh)();
+                }, 'danger', { 'data-k': 'del' + x.id }))];
+          }), 'Nothing runs regularly yet.'), ...Object.entries(creates).map(([k, t]) => button(t, () => edit(now, null, k, refresh), '', { 'data-k': 'new-' + k }))),
+          panel('History', grid(['Started', 'Name', 'Result', 'Details', ''], runs.filter(r => r.state !== 'running').map(r => [when(r.started), r.name + (r.manual ? ' (by hand)' : ''), word(r),
+            r.error ? sentence(r.error) : count(r.items.filter(i => i.state === 'passed').length, 'item') + ' done', r.items.length ? button('Details', () => showRun(now, r), '', { 'data-k': 'show' + r.id }) : '']), 'Nothing has run yet.')),
+          clockPanel(clock, refresh));
+      },
+    };
+  },
+};

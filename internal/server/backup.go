@@ -121,6 +121,8 @@ type backupRequest struct {
 	File    string `json:"file"`
 	Method  string `json:"method"`
 	Command string `json:"command"`
+
+	schedule string // the schedule that asks for it. Then the backup is checked
 }
 
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
@@ -146,11 +148,20 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 	if c == nil || c.Inventory == nil {
 		return nil, errors.New("this client has no hardware inventory yet")
 	}
-	i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Drive && !d.BootDrive })
-	if i < 0 {
-		return nil, errors.New("choose a drive to back up. Refresh the hardware if it is missing")
+	vd, name, err := s.vmDisk(st, c, in.Drive)
+	if err != nil {
+		return nil, err
 	}
-	name := diskName(c.Inventory.Disks[i])
+	source := in.Drive
+	if vd != nil {
+		source = proto.VMDiskDevice
+	} else {
+		i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Drive && !d.BootDrive })
+		if i < 0 {
+			return nil, errors.New("choose a drive to back up. Refresh the hardware if it is missing")
+		}
+		name = diskName(c.Inventory.Disks[i])
+	}
 	targets := s.backupTargets(st, c)
 	k := slices.IndexFunc(targets, func(t BackupTarget) bool { return t.ID == in.Target })
 	if k < 0 {
@@ -167,12 +178,18 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 	case command == "" || len(command) > 4000:
 		return nil, errors.New("enter the backup command")
 	}
-	req := proto.StartBackup{ID: randomHex(8), Source: in.Drive, Device: t.device, Dir: t.Dir, File: in.File, Command: command,
-		Method: in.Method, Client: c.Name, Drive: name, Time: time.Now()}
-	return &driveJob{cmd: proto.CmdBackup, what: "Start backup of " + name, storage: t.storage, write: true,
-		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+	req := proto.StartBackup{ID: randomHex(8), Source: source, Device: t.device, Dir: t.Dir, File: in.File, Command: command,
+		Method: in.Method, Client: c.Name, Drive: name, Time: time.Now(), Schedule: in.schedule}
+	if in.schedule != "" {
+		req.Check, req.ClientID = true, id
+	}
+	if vd != nil {
+		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd}
+	}
+	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Start backup of " + name, storage: t.storage, write: true,
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req },
-		plan: strings.ReplaceAll(strings.ReplaceAll(command, t.Dir+"/"+in.File, "{target}"), in.Drive, "{source}")}, nil
+		plan: strings.ReplaceAll(strings.ReplaceAll(command, t.Dir+"/"+in.File, "{target}"), source, "{source}")}, nil
 }
 
 // rememberBackup keeps the choices for the next time.
@@ -311,13 +328,26 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 	if c == nil || c.Inventory == nil {
 		return nil, errors.New("this client has no hardware inventory yet")
 	}
-	i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Drive && !d.BootDrive })
-	if i < 0 {
-		return nil, errors.New("choose the drive to restore to. Refresh the hardware if it is missing")
+	vd, name, err := s.vmDisk(st, c, in.Drive)
+	if err != nil {
+		return nil, err
 	}
-	disk := c.Inventory.Disks[i]
-	if disk.SizeBytes != in.DriveBytes || disk.Model != in.DriveModel {
-		return nil, errors.New("another drive is connected in that place now. Choose the drive again")
+	source := in.Drive
+	if vd != nil {
+		source = proto.VMDiskDevice
+		if name != in.DriveModel {
+			return nil, errors.New("the VM has another disk in that place now. Choose the disk again")
+		}
+	} else {
+		i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Drive && !d.BootDrive })
+		if i < 0 {
+			return nil, errors.New("choose the drive to restore to. Refresh the hardware if it is missing")
+		}
+		disk := c.Inventory.Disks[i]
+		if disk.SizeBytes != in.DriveBytes || disk.Model != in.DriveModel {
+			return nil, errors.New("another drive is connected in that place now. Choose the drive again")
+		}
+		name = diskName(disk)
 	}
 	targets := s.backupTargets(st, c)
 	k := slices.IndexFunc(targets, func(t BackupTarget) bool { return t.ID == in.From })
@@ -335,9 +365,11 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 	case command == "" || len(command) > 4000:
 		return nil, errors.New("enter the restore command")
 	}
-	req := proto.StartRestore{ID: randomHex(8), Target: in.Drive, TargetLen: in.DriveBytes, Device: t.device, Dir: t.Dir, File: in.File, Command: command}
-	name := diskName(disk)
-	return &driveJob{cmd: proto.CmdRestore, what: "Start restore of " + in.File + " to " + name, storage: t.storage,
-		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+	req := proto.StartRestore{ID: randomHex(8), Target: source, TargetLen: in.DriveBytes, Device: t.device, Dir: t.Dir, File: in.File, Command: command}
+	if vd != nil {
+		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd}
+	}
+	return &driveJob{cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Start restore of " + in.File + " to " + name, storage: t.storage,
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req }}, nil
 }

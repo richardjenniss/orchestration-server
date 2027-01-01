@@ -114,15 +114,27 @@ type storageWriter struct {
 //	if _, err := io.Copy(w, src); err != nil { return err }
 //	return w.Commit()
 func (s *Server) createFile(id, p string, size int64, replace bool) (*storageWriter, error) {
+	if st := s.store.Get().storage(id); st != nil && !st.forFiles() {
+		return nil, fmt.Errorf("storage %q is only for backups", st.Name)
+	}
+	return s.newFile(id, p, size, replace)
+}
+
+// createBackupFile is createFile for a storage that is for backups.
+func (s *Server) createBackupFile(id, p string, size int64) (*storageWriter, error) {
+	if st := s.store.Get().storage(id); st != nil && !st.forBackups() {
+		return nil, fmt.Errorf("storage %q is not for backups", st.Name)
+	}
+	return s.newFile(id, p, size, false)
+}
+
+func (s *Server) newFile(id, p string, size int64, replace bool) (*storageWriter, error) {
 	if err := checkFilePath(p); err != nil {
 		return nil, err
 	}
 	st := s.store.Get().storage(id)
 	if st == nil {
 		return nil, errors.New("that storage is not there any more")
-	}
-	if !st.forFiles() {
-		return nil, fmt.Errorf("storage %q is only for backups", st.Name)
 	}
 	if l := s.storage.Live(id); !l.Online {
 		return nil, fmt.Errorf("storage %q is not available: %s", st.Name, l.Error)

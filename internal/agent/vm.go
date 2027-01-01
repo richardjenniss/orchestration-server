@@ -353,7 +353,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		if err = v.attach(&cfg); err == nil {
 			break
 		}
-		if i > 5 && v.pid() == 0 || i > 100 {
+		if i > 25 && v.pid() == 0 || i > 100 {
 			if t := strings.TrimSpace(readFile(logf)); t != "" {
 				return fmt.Errorf("QEMU did not start: %s", startError(t, in.Sources))
 			}

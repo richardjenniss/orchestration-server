@@ -438,12 +438,20 @@ func bitlockerKey(s string) string {
 
 // unlock opens a BitLocker volume with the first key that fits.
 func unlock(ctx context.Context, dev, name string, keys []string) bool {
+	return unlockVolume(ctx, dev, name, keys, false)
+}
+
+func unlockVolume(ctx context.Context, dev, name string, keys []string, write bool) bool {
+	args := []string{"open", "--type", "bitlk", "--key-file", "-", dev, name}
+	if !write {
+		args = append(args, "--readonly")
+	}
 	for _, k := range keys {
 		k = bitlockerKey(k)
 		if k == "" || strings.ContainsAny(k, "\r\n") {
 			continue
 		}
-		cmd := exec.CommandContext(ctx, "cryptsetup", "open", "--type", "bitlk", "--readonly", "--key-file", "-", dev, name)
+		cmd := exec.CommandContext(ctx, "cryptsetup", args...)
 		cmd.Stdin = strings.NewReader(k)
 		if cmd.Run() == nil {
 			run(ctx, "udevadm", "settle", "--timeout=10")

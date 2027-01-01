@@ -28,7 +28,10 @@ function restoreCommand(b) {
 }
 const quote = p => /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
 const hasWindows = d => d.partitions.some(p => p.fsType === 'ntfs' || p.fsType === 'BitLocker');
-const driveLabel = d => `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
+// A disk of the VM that is a file or block storage stands in the lists like a drive.
+const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: 'vm-' + d.id, model: d.label, vm: true, sizeBytes: 0, partitions: [] }));
+const sourceOf = d => d.vm ? '/dev/nbd0' : quote(d.path);
+const driveLabel = d => d.vm ? d.model : `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
 const targetLabel = t => t.name + (t.drive ? ' (plugged into the client)' : '');
 const base = p => p.split('/').pop();
 
@@ -83,7 +86,7 @@ function saveForm(c, job, drives, refresh) {
   const target = h('select'), hint = h('div', { class: 'hint' }), file = text('', { class: 'mono' }), cmd = h('textarea', { class: 'mono', rows: 3, spellcheck: 'false' }), note = h('div');
   const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
   const pickedDrive = () => drives.find(d => d.path === drive.value), pickedTarget = () => c.backupTargets.find(t => t.id === target.value);
-  const paths = () => ({ source: quote(drive.value), target: `${pickedTarget()?.dir || '/mnt/target'}/${file.value}` });
+  const paths = () => ({ source: sourceOf(pickedDrive()), target: `${pickedTarget()?.dir || '/mnt/target'}/${file.value}` });
   const fill = () => {
     const p = paths(), t = pickedTarget(), d = pickedDrive(), m = method.value;
     cmd.value = (tmpls[m] || methods[m].save).replaceAll('{source}', p.source).replaceAll('{target}', p.target);
@@ -91,7 +94,7 @@ function saveForm(c, job, drives, refresh) {
     note.replaceChildren(m === 'qemu-img' ? hyperV(file.value || 'file.vhdx') : '');
     hint.replaceChildren(...[!t ? h('span', {}, 'Add a share under ', h('a', { href: '#server/storage' }, 'Storage'), ', or plug a drive into the client.') : null,
       t?.problem ? sentence('Not available: ' + t.problem) : t?.free ? `${bytes(t.free)} free. ` : t?.drive ? `${bytes(t.size)} in total. ` : null,
-      t && !t.problem ? `The drive to back up has ${bytes(d.sizeBytes)}.` : null, t?.fsType === 'vfat' ? ' FAT32 can\'t hold files over 4 GB.' : null].filter(Boolean));
+      t && !t.problem && !d.vm ? `The drive to back up has ${bytes(d.sizeBytes)}.` : null, t?.fsType === 'vfat' ? ' FAT32 can\'t hold files over 4 GB.' : null].filter(Boolean));
   };
   const targets = () => {
     const was = target.value || plan.target;
@@ -106,20 +109,25 @@ function saveForm(c, job, drives, refresh) {
     method.value = plan.drive === d.path && methods[plan.method] ? plan.method : hasWindows(d) || !d.partitions.length ? 'qemu-img' : 'partclone';
   };
   pickMethod(); nameFile(); targets(); fill();
-  drive.addEventListener('change', () => { pickMethod(); nameFile(); targets(); fill(); });
+  drive.addEventListener('change', () => { pickMethod(); nameFile(); targets(); fill(); allow(); });
   method.addEventListener('change', () => { file.value = file.value.replace(/\.(vhdx|img(\.zst|\.gz)?)$/i, '') + methods[method.value].ext; fill(); });
   target.addEventListener('change', fill); file.addEventListener('input', fill);
   // An edited command keeps following the choices above it.
   cmd.addEventListener('input', () => { const p = paths(); tmpls[method.value] = cmd.value.replaceAll(p.target, '{target}').replaceAll(p.source, '{source}'); });
-  const why = blocked(c, job, 'A copy of a drive that is in use would be damaged.');
-  const win = winOnly(c);
+  const whyBox = h('p', { class: 'muted' }), win = winOnly(c);
+  const allow = () => {
+    const vm = pickedDrive().vm && vmBusy(c), why = vm ? '' : blocked(c, job, 'A copy of a drive that is in use would be damaged.');
+    whyBox.textContent = why || (vm ? 'The VM keeps running. The copy shows the disk as it was when the backup began, as after a power cut.' : '');
+    whyBox.hidden = !whyBox.textContent;
+    f.querySelector('button[type=submit]').disabled = !!why || !!job;
+  };
   const f = form([restartNote(c, 'backup'), field('Drive to back up', drive), field('Method', h('div', {}, method, methodHint)), field('Write to', h('div', {}, target, hint)), field('Name', file),
-    field('Command', cmd, 'Runs as root on the client. Change it if you want other options.'), note, why ? h('p', { class: 'muted' }, why) : null], async () => {
+    field('Command', cmd, 'Runs as root on the client. Change it if you want other options.'), note, whyBox], async () => {
     if (win && !await confirmBox(`Restart ${c.name} for the backup`, restartText(c, 'backup'), 'Restart and back up')) return;
     await api('POST', `/clients/${c.id}/backup`, { drive: drive.value, target: target.value, file: file.value.trim(), method: method.value, command: cmd.value });
     delete f.dataset.dirty; toast(win ? 'The PC restarts, then the backup starts' : 'Backup started'); refresh();
   }, win ? 'Restart and back up' : 'Start backup', [button('Use the standard command', () => { delete tmpls[method.value]; fill(); })]);
-  f.querySelector('button[type=submit]').disabled = !!why || !!job;
+  allow();
   return f;
 }
 
@@ -130,13 +138,13 @@ function restoreForm(c, job, drives, refresh) {
   let found = [], tmpl = '', ask = 0;
   const rest = h('div', { hidden: true });
   const place = () => c.backupTargets.find(t => t.id === from.value), picked = () => file.value === '' ? undefined : found[Number(file.value)], pickedDrive = () => drives.find(d => d.path === drive.value);
-  const paths = () => ({ source: quote(`${place().dir}/${picked().path}`), target: quote(drive.value) });
+  const paths = () => ({ source: quote(`${place().dir}/${picked().path}`), target: sourceOf(pickedDrive()) });
   const fill = () => {
     const d = pickedDrive(), b = picked();
     if (!b) return;
     if (d) { const p = paths(); cmd.value = tmpl.replaceAll('{source}', p.source).replaceAll('{target}', p.target); } else cmd.value = '';
     driveHint.textContent = !d ? 'No drive is large enough. The drive must be at least as large as the one that was backed up.'
-      : 'Everything on this drive is erased.' + (b.driveBytes && d.sizeBytes > b.driveBytes ? ` ${bytes(d.sizeBytes - b.driveBytes)} at its end stay unused until you extend a partition.` : '') + (b.driveBytes ? '' : ' The size of the original drive is not known. This one must be at least as large.');
+      : 'Everything on this drive is erased.' + (b.driveBytes && !d.vm && d.sizeBytes > b.driveBytes ? ` ${bytes(d.sizeBytes - b.driveBytes)} at its end stay unused until you extend a partition.` : '') + (b.driveBytes ? '' : ' The size of the original drive is not known. This one must be at least as large.');
   };
   const pick = () => {
     const b = picked(), t = place();
@@ -144,7 +152,7 @@ function restoreForm(c, job, drives, refresh) {
     if (!b) return;
     tmpl = restoreCommand(b);
     const was = drive.value;
-    drive.replaceChildren(h('option', { value: '' }, 'Choose a drive'), ...drives.filter(d => d.path !== t.drive).map(d => h('option', { value: d.path, disabled: d.sizeBytes < b.driveBytes }, driveLabel(d) + (d.sizeBytes < b.driveBytes ? ' (too small)' : ''))));
+    drive.replaceChildren(h('option', { value: '' }, 'Choose a drive'), ...drives.filter(d => d.path !== t.drive).map(d => h('option', { value: d.path, disabled: !d.vm && d.sizeBytes < b.driveBytes }, driveLabel(d) + (!d.vm && d.sizeBytes < b.driveBytes ? ' (too small)' : ''))));
     drive.value = was; if (drive.selectedIndex < 0) drive.value = '';
     about.replaceChildren(h('div', { style: 'margin-bottom:12px' }, list([['Method', b.method], ['Made', when(b.made)], b.client && ['Client', b.client], b.drive && ['Drive', b.drive], b.driveBytes && ['Drive size', bytes(b.driveBytes)], ['Backup size', bytes(b.size)],
       generation(b.boot) && ['Starts with', b.boot.toUpperCase()],
@@ -178,7 +186,7 @@ function restoreForm(c, job, drives, refresh) {
     if (!b) throw new Error('choose a backup');
     if (!d) throw new Error('choose the drive to restore to');
     if (!await confirmBox('Erase the drive and restore the backup', h('div', {}, h('p', { style: 'margin-top:0' }, `Everything on this drive of ${c.name} will be erased:`),
-      list([['Drive', d.name], ['Model', d.model || 'Unknown'], ['Size', bytes(d.sizeBytes)], ['Serial number', d.serial || 'None'], ['Now on it', d.partitions.length ? d.partitions.map(p => `${p.label ? `"${p.label}" ` : ''}${p.fsType || 'unknown'}, ${bytes(p.sizeBytes)}`).join('; ') : 'No partitions']]),
+      d.vm ? h('p', {}, d.model) : list([['Drive', d.name], ['Model', d.model || 'Unknown'], ['Size', bytes(d.sizeBytes)], ['Serial number', d.serial || 'None'], ['Now on it', d.partitions.length ? d.partitions.map(p => `${p.label ? `"${p.label}" ` : ''}${p.fsType || 'unknown'}, ${bytes(p.sizeBytes)}`).join('; ') : 'No partitions']]),
       h('p', {}, `Then ${b.path} is written to it.`),
       h('p', { class: 'muted' }, 'The copy has the same drive and partition identifiers as the original. Don\'t start a PC with both drives in it.'), win ? restartText(c, 'restore') : null), win ? 'Restart, erase and restore' : 'Erase and restore', true)) return;
     await api('POST', `/clients/${c.id}/restore`, { from: from.value, file: b.path, method: b.method, drive: d.path, driveBytes: d.sizeBytes, driveModel: d.model, command: cmd.value });
@@ -198,7 +206,7 @@ export const backup = {
       update(s, c) {
         const inv = c.inventory, job = jobOf(c);
         swap(out, [c.backup, c.restore].filter(Boolean).sort((a, b) => busy(b) - busy(a) || new Date(b.at) - new Date(a.at)).map(j => jobPanel(c, j, refresh)));
-        const drives = (inv?.disks || []).filter(d => !d.bootDrive);
+        const drives = [...(inv?.disks || []).filter(d => !d.bootDrive), ...vmDrives(c)];
         const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), !!job, winOnly(c), winOnly(c) && [c.boot.back, c.windows.status?.restartNeeded]]);
         [['Back up a local drive', saveForm], ['Restore a backup to a local drive', restoreForm]].forEach(([title, make], i) => {
           const box = boxes[i];

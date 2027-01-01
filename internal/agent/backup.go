@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/image"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -32,8 +35,10 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	if !backupDirRE.MatchString(in.Dir) || in.File != filepath.Base(in.File) || strings.HasPrefix(in.File, ".") {
 		return errors.New("the backup target is not valid")
 	}
-	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time}
-	if err := describe(in.Source, &info); err != nil {
+	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time, Source: in.Source, ClientID: in.ClientID, Schedule: in.Schedule}
+	if in.VMDisk != nil {
+		info.Source = in.VMDisk.Drive
+	} else if err := describe(in.Source, &info); err != nil {
 		return err
 	}
 	a.step(j, "Connecting the target")
@@ -42,7 +47,14 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	}
 	file := filepath.Join(in.Dir, in.File)
 	mine := false // whether this job made the backup
+	var disk *diskDevice
 	defer func() {
+		if disk != nil && err != nil && !errors.Is(err, errCanceled) {
+			if why := disk.check(); why != nil {
+				err = why // the rest only follows from that
+			}
+		}
+		disk.Close()
 		if err != nil && mine {
 			os.RemoveAll(file) // half a backup is no backup
 			os.Remove(file + ".json")
@@ -52,6 +64,15 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 			err = errors.New("the target could not be closed cleanly, so the backup may be incomplete")
 		}
 	}()
+	if in.VMDisk != nil {
+		a.step(j, "Opening the disk")
+		if disk, err = a.vm.attachDisk(ctx, in.VMDisk.Disk, in.VMDisk.Source, false, in.Dir); err != nil {
+			return err
+		}
+		if err := describe(in.Source, &info); err != nil {
+			return err
+		}
+	}
 	// After mounting, so that a drive is never backed up to itself.
 	if err := checkFree(in.Source); err != nil {
 		return err
@@ -71,8 +92,8 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 
 	a.step(j, "Copying")
 	if err := runCopy(ctx, j, in.Dir, in.Command, info.DriveBytes); err != nil {
-		var fs syscall.Statfs_t
-		if !errors.Is(err, errCanceled) && syscall.Statfs(in.Dir, &fs) == nil && fs.Bavail*uint64(fs.Bsize) < 64<<20 {
+		var sp syscall.Statfs_t
+		if !errors.Is(err, errCanceled) && syscall.Statfs(in.Dir, &sp) == nil && sp.Bavail*uint64(sp.Bsize) < 64<<20 {
 			return errors.New("the target is full")
 		}
 		return err
@@ -89,6 +110,22 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	if err := finishInfo(file, fi.IsDir(), info); err != nil {
 		return fmt.Errorf("the description of the backup could not be saved: %w", err)
 	}
+	if in.Check {
+		// What is still in memory would not tell how it got onto the target.
+		a.step(j, "Checking the backup")
+		dropCaches(file)
+		cmd := checkCommand(in.Method, in.Source, file)
+		if err := runCopy(ctx, j, in.Dir, cmd, info.DriveBytes); errors.Is(err, errCanceled) {
+			return err
+		} else if err != nil {
+			return fmt.Errorf("the backup was written, but reading it again failed, so it was deleted: %w", err)
+		}
+	}
+	if disk != nil {
+		if err := disk.check(); err != nil {
+			return err
+		}
+	}
 	size, boot := uint64(fi.Size()), info.Boot
 	if root, err := os.OpenRoot(in.Dir); err == nil {
 		if f, err := image.Read(root, in.File); err == nil {
@@ -98,6 +135,37 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	}
 	j.update(func(st *proto.JobStatus) { st.Bytes, st.Boot = size, boot })
 	return nil
+}
+
+// checkCommand reads a backup again. VHDX files and full copies are compared with
+// the drive, partclone's files with the checksums of what was read from it.
+func checkCommand(method, source, file string) string {
+	source, file = quote(source), quote(file)
+	switch method {
+	case image.QemuImg:
+		return "qemu-img compare -p -f raw -F vhdx " + source + " " + file
+	case image.Partclone:
+		return "drive-image check " + file
+	}
+	return "zstd -q -d -c " + file + " | dd bs=4M iflag=fullblock status=progress | cmp - " + source
+}
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// dropCaches makes the next reads come from the target itself. On a share the
+// server may still answer from its memory.
+func dropCaches(file string) {
+	filepath.WalkDir(file, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if f, err := os.Open(p); err == nil {
+			f.Sync()
+			unix.Fadvise(int(f.Fd()), 0, 0, unix.FADV_DONTNEED)
+			f.Close()
+		}
+		return nil
+	})
 }
 
 // finishInfo saves where a backup came from. drive-image has already written
@@ -118,7 +186,7 @@ func finishInfo(file string, dir bool, info image.Info) error {
 	if err := json.Unmarshal(b, &x); err != nil {
 		return err
 	}
-	x.Client, x.Drive, x.Made = info.Client, info.Drive, info.Made
+	x.Client, x.Drive, x.Made, x.Source, x.ClientID, x.Schedule = info.Client, info.Drive, info.Made, info.Source, info.ClientID, info.Schedule
 	return x.Write(p)
 }
 
@@ -128,10 +196,9 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 		return errors.New("the place of the backup is not valid")
 	}
 	j.update(func(st *proto.JobStatus) { st.Untouched = true })
-	i := slices.IndexFunc(disks(), func(d proto.Disk) bool {
+	if in.VMDisk == nil && !slices.ContainsFunc(disks(), func(d proto.Disk) bool {
 		return d.Path == in.Target && !d.BootDrive && d.SizeBytes == in.TargetLen
-	})
-	if i < 0 {
+	}) {
 		return errors.New("the drive that you confirmed is not in this client any more. Refresh the hardware and choose again")
 	}
 	a.step(j, "Connecting the storage")
@@ -139,7 +206,9 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 		return err
 	}
 	started := false
+	var disk *diskDevice
 	defer func() {
+		disk.Close()
 		closeStore(in.Dir)
 		if err != nil && started && !errors.Is(err, errCanceled) {
 			err = fmt.Errorf("%w. The drive holds only part of the backup now", err)
@@ -151,6 +220,13 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 			}
 		}
 	}()
+	if in.VMDisk != nil {
+		a.step(j, "Opening the disk")
+		if disk, err = a.vm.attachDisk(ctx, in.VMDisk.Disk, in.VMDisk.Source, true, ""); err != nil {
+			return err
+		}
+		in.TargetLen = disk.size
+	}
 	// After mounting, so that this also finds a backup on the drive itself.
 	if err := checkFree(in.Target); err != nil {
 		return err

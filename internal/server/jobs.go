@@ -20,6 +20,7 @@ type JobRecord struct {
 	File     string    `json:"file,omitempty"`
 	Method   string    `json:"method,omitempty"`
 	Storage  string    `json:"storage,omitempty"` // through this server: the storage it uses
+	VMDisk   bool      `json:"vmDisk,omitempty"`  // Drive is a disk of the VM that is a file or block storage
 }
 
 // live is the record with the client's current numbers.
@@ -38,12 +39,28 @@ func (c *Client) job(kind string) **JobRecord {
 		return &c.Backup
 	case proto.JobRestore:
 		return &c.Restore
+	case proto.JobScan:
+		return &c.Scan
+	case proto.JobFirmware:
+		return &c.FirmwareJob
 	}
 	return &c.Test
 }
 
+// usesVMDisk tells that a job works with a disk of the VM while the VM is off.
+func (c *Client) usesVMDisk() bool {
+	for _, r := range []*JobRecord{c.Backup, c.Restore} {
+		if r != nil && r.VMDisk && r.State == proto.JobRunning {
+			return true
+		}
+	}
+	return false
+}
+
 // busy says why a client should not be restarted now.
-func (s *Server) busy(id int) error {
+func (s *Server) busy(id int) error { return s.busyWith(id, true) }
+
+func (s *Server) busyWith(id int, vm bool) error {
 	a := s.hub.get(id)
 	if a == nil {
 		return nil
@@ -55,12 +72,12 @@ func (s *Server) busy(id int) error {
 		return nil
 	case a.status.Install != nil && a.status.Install.State == proto.InstallRunning:
 		return errors.New("Windows is being installed on this client")
-	case a.status.VM.State != proto.VMStopped:
+	case vm && a.status.VM.State != proto.VMStopped:
 		return errors.New("the VM is still running on this client")
 	case a.status.SAN.Connected() > 0:
 		return errors.New("other computers are connected to this client's drives over iSCSI")
 	case a.status.Job.Running():
-		return errors.New("a hardware test, a backup or a restore is still running on this client")
+		return errors.New("a hardware test, a virus scan, a backup or a restore is still running on this client")
 	}
 	return nil
 }
@@ -85,7 +102,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 	if c == nil {
 		return
 	}
-	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore} {
+	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan, proto.JobFirmware} {
 		r := *c.job(kind)
 		if r == nil || r.State != proto.JobRunning {
 			continue
@@ -124,11 +141,14 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			continue // the next status message tries again
 		}
 		s.logJob(id, &end)
+		if kind == proto.JobFirmware && end.State == proto.JobPassed {
+			s.checkAgain(id, true)
+		}
 		if end.Storage != "" {
 			s.shares.adopt(s.storage, id, end.Storage, kind == proto.JobBackup)
 			go s.closeShare(id)
 		}
-		if kind != proto.JobTest {
+		if (kind == proto.JobBackup || kind == proto.JobRestore) && !s.held(id) {
 			go s.goBack(id, &end)
 		}
 	}
@@ -137,6 +157,10 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 func (s *Server) logJob(id int, r *JobRecord) {
 	what := "Hardware test"
 	switch r.Kind {
+	case proto.JobScan:
+		what = "Virus scan"
+	case proto.JobFirmware:
+		what = "Install firmware " + r.File + " for " + r.Drive
 	case proto.JobBackup:
 		what = "Backup of " + r.Drive
 	case proto.JobRestore:

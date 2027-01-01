@@ -277,6 +277,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.startFailed(cl.ID)
 	}
 	go s.keepAlive(ctx, cancel, ws)
+	if !reg.mustBoot {
+		go s.healthOnConnect(cl, &hello)
+	}
 	count := false // the menu on its monitor starts the usual VM after a while
 	if reg.mustBoot {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
@@ -408,6 +411,9 @@ func (s *Server) startVMByID(id int, vm string) error {
 	fail := func(err error) error { s.events.add(id, what, err); return err }
 	if ref == nil {
 		return fail(errors.New("that VM does not exist any more"))
+	}
+	if s.held(id) {
+		return fail(errHeld)
 	}
 	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
 		return fail(errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client"))
