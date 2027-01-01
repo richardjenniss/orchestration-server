@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 type Options struct {
 	Hostname     string
 	Domain       string
+	DNS          []string // as DHCP hands them out
 	User         string
 	PasswordHash string // for /etc/shadow
 	GrubPassword string // the installer's own script needs it readable
@@ -101,6 +103,14 @@ func (o *Options) check() error {
 	if strings.ContainsAny(o.Domain, " \t\r\n\\") {
 		return errors.New("the domain is not valid")
 	}
+	for _, d := range o.DNS {
+		if _, err := netip.ParseAddr(d); err != nil {
+			return fmt.Errorf("%q is not the address of a name server", d)
+		}
+	}
+	if len(o.DNS) == 0 {
+		return errors.New("the address of a name server is missing")
+	}
 	return nil
 }
 
@@ -118,6 +128,8 @@ func preseed(disc string, o *Options) (string, error) {
 		{"netcfg/choose_interface", "select", "auto"},
 		// Without a router in the server's settings there is no way to the internet, and none is needed.
 		{"netcfg/no_default_route", "boolean", "true"},
+		// The installer's DHCP script then stops before it notes the name servers.
+		{"netcfg/get_nameservers", "string", strings.Join(o.DNS[:min(len(o.DNS), 3)], " ")},
 		// Some switches need up to half a minute before they let traffic through.
 		{"netcfg/link_wait_timeout", "string", "30"},
 		{"netcfg/dhcp_timeout", "string", "60"},

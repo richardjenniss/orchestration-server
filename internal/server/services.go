@@ -148,16 +148,22 @@ func forwarders(c Settings) []string {
 
 type m = map[string]any
 
+// nameServers is what DHCP hands out to clients without their own.
+func (c *Settings) nameServers() []string {
+	l := []string{c.IP()}
+	if c.DNS2 != "" {
+		l = append(l, c.DNS2)
+	}
+	return l
+}
+
 func keaConfig(s *State, ifname string) ([]byte, error) {
 	c := s.Settings
 	p, err := netip.ParsePrefix(c.Address)
 	if err != nil {
 		return nil, err
 	}
-	dns := c.IP()
-	if c.DNS2 != "" {
-		dns += ", " + c.DNS2
-	}
+	dns := strings.Join(c.nameServers(), ", ")
 	opts := []m{
 		{"name": "domain-name-servers", "data": dns},
 		{"name": "domain-name", "data": c.Domain},

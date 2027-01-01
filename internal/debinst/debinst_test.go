@@ -41,7 +41,7 @@ func TestChecks(t *testing.T) {
 	}
 }
 
-var opts = Options{Hostname: "deb", Domain: "lan", User: "sysadm", PasswordHash: "$6$salt$" + strings.Repeat("a", 86), GrubPassword: "Boot-Loader-77x"}
+var opts = Options{Hostname: "deb", Domain: "lan", DNS: []string{"10.77.0.1", "9.9.9.9"}, User: "sysadm", PasswordHash: "$6$salt$" + strings.Repeat("a", 86), GrubPassword: "Boot-Loader-77x"}
 
 func TestPreseed(t *testing.T) {
 	disc := "# note \\\nd-i time/zone string Etc/UTC\nd-i preseed/late_command string sh a; \\\n  sh b\nd-i x/recipe string one \\\n  two\nd-i cdrom-detect/eject boolean true\n"
@@ -50,7 +50,7 @@ func TestPreseed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"d-i time/zone string Etc/UTC\n", "d-i x/recipe string one \\\n  two\n", "d-i preseed/late_command string sh /orch/late.sh\n", "d-i partman-lvm/confirm boolean true\n", "d-i cis/grub-password password Boot-Loader-77x\n",
-		"d-i netcfg/choose_interface select auto\n", "d-i netcfg/no_default_route boolean true\n"} {
+		"d-i netcfg/choose_interface select auto\n", "d-i netcfg/no_default_route boolean true\n", "d-i netcfg/get_nameservers string 10.77.0.1 9.9.9.9\n"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("%q is missing in\n%s", want, p)
 		}

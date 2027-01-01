@@ -411,7 +411,11 @@ func (s *Server) linuxAnswers(st *State, c *Client, dir string) ([]debinst.Entry
 		a := s.winConfig(st, c.Windows.Token)
 		setup.Agent = &a
 	}
-	return debinst.Answers(string(disc), &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, User: l.User,
+	dns := c.DNS.Servers
+	if len(dns) == 0 {
+		dns = st.Settings.nameServers()
+	}
+	return debinst.Answers(string(disc), &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, DNS: dns, User: l.User,
 		PasswordHash: l.PasswordHash, GrubPassword: l.GrubPassword}, setup, program)
 }
 
