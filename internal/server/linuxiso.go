@@ -107,7 +107,7 @@ func fetch(ctx context.Context, url string) (*http.Response, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("%s can't be reached. This server needs the internet for this, through the router under Network or a second adapter (%w)", siteName(req.URL.Host), err)
+		return nil, fmt.Errorf("the site %s can't be reached. This server needs the internet for this, through the router under Network or a second adapter (%w)", siteName(req.URL.Host), err)
 	}
 	if r.StatusCode != http.StatusOK {
 		r.Body.Close()

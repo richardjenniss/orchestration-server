@@ -275,3 +275,5 @@ td.mono { overflow-wrap: anywhere; }
 .netbar { display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--head); color: var(--head-text); border-color: var(--head); } button.netbar { cursor: pointer; } button.netbar:hover { background: var(--head); filter: brightness(1.15); } .netbar .sp { flex: 1; } .netbar.bad { background: var(--bad); border-color: var(--bad); color: #fff; } .netbar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn.cable { position: absolute; } td.behind { max-width: 260px; font-size: 13px; }
 .netkey { padding: 6px 14px; }
+.term { padding: 6px 0 6px 8px; }
+.conbar strong { margin-right: 4px; }

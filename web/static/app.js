@@ -14,7 +14,7 @@ let state = null, view = null, shell = null, timer = 0;
 // The address after # says what is open: #server/clients, #client/101/console or #screens
 function route() {
   const p = location.hash.slice(1).split('/');
-  if (p[0] === 'client') return { kind: 'client', id: Number(p[1]), tab: p[2] || 'summary' };
+  if (p[0] === 'client') return { kind: 'client', id: Number(p[1]), tab: p[2] || 'summary', sub: p.slice(3) };
   if (pages[p[0]]) return { kind: p[0], id: 0, tab: '' };
   return { kind: 'server', id: 0, tab: p[1] || 'summary' };
 }
@@ -82,13 +82,13 @@ function drawFrame() {
         h('td', {}, e.what), h('td', { class: e.error ? 'fail' : '' }, e.error ? 'Failed: ' + sentence(e.error) : 'OK'));
     }))));
 
-  const key = `${r.kind}/${r.id}/${tab.id || ''}`;
+  const sub = r.sub || [], key = [r.kind, r.id, tab.id || '', ...sub].join('/');
   if (view?.key !== key) {
     view?.close?.();
     shell.view.replaceChildren();
-    shell.view.className = 'view' + (tab.flush ? ' flush' : '');
+    shell.view.className = 'view' + ((typeof tab.flush === 'function' ? tab.flush(sub) : tab.flush) ? ' flush' : '');
     shell.view.scrollTop = 0;
-    view = { key, ...tab.open(shell.view, { refresh, swap, id: r.id }) };
+    view = { key, ...tab.open(shell.view, { refresh, swap, id: r.id, sub }) };
   }
   view.update?.(state, client);
 }
