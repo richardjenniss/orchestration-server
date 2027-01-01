@@ -22,7 +22,9 @@ type Visit struct {
 	Woke      bool   `json:"woke,omitempty"`      // it was off
 	StoppedVM bool   `json:"stoppedVm,omitempty"` // a VM was running
 	VM        string `json:"vm,omitempty"`        // which one. Empty is the first
-	Left      bool   `json:"left,omitempty"`      // the visit is over
+	// The containers that were stopped and do not run again yet.
+	Containers []string `json:"containers,omitempty"`
+	Left       bool     `json:"left,omitempty"` // the visit is over
 }
 
 type holds struct {
@@ -65,6 +67,7 @@ var (
 	visitPoll     = 2 * time.Second
 	wakeLimit     = 10 * time.Minute
 	vmStopLimit   = 10 * time.Minute
+	ctStopLimit   = time.Minute // after the client said that it has ended
 	visitBusy     = 4 * time.Hour
 	lostLimit     = 30 * time.Minute // a client that stopped answering during a job
 	intoHypLimit  = time.Hour        // Windows may install updates while it restarts
@@ -298,6 +301,45 @@ func (s *Server) leaveSystem(ctx context.Context, id int, o visitOptions) error 
 	return err
 }
 
+func (c *Client) containers() []*ClientCT {
+	if c == nil {
+		return nil
+	}
+	return c.Containers
+}
+
+// pauseContainer stops a container if it runs. resumeContainer starts it again.
+func (s *Server) pauseContainer(ctx context.Context, id int, ct string, v *Visit, save func(), o visitOptions) error {
+	x := s.store.Get().client(id).container(ct)
+	if x == nil || !s.runsCT(id, ct) {
+		return nil
+	}
+	o.note("Stopping the container " + x.Name)
+	if !slices.Contains(v.Containers, ct) {
+		v.Containers = append(slices.Clone(v.Containers), ct)
+		save()
+	}
+	err := s.stopContainer(id, ct, false)
+	if err == nil {
+		err = s.wait(ctx, ctStopLimit, errors.New("it did not stop"), func() (bool, error) { return !s.runsCT(id, ct), nil })
+	}
+	if err != nil && !errors.Is(err, errRunCanceled) {
+		err = fmt.Errorf("the container %s could not be stopped: %w", x.Name, err)
+	}
+	return err
+}
+
+func (s *Server) resumeContainer(id int, ct string, v *Visit, save func()) {
+	if !slices.Contains(v.Containers, ct) || s.hub.get(id) == nil {
+		return // giveBack tries again
+	}
+	if x := s.store.Get().client(id).container(ct); x != nil && !s.runsCT(id, ct) && s.runContainer(id, ct) != nil {
+		return
+	}
+	v.Containers = slices.DeleteFunc(slices.Clone(v.Containers), func(x string) bool { return x == ct })
+	save()
+}
+
 // freeDrives waits for other work on the client and shuts its VM down.
 func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), o visitOptions) error {
 	asked := time.Time{}
@@ -318,8 +360,17 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 			err := s.busyWith(id, true)
 			if err != nil {
 				o.note("Waits, because " + err.Error())
+				return false, nil
 			}
-			return err == nil, nil
+			// A container with its disk in a file on a drive keeps that drive busy.
+			for _, x := range s.store.Get().client(id).containers() {
+				if x.Config.Disk.Kind == proto.DiskLocal {
+					if err := s.pauseContainer(ctx, id, x.ID, v, save, o); err != nil {
+						return false, err
+					}
+				}
+			}
+			return true, nil
 		case st.Install != nil && st.Install.State == proto.InstallRunning:
 			o.note("Waits for the Windows installation")
 			return false, nil
@@ -374,8 +425,13 @@ func (s *Server) giveBack(id int, v *Visit, save func()) {
 		}
 	case c.Back != nil && online:
 		s.goBack(id, nil)
-	case v.StoppedVM && online:
-		s.startVMByID(id, v.VM)
+	case online:
+		if v.StoppedVM {
+			s.startVMByID(id, v.VM)
+		}
+		for _, ct := range slices.Clone(v.Containers) {
+			s.resumeContainer(id, ct, v, save)
+		}
 	}
 }
 

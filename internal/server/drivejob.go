@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -85,7 +86,8 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	if s.hub.get(id) == nil {
 		return errOffline
 	}
-	live := j.vmDisk != nil && j.rec.Kind == proto.JobBackup // the VM can go on
+	ct := j.rec.Container
+	live := j.vmDisk != nil && j.rec.Kind == proto.JobBackup || ct != "" // the VM can go on
 	if err := s.busyWith(id, !live); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
 	}
@@ -93,13 +95,20 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 		return err
 	}
 	vm := ""
-	if a := s.hub.get(id); j.vmDisk != nil && a != nil {
+	if a := s.hub.get(id); j.vmDisk != nil && ct == "" && a != nil {
 		// QEMU only knows the disks of the VM that it runs.
 		if vm, _, _ = splitVMDisk(j.vmDisk.Drive); a.runsOther(vm) {
 			return errors.New("another VM runs on this client now. Shut it down first")
 		}
 	}
-	if a := s.hub.get(id); j.vmDisk != nil && a != nil && !a.vmRuns() {
+	if ct != "" {
+		done, err := s.openCTDisk(id, ct, j)
+		if err != nil {
+			return err
+		}
+		defer done()
+	}
+	if a := s.hub.get(id); j.vmDisk != nil && ct == "" && a != nil && !a.vmRuns() {
 		if c := s.store.Get().client(id); c != nil && !c.hasDisk(&j.vmDisk.Disk) {
 			return errors.New("this disk is made when the VM starts for the first time. Start it once")
 		}
@@ -136,6 +145,38 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 		s.rememberBackup(id, r.Backup, j.plan)
 	}
 	return nil
+}
+
+// openCTDisk reserves the disk of a container, which must not run, for a job.
+// Until the result is called, the container counts as starting.
+func (s *Server) openCTDisk(id int, ct string, j *driveJob) (func(), error) {
+	if s.runsCT(id, ct) {
+		return nil, errors.New("the container is running. Stop it first")
+	}
+	if a := s.hub.get(id); a != nil && a.version != Version { // it would take it for a disk of the VM
+		return nil, fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version)
+	}
+	c := s.store.Get().client(id)
+	if c != nil && !c.hasDisk(&j.vmDisk.Disk) {
+		return nil, errors.New("this disk is made when the container starts for the first time. Start it once")
+	}
+	done := s.ctStarting(id, ct)
+	src, err := s.openDisks(id, "", &proto.VMConfig{UUID: ctOwner(ct), Disks: []proto.VMDisk{j.vmDisk.Disk}})
+	if err != nil {
+		done()
+		return nil, err
+	}
+	j.vmDisk.Source = src[j.vmDisk.Disk.ID]
+	return done, nil
+}
+
+// ctOfDrive is the container whose disk a request names, or empty.
+func ctOfDrive(drive string) string {
+	ct, _ := strings.CutPrefix(drive, choiceCT)
+	if ct == drive {
+		return ""
+	}
+	return ct
 }
 
 // ---- from Windows into the hypervisor ----

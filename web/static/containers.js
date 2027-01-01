@@ -317,6 +317,19 @@ function renameTemplate(t, refresh) {
   name.focus();
 }
 
+async function putBack(s, t, refresh) {
+  let l;
+  try { l = await api('GET', '/template-backups/' + t.id); } catch (e) { toast(e.message, true); return; }
+  if (!l.length) { toast('There is no backup of it on the storages of this server. Make a schedule for root images and container templates under Schedules', true); return; }
+  const pick = select('0', l.map((b, i) => [String(i), `${b.name}: ${b.file}, ${when(b.made)}`]));
+  const place = select(t.storage, [[t.storage, `${s.storages.find(x => x.id === t.storage)?.name || 'The missing storage'} (as before)`], ...places(s).filter(x => x.id !== t.storage).map(x => [x.id, x.name])]);
+  const d = modal(`Put back the template ${t.name}`, form([h('p', { class: 'lead' }, 'For a template whose file was lost, for example with its drive. Containers that were made from it work again. A template that is still there is not changed.'), field('Backup', pick), field('Put it on', place, 'Choose another storage only if the old one is lost for good.')], async () => {
+    const b = l[Number(pick.value)];
+    await api('POST', `/templates/${t.id}/put-back`, { storage: b.storage, file: b.file, place: place.value });
+    d.close(); toast('Started. The task list at the bottom shows when it is done'); refresh();
+  }, 'Put back', [button('Cancel', () => d.close())]));
+}
+
 async function deleteTemplate(t, refresh) {
   if (!await confirmBox(`Delete the template ${t.name}`, 'Its file is deleted from the storage. A template that a container or a profile uses can\'t be deleted.', 'Delete template', true)) return;
   try { await api('DELETE', '/templates/' + t.id); toast('Template deleted'); } catch (e) { toast(e.message, true); }
@@ -356,7 +369,7 @@ export const containersPage = {
         swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'Linux containers run on clients with the QEMU hypervisor, several at a time and also beside a VM. Add one on a client\'s Containers page, or make a profile here for many clients.'), jobNote(s, refresh),
           noPlace ? h('div', { class: 'note' }, h('span', {}, 'Templates are files on a storage. Add a storage first.'), button('Open Storage', () => { location.hash = 'server/storage'; }, 'primary')) : null,
           panel('Templates', table(['Name', 'System', 'From', 'Storage', '#Size', ''], s.templates.list.map(t => h('tr', {}, h('td', {}, h('strong', {}, t.name)), h('td', {}, t.system), h('td', { title: when(t.added) }, t.from), h('td', {}, s.storages.find(x => x.id === t.storage)?.name || h('span', { class: 'fail' }, 'Missing')), h('td', { class: 'num' }, bytes(t.size)),
-            h('td', {}, h('div', { class: 'actions tight' }, button('Rename', tmpl(t.id, x => renameTemplate(x, refresh)), '', { 'data-k': 'tr-' + t.id }), button('Delete', tmpl(t.id, x => deleteTemplate(x, refresh)), 'danger', { 'data-k': 'td-' + t.id }))))), 'No templates yet.'),
+            h('td', {}, h('div', { class: 'actions tight' }, button('Rename', tmpl(t.id, x => renameTemplate(x, refresh)), '', { 'data-k': 'tr-' + t.id }), button('Put back', tmpl(t.id, x => putBack(last, x, refresh)), '', { 'data-k': 'tb-' + t.id, title: 'Restore its file from a backup when it was lost' }), button('Delete', tmpl(t.id, x => deleteTemplate(x, refresh)), 'danger', { 'data-k': 'td-' + t.id }))))), 'No templates yet.'),
           button('Upload', () => uploadTemplate(last, refresh), '', { disabled: noPlace, 'data-k': 'up' }), button('Download', () => downloadDialog(() => last, refresh), none ? 'primary' : '', { disabled: noPlace || busy, 'data-k': 'down' })),
           panel('Container profiles', table(['Name', 'Template', 'Settings', 'Disk', 'Clients', ''], s.ctProfiles.map(p => h('tr', {}, h('td', {}, h('strong', {}, p.name)), h('td', {}, s.templates.list.find(t => t.id === p.config.template)?.name || h('span', { class: 'fail' }, 'Missing')), h('td', {}, facts(p.config)),
             h('td', {}, p.config.disk.kind ? diskText(s, null, p.config.disk) : 'In memory', p.shared ? h('div', { class: 'fail' }, 'All clients share it') : null),

@@ -573,6 +573,24 @@ func (s *Server) templateRoutes(mux *http.ServeMux) {
 			writeJSON(w, ok)
 		}
 	})
+	mux.HandleFunc("GET /api/template-backups/{id}", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, s.templateBackups(s.store.Get().template(r.PathValue("id"))))
+	})
+	mux.HandleFunc("POST /api/templates/{id}/put-back", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Storage string `json:"storage"`
+			File    string `json:"file"`
+			Place   string `json:"place"`
+		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		if err := s.putBackTemplate(r.PathValue("id"), in.Storage, in.File, in.Place); err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, ok)
+	})
 	mux.HandleFunc("DELETE /api/templates/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var t *Template
 		if !s.save(w, func(st *State) error {
@@ -628,6 +646,9 @@ func (s *Server) saveContainer(id int, ct, storage, name string) error {
 	}
 	if s.runsCT(id, ct) {
 		return errors.New("the container is running. Stop it first")
+	}
+	if c.copiesCT(ct) {
+		return errCopiesCT
 	}
 	if s.hub.get(id) == nil {
 		return errOffline

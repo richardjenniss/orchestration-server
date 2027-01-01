@@ -29,8 +29,8 @@ function restoreCommand(b) {
 }
 const quote = p => /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
 const hasWindows = d => d.partitions.some(p => p.fsType === 'ntfs' || p.fsType === 'BitLocker');
-// A disk of the VM that is a file or block storage stands in the lists like a drive.
-const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: 'vm-' + d.id, model: d.label, vm: true, live: d.live, sizeBytes: 0, partitions: [] }));
+// A disk of a VM or container that is a file or block storage stands in the lists like a drive.
+const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: d.container ? d.id : 'vm-' + d.id, model: d.label, vm: true, live: d.live, ct: d.container, sizeBytes: 0, partitions: [] }));
 const sourceOf = d => d.vm ? '/dev/nbd0' : quote(d.path);
 const driveLabel = d => d.vm ? d.model : `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
 const targetLabel = t => t.name + (t.drive ? ' (plugged into the client)' : '');
@@ -77,6 +77,8 @@ function restartText(c, what) {
   return h('div', {}, h('p', {}, restarts(c, what)), h('p', {}, users.length ? `${users.join(', ')} ${users.length > 1 ? 'are' : 'is'} signed in. ${osOf(c)} shows a warning and restarts after one minute. Work that is not saved is lost.` : 'Nobody is signed in.'));
 }
 
+// The disk of a container only needs that container to be stopped.
+const blockedCT = (c, job, d) => !c.online ? 'The client is offline.' : job ? '' : ctRunning(c).some(x => x.id === d.ct) ? 'Stop this container first, and start it again afterwards.' : '';
 const blocked = (c, job, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : vmBusy(c) ? `Shut the VM down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
 
 function saveForm(c, job, drives, refresh) {
@@ -92,7 +94,7 @@ function saveForm(c, job, drives, refresh) {
     const p = paths(), t = pickedTarget(), d = pickedDrive(), m = method.value;
     cmd.value = (tmpls[m] || methods[m].save).replaceAll('{source}', p.source).replaceAll('{target}', p.target);
     methodHint.textContent = methods[m].hint;
-    note.replaceChildren(m === 'qemu-img' ? hyperV(file.value || 'file.vhdx') : '');
+    note.replaceChildren(m === 'qemu-img' && !d.ct ? hyperV(file.value || 'file.vhdx') : '');
     hint.replaceChildren(...[!t ? h('span', {}, 'Add a share under ', h('a', { href: '#server/storage' }, 'Storage'), ', or plug a drive into the client.') : null,
       t?.problem ? sentence('Not available: ' + t.problem) : t?.free ? `${bytes(t.free)} free. ` : t?.drive ? `${bytes(t.size)} in total. ` : null,
       t && !t.problem && !d.vm ? `The drive to back up has ${bytes(d.sizeBytes)}.` : null, t?.fsType === 'vfat' ? ' FAT32 can\'t hold files over 4 GB.' : null].filter(Boolean));
@@ -117,8 +119,8 @@ function saveForm(c, job, drives, refresh) {
   cmd.addEventListener('input', () => { const p = paths(); tmpls[method.value] = cmd.value.replaceAll(p.target, '{target}').replaceAll(p.source, '{source}'); });
   const whyBox = h('p', { class: 'muted' }), win = winOnly(c);
   const allow = () => {
-    const vm = pickedDrive().live, why = vm ? '' : blocked(c, job, 'A copy of a drive that is in use would be damaged.');
-    whyBox.textContent = why || (vm ? 'The VM keeps running. The copy shows the disk as it was when the backup began, as after a power cut.' : '');
+    const ct = pickedDrive().ct, vm = pickedDrive().live, why = vm ? '' : ct ? blockedCT(c, job, pickedDrive()) : blocked(c, job, 'A copy of a drive that is in use would be damaged.');
+    whyBox.textContent = why || (ct ? 'A container can only be used with its template, so back that up too, with a schedule for root images and container templates.' : vm ? 'The VM keeps running. The copy shows the disk as it was when the backup began, as after a power cut.' : '');
     whyBox.hidden = !whyBox.textContent;
     f.querySelector('button[type=submit]').disabled = !!why || !!job;
   };
@@ -158,7 +160,7 @@ function restoreForm(c, job, drives, refresh) {
     about.replaceChildren(h('div', { style: 'margin-bottom:12px' }, list([['Method', b.method], ['Made', when(b.made)], b.client && ['Client', b.client], b.drive && ['Drive', b.drive], b.driveBytes && ['Drive size', bytes(b.driveBytes)], ['Backup size', bytes(b.size)],
       generation(b.boot) && ['Starts with', b.boot.toUpperCase()],
       b.parts && ['Partitions', b.parts.map(p => h('div', {}, `${p.number ? `${p.number}: ` : ''}${p.label ? `"${p.label}", ` : ''}${p.fs || 'no known file system'}, ${bytes(p.bytes)}${{ full: ', copied in full', swap: ', made anew', skipped: ', content left out' }[p.how] || ''}`))]])),
-    b.method === 'qemu-img' ? hyperV(base(b.path), b.boot) : '');
+    b.method === 'qemu-img' && !b.source?.startsWith('ct:') ? hyperV(base(b.path), b.boot) : '');
     fill();
     if (!pickedDrive() && [...drive.options].some(o => o.value && !o.disabled)) driveHint.textContent = 'Everything on this drive is erased. It must be at least as large as the one that was backed up.';
   };
@@ -181,19 +183,25 @@ function restoreForm(c, job, drives, refresh) {
   from.addEventListener('change', look); file.addEventListener('change', pick); drive.addEventListener('change', () => { fill(); if (!drive.value) driveHint.textContent = 'Everything on this drive is erased.'; });
   cmd.addEventListener('input', () => { if (!pickedDrive()) return; const p = paths(); tmpl = cmd.value.replaceAll(p.source, '{source}').replaceAll(p.target, '{target}'); });
   rest.append(about, field('Restore to', h('div', {}, drive, driveHint)), field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
-  const why = blocked(c, job, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');
-  const f = form([restartNote(c, 'restore'), field('Backup is on', win ? h('div', {}, from, h('div', { class: 'hint' }, 'To use a backup on a drive in this PC, restart it into the hypervisor first, in the boot menu.')) : from), field('Backup', file, 'Backups of other clients can be restored here too, for example to copy a prepared PC.'), rest, why ? h('p', { class: 'muted' }, why) : null], async () => {
+  const whyBox = h('p', { class: 'muted' });
+  const allow = () => {
+    const d = pickedDrive(), why = d?.ct ? blockedCT(c, job, d) : blocked(c, job, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');
+    whyBox.textContent = !d && why && c.containers?.length && c.online ? why + ' The disk of a stopped container can be restored now.' : why; whyBox.hidden = !why;
+    f.querySelector('button[type=submit]').disabled = !!why || !!job;
+  };
+  const f = form([restartNote(c, 'restore'), field('Backup is on', win ? h('div', {}, from, h('div', { class: 'hint' }, 'To use a backup on a drive in this PC, restart it into the hypervisor first, in the boot menu.')) : from), field('Backup', file, 'Backups of other clients can be restored here too, for example to copy a prepared PC.'), rest, whyBox], async () => {
     const b = picked(), d = pickedDrive();
     if (!b) throw new Error('choose a backup');
     if (!d) throw new Error('choose the drive to restore to');
     if (!await confirmBox('Erase the drive and restore the backup', h('div', {}, h('p', { style: 'margin-top:0' }, `Everything on this drive of ${c.name} will be erased:`),
-      d.vm ? h('p', {}, d.model) : list([['Drive', d.name], ['Model', d.model || 'Unknown'], ['Size', bytes(d.sizeBytes)], ['Serial number', d.serial || 'None'], ['Now on it', d.partitions.length ? d.partitions.map(p => `${p.label ? `"${p.label}" ` : ''}${p.fsType || 'unknown'}, ${bytes(p.sizeBytes)}`).join('; ') : 'No partitions']]),
+      d.vm ? h('p', {}, d.model, d.ct ? h('span', { class: 'muted' }, '. The container starts with it only if it uses the same template as before.') : '') : list([['Drive', d.name], ['Model', d.model || 'Unknown'], ['Size', bytes(d.sizeBytes)], ['Serial number', d.serial || 'None'], ['Now on it', d.partitions.length ? d.partitions.map(p => `${p.label ? `"${p.label}" ` : ''}${p.fsType || 'unknown'}, ${bytes(p.sizeBytes)}`).join('; ') : 'No partitions']]),
       h('p', {}, `Then ${b.path} is written to it.`),
       h('p', { class: 'muted' }, 'The copy has the same drive and partition identifiers as the original. Don\'t start a PC with both drives in it.'), win ? restartText(c, 'restore') : null), win ? 'Restart, erase and restore' : 'Erase and restore', true)) return;
     await api('POST', `/clients/${c.id}/restore`, { from: from.value, file: b.path, method: b.method, drive: d.path, driveBytes: d.sizeBytes, driveModel: d.model, command: cmd.value });
     delete f.dataset.dirty; toast(win ? 'The PC restarts, then the restore starts' : 'Restore started'); refresh();
   }, win ? 'Restart and restore' : 'Restore', [button('Use the standard command', () => { if (picked()) { tmpl = restoreCommand(picked()); fill(); } })]);
-  f.querySelector('button[type=submit]').disabled = !!why || !!job;
+  drive.addEventListener('change', allow); file.addEventListener('change', allow);
+  allow();
   return f;
 }
 
@@ -208,7 +216,7 @@ export const backup = {
         const inv = c.inventory, job = jobOf(c);
         swap(out, [c.backup, c.restore].filter(Boolean).sort((a, b) => busy(b) - busy(a) || new Date(b.at) - new Date(a.at)).map(j => jobPanel(c, j, refresh)));
         const drives = [...(inv?.disks || []).filter(d => !d.bootDrive), ...vmDrives(c)];
-        const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), ctRunning(c).length, !!job, winOnly(c), winOnly(c) && [c.boot.back, c.windows.status?.restartNeeded]]);
+        const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), ctRunning(c).map(x => x.id), !!job, winOnly(c), winOnly(c) && [c.boot.back, c.windows.status?.restartNeeded]]);
         [['Back up a local drive', saveForm], ['Restore a backup to a local drive', restoreForm]].forEach(([title, make], i) => {
           const box = boxes[i];
           if (key === shown[i] || (shown[i] && box.querySelector('form')?.dataset.dirty && !job)) return;

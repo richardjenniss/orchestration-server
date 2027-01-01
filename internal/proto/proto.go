@@ -508,6 +508,8 @@ type VMDiskJob struct {
 	Drive  string      `json:"drive"` // how requests and backups name it
 	Disk   VMDisk      `json:"disk"`
 	Source *DiskSource `json:"source,omitempty"` // nil while the VM runs
+	// Container is set when it is the disk of this container.
+	Container string `json:"container,omitempty"`
 }
 
 // VMDiskDevice is where the client shows such a disk for the time of the job.

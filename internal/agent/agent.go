@@ -535,7 +535,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		start := a.startJob
-		if in.VMDisk != nil {
+		if in.VMDisk != nil { // of the VM, which can go on, or of a container
 			start = a.startDiskJob
 		}
 		return start(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
@@ -573,7 +573,11 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
+		start := a.startJob
+		if in.VMDisk != nil && in.VMDisk.Container != "" {
+			start = a.startDiskJob
+		}
+		return start(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
 			func(ctx context.Context, j *job) error { return a.restore(ctx, j, &in) })
 	case proto.CmdDiskCopy:
 		var in proto.CopyDisk
