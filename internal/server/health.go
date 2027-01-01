@@ -85,7 +85,6 @@ var securityTexts = map[string]struct{ level, text string }{
 	"Uefi.BootserviceVars":   {levelInfo, "Firmware settings that should be hidden from programs are readable"},
 	"Amd.SmmLocked":          {levelWarn, "The most powerful mode of the processor is not locked. Look for a BIOS update"},
 	"IntelGds":               {levelWarn, "The processor has the flaw \"Downfall\". Look for a BIOS update"},
-	"Uefi.Db":                {levelInfo, "Microsoft's certificates of 2023 for Secure Boot are missing. Windows may need them for its updates"},
 	"Amd.RollbackProtection": {levelInfo, "An older BIOS with known flaws could be installed again"},
 	"IntelBootguard.Enabled": {levelInfo, "The processor doesn't check the BIOS before it starts (Intel Boot Guard)"},
 	"PrebootDma":             {levelInfo, "Devices could read the memory during the start, for example over Thunderbolt"},
@@ -155,7 +154,7 @@ func judge(h *HealthRecord, fixes []Fix, now time.Time) []HealthItem {
 		add(AlertFirmware, t.level, "fw:"+f.ID, f.Name, t.text).URL = f.URL
 	}
 	if len(h.CPU) > 0 {
-		add(AlertFirmware, levelWarn, "cpu", "Processor", "nothing protects from "+strconv.Itoa(len(h.CPU))+" known flaws: "+strings.Join(h.CPU, "; ")+". A BIOS update usually brings the fix")
+		add(AlertFirmware, levelWarn, "cpu", "Processor", "nothing protects from these known flaws: "+strings.Join(h.CPU, "; ")+". A BIOS update usually brings the fix")
 	}
 	if n := biosAge(h.BIOSDate, now); n >= 5 && !slices.ContainsFunc(fixes, func(f Fix) bool { return strings.Contains(f.Name, "System") }) {
 		add(AlertFirmware, levelInfo, "old", "BIOS", fmt.Sprintf("it is %d years old. Not every manufacturer lists updates at fwupd.org, so look at the manufacturer's website too", n))
@@ -309,7 +308,11 @@ func (s *Server) reportHealth(id int) {
 		}
 		seen = append(seen, x.ID)
 		if !slices.Contains(h.Seen, x.ID) {
-			s.events.add(id, x.Title, errors.New(x.Text))
+			if x.Level == levelBad {
+				s.events.add(id, x.Title, errors.New(x.Text))
+			} else {
+				s.events.add(id, "Needs attention: "+x.Title+": "+x.Text, nil)
+			}
 		}
 		if st.Mail == nil || !slices.Contains(st.Mail.Events, x.Alert) {
 			continue // it is mailed once somebody wants that
@@ -539,4 +542,34 @@ func (s *Server) healthRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, ok)
 	})
+}
+
+// healthNotices are for the Summary: the problems of the server, and how many clients have some.
+func (s *Server) healthNotices(st *State) (out []Notice) {
+	if h := st.HostHealth; h != nil {
+		for _, x := range judge(h, s.lvfs.fixes(&h.Health), time.Now()) {
+			if x.Level != levelInfo {
+				out = append(out, Notice{x.Level, "This server: " + x.Title + ": " + x.Text + ".", "#server/health"})
+			}
+		}
+	}
+	n, level := 0, NoticeWarn
+	for _, c := range st.Clients {
+		if c.Health == nil {
+			continue
+		}
+		switch healthLevel(judge(c.Health, s.lvfs.fixes(&c.Health.Health), time.Now())) {
+		case levelBad:
+			level = NoticeBad
+			n++
+		case levelWarn:
+			n++
+		}
+	}
+	if n == 1 {
+		out = append(out, Notice{level, "The firmware or hardware of a client needs attention.", "#server/health"})
+	} else if n > 1 {
+		out = append(out, Notice{level, fmt.Sprintf("The firmware or hardware of %d clients needs attention.", n), "#server/health"})
+	}
+	return
 }

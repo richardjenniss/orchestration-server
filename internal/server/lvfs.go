@@ -173,7 +173,12 @@ func (s *Server) refreshLVFS(ctx context.Context) error {
 
 func (s *Server) loadLVFS(ctx context.Context) (map[string][]*lvfsComponent, error) {
 	if s.cfg.Dev {
-		return nil, errors.New("a development server loads no list")
+		f, err := os.Open(filepath.Join(s.cfg.DataDir, "firmware.xml"))
+		if err != nil {
+			return nil, errors.New("a development server loads no list")
+		}
+		defer f.Close()
+		return readLVFS(f)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()

@@ -1,4 +1,5 @@
 import { h, api, toast, sentence, button, form } from './ui.js';
+import { startKiosk } from './kiosk.js';
 import { serverTabs } from './server.js';
 import { clientTabs, clientBar, clientDot } from './client.js';
 import { screensPage } from './screens.js';
@@ -114,6 +115,7 @@ async function refresh() {
 async function start() {
   try {
     const info = await api('GET', '/session');
+    startKiosk(info, start);
     if (info.signedIn) return refresh();
     login(info);
   } catch (e) {

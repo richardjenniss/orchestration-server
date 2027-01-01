@@ -394,6 +394,20 @@ With Microsoft Defender, the Windows agent runs a built-in PowerShell command, a
 The server keeps the definitions in its save area (`clamav`, about 300 MB). `freshclam` updates them once a day while a scan is scheduled.
 They are signed by ClamAV, and `clamd` checks that.
 
+## Firmware and hardware check
+
+- The server checks itself at each start. A client tells its BIOS and mainboard when it connects, and the server asks for
+  a check only if it has no result for them. Drives (SMART), ECC errors and temperatures are read at each start and daily.
+  **Check again** checks everything. If a client is off, its next start does.
+- The firmware part comes from `fwupdtool security`, `get-devices` and `hwids`, and the processor's flaws from the kernel.
+  The machine reports facts, and the server judges them (`judge` in `internal/server/health.go`), so a new rule or a
+  new firmware update also counts for clients that are off.
+- The server loads the list of LVFS with `fwupdtool refresh` every day, which checks its signature, and compares it with the saved
+  versions. Updates that need a certain mainboard are only offered when the machine has it.
+- An update is installed only when somebody presses **Install**. The server loads the file, compares its checksum with the
+  signed list, and the client does the same. fwupd checks the file again before it writes it.
+- A BIOS version that changed without an installation from here is reported until the next **Check again**.
+
 ## Notifications and the clock
 
 `alert` in `internal/server/mail.go` is the only way to report a problem by email. A problem has a key and is mailed once,
@@ -431,13 +445,49 @@ same drive normally leaves that area alone, and the server finds its settings ag
 4. Nowhere. The server works, but says on its screen and in the web interface that it forgets everything at a
    restart.
 
+## The server on a local drive
+
+The drive gets a GPT with a partition for GRUB in BIOS mode, an EFI partition, 12 GB for the system (`ORCH-LOCAL`), a
+save area of 4 GB (`ORCH-SAVE`) and, if wanted, a storage in the rest. It always starts in both modes. The loaders for
+UEFI are the ones that Debian signed. A repair makes the EFI and the system partition anew and leaves the others alone.
+
+After copying the settings, the server on the USB drive saves nothing any more, so that no change gets lost
+between the two. Only the server that was started is in charge: the other drive's settings are not touched.
+
+The system stays what it is on the ISO, a read-only file that live-boot puts into memory as needed. Each version is in a
+folder `system-<random>` with its kernel, the files for clients and its kernel options. An update copies the
+new one beside the old one, reads everything back, and notes it in GRUB's environment file as the one to try:
+
+1. GRUB removes that note before it starts the new version. So if that hangs or crashes, the next start is the old one.
+2. A kernel panic restarts after 30 seconds. `orch-fallback.timer` restarts the server if the new version has not
+   confirmed itself after 10 minutes.
+3. The server confirms the new version when it has run for a minute, and keeps the old one to go back to.
+
+The new version copies the settings before it reads them. When the old version is back, it takes that copy.
+
+Downloads come from the releases on GitHub and have to match the release's `SHA256SUMS`. An uploaded ISO is only
+checked for being one of ours.
+
+## The server's own screen in full
+
+`orch-gui.service` starts cage, which shows one program in full screen, with Chromium, as a user without rights.
+Chromium draws with the processor, so Mesa's drivers are not in the image. Its policies allow only the
+server's own address and no downloads, file dialogs or developer tools. It trusts the server's self-made certificate by its
+key. The page runs in full screen mode so that it gets the shortcuts for new windows and tabs, and ignores them.
+
+The web interface knows this browser by its address, 127.0.0.1. It shows the button for the text menu only there. After 10
+minutes without use the page signs out, except on the pages with the clients' screens and the network map: there
+the session loses every right but to look at them. The next key or click asks for the password.
+
 ## Security limits
 
+- Whoever is at the server can install, erase, change the password and shut down in its text menu, without a password.
 - Everything rests on the client network being isolated. TFTP and the boot images are not encrypted, so
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
 - A VM with an adapter on the client network is on that network too.
 - A virus scan finds what its scanner knows. It can't prove that a PC is clean.
+- The firmware check finds known flaws, weak settings and changed versions. A firmware that was manipulated well can lie about itself.
 - The password of a scheduled settings backup is stored readable in the save area, because the server needs it at night.
 - An administrator can run any command as root on a client, through the backup and restore commands.
 - An administrator can also run anything on a PC with the Windows agent. The saved keys in the state and in backups let

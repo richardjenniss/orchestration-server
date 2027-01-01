@@ -32,8 +32,21 @@ type ServerDrive struct {
 	Parts   []ServerPart `json:"parts"`
 	Free    []FreeSpace  `json:"free"`
 
+	// System marks a drive that the server is installed on. Its own partitions
+	// can't be changed, the others can.
+	System bool `json:"system"`
+
 	table string // gpt, dos or empty
+	hold  string // what Blocked is about
 }
+
+// Reasons why a drive is blocked.
+const (
+	holdReadOnly = "read-only"
+	holdLabel    = "label"   // one of our own drives, not in use now
+	holdRunning  = "running" // something on it is mounted
+	holdGroup    = "group"
+)
 
 type ServerPart struct {
 	Device    string `json:"device"` // sdb1, or the drive itself when it has no partitions
@@ -44,6 +57,7 @@ type ServerPart struct {
 	FSUUID    string `json:"fsUuid"`
 	StorageID string `json:"storageId,omitempty"`
 	Usable    bool   `json:"usable"` // it can be added as storage as it is
+	System    bool   `json:"system"` // it belongs to the installed server
 
 	start uint64
 }
@@ -104,26 +118,30 @@ func parseDrives(b []byte, base string, storages []*Storage) ([]ServerDrive, err
 		d := ServerDrive{Device: x.Name, Model: strings.TrimSpace(x.Model), Serial: strings.TrimSpace(x.Serial), Size: x.Size,
 			USB: x.Tran == "usb", table: x.Table, Parts: []ServerPart{}, Free: []FreeSpace{}}
 		if x.RO {
-			d.Blocked = "It is write-protected"
+			d.Blocked, d.hold = "It is write-protected", holdReadOnly
 		}
 		extended := false
 		for i, p := range append([]blockDev{x}, x.Children...) {
-			own := strings.HasPrefix(p.Label, "ORCH-")
+			mounted := false
 			for _, m := range p.Mounts {
-				own = own || m != "" && !strings.HasPrefix(m, base+"/")
+				mounted = mounted || m != "" && !strings.HasPrefix(m, base+"/")
 			}
+			system := i > 0 && installedPart(x.Table, p)
+			d.System = d.System || p.Label == sysLabel
 			switch {
-			case own:
-				d.Blocked = "It holds the orchestration server or the iPXE drive for clients"
+			case mounted && d.hold != holdReadOnly:
+				d.Blocked, d.hold = "It holds the orchestration server or the iPXE drive for clients", holdRunning
+			case strings.HasPrefix(p.Label, "ORCH-") && d.hold == "" && !system:
+				d.Blocked, d.hold = "It holds the orchestration server or the iPXE drive for clients", holdLabel
 			case i > 0 && p.Type != "part", len(p.Children) > 0 && i > 0, slices.Contains([]string{"linux_raid_member", "LVM2_member"}, p.FSType) && len(p.Children) > 0:
-				d.Blocked = "It is part of a RAID or a volume group"
+				d.Blocked, d.hold = "It is part of a RAID or a volume group", holdGroup
 			}
 			extended = extended || p.PartType == "0x5" || p.PartType == "0xf" || p.PartType == "0x85"
 			if i == 0 && (p.FSType == "" || len(x.Children) > 0) {
 				continue
 			}
 			part := ServerPart{Device: p.Name, Number: p.Number, Size: p.Size, FSType: p.FSType, Label: p.Label, FSUUID: p.UUID, start: p.Start,
-				Usable: storageFS[p.FSType] && fsUUIDRE.MatchString(p.UUID)}
+				Usable: storageFS[p.FSType] && fsUUIDRE.MatchString(p.UUID) && !system, System: system}
 			for _, st := range storages {
 				if st.Kind == "usb" && part.FSUUID != "" && st.FSUUID == part.FSUUID {
 					part.StorageID = st.ID
@@ -131,12 +149,21 @@ func parseDrives(b []byte, base string, storages []*Storage) ([]ServerDrive, err
 			}
 			d.Parts = append(d.Parts, part)
 		}
+		if d.System && d.hold == holdRunning { // the rest of this drive is free to use
+			d.Blocked = ""
+		}
 		if d.table == "gpt" || d.table == "dos" && !extended && len(d.Parts) < 4 {
 			d.Free = freeSpace(x.Size, d.table, d.Parts)
 		}
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// installedPart tells whether a partition belongs to an installed server. The
+// one for GRUB has no file system, so it goes by its type.
+func installedPart(table string, p blockDev) bool {
+	return table == "gpt" && (p.Label == sysLabel || p.Label == saveLabel || p.Label == espLabel || strings.EqualFold(p.PartType, "21686148-6449-6E6F-744E-656564454649"))
 }
 
 func freeSpace(size uint64, table string, parts []ServerPart) []FreeSpace {
@@ -218,7 +245,13 @@ func planFormat(in *formatRequest, drives []ServerDrive, st *State) (part *Serve
 	if d.Blocked != "" {
 		return nil, "", errors.New("this drive can't be changed. " + d.Blocked)
 	}
+	if d.System && in.What == formatDrive {
+		return nil, "", errors.New("the server is installed on this drive. Only its free space and its other partitions can be used")
+	}
 	inUse := func(p ServerPart) error {
+		if p.System {
+			return errors.New("this partition belongs to the installed server")
+		}
 		if x := st.storage(p.StorageID); x != nil {
 			return fmt.Errorf("storage %q is on it. Remove that storage first", x.Name)
 		}
