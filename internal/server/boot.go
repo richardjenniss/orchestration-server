@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,7 +22,8 @@ import (
 //	efi:<partition>:<file>       one entry of the UEFI boot list
 //	usb                          the USB drive that is plugged in
 //
-// or vm:<ID>, which starts the hypervisor for one of several VMs (profiles.go).
+// or vm:<ID>, which starts the hypervisor for one of several VMs (profiles.go),
+// or rdp:<ID>, which shows a remote desktop instead of a VM (rdp.go).
 const (
 	choiceUSB   = "usb"
 	choiceDrive = "drive:"
@@ -180,6 +182,13 @@ func (c *Client) choiceName(choice string) string {
 		} else if len(c.MoreVMs) > 0 {
 			name += ", " + r.Name
 		}
+	case showsDesktop(choice):
+		name = "Remote desktop"
+		if d := c.desktop(choice); d != nil {
+			name += " " + d.Name
+		} else {
+			name = "Missing remote desktop"
+		}
 	default:
 		return orchNames[choice]
 	}
@@ -214,6 +223,10 @@ func (c *Client) checkChoice(choice string) error {
 	case bootsVM(choice):
 		if c.vmOf(choice) == nil {
 			return errors.New("that VM does not exist any more")
+		}
+	case showsDesktop(choice):
+		if c.desktop(choice) == nil {
+			return errors.New("that remote desktop is not available for this client any more")
 		}
 	case choice == OrchStorage:
 		if c.SAN == nil || len(c.SAN.Drives) == 0 {
@@ -264,6 +277,9 @@ func (c *Client) bootChoices() []bootChoice {
 			}
 			l = append(l, bootChoice{r.choice(), "QEMU hypervisor", r.Name, hint})
 		}
+	}
+	for _, d := range c.Desktops {
+		l = append(l, bootChoice{choiceRDP + d.ID, "Remote desktops", d.Name, "Shows the desktop of " + cmp.Or(d.Host, "another computer") + " on this client's monitor."})
 	}
 	l = append(l, []bootChoice{
 		{OrchStorage, "Orchestrations", "iSCSI storage (SAN)", "Exports this client's drives to other computers. No VM can run meanwhile."},

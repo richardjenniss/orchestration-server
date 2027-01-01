@@ -59,6 +59,7 @@ type Agent struct {
 	http   *http.Client
 	mon    *monitor
 	picks  chan string // chosen in the menu, for the server
+	rdp    *rdpManager
 }
 
 func New(b Boot, runDir, screen string) (*Agent, error) {
@@ -88,6 +89,19 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
 		return vm.status().State == proto.VMStopped && a.jobs.busy() == nil
 	}}
+	a.rdp = &rdpManager{dir: rdpDir, tty: screen, mon: a.mon, load: a.fetchRemoteDesktop, changed: vm.notify, certs: make(chan rdpCerts),
+		begin: func(f func()) error {
+			a.gate.Lock()
+			defer a.gate.Unlock()
+			if _, err := vm.conn(); err == nil {
+				return errors.New("a VM runs on this client")
+			}
+			if err := a.jobs.busy(); err != nil {
+				return err
+			}
+			f()
+			return nil
+		}}
 	return a, nil
 }
 
@@ -222,6 +236,11 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 				wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgMenu, Data: b})
 				wc()
+			case l := <-a.rdp.certs:
+				b, _ := json.Marshal(l.pem)
+				wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+				wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgRDPCerts, Name: l.id, Data: b})
+				wc()
 			}
 		}
 	}()
@@ -322,7 +341,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			if err != nil {
 				res.Err = err.Error()
 			}
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || strings.HasPrefix(m.Name, "rdp.") {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -333,7 +352,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 }
 
 func (a *Agent) status() proto.Status {
-	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status()}
+	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), RDP: a.rdp.status()}
 }
 
 // startJob starts a test or a backup, which need the hardware for themselves.
@@ -344,6 +363,10 @@ func (a *Agent) startJob(st proto.JobStatus, f func(context.Context, *job) error
 		return errors.New("the VM is running. Shut it down first")
 	}
 	if err := a.san.busy(); err != nil {
+		return err
+	}
+	// A scan takes nothing away from somebody who uses a remote desktop.
+	if err := a.rdp.busy(); err != nil && st.Kind != proto.JobBackup && st.Kind != proto.JobScan {
 		return err
 	}
 	return a.jobs.start(st, f)
@@ -361,7 +384,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		a.gate.Lock()
 		defer a.gate.Unlock()
-		if err := a.jobs.busy(); err != nil {
+		if err := errors.Join(a.jobs.busy(), a.rdp.busy()); err != nil {
 			return err
 		}
 		if in.Install != nil && in.Install.WinAgent {
@@ -393,6 +416,21 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		a.mon.setMenu(in, time.Now())
 		return nil
+	case proto.CmdRDPHome:
+		var in *proto.RDP
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		a.rdp.setHome(in)
+		return nil
+	case proto.CmdRDPStart:
+		var in proto.RDP
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.rdp.start(&in)
+	case proto.CmdRDPEnd:
+		return a.rdp.end()
 	case proto.CmdVMShutdown:
 		return a.vm.shutdown()
 	case proto.CmdVMStop:

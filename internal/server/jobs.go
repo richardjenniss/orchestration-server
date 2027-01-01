@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -60,7 +61,9 @@ func (c *Client) usesVMDisk() bool {
 }
 
 // busy says why a client should not be restarted now.
-func (s *Server) busy(id int) error { return s.busyWith(id, true) }
+func (s *Server) busy(id int) error {
+	return cmp.Or(s.busyWith(id, true), s.desktopBusy(id))
+}
 
 func (s *Server) busyWith(id int, vm bool) error {
 	a := s.hub.get(id)

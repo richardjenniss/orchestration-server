@@ -15,16 +15,16 @@ type soundOutput struct {
 
 var pcmRE = regexp.MustCompile(`^(\d+)-(\d+): (.*?) : (.*?) : (.*)$`)
 
-// pickSound chooses where the VM's sound goes, from the list in
-// /proc/asound/pcm. USB speakers or a headset were plugged in on purpose, so
+// pickSound chooses where the sound goes, or with "capture" the microphone,
+// from the list in /proc/asound/pcm. USB speakers or a headset were plugged in on purpose, so
 // they come first, then the jacks and built-in speakers. Sound over HDMI comes
 // last, because it needs the graphics card's own driver, which isn't loaded.
-func pickSound(s string) *soundOutput {
+func pickSound(s, dir string) *soundOutput {
 	var best *soundOutput
 	top := 0
 	for _, l := range strings.Split(s, "\n") {
 		m := pcmRE.FindStringSubmatch(strings.TrimSpace(l))
-		if m == nil || !strings.Contains(m[5], "playback") {
+		if m == nil || !strings.Contains(m[5], dir) {
 			continue
 		}
 		score, n := 2, strings.ToLower(m[3])
@@ -47,7 +47,7 @@ func pickSound(s string) *soundOutput {
 
 // soundArgs gives the VM a sound card that plays on the client.
 func soundArgs(ctx context.Context) ([]string, string) {
-	out := pickSound(readFile("/proc/asound/pcm"))
+	out := pickSound(readFile("/proc/asound/pcm"), "playback")
 	if out == nil {
 		return nil, ""
 	}

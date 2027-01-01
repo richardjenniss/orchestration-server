@@ -12,7 +12,7 @@ func TestPickSound(t *testing.T) {
 	for in, want := range map[string]*soundOutput{
 		"": nil, mic: nil, hdmi: {1, 3, "HDMI 0"}, hdmi + analog: {0, 0, "ALC892 Analog"}, analog + hdmi + usb + mic: {2, 0, "USB Audio"},
 	} {
-		got := pickSound(in)
+		got := pickSound(in, "playback")
 		if (got == nil) != (want == nil) || got != nil && *got != *want {
 			t.Errorf("%q: %v, want %v", in, got, want)
 		}

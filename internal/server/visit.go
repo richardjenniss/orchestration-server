@@ -315,7 +315,7 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 		case a.mode == proto.ModeStorage:
 			return false, errors.New("the client runs as iSCSI storage, so its drives are not free")
 		case st.VM.State == proto.VMStopped:
-			err := s.busy(id)
+			err := s.busyWith(id, true)
 			if err != nil {
 				o.note("Waits, because " + err.Error())
 			}

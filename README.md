@@ -138,7 +138,8 @@ by the Center for Internet Security, and are no proof of compliance.
 | VM hardware | Cores, memory, screen size from 640 x 480 to 1920 x 1080, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | Several VMs | A client can have several VMs and runs one at a time. Each has its own line in the boot menu. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
-| Menu at the client | Whoever sits at a client chooses the VM or the client's own system. After a countdown the usual VM starts. Off by default, set per client under **Boot menu**. |
+| Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
+| Remote desktop | A client shows the desktop of a Windows computer on its own monitor, as a thin client, with sound, microphone, several monitors, USB drives and printers. Also through a Remote Desktop Gateway. The password is asked each time or saved. |
 | Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
 | VM drives | Hard disks and CD/DVD drives in the order you choose: whole local drives, files (QCOW2, raw, VHDX) on a storage or on the client, iSCSI, NVMe over TCP, Ceph. Discs can be changed while the VM runs. |
 | NAS and SAN | A connection is set up once and works for all clients: `{id}` in a name leads each client to a disk of its own. With a preview, a test and exceptions. |
@@ -183,6 +184,20 @@ drive in the server, format that drive with ext4.
 To start the VM right away on clients that already run the QEMU hypervisor, choose **Start VM** as the command and then the profile. Clients that don't have the profile yet get it.
 
 A change to the profile reaches all its clients, at the next start of the VM.
+
+## A client as a thin client
+
+1. Switch on Remote Desktop on the Windows computer, and allow the account there.
+2. Open **Server**, **Remote desktops** and press **Add remote desktop**. Enter its name or address, and choose the clients or groups.
+3. Choose it in the client's **Boot menu**, for every start or only the next one. Or turn on the menu on the client's own monitor there, so that the person can choose.
+
+The client asks for the password on its monitor, or connects by itself if you saved it. It loads the program from the
+server at the first connection after each start, about 140 MB. Signing out of Windows brings the sign-in form or the menu back.
+An administrator can end the connection on the client's page.
+
+If a computer outside the client network can't be reached, set the router under **Network**. If the monitor stays black,
+turn on the simple picture in the client's **Boot menu**. Copy and paste works inside the remote desktop, but not between it and the client, which
+has no programs of its own.
 
 ## One Windows for many clients
 

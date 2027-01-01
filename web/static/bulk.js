@@ -6,7 +6,7 @@ const actions = [['boot', 'Choose what they boot'], ['restart', 'Restart'], ['po
 const risky = { 'vm-stop': true, poweroff: true, restart: true };
 // What every client can have. Single drives differ from client to client.
 const bootChoices = s => [['local', 'Its own system, from its main local drive'], ['qemu-hypervisor', 'QEMU hypervisor'],
-  ...(s.profiles || []).map(p => ['vm:' + p.id, `VM profile ${p.name}`]), ['iscsi-storage', 'iSCSI storage (SAN)'], ['usb', 'USB drive'], ['', 'None: only collect the hardware and wait']];
+  ...(s.profiles || []).map(p => ['vm:' + p.id, `VM profile ${p.name}`]), ...(s.desktops || []).map(d => ['rdp:' + d.id, `Remote desktop ${d.name}`]), ['iscsi-storage', 'iSCSI storage (SAN)'], ['usb', 'USB drive'], ['', 'None: only collect the hardware and wait']];
 
 // bulkDialog asks what the chosen clients should do, and shows what that means
 // for each of them before anything happens.

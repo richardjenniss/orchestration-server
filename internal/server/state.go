@@ -72,6 +72,8 @@ type State struct {
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
 
+	Desktops []*Desktop `json:"desktops,omitempty"` // remote desktops for clients, see rdp.go
+
 	Pools  []*Pool      `json:"pools,omitempty"`  // thin storages
 	Images []*RootImage `json:"images,omitempty"` // root images
 	Copies []*DiskCopy  `json:"copies,omitempty"` // and the clients' copies of them
@@ -140,6 +142,8 @@ type Client struct {
 	Uses          []DiskUse        `json:"uses,omitempty"`      // the disks that its running VM writes to
 	MadeDisks     []string         `json:"madeDisks,omitempty"` // disk files that were made for it, see made
 	MainDrive     string           `json:"mainDrive,omitempty"` // the boot choice for its own system, empty to find it
+	Desktops      []DesktopRef     `json:"desktops,omitempty"`  // that it may use, see followDesktops
+	Display       proto.Display    `json:"display"`             // for remote desktops
 }
 
 type Storage struct {
@@ -372,6 +376,7 @@ func decodeState(b []byte) (*State, error) {
 			c.VM.Screen = proto.DefaultScreen
 		}
 	}
+	st.followDesktops()
 	return &st, nil
 }
 
@@ -408,6 +413,7 @@ func (s *Store) Update(fn func(*State) error) error {
 	if err := fn(next); err != nil {
 		return err
 	}
+	next.followDesktops()
 	if b, err = json.Marshal(next); err != nil {
 		return err
 	}

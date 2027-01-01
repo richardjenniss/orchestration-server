@@ -176,6 +176,11 @@ func (s *State) bulkChoice(c *Client, r *bulkRequest) error {
 			return err
 		}
 	}
+	if showsDesktop(choice) {
+		if err := s.addDesktop(c, choice); err != nil {
+			return err
+		}
+	}
 	if err := c.checkChoice(choice); err != nil {
 		return err
 	}
@@ -201,6 +206,9 @@ func (r *bulkRequest) title(st *State) string {
 			what = (&Client{}).choiceName(r.Choice)
 			if p := st.profile(strings.TrimPrefix(r.Choice, choiceVM)); p != nil {
 				what = "the VM profile " + p.Name
+			}
+			if d := st.desktop(r.Choice); d != nil {
+				what = "the remote desktop " + d.Name
 			}
 		}
 		when := "the next start"
@@ -298,6 +306,9 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 			if vm {
 				parts = append(parts, "its VM shuts down first")
 			}
+			if s.desktopBusy(c.ID) != nil {
+				parts = append(parts, "its remote desktop is disconnected")
+			}
 			parts = append(parts, verb+" now")
 		case win != nil:
 			if c.Windows.running() != nil {
@@ -393,7 +404,9 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 		err := s.store.Update(func(st *State) error {
 			for _, it := range run.Items {
 				if c := st.client(it.Client); c != nil {
-					errs[c.ID] = st.bulkChoice(c, &req)
+					if errs[c.ID] = st.bulkChoice(c, &req); errs[c.ID] == nil {
+						st.keepDesktops(c)
+					}
 				}
 			}
 			return nil
@@ -739,6 +752,10 @@ func (s *Server) awaitStart(ctx context.Context, id int, began time.Time, want s
 		if a := s.hub.get(id); a != nil && a.since.After(began) && (a.mode != proto.ModeInventory || clientMode(c) == a.mode) {
 			if a.fallback || bootsLocally(want) {
 				return false, errors.New("its own system could not be started, so it runs the QEMU hypervisor instead")
+			}
+			if showsDesktop(want) {
+				step("Started, " + c.choiceName(want))
+				return true, nil
 			}
 			step(map[string]string{proto.ModeHypervisor: "Runs the QEMU hypervisor", proto.ModeStorage: "Runs iSCSI storage", proto.ModeInventory: "Started and waits"}[a.mode])
 			return true, nil

@@ -773,11 +773,17 @@ func (s *State) menuFor(c *Client) proto.Menu {
 			m.Entries = append(m.Entries, proto.MenuEntry{ID: r.choice(), Name: r.Name, Hint: hint})
 		}
 	}
+	for _, d := range c.Desktops {
+		m.Entries = append(m.Entries, proto.MenuEntry{ID: choiceRDP + d.ID, Name: d.Name, Hint: "remote desktop"})
+	}
 	if own, err := c.mainLocal(); err == nil {
 		m.Entries = append(m.Entries, proto.MenuEntry{ID: own, Name: c.choiceName(own), Hint: "restarts this computer, without a VM"})
 	}
 	m.Entries = append(m.Entries, proto.MenuEntry{ID: menuRestart, Name: "Restart this computer"}, proto.MenuEntry{ID: menuPowerOff, Name: "Turn this computer off"})
 	m.Default = c.usualVM().choice()
+	if showsDesktop(c.Orchestration) {
+		m.Default = c.Orchestration
+	}
 	return m
 }
 
@@ -826,6 +832,8 @@ func (s *Server) menuPicked(id int, entry string) {
 	switch r := c.vmOf(entry); {
 	case r != nil:
 		err = s.startVMByID(id, r.ID)
+	case showsDesktop(entry):
+		err = s.startDesktop(id, entry)
 	case entry == menuRestart:
 		err = s.command(id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
 	case entry == menuPowerOff:
