@@ -21,6 +21,11 @@ func TestValidate(t *testing.T) {
 	if err := full().Validate(); err != nil {
 		t.Fatal(err)
 	}
+	for _, n := range full().All() {
+		if !Known(n) {
+			t.Errorf("Windows has no feature %q", n)
+		}
+	}
 	for name, change := range map[string]func(*Options){
 		"address":     func(o *Options) { o.Address = "10.77.0" },
 		"no address":  func(o *Options) { o.Address = "" },

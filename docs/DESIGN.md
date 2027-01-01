@@ -234,8 +234,9 @@ what it did. One that fails doesn't stop the others.
 - **DNS.** A new domain controller is its own DNS server. BIND on this server forwards questions about the domain to it, so
   that every client finds it, and keeps a list of these domains under **Network**.
 - **DHCP** is refused on the client network, where this server does it. The role is only bound to the chosen other adapter.
-- **The feature list** in `internal/winserver/data/features.json` was read from Windows Server 2025 itself with
-  `Get-WindowsFeature`.
+- **The feature list** in `internal/winserver/data/features.json` comes from the package descriptions
+  (`Windows\servicing\Packages\*.mum`) in the ISO of Windows Server 2025. Those that only the edition with a desktop
+  has are marked.
 - The hardening commands are for Windows 10 and 11 and are refused on servers.
 
 ## Linux on a client's own drive
