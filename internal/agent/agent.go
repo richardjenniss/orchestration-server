@@ -278,6 +278,8 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				res.Data, err = a.actOnFinding(ctx, m.Data)
 			} else if m.Name == proto.CmdBackups {
 				res.Data, err = a.listBackups(ctx, m.Data)
+			} else if m.Name == proto.CmdScreen {
+				res.Data, err = a.screenPicture(m.Data)
 			} else {
 				err = a.handle(ctx, m)
 			}

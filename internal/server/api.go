@@ -240,6 +240,7 @@ type clientView struct {
 	BackupTargets []BackupTarget   `json:"backupTargets"`
 	Windows       *winView         `json:"windows"`
 	Boot          bootView         `json:"boot"`
+	Screen        string           `json:"screen"` // the kind of picture it has for the Screens page
 	SAN           *SAN             `json:"san"`
 	SANTargets    []sanTarget      `json:"sanTargets"`
 
@@ -309,6 +310,7 @@ type stateView struct {
 	Findings   []*FoundFile     `json:"findings"`
 	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
+	Bulk       []*bulkRun       `json:"bulk"`
 }
 
 func memInfo() map[string]uint64 {
@@ -362,7 +364,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Groups: append([]*Group{}, st.Groups...)}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -373,7 +375,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
@@ -528,6 +530,9 @@ func (s *Server) api() http.Handler {
 	s.linuxRoutes(mux)
 	s.glpiRoutes(mux)
 	s.groupRoutes(mux)
+	s.bulkRoutes(mux)
+	s.screenRoutes(mux)
+	s.networkRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
@@ -677,6 +682,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		Orchestration *string         `json:"orchestration"`
 		DNS           *proto.DNS      `json:"dns"`
 		VM            *proto.VMConfig `json:"vm"`
+		MainDrive     *string         `json:"mainDrive"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -706,6 +712,12 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			}
 			c.Orchestration, c.Next = *in.Orchestration, nil
 			what = append(what, "Boot choice set to "+c.choiceName(c.Orchestration))
+		}
+		if in.MainDrive != nil {
+			if err := c.setMainDrive(*in.MainDrive); err != nil {
+				return err
+			}
+			what = append(what, "Main local drive changed")
 		}
 		if in.DNS != nil {
 			in.DNS.Search = strings.ToLower(strings.Trim(in.DNS.Search, ". "))

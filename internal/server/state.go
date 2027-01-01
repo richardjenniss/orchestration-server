@@ -47,6 +47,7 @@ type State struct {
 
 	GLPI       *GLPISettings `json:"glpi,omitempty"`
 	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
+	NetLimits  *NetLimits    `json:"netLimits,omitempty"`
 
 	Mail     *MailSettings        `json:"mail,omitempty"`
 	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
@@ -112,6 +113,7 @@ type Client struct {
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
 	LastStart     *LastStart       `json:"lastStart,omitempty"`
 	SAN           *SAN             `json:"san,omitempty"`
+	MainDrive     string           `json:"mainDrive,omitempty"` // the boot choice for its own system, empty to find it
 }
 
 type Storage struct {

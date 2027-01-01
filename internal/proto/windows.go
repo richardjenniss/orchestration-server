@@ -54,6 +54,7 @@ type WinStatus struct {
 	RestartNeeded bool          `json:"restartNeeded"`
 	Setup         bool          `json:"setup"`         // Windows is still setting itself up
 	Job           *WinJobStatus `json:"job,omitempty"` // the running job, or the last one
+	NICs          []NetRate     `json:"nics,omitempty"`
 }
 
 type WinDrive struct {

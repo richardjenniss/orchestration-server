@@ -431,3 +431,7 @@ func TestUpdateNames(t *testing.T) {
 		t.Error("Windows 10")
 	}
 }
+
+func (f *fake) screen(context.Context, int) (*proto.ScreenPicture, error) {
+	return &proto.ScreenPicture{Note: "no screen"}, nil
+}

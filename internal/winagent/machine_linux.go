@@ -20,11 +20,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/netrate"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
 type linuxPC struct {
 	dir string
+	net *netrate.Reader
 
 	mu         sync.Mutex
 	idle, busy uint64 // of the last measurement
@@ -93,6 +95,7 @@ func (l *linuxPC) status() proto.WinStatus {
 	}
 	st.MemTotal = mem["MemTotal"]
 	st.MemUsed = st.MemTotal - min(st.MemTotal, mem["MemAvailable"])
+	st.NICs = l.net.Read()
 	_, err := os.Stat("/run/reboot-required")
 	st.RestartNeeded = err == nil
 	return st
@@ -170,6 +173,9 @@ func (l *linuxPC) runLine(context.Context, func(string), string, string) (int, e
 }
 func (l *linuxPC) wingetPath() (string, []string) { return "", nil }
 func (l *linuxPC) userApps() map[string]bool      { return nil }
+func (l *linuxPC) screen(context.Context, int) (*proto.ScreenPicture, error) {
+	return &proto.ScreenPicture{Note: "Linux shows no picture here"}, nil
+}
 
 // script runs the administrator's own command.
 func (l *linuxPC) script(ctx context.Context, text string, line func(string)) (int, error) {

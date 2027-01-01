@@ -78,6 +78,10 @@ type Server struct {
 	visits holds
 	sched  scheduler
 	clam   definitions
+	bulk   bulkState
+	waits  bulkWaits
+	shots  shots
+	net    netMap
 
 	driveMu sync.Mutex // one change to the server's drives at a time
 
@@ -94,7 +98,7 @@ func New(cfg Config) (*Server, error) {
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
 		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[int]shareUse{}},
-		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, mountISO: mountISO}
+		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, mountISO: mountISO, waits: defaultBulkWaits}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
@@ -250,6 +254,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.holdClients()
 	go s.runSchedules()
 	go s.keepDefinitions()
+	go s.watchNetwork()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

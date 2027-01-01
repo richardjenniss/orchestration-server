@@ -93,7 +93,7 @@ func (s *statReader) host() proto.HostStatus {
 			s.rx[n.Name], s.tx[n.Name] = &rate{}, &rate{}
 		}
 		d := "/sys/class/net/" + n.Name + "/statistics/"
-		h.NICs = append(h.NICs, proto.NetRate{Name: n.Name, MAC: n.MAC, Up: n.Carrier,
+		h.NICs = append(h.NICs, proto.NetRate{Name: n.Name, MAC: n.MAC, Up: n.Carrier, SpeedMb: max(n.SpeedMb, 0), MaxMb: n.MaxMb,
 			RxPS: s.rx[n.Name].per(counter(d+"rx_bytes"), now), TxPS: s.tx[n.Name].per(counter(d+"tx_bytes"), now)})
 	}
 	s.last, s.lastAt = h, now

@@ -1,0 +1,726 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// One command for many clients. Every client goes its own way in a goroutine
+// and gets a result of its own.
+
+// What a command can do.
+const (
+	bulkBoot       = "boot"     // set what the clients boot, and restart them if wanted
+	bulkRestart    = "restart"  // as they would start anyway
+	bulkPowerOff   = "poweroff" //
+	bulkWake       = "wake"
+	bulkVMStart    = "vm-start"
+	bulkVMShutdown = "vm-shutdown"
+	bulkVMStop     = "vm-stop" // like pulling the plug
+)
+
+// choiceLocal stands for each client's own system, wherever that is.
+const choiceLocal = "local"
+
+type bulkRequest struct {
+	Targets
+	Action  string `json:"action"`
+	Choice  string `json:"choice"`  // boot only: a choice of the boot menu, or choiceLocal
+	Every   bool   `json:"every"`   // boot only: for every start, not just the next one
+	StartVM bool   `json:"startVm"` // boot only: turn on "start the VM when the client starts"
+	Restart bool   `json:"restart"` // boot only: restart the clients now
+	Wake    bool   `json:"wake"`    // turn on clients that are off, when they have to start
+	Force   bool   `json:"force"`   // stop a VM that does not shut down in time
+	Gap     int    `json:"gap"`     // seconds between two clients
+}
+
+func (r *bulkRequest) validate(st *State) error {
+	if err := st.checkTargets(&r.Targets); err != nil {
+		return err
+	}
+	if r.Gap < 0 || r.Gap > 600 {
+		return errors.New("the time between two clients must be between 0 and 600 seconds")
+	}
+	switch r.Action {
+	case bulkBoot, bulkRestart, bulkPowerOff, bulkWake, bulkVMStart, bulkVMShutdown, bulkVMStop:
+		return nil
+	}
+	return errors.New("unknown command")
+}
+
+// bulkWaits are the limits for what a client may take.
+type bulkWaits struct{ shutdown, start, off, fallback, poll time.Duration }
+
+var defaultBulkWaits = bulkWaits{shutdown: 3 * time.Minute, start: 15 * time.Minute, off: 10 * time.Minute, fallback: 90 * time.Second, poll: time.Second}
+
+// bulkRun is one command and what became of it on each client.
+type bulkRun struct {
+	ID      string      `json:"id"`
+	What    string      `json:"what"`
+	At      time.Time   `json:"at"`
+	Running bool        `json:"running"`
+	Items   []*bulkItem `json:"items"`
+
+	req    bulkRequest
+	cancel func()
+}
+
+type bulkItem struct {
+	Client int    `json:"client"`
+	Name   string `json:"name"`
+	State  string `json:"state"` // of the Job constants
+	Step   string `json:"step"`
+	Error  string `json:"error"`
+}
+
+const keptRuns = 10
+
+type bulkState struct {
+	mu   sync.Mutex
+	runs []*bulkRun // oldest first
+}
+
+func (b *bulkState) view() []*bulkRun {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := []*bulkRun{}
+	for _, r := range slices.Backward(b.runs) {
+		x := *r
+		x.Items = make([]*bulkItem, len(r.Items))
+		for i, it := range r.Items {
+			y := *it
+			x.Items[i] = &y
+		}
+		out = append(out, &x)
+	}
+	return out
+}
+
+// mainLocal is the choice that starts the client's own system. Without a
+// setting it is the only candidate there is.
+func (c *Client) mainLocal() (string, error) {
+	if c.MainDrive != "" {
+		return c.MainDrive, nil
+	}
+	if c.startsLocally() && c.Orchestration != choiceUSB {
+		return c.Orchestration, nil
+	}
+	if c.Deploy.installed() {
+		return choiceDrive + c.Deploy.Disk, nil
+	}
+	if c.Inventory == nil {
+		return "", errors.New("its drives are not known yet. Start it once into the QEMU hypervisor")
+	}
+	found := ""
+	for i := range c.Inventory.Disks {
+		d := &c.Inventory.Disks[i]
+		if d.BootDrive || d.Transport == "usb" || !c.canStart(d) {
+			continue
+		}
+		if found != "" {
+			return "", errors.New("it has several drives with a system. Choose its main local drive in its boot menu")
+		}
+		found = choiceDrive + d.Path
+	}
+	if found == "" {
+		return "", errors.New("no drive with a system was found on it")
+	}
+	return found, nil
+}
+
+func (c *Client) setMainDrive(choice string) error {
+	if choice != "" {
+		if !strings.HasPrefix(choice, choiceDrive) && !strings.HasPrefix(choice, choiceEFI) {
+			return errors.New("the main local drive must be a drive of the client")
+		}
+		if err := c.checkChoice(choice); err != nil {
+			return err
+		}
+	}
+	c.MainDrive = choice
+	return nil
+}
+
+// bulkChoice sets what one client boots.
+func (c *Client) bulkChoice(r *bulkRequest) error {
+	choice, err := r.Choice, error(nil)
+	if choice == choiceLocal {
+		if choice, err = c.mainLocal(); err != nil {
+			return err
+		}
+	}
+	if c.Waiting != nil {
+		return errors.New("it restarts for a backup or restore")
+	}
+	if err := c.checkChoice(choice); err != nil {
+		return err
+	}
+	if r.StartVM {
+		c.VM.AutoStart = true
+	}
+	if !r.Every {
+		return c.setNext(choice)
+	}
+	c.Orchestration, c.Next = choice, nil
+	return nil
+}
+
+func (r *bulkRequest) title(st *State) string {
+	switch r.Action {
+	case bulkBoot:
+		what := "each client's own system"
+		if r.Choice != choiceLocal {
+			what = (&Client{}).choiceName(r.Choice)
+		}
+		when := "the next start"
+		if r.Every {
+			when = "every start"
+		}
+		if r.Restart {
+			return "Restart and boot " + what + ", for " + when
+		}
+		return "Boot " + what + ", for " + when
+	case bulkRestart:
+		return "Restart"
+	case bulkPowerOff:
+		return "Shut down"
+	case bulkWake:
+		return "Turn on"
+	case bulkVMStart:
+		return "Start VM"
+	case bulkVMShutdown:
+		return "Shut down VM"
+	}
+	return "Stop VM"
+}
+
+// ---- what a client does now ----
+
+// occupied says what must not be interrupted, apart from a VM.
+func (a *agentConn) occupied() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch st := a.status; {
+	case st == nil:
+		return nil
+	case st.Install != nil && st.Install.State == proto.InstallRunning:
+		return errors.New("Windows is being installed on it")
+	case st.SAN.Connected() > 0:
+		return errors.New("other computers are connected to its drives over iSCSI")
+	case st.Job.Running():
+		return errors.New("a hardware test, a backup or a restore is running on it")
+	}
+	return nil
+}
+
+func (a *agentConn) vmState() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.status == nil {
+		return ""
+	}
+	return a.status.VM.State
+}
+
+// bulkPlan tells before a command what it means for one client.
+func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, err error) {
+	a, win := s.hub.get(c.ID), s.win.get(c.ID)
+	var parts []string
+	restart := r.Action == bulkRestart || r.Action == bulkBoot && r.Restart
+	if r.Action == bulkBoot {
+		x := *c // what is set here goes nowhere
+		if err := x.bulkChoice(r); err != nil {
+			return "", err
+		}
+		choice := x.Orchestration
+		if x.Next != nil {
+			choice = x.Next.Choice
+		}
+		parts = append(parts, "Boots "+x.choiceName(choice))
+	}
+	vm := a != nil && a.mode == proto.ModeHypervisor && a.vmState() != proto.VMStopped && a.vmState() != ""
+	if restart || r.Action == bulkPowerOff {
+		verb := "restarts"
+		if !restart {
+			verb = "turns off"
+		}
+		switch {
+		case a != nil:
+			if err := a.occupied(); err != nil {
+				return "", err
+			}
+			if vm {
+				parts = append(parts, "its VM shuts down first")
+			}
+			parts = append(parts, verb+" now")
+		case win != nil:
+			if c.Windows.running() != nil {
+				return "", errors.New("a job is running on this PC")
+			}
+			if l := win.last(); l != nil && len(l.Users) > 0 {
+				verb += " after one minute, " + strings.Join(l.Users, ", ") + " signed in"
+			} else {
+				verb += " now"
+			}
+			parts = append(parts, verb)
+		case !restart:
+			parts = append(parts, "not connected, nothing to do")
+		case r.Wake:
+			parts = append(parts, "not connected, gets a signal to turn on")
+		default:
+			return "", errors.New("it is not connected")
+		}
+	}
+	hypervisor := func() error {
+		if a == nil {
+			return errors.New("it is not connected")
+		}
+		if a.mode != proto.ModeHypervisor {
+			return errors.New("it does not run the QEMU hypervisor")
+		}
+		return nil
+	}
+	switch r.Action {
+	case bulkWake:
+		if a != nil || win != nil {
+			return "Is on already", nil
+		}
+		return "Gets a signal to turn on", nil
+	case bulkVMStart:
+		if err := hypervisor(); err != nil {
+			return "", err
+		}
+		if vm {
+			return "Its VM runs already", nil
+		}
+		return "Starts its VM", nil
+	case bulkVMShutdown, bulkVMStop:
+		if err := hypervisor(); err != nil {
+			return "", err
+		}
+		if !vm {
+			return "Its VM is stopped already", nil
+		}
+		if r.Action == bulkVMStop {
+			return "Stops its VM, unsaved work is lost", nil
+		}
+		return "Shuts down its VM", nil
+	}
+	out := strings.Join(parts, ", ")
+	return strings.ToUpper(out[:1]) + out[1:], nil
+}
+
+// ---- running it ----
+
+func (s *Server) startBulk(req bulkRequest) (string, error) {
+	st := s.store.Get()
+	if err := req.validate(st); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	run := &bulkRun{ID: randomHex(8), What: req.title(st), At: time.Now(), Running: true, req: req, cancel: cancel}
+	for _, c := range st.targets(req.Targets) {
+		run.Items = append(run.Items, &bulkItem{Client: c.ID, Name: c.Name, State: proto.JobWaiting})
+	}
+	if len(run.Items) == 0 {
+		cancel()
+		return "", errors.New("there is no client in the chosen groups")
+	}
+	if req.Action == bulkBoot {
+		// All at once, because each change is written to the boot USB.
+		errs := map[int]error{}
+		err := s.store.Update(func(st *State) error {
+			for _, it := range run.Items {
+				if c := st.client(it.Client); c != nil {
+					errs[c.ID] = c.bulkChoice(&req)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			cancel()
+			return "", err
+		}
+		s.changed()
+		for _, it := range run.Items {
+			if err := errs[it.Client]; err != nil {
+				it.State, it.Error = proto.JobFailed, err.Error()
+			} else if !req.Restart {
+				it.State, it.Step = proto.JobPassed, "Saved"
+			}
+		}
+	}
+	s.bulk.mu.Lock()
+	s.bulk.runs = append(s.bulk.runs, run)
+	for i := 0; len(s.bulk.runs) > keptRuns && i < len(s.bulk.runs); {
+		if s.bulk.runs[i].Running {
+			i++
+		} else {
+			s.bulk.runs = slices.Delete(s.bulk.runs, i, i+1)
+		}
+	}
+	s.bulk.mu.Unlock()
+	s.events.add(0, fmt.Sprintf("Command for %d clients: %s", len(run.Items), run.What), nil)
+
+	var wg sync.WaitGroup
+	n := 0
+	for _, it := range run.Items {
+		if it.State != proto.JobWaiting {
+			continue
+		}
+		delay := time.Duration(n*req.Gap) * time.Second
+		n++
+		wg.Go(func() {
+			set := func(f func()) { s.bulk.mu.Lock(); f(); s.bulk.mu.Unlock() }
+			step := func(t string) { set(func() { it.Step = t }) }
+			err := sleep(ctx, delay)
+			if err == nil {
+				set(func() { it.State = proto.JobRunning })
+				err = s.bulkOne(ctx, it.Client, &req, step)
+			}
+			set(func() {
+				switch {
+				case err == nil:
+					it.State = proto.JobPassed
+				case ctx.Err() != nil:
+					it.State, it.Step = proto.JobCanceled, ""
+				default:
+					it.State, it.Step, it.Error = proto.JobFailed, "", err.Error()
+				}
+			})
+		})
+	}
+	go func() {
+		wg.Wait()
+		cancel()
+		s.bulk.mu.Lock()
+		run.Running = false
+		failed := 0
+		for _, it := range run.Items {
+			if it.State == proto.JobFailed {
+				failed++
+			}
+		}
+		s.bulk.mu.Unlock()
+		var err error
+		if failed > 0 {
+			err = fmt.Errorf("it failed on %d of %d clients. The Clients page says why", failed, len(run.Items))
+		}
+		s.events.add(0, "Command finished: "+run.What, err)
+	}()
+	return run.ID, nil
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// until asks again and again, and reports whether f was true in time.
+func (s *Server) until(ctx context.Context, limit time.Duration, f func() bool) (bool, error) {
+	for end := time.Now().Add(limit); ; {
+		if f() {
+			return true, nil
+		}
+		if time.Now().After(end) {
+			return false, nil
+		}
+		if err := sleep(ctx, s.waits.poll); err != nil {
+			return false, err
+		}
+	}
+}
+
+// vmDown shuts a VM down properly. Only with force it is stopped in the end.
+func (s *Server) vmDown(ctx context.Context, id int, force bool, step func(string)) error {
+	stopped := func() bool {
+		a := s.hub.get(id)
+		return a != nil && a.vmState() == proto.VMStopped
+	}
+	a := s.hub.get(id)
+	if a == nil {
+		return errOffline
+	}
+	if stopped() {
+		return nil
+	}
+	if a.vmState() == proto.VMPaused {
+		if !force {
+			return errors.New("its VM is paused, so it can't shut down")
+		}
+	} else {
+		step("Shutting down the VM")
+		if err := s.command(id, "Shut down VM", proto.CmdVMShutdown, nil, 30*time.Second); err != nil {
+			return err
+		}
+		if ok, err := s.until(ctx, s.waits.shutdown, stopped); ok || err != nil {
+			return err
+		}
+		if !force {
+			return fmt.Errorf("its VM did not shut down within %d minutes", int(s.waits.shutdown.Minutes()))
+		}
+	}
+	step("Stopping the VM")
+	if err := s.command(id, "Stop VM", proto.CmdVMStop, nil, 30*time.Second); err != nil {
+		return err
+	}
+	ok, err := s.until(ctx, 30*time.Second, stopped)
+	if err == nil && !ok {
+		err = errors.New("its VM did not stop")
+	}
+	return err
+}
+
+func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(string)) error {
+	c := s.store.Get().client(id)
+	if c == nil {
+		return errors.New("it was deleted")
+	}
+	if s.held(id) {
+		return errHeld
+	}
+	a, win := s.hub.get(id), s.win.get(id)
+	needVM := func() error {
+		if a == nil {
+			return errOffline
+		}
+		if a.mode != proto.ModeHypervisor {
+			return errors.New("it does not run the QEMU hypervisor")
+		}
+		return a.occupied()
+	}
+	switch r.Action {
+	case bulkVMStart:
+		if err := needVM(); err != nil {
+			return err
+		}
+		if x := a.vmState(); x == proto.VMRunning || x == proto.VMPaused {
+			step("It was running already")
+			return nil
+		}
+		step("Starting the VM")
+		if err := s.startVM(id); err != nil {
+			return err
+		}
+		step("VM started")
+		return nil
+	case bulkVMShutdown, bulkVMStop:
+		if err := needVM(); err != nil {
+			return err
+		}
+		if a.vmState() == proto.VMStopped {
+			step("It was stopped already")
+			return nil
+		}
+		var err error
+		if r.Action == bulkVMStop {
+			err = s.command(id, "Stop VM", proto.CmdVMStop, nil, 30*time.Second)
+		} else {
+			err = s.vmDown(ctx, id, r.Force, step)
+		}
+		if err == nil {
+			step("VM stopped")
+		}
+		return err
+	case bulkPowerOff:
+		if a == nil && win == nil {
+			step("It was not connected, so nothing was done")
+			return nil
+		}
+		if err := s.leave(ctx, id, false, r.Force, step); err != nil {
+			return err
+		}
+		step("Turning off")
+		ok, err := s.until(ctx, s.waits.off, func() bool { return s.hub.get(id) == nil && s.win.get(id) == nil })
+		if err == nil && !ok {
+			err = errors.New("it is still on")
+		}
+		if err == nil {
+			step("Turned off")
+		}
+		return err
+	case bulkWake:
+		if a != nil || win != nil {
+			step("It was on already")
+			return nil
+		}
+	}
+
+	// From here on the client has to start.
+	began, want := time.Now(), c.Orchestration
+	if c.Next != nil {
+		want = c.Next.Choice
+	}
+	if a != nil || win != nil {
+		if err := s.leave(ctx, id, true, r.Force, step); err != nil {
+			return err
+		}
+		step("Restarting")
+	} else if r.Action == bulkWake || r.Wake {
+		st := s.store.Get()
+		err := wake(st.Settings, c.MACs)
+		s.events.add(id, "Turn on client (Wake-on-LAN sent)", err)
+		if err != nil {
+			return err
+		}
+		step("Signal to turn on was sent, waiting for the client")
+	} else {
+		return errors.New("it is not connected")
+	}
+	return s.awaitStart(ctx, id, began, want, a == nil && win == nil, step)
+}
+
+// leave makes a client restart or turn off.
+func (s *Server) leave(ctx context.Context, id int, restart, force bool, step func(string)) error {
+	a := s.hub.get(id)
+	if a == nil {
+		return s.windowsPower(id, restart, false) // refuses while a job runs
+	}
+	if err := a.occupied(); err != nil {
+		return err
+	}
+	if a.mode == proto.ModeHypervisor && a.vmState() != "" {
+		if err := s.vmDown(ctx, id, force, step); err != nil {
+			return err
+		}
+	}
+	if restart {
+		return s.command(id, "Restart client", proto.CmdReboot, nil, 30*time.Second)
+	}
+	return s.command(id, "Power off client", proto.CmdPowerOff, nil, 30*time.Second)
+}
+
+// awaitStart waits until the client shows up again in one way or another.
+func (s *Server) awaitStart(ctx context.Context, id int, began time.Time, want string, woken bool, step func(string)) error {
+	var own time.Time // when it asked to start a system of its own
+	what := ""
+	check := func() (bool, error) {
+		c := s.store.Get().client(id)
+		if c == nil {
+			return false, errors.New("it was deleted")
+		}
+		// One that connects as waiting although it has more to do is about to restart again.
+		if a := s.hub.get(id); a != nil && a.since.After(began) && (a.mode != proto.ModeInventory || clientMode(c) == a.mode) {
+			if a.fallback || bootsLocally(want) {
+				return false, errors.New("its own system could not be started, so it runs the QEMU hypervisor instead")
+			}
+			step(map[string]string{proto.ModeHypervisor: "Runs the QEMU hypervisor", proto.ModeStorage: "Runs iSCSI storage", proto.ModeInventory: "Started and waits"}[a.mode])
+			return true, nil
+		}
+		if w := s.win.get(id); w != nil && w.since.After(began) {
+			step("Runs " + s.runs(id))
+			return true, nil
+		}
+		if l := c.LastStart; l != nil && l.At.After(began) && bootsLocally(l.Choice) && own.IsZero() {
+			own, what = time.Now(), l.Name
+			step("Starting " + what)
+		}
+		if !own.IsZero() && time.Since(own) > s.waits.fallback {
+			step("Started " + what) // it did not come back as the hypervisor, and has no agent to say more
+			return true, nil
+		}
+		return false, nil
+	}
+	var bad error
+	ok, err := s.until(ctx, s.waits.start, func() bool {
+		var ok bool
+		ok, bad = check()
+		return ok || bad != nil
+	})
+	switch {
+	case err != nil:
+		return err
+	case bad != nil:
+		return bad
+	case !ok && woken:
+		return errors.New("it did not start. Turning on over the network must be allowed in its BIOS. If it is on and runs its own system, it needs the agent")
+	case !ok:
+		return errors.New("it did not come back after the restart")
+	}
+	return nil
+}
+
+func (s *Server) bulkRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/bulk/plan", func(w http.ResponseWriter, r *http.Request) {
+		var in bulkRequest
+		if !readJSON(w, r, &in) {
+			return
+		}
+		st := s.store.Get()
+		if err := in.validate(st); err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		out := []bulkItem{}
+		for _, c := range st.targets(in.Targets) {
+			what, err := s.bulkPlan(st, c, &in)
+			out = append(out, bulkItem{Client: c.ID, Name: c.Name, Step: what, Error: errText(err)})
+		}
+		writeJSON(w, map[string]any{"what": in.title(st), "items": out})
+	})
+	start := func(w http.ResponseWriter, in bulkRequest) {
+		id, err := s.startBulk(in)
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, map[string]string{"id": id})
+	}
+	mux.HandleFunc("POST /api/bulk", func(w http.ResponseWriter, r *http.Request) {
+		var in bulkRequest
+		if readJSON(w, r, &in) {
+			start(w, in)
+		}
+	})
+	find := func(w http.ResponseWriter, r *http.Request) *bulkRun {
+		i := slices.IndexFunc(s.bulk.runs, func(x *bulkRun) bool { return x.ID == r.PathValue("id") })
+		if i < 0 {
+			httpError(w, http.StatusNotFound, errors.New("this command is not in the list any more"))
+			return nil
+		}
+		return s.bulk.runs[i]
+	}
+	// Retry does the same for the clients on which it failed.
+	mux.HandleFunc("POST /api/bulk/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+		s.bulk.mu.Lock()
+		run := find(w, r)
+		var in bulkRequest
+		if run != nil {
+			in = run.req
+			in.Targets = Targets{}
+			for _, it := range run.Items {
+				if (it.State == proto.JobFailed || it.State == proto.JobCanceled) && s.store.Get().client(it.Client) != nil {
+					in.Clients = append(in.Clients, it.Client)
+				}
+			}
+		}
+		s.bulk.mu.Unlock()
+		if run != nil {
+			start(w, in)
+		}
+	})
+	mux.HandleFunc("DELETE /api/bulk/{id}", func(w http.ResponseWriter, r *http.Request) {
+		s.bulk.mu.Lock()
+		defer s.bulk.mu.Unlock()
+		if run := find(w, r); run != nil {
+			if run.Running {
+				run.cancel()
+			} else {
+				s.bulk.runs = slices.DeleteFunc(s.bulk.runs, func(x *bulkRun) bool { return x == run })
+			}
+			writeJSON(w, map[string]bool{"ok": true})
+		}
+	})
+}

@@ -637,7 +637,7 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 		if s.ctx.Err() != nil {
 			return
 		}
-		s.leave(client, &v, save)
+		s.giveBack(client, &v, save)
 		for _, i := range made { // the client needn't wait for this
 			if err := s.prune(x, &i); err != nil {
 				s.events.add(client, "Delete old backups", err)

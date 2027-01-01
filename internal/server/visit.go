@@ -315,8 +315,8 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 	})
 }
 
-// leave puts a client back into the state from before the visit.
-func (s *Server) leave(id int, v *Visit, save func()) {
+// giveBack puts a client back into the state from before the visit.
+func (s *Server) giveBack(id int, v *Visit, save func()) {
 	if v.Left {
 		return
 	}
