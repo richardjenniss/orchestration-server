@@ -98,11 +98,27 @@ export function form(rows, save, label = 'Save', extra = []) {
   }, rows, err, h('div', { class: 'actions' }, extra, go));
 }
 
-export function modal(title, content) {
-  const d = h('dialog', { 'aria-label': title }, h('header', {}, h('h2', {}, title)), h('div', { class: 'in' }, content));
+// modal opens a window. The X, the Escape key and, for a window that only shows
+// something, a click beside it close it. What was typed is not thrown away
+// without asking. The window's own buttons call close() and ask nothing.
+// With question, the window asks for a decision itself.
+export function modal(title, content, { question } = {}) {
+  let dirty = false, outside = false;
+  const leave = async () => {
+    if (!dirty || question || await confirmBox('Close without saving', 'What you entered in this window is lost.', 'Close window', true)) d.close();
+  };
+  const d = h('dialog', { 'aria-label': title }, h('header', {}, h('h2', {}, title), h('button', { type: 'button', class: 'x', 'aria-label': 'Close', title: 'Close', onclick: leave })), h('div', { class: 'in' }, content));
+  const asks = () => question || !!d.querySelector('input,select,textarea');
+  for (const t of ['input', 'change']) d.addEventListener(t, e => { if (e.target.type !== 'search') dirty = true; });
+  d.addEventListener('cancel', e => { if (e.target === d) { e.preventDefault(); leave(); } }); // a file input sends this event too
+  // Pressing and letting go both have to be outside, so that marking text closes nothing.
+  d.addEventListener('pointerdown', e => { outside = e.target === d; });
+  d.addEventListener('click', e => { if (e.target === d && outside && !asks()) d.close(); });
   d.addEventListener('close', () => d.remove());
   document.body.append(d);
   d.showModal();
+  // The X comes first in the window, but is not what people want to press first.
+  if (document.activeElement?.classList.contains('x')) (d.querySelector('.in input, .in select, .in textarea, .in button, .in a') || d).focus();
   return d;
 }
 
@@ -111,7 +127,7 @@ export function confirmBox(title, message, label, danger) {
     let ok = false;
     const d = modal(title, [h('div', {}, message), h('div', { class: 'actions' },
       button('Cancel', () => d.close()),
-      button(label, () => { ok = true; d.close(); }, danger ? 'danger' : 'primary'))]);
+      button(label, () => { ok = true; d.close(); }, danger ? 'danger' : 'primary'))], { question: true });
     d.addEventListener('close', () => resolve(ok));
   });
 }

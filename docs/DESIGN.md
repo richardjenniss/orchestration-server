@@ -764,6 +764,26 @@ The web interface knows this browser by its address, 127.0.0.1. It shows the but
 minutes without use the page signs out, except on the pages with the clients' screens and the network map: there
 the session loses every right but to look at them. The next key or click asks for the password.
 
+## The menus of the web interface
+
+`web/static/menu.js` draws the menu beside a page and finds the page for an address. `serverMenu()` in `server.js` and
+`clientMenu(state, client)` in `client.js` return the entries, for the state as it is now: a client's menu has an entry for
+each of its VMs. To add a page, write an object with `open(el, ctx)` in the file of its subject and add one line to the menu,
+`{ id: 'leases', name: 'Leases', ...leasesPage }`, in the `kids` of its section. The comment at the top of `menu.js` lists
+what an entry can have.
+
+- The `id` is the address after `#server/` or `#client/101/`. What follows it goes to the page as `ctx.sub`. IDs stay when an
+  entry moves, and `clientAddress` translates the addresses from before, such as `#client/101/console`.
+- The pages of a VM are `vm/<ID>`, `/summary`, `/settings`, `/boot` and `/hardware`, and get its ID as `ctx.vm`. The first VM has an empty ID and
+  the address `vm/first`. `vm/main` leads to the main VM of whichever client is open. All of them are in `hypervisor.js`.
+- The main VM is not saved anywhere. It is the one that the client's boot choice starts, or the first one.
+- `hidden` entries, such as the installation of Windows, are opened from another page and are in the menu only meanwhile.
+- Choosing iSCSI storage in the boot menu before it is set up opens its setup. The boot choice is saved only after the
+  setup was, so canceling changes nothing.
+- The browser remembers which sections are open (`localStorage`).
+- `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
+  with a click beside them. `confirmBox` closes as "no".
+
 ## Security limits
 
 - Whoever is at the server can install, erase, change the password and shut down in its text menu, without a password.

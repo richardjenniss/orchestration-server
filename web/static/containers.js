@@ -82,7 +82,7 @@ function editContainer(state, c, x, refresh, lead) {
     panel('Desktop and packages', h('div', { class: 'in' }, only, field('Desktop', desk), sizeRow, userRow, pkgRow, field('Client\'s monitor', local))),
     panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => nicRow({ adapter: choices[0][0], mac: '' })))), usb.el,
   ], async () => {
-    if (!tmpl.value) throw new Error('add a template on the server\'s Containers page first');
+    if (!tmpl.value) throw new Error('add a template under Deployments, Linux, LXC containers on the server first');
     const on = desk.input.checked && apt();
     const config = { ...v, template: tmpl.value, cores: Number(cores.value), memoryMb: Number(mem.value), disk: disk || {}, nics: [...nics.children].map(r => r.read()), autoStart: auto.input.checked, privileged: priv.input.checked,
       noScreen: !local.input.checked, desktop: on, screen: size.value, usb: usb.get(), user: user.value.trim(), packages: apt() ? pkgs.value : '' };

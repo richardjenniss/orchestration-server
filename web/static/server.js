@@ -1,7 +1,8 @@
-// The views of the server itself: summary, clients, storage, network, backup.
+// The views of the server itself: its menu, network and administration.
 import { h, api, toast, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
-import { windowsPage } from './windows.js';
-import { softwarePage } from './winagent.js';
+import { windowsPage, windowsServerPage } from './windows.js';
+import { softwarePage, windowsPCsPage } from './winagent.js';
+import { linuxPCsPage, linuxSystemPage } from './linux.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { profilesPage } from './vms.js';
@@ -134,8 +135,35 @@ const admin = {
   },
 };
 
-export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'profiles', name: 'VM profiles', ...profilesPage }, { id: 'containers', name: 'Containers', ...containersPage }, { id: 'desktops', name: 'Remote desktops', ...desktopsPage }, { id: 'images', name: 'Root images', ...imagesPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'usb', name: 'USB and printers', ...usbPage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
-  { id: 'network', name: 'Network', ...network }, { id: 'health', name: 'Health', ...serverHealth }, { id: 'schedules', name: 'Schedules', ...schedulePage }, { id: 'virus', name: 'Virus scan', ...virusPage }, { id: 'mail', name: 'Notifications', ...mailPage },
-  { id: 'admin', name: 'Administration', ...admin },
+// ---- the menu ----
+
+// serverMenu lists the pages of the server. See menu.js for what an entry can have.
+export const serverMenu = () => [
+  { id: 'summary', name: 'Summary', ...hostSummary },
+  { id: 'hardware', name: 'Hardware', ...hostHardware },
+  { id: 'clients', name: 'Clients', ...clientsPage },
+  { id: 'deployments', name: 'Deployments', kids: [
+    { id: 'windows-pcs', name: 'Windows', ...windowsPCsPage, kids: [
+      { id: 'windows', name: 'Windows 11', ...windowsPage },
+      { id: 'windows-server', name: 'Server', ...windowsServerPage },
+      { id: 'software', name: 'Software', ...softwarePage },
+      { id: 'images', name: 'Root images', ...imagesPage }] },
+    { id: 'linux-pcs', name: 'Linux', ...linuxPCsPage, kids: [
+      { id: 'debian', name: 'Debian 13 CIS L1', ...linuxSystemPage },
+      { id: 'containers', name: 'LXC containers', ...containersPage }] }] },
+  { id: 'vms', name: 'VMs and remote desktops', kids: [
+    { id: 'profiles', name: 'VM profiles', ...profilesPage },
+    { id: 'desktops', name: 'Remote desktops', ...desktopsPage }] },
+  { id: 'devices', name: 'Storage and devices', kids: [
+    { id: 'storage', name: 'Storage', ...storagePage },
+    { id: 'usb', name: 'USB and printers', ...usbPage }] },
+  { id: 'protection', name: 'Protection', kids: [
+    { id: 'schedules', name: 'Schedules', ...schedulePage },
+    { id: 'virus', name: 'Virus scan', ...virusPage },
+    { id: 'health', name: 'Health', ...serverHealth }] },
+  { id: 'settings', name: 'Settings', kids: [
+    { id: 'network', name: 'Network', ...network },
+    { id: 'mail', name: 'Notifications', ...mailPage },
+    { id: 'glpi', name: 'GLPI', ...glpiPage },
+    { id: 'admin', name: 'Administration', ...admin }] },
 ];
