@@ -28,7 +28,7 @@ const (
 
 var orchNames = map[string]string{OrchNone: "none", OrchHypervisor: "QEMU hypervisor", OrchStorage: "iSCSI storage"}
 
-// State is everything that is saved on the server's boot USB.
+// State is everything that the server saves.
 type State struct {
 	Version   int        `json:"version"`
 	AdminHash string     `json:"adminHash"`
@@ -290,7 +290,7 @@ type Store struct {
 	mu   sync.Mutex
 	cur  atomic.Pointer[State]
 
-	erased bool
+	closed error // why nothing is saved any more
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -339,7 +339,7 @@ func (s *Store) Erase() error {
 	if err := os.Remove(s.path); err != nil {
 		return err
 	}
-	s.erased = true
+	s.closed = errors.New("the settings were erased and the server is about to restart")
 	return nil
 }
 
@@ -348,8 +348,8 @@ func (s *Store) Erase() error {
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.erased {
-		return errors.New("the settings were erased and the server is about to restart")
+	if s.closed != nil {
+		return s.closed
 	}
 	b, err := json.Marshal(s.cur.Load())
 	if err != nil {
@@ -366,7 +366,7 @@ func (s *Store) Update(fn func(*State) error) error {
 		return err
 	}
 	if err := writeAtomic(s.path, b, 0o600); err != nil {
-		return fmt.Errorf("could not save to the boot USB: %w", err)
+		return fmt.Errorf("could not save the settings: %w", err)
 	}
 	s.cur.Store(next)
 	return nil

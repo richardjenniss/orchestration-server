@@ -58,6 +58,7 @@ type Server struct {
 	shares  smbShares
 	win     winHub
 	host    *hostMonitor
+	install *progress // an installation or an update of the server itself
 
 	applyKick chan struct{}
 	applyMu   sync.Mutex
@@ -84,6 +85,9 @@ type Server struct {
 }
 
 func New(cfg Config) (*Server, error) {
+	if cfg.BootDir == "" {
+		cfg.BootDir = bootDir()
+	}
 	store, err := OpenStore(cfg.DataDir)
 	if err != nil {
 		return nil, err
@@ -113,7 +117,7 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.win.m = map[int]*winConn{}
-	s.host = newHostMonitor(sys)
+	s.host, s.install = newHostMonitor(sys), &progress{}
 	return s, err
 }
 
