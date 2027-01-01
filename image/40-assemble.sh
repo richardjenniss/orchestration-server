@@ -17,7 +17,7 @@ rootfs() { # name binary
   ln -sfn ../run/systemd/resolve/stub-resolv.conf "$r/etc/resolv.conf"
   mkdir -p "$r/usr/local/bin"
   cp -r "$HERE/rootfs-$1/." "$r/"
-  chown -R root:root "$r/etc/systemd" "$r/usr/local"
+  for d in etc/systemd etc/chromium etc/fonts usr/local; do [ ! -d "$r/$d" ] || chown -R root:root "$r/$d"; done
   install -m 755 "$A/$2" "$r/usr/local/bin/$2"
   echo "$VERSION" > "$r/etc/orchestration-version"
   if [ "$1" = server ]; then install -D -m 644 "$A/orch-agent.exe" "$r/usr/local/share/orchestration/orch-agent.exe"; fi
@@ -50,6 +50,8 @@ S=$A/sys; mkdir -p "$S/client" "$S/boot/grub"
 mv "$A/server-boot" "$S/live-$ID"; mv "$A"/client-boot/* "$S/client/"
 sed "s/@ID@/$ID/g" "$HERE/grub.cfg" > "$S/boot/grub/grub.cfg"
 echo "$VERSION" > "$S/version"
+# A server that is installed on a local drive keeps these two with its system.
+cp "$HERE/args.cfg" "$S/live-$ID/"; echo "$VERSION" > "$S/live-$ID/version"
 ISO=$OUT/orchestration-server.iso
 MARK=/live-$ID/vmlinuz mkiso "$ISO" ORCH-SYS "$S" "$A/shimx64.efi" "$A/grubx64.efi" "$A/mmx64.efi"
 # The save area starts 2 GB into the drive, see orch-setup.

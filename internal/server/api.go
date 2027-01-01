@@ -54,11 +54,14 @@ const (
 type sessions struct {
 	mu    sync.Mutex
 	m     map[string]time.Time
+	view  map[string]bool // those that may only look, see ownscreen.go
 	fails int
 	until time.Time
 }
 
-func newSessions() *sessions { return &sessions{m: map[string]time.Time{}} }
+func newSessions() *sessions {
+	return &sessions{m: map[string]time.Time{}, view: map[string]bool{}}
+}
 
 func (a *sessions) create() string {
 	t := randomHex(32)
@@ -68,6 +71,7 @@ func (a *sessions) create() string {
 	for k, exp := range a.m {
 		if now.After(exp) {
 			delete(a.m, k)
+			delete(a.view, k)
 		}
 	}
 	a.m[t] = now.Add(sessionLife)
@@ -82,7 +86,7 @@ func (a *sessions) valid(r *http.Request) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	exp, ok := a.m[c.Value]
-	if !ok || time.Now().After(exp) {
+	if !ok || time.Now().After(exp) || a.view[c.Value] && !viewOnly(r) {
 		return false
 	}
 	a.m[c.Value] = time.Now().Add(sessionLife)
@@ -91,7 +95,7 @@ func (a *sessions) valid(r *http.Request) bool {
 
 func (a *sessions) clear() {
 	a.mu.Lock()
-	a.m = map[string]time.Time{}
+	a.m, a.view = map[string]time.Time{}, map[string]bool{}
 	a.mu.Unlock()
 }
 
@@ -135,7 +139,7 @@ func (s *Server) localOnly(h http.Handler) http.Handler {
 }
 
 func (s *Server) requireLogin(h http.Handler) http.Handler {
-	open := map[string]bool{"/api/session": true, "/api/login": true}
+	open := map[string]bool{"/api/session": true, "/api/login": true, "/api/server/close-screen": true}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Browsers always name the origin of a cross-site write.
 		if o := r.Header.Get("Origin"); r.Method != http.MethodGet && o != "" && o != "https://"+r.Host {
@@ -294,6 +298,15 @@ type hostView struct {
 	SaveFree uint64      `json:"saveFree"`
 	NoSave   bool        `json:"noSave"` // there is no save area, so a restart forgets everything
 	Time     time.Time   `json:"time"`
+
+	Status      proto.HostStatus `json:"status"`
+	Drive       *SystemDrive     `json:"drive"` // that it runs from
+	Services    []ServiceState   `json:"services"`
+	Inventory   *proto.Inventory `json:"inventory"`
+	InventoryAt time.Time        `json:"inventoryAt"`
+	Notices     []Notice         `json:"notices"`
+	System      systemView       `json:"system"`
+	StartGUI    bool             `json:"startGui"`
 }
 
 type stateView struct {
@@ -363,6 +376,9 @@ func (s *Server) hostInfo() hostView {
 	fmt.Sscan(sysfs("/proc/loadavg"), &h.Load)
 	h.SaveSize, h.SaveFree = diskSpace(s.cfg.DataDir)
 	h.NoSave = sysfs("/run/orch-save") == "none" // written by orch-setup
+	s.host.fill(&h)
+	h.System, h.StartGUI = s.systemView(), s.store.Get().StartGUI
+	h.Notices = s.notices(s.store.Get())
 	return h
 }
 
@@ -439,13 +455,15 @@ func (s *Server) api() http.Handler {
 	ok := map[string]bool{"ok": true}
 
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != ""})
+		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != "", "onServer": onServer(r)})
 	})
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/server/close-screen", s.closeScreen)
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(sessionCookie); err == nil {
 			s.auth.mu.Lock()
 			delete(s.auth.m, c.Value)
+			delete(s.auth.view, c.Value)
 			s.auth.mu.Unlock()
 		}
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
@@ -545,7 +563,6 @@ func (s *Server) api() http.Handler {
 	s.diskRoutes(mux)
 	s.profileRoutes(mux)
 	s.bulkRoutes(mux)
-	s.screenRoutes(mux)
 	s.networkRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
@@ -642,6 +659,11 @@ func (s *Server) api() http.Handler {
 	})
 	s.fileRoutes(mux)
 	s.driveRoutes(mux)
+	s.hostRoutes(mux)
+	s.installRoutes(mux)
+	s.updateRoutes(mux)
+	s.guiRoutes(mux)
+	s.screenRoutes(mux)
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
 	// ---- backup and power ----
@@ -672,6 +694,10 @@ func (s *Server) api() http.Handler {
 		}
 		if a != "reboot" && a != "poweroff" {
 			http.NotFound(w, r)
+			return
+		}
+		if t := s.install.get(); t.State == "running" {
+			httpError(w, http.StatusConflict, fmt.Errorf("the server is working on this: %s. Wait until it is done, or cancel it", t.What))
 			return
 		}
 		s.events.add(0, "Server "+a, nil)
