@@ -34,12 +34,14 @@ type jobRunner struct {
 	m       machine
 	changed chan struct{}
 	open    func(ctx context.Context, f proto.WinFile, from int64) (io.ReadCloser, int64, error) // a file on the server
+	drivers func(ctx context.Context, dir string) error                                          // the VirtIO drivers from the server
 
 	mu      sync.Mutex
 	cur     *savedJob
 	began   time.Time
 	stop    context.CancelFunc
 	retired bool
+	secrets string // of the job. They are only kept here
 	ctx     context.Context
 }
 
@@ -108,6 +110,7 @@ func (r *jobRunner) start(j proto.WinJob) error {
 	if r.retired {
 		return errors.New("the agent is being updated. Try again in a moment")
 	}
+	r.secrets, j.Secrets = j.Secrets, ""
 	s := &savedJob{Job: j, Status: proto.WinJobStatus{ID: j.ID, Kind: j.Kind, State: proto.JobRunning}}
 	for _, p := range j.Packages {
 		s.Status.Items = append(s.Status.Items, proto.WinItem{ID: p.ID, Name: p.Name, State: proto.JobWaiting})
@@ -273,12 +276,33 @@ func (r *jobRunner) powershell(ctx context.Context, env []string, script string,
 	return r.m.run(ctx, env, line, "powershell.exe", append(append([]string{}, powershellArgs...), call)...)
 }
 
+const restartCode = 3010 // the usual one of installers that need a restart
+
 // scripter is a machine with its own way to run commands instead of PowerShell.
 type scripter interface {
 	script(ctx context.Context, text string, line func(string)) (int, error)
 }
 
 func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
+	env := []string{"ORCH_DIR=" + r.m.tempDir()} // a script can keep files there. Only administrators can read it
+	r.mu.Lock()
+	if r.secrets != "" {
+		env = append(env, "ORCH_SECRETS="+r.secrets)
+		r.secrets = ""
+	}
+	r.mu.Unlock()
+	if j.VirtIO {
+		r.set(false, func(s *proto.WinJobStatus) { s.Step = "Loading the drivers" })
+		dir, err := os.MkdirTemp(r.m.tempDir(), "job-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		if err := r.drivers(ctx, dir); err != nil {
+			return fmt.Errorf("the drivers could not be loaded from the server: %w", err)
+		}
+		env = append(env, "ORCH_DRIVERS="+dir)
+	}
 	r.set(false, func(s *proto.WinJobStatus) { s.Step = "Running the command" })
 	limit := time.Duration(max(1, j.Minutes)) * time.Minute
 	tctx, cancel := context.WithTimeout(ctx, limit)
@@ -297,8 +321,7 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 	if m, ok := r.m.(scripter); ok {
 		code, err = m.script(tctx, j.Script, line)
 	} else {
-		// A script can keep files in this folder. Only administrators can read it.
-		code, err = r.powershell(tctx, []string{"ORCH_DIR=" + r.m.tempDir()}, j.Script, line)
+		code, err = r.powershell(tctx, env, j.Script, line)
 	}
 	if ctx.Err() == nil && tctx.Err() != nil {
 		return fmt.Errorf("the command was stopped, because it took longer than %d minutes", j.Minutes)
@@ -307,6 +330,14 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 		return err
 	}
 	r.set(false, func(s *proto.WinJobStatus) { s.ExitCode = &code })
+	if code == restartCode && j.Restart != "" {
+		code = 0
+		how, err := r.restartAfterUpdates(proto.WinUpdateOptions{Restart: j.Restart})
+		if err != nil {
+			return err
+		}
+		r.set(false, func(s *proto.WinJobStatus) { s.Restart = how })
+	}
 	if j.Settings && code == 0 {
 		return settingsResult(r.status().Items)
 	}

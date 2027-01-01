@@ -19,7 +19,11 @@ type Target struct {
 	Marker     string // written to the new Windows once everything is copied
 	ReportURL  string // called at the first sign-in
 	Agent      string // configuration of the Windows agent, which is on the same medium
+	Drivers    bool   // drivers are on the same medium
+	Pause      bool   // wait for the continue file before the drive is erased
 	AskDisk    bool   // ask which drive to erase, instead of taking the only one
+
+	copy bool // for a Windows that was installed before, see RenderCopy
 }
 
 const (
@@ -155,6 +159,15 @@ func runSynchronous(commands []string) string {
 
 const extractCommand = `powershell.exe -WindowStyle "Normal" -NoProfile -Command "$xml = [xml]::new(); $xml.Load('C:\Windows\Panther\unattend.xml'); $sb = [scriptblock]::Create( $xml.unattend.Extensions.ExtractScript ); Invoke-Command -ScriptBlock $sb -ArgumentList $xml;"`
 
+// publicKeys are the ones that Microsoft publishes for Windows Server 2025 in
+// companies with their own activation server. They activate nothing by
+// themselves, but without a key a server stops and asks for one.
+// https://learn.microsoft.com/en-us/windows-server/get-started/kms-client-activation-keys
+var publicKeys = map[string]string{
+	"ServerStandard":   "TVRH6-WHNXV-R9WG3-9XRFY-MY832",
+	"ServerDatacenter": "D764K-2NDRG-47T6Q-P8T8W-YP6DF",
+}
+
 // maxCommand is how long Setup allows a command to be.
 const maxCommand = 259
 
@@ -197,6 +210,8 @@ func Render(o *Options, t Target) ([]byte, error) {
 
 	shell := ""
 	switch n := t.ClientName; {
+	case t.copy:
+		shell += el("ComputerName", n)
 	case o.NameMode == "custom":
 		shell += el("ComputerName", o.ComputerName)
 	case o.NameMode == "client" && n != "":
@@ -209,6 +224,8 @@ func Render(o *Options, t Target) ([]byte, error) {
 	}
 	if o.KeyMode == "own" {
 		shell += el("ProductKey", o.Key)
+	} else if k := publicKeys[o.Image.Edition]; k != "" && strings.HasPrefix(o.Image.Build, "26100") {
+		shell += el("ProductKey", k)
 	}
 	if o.TimeZone != "" {
 		shell += el("TimeZone", o.TimeZone)
@@ -219,7 +236,9 @@ func Render(o *Options, t Target) ([]byte, error) {
 <!-- Made by the orchestration server, with scripts from https://github.com/cschneegans/unattend-generator (MIT License) -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
 `)
-	x.WriteString(pass("windowsPE", component("Microsoft-Windows-Setup", runSynchronous(pe))))
+	if !t.copy {
+		x.WriteString(pass("windowsPE", component("Microsoft-Windows-Setup", runSynchronous(pe))))
+	}
 	x.WriteString(pass("specialize", component("Microsoft-Windows-Deployment", runSynchronous(special))+component("Microsoft-Windows-Shell-Setup", shell)))
 	x.WriteString(pass("oobeSystem", component("Microsoft-Windows-International-Core", b.international())+component("Microsoft-Windows-Shell-Setup", b.oobe(first))))
 	x.WriteString(`<Extensions xmlns="https://schneegans.de/windows/unattend-generator/">` + "\n" + el("ExtractScript", data("ExtractScripts.ps1")))
@@ -228,6 +247,21 @@ func Render(o *Options, t Target) ([]byte, error) {
 	}
 	x.WriteString("</Extensions>\n</unattend>\n")
 	return []byte(strings.ReplaceAll(x.String(), "\n", "\r\n")), nil
+}
+
+// RenderCopy makes the answer file for a Windows that was copied after sysprep.
+// It has to be in C:\Windows\Panther before the first start. Without options,
+// Windows gets only its name and asks for the rest.
+func RenderCopy(o *Options, computer string) ([]byte, error) {
+	if !validComputerName(computer) {
+		return nil, fmt.Errorf("%q is not a possible computer name", computer)
+	}
+	if o != nil {
+		return Render(o, Target{ClientName: computer, copy: true})
+	}
+	return []byte(strings.ReplaceAll(`<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+`+pass("specialize", component("Microsoft-Windows-Shell-Setup", el("ComputerName", computer)))+"</unattend>\n", "\n", "\r\n")), nil
 }
 
 func (b *builder) isUser(name string) bool {
@@ -437,6 +471,7 @@ if( $key ) {
 	b.firstLogon.add(`Remove-Item -LiteralPath @(
   'C:\Windows\Panther\unattend.xml';
   'C:\Windows\Panther\unattend-original.xml';
+  'C:\Windows\Panther\Unattend\unattend.xml';
   'C:\Windows\Setup\Scripts\Wifi.xml';
 ) -Force -ErrorAction 'SilentlyContinue' -Verbose;`)
 	if t.ReportURL != "" {
@@ -639,6 +674,18 @@ echo:
 set "TARGET_DISK="
 set /p "TARGET_DISK=Number of the disk to ERASE and install Windows on: " || goto :choice`)
 	}
+	if t.Pause {
+		add(`call :print "Setup is paused. Nothing has been erased yet."
+echo:Choose drivers in the web interface of the orchestration server,
+echo:on the Windows page of this client, and press Continue there.
+echo:
+echo:Shift+F10 opens a command prompt.
+:wait
+ping.exe -n 4 127.0.0.1 >nul
+set "GO="
+for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\` + proto.ContinueFile + ` set "GO=1"
+if not defined GO goto :wait`)
+	}
 	for _, gpt := range []bool{true, false} {
 		name := map[bool]string{true: "GPT", false: "MBR"}[gpt]
 		l = append(l, `>X:\`+name+`.txt (`)
@@ -660,6 +707,24 @@ call :print "Copying Windows to the drive"`)
 bcdboot.exe W:\Windows /s S: || call :fail "The drive could not be made bootable."`)
 	if o.RecoveryMB == 0 {
 		add(`del W:\Windows\System32\Recovery\winre.wim`)
+	}
+	if t.Drivers || t.Pause {
+		// A driver that Windows refuses is reported, and doesn't stop the installation.
+		add(`mkdir W:\Windows\Panther
+mkdir W:\orch-tmp
+set "DRIVERS="
+for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\` + proto.DriverDir + ` set "DRIVERS=%%d:\` + proto.DriverDir + `"
+if not defined DRIVERS goto :nodrivers
+call :print "Adding drivers"
+set "LOG=W:\` + strings.ReplaceAll(proto.DriverLog, "/", `\`) + `"
+dism.exe /English /Image:W:\ /ScratchDir:W:\orch-tmp /Add-Driver /Driver:%DRIVERS% /Recurse >%LOG%
+type %LOG%
+:nodrivers
+rmdir /s /q W:\orch-tmp`)
+	}
+	if o.Server != nil && slices.Contains(o.Server.Features, "NET-Framework-Core") {
+		// Windows doesn't bring these files along, and would look for them on the internet.
+		add(`for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\sources\sxs\*.cab robocopy %%d:\sources\sxs W:\Windows\Setup\orch-sxs *netfx3*.cab >nul`)
 	}
 	add(`mkdir W:\Windows\Panther
 copy %XML_FILE% W:\Windows\Panther\unattend.xml || call :fail "The answer file could not be copied."`)

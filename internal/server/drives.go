@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,8 +55,9 @@ type ServerPart struct {
 	Label     string `json:"label"`
 	FSUUID    string `json:"fsUuid"`
 	StorageID string `json:"storageId,omitempty"`
-	Usable    bool   `json:"usable"` // it can be added as storage as it is
-	System    bool   `json:"system"` // it belongs to the installed server
+	Usable    bool   `json:"usable"`           // it can be added as storage as it is
+	System    bool   `json:"system"`           // it belongs to the installed server
+	PoolID    string `json:"poolId,omitempty"` // it holds this thin storage
 
 	start uint64
 }
@@ -99,6 +101,16 @@ func (s *Server) serverDrives() ([]ServerDrive, error) {
 	return parseDrives(out, s.cfg.StorageDir, s.store.Get().Storages)
 }
 
+// A thin storage shows up as the volumes on its partition.
+var thinPartRE = regexp.MustCompile(`^orch(t[0-9a-f]{8})-`)
+
+func volumeNames(p blockDev) string {
+	if len(p.Children) > 0 {
+		return p.Children[0].Name
+	}
+	return ""
+}
+
 var notADrive = regexp.MustCompile(`^(zram|ram|loop|fd|sr)\d`)
 
 func parseDrives(b []byte, base string, storages []*Storage) ([]ServerDrive, error) {
@@ -125,12 +137,17 @@ func parseDrives(b []byte, base string, storages []*Storage) ([]ServerDrive, err
 				mounted = mounted || m != "" && !strings.HasPrefix(m, base+"/")
 			}
 			system := i > 0 && installedPart(x.Table, p)
+			pool := ""
+			if m := thinPartRE.FindStringSubmatch(volumeNames(p)); p.FSType == "LVM2_member" && m != nil {
+				pool = m[1]
+			}
 			d.System = d.System || p.Label == sysLabel
 			switch {
 			case mounted && d.hold != holdReadOnly:
 				d.Blocked, d.hold = "It holds the orchestration server or the iPXE drive for clients", holdRunning
 			case strings.HasPrefix(p.Label, "ORCH-") && d.hold == "" && !system:
 				d.Blocked, d.hold = "It holds the orchestration server or the iPXE drive for clients", holdLabel
+			case pool != "":
 			case i > 0 && p.Type != "part", len(p.Children) > 0 && i > 0, slices.Contains([]string{"linux_raid_member", "LVM2_member"}, p.FSType) && len(p.Children) > 0:
 				d.Blocked, d.hold = "It is part of a RAID or a volume group", holdGroup
 			}
@@ -140,6 +157,7 @@ func parseDrives(b []byte, base string, storages []*Storage) ([]ServerDrive, err
 			}
 			part := ServerPart{Device: p.Name, Number: p.Number, Size: p.Size, FSType: p.FSType, Label: p.Label, FSUUID: p.UUID, start: p.Start,
 				Usable: storageFS[p.FSType] && fsUUIDRE.MatchString(p.UUID) && !system, System: system}
+			part.PoolID = pool
 			for _, st := range storages {
 				if st.Kind == "usb" && part.FSUUID != "" && st.FSUUID == part.FSUUID {
 					part.StorageID = st.ID
@@ -225,6 +243,7 @@ type formatRequest struct {
 var formats = map[string]struct{ gpt, dos string }{
 	"ntfs": {"EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "7"},
 	"vfat": {"EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", "c"},
+	thinFS: {"E6D6D379-F507-44C2-A23C-238F2A3DF928", "8e"}, // not a file system, see thin.go
 	"ext4": {"0FC63DAF-8483-4772-8E79-3D69D8477DE4", "83"},
 }
 
@@ -249,6 +268,13 @@ func planFormat(in *formatRequest, drives []ServerDrive, st *State) (part *Serve
 	inUse := func(p ServerPart) error {
 		if p.System {
 			return errors.New("this partition belongs to the installed server")
+		}
+		if p.PoolID != "" {
+			name := "that is not in the list any more"
+			if x := st.pool(p.PoolID); x != nil {
+				name = x.Name
+			}
+			return fmt.Errorf("the thin storage %s is on it. Remove that one first", name)
 		}
 		if x := st.storage(p.StorageID); x != nil {
 			return fmt.Errorf("storage %q is on it. Remove that storage first", x.Name)
@@ -348,11 +374,13 @@ func (s *Server) formatServerDrive(in *formatRequest) (id string, err error) {
 	defer s.driveMu.Unlock()
 	st := s.store.Get()
 	// Nothing may be erased for a storage that can't be added afterwards.
-	x := Storage{Name: in.Name, Kind: "usb", FSUUID: "0000", Use: in.Use}
-	if err := x.validate(); err != nil {
-		return "", err
+	x := Storage{Name: strings.TrimSpace(in.Name), Kind: "usb", FSUUID: "0000", Use: in.Use}
+	if in.FSType == thinFS {
+		err = st.freePoolName("", x.Name)
+	} else if err = x.validate(); err == nil {
+		err = st.freeName(&x)
 	}
-	if err := st.freeName(&x); err != nil {
+	if err != nil {
 		return "", err
 	}
 	drives, err := s.serverDrives()
@@ -405,6 +433,14 @@ func (s *Server) formatServerDrive(in *formatRequest) (id string, err error) {
 	dev = "/dev/" + part.Device
 	label := fsLabel(in.Name, in.FSType)
 	s.sys.runFor(time.Minute, "", "wipefs", "-a", "-q", dev)
+	if in.FSType == thinFS {
+		p, err := s.makePool(dev, x.Name)
+		if err != nil {
+			return "", err
+		}
+		s.events.add(0, fmt.Sprintf("Made the thin storage %s on %s (%s)", p.Name, cmp.Or(in.Model, "a drive"), part.Device), nil)
+		return p.ID, nil
+	}
 	switch in.FSType {
 	case "ntfs":
 		err = s.sys.runFor(10*time.Minute, "", "mkfs.ntfs", "-Q", "-F", "-L", label, dev)

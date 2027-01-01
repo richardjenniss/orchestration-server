@@ -24,7 +24,7 @@ import (
 
 const (
 	serviceName  = "OrchestrationAgent"
-	displayName  = "Orchestration Agent"
+	displayName  = proto.WinAgentName
 	uninstallKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OrchestrationAgent`
 )
 

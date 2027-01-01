@@ -369,7 +369,23 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 				return fmt.Errorf("the Windows agent could not be loaded from the server: %w", err)
 			}
 		}
+		if in.Install != nil && in.Install.Drivers {
+			if err := a.fetchDrivers("id=" + in.Install.ID); err != nil {
+				return err
+			}
+		}
 		return a.vm.start(&in)
+	case proto.CmdInstallContinue:
+		var in proto.InstallContinue
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		if in.Drivers {
+			if err := a.fetchDrivers("more=1&id=" + in.ID); err != nil {
+				return err
+			}
+		}
+		return a.vm.continueInstall(&in)
 	case proto.CmdMenu:
 		var in proto.Menu
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -387,6 +403,12 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		return a.vm.simple("stop")
 	case proto.CmdVMResume:
 		return a.vm.simple("cont")
+	case proto.CmdVMTestDrive:
+		var in proto.VMTestDrive
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.vm.testDrive(in.On)
 	case proto.CmdVNCOpen:
 		var in proto.VNCOpen
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -456,6 +478,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
 			func(ctx context.Context, j *job) error { return a.restore(ctx, j, &in) })
+	case proto.CmdDiskCopy:
+		var in proto.CopyDisk
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobCopy},
+			func(ctx context.Context, j *job) error { return a.copyDisk(ctx, j, &in) })
 	case proto.CmdBitLockerTest:
 		var in proto.BitLockerTest
 		if err := json.Unmarshal(m.Data, &in); err != nil {

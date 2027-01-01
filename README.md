@@ -34,6 +34,20 @@ To install Windows on a client's own drive instead:
    privacy, looks, apps to remove, your own scripts and more.
 3. Open **Windows** on the client, choose the answer file and the drive, and confirm. **The drive is erased.**
 
+The wizard can include the **VirtIO drivers**, which the server downloads, so that the same Windows also runs in the
+client's VM with fast VirtIO drives. It can add drivers from other ISO files, or **pause before the drive is erased** so
+that you choose them then. A client with an Intel RST or VMD storage controller needs this.
+
+**Windows Server 2025** has a wizard of its own: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
+Active Directory (a new domain, an extra domain controller, or a member), and roles with their settings: certificate
+authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Remote Desktop. Every other role and feature
+can be ticked in a list. You can add and remove roles later on the client's **Windows** page. An installation can run on
+the machine itself or in the client's VM.
+
+To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's **Windows**
+page. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
+hand in the VM, add a second CD/DVD drive with the `virtio-win` ISO and use **Load driver** in Windows Setup.
+
 The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
 That copy asks which drive to erase.
@@ -125,10 +139,11 @@ by the Center for Internet Security, and are no proof of compliance.
 | Several VMs | A client can have several VMs and runs one at a time. Each has its own line in the boot menu. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
 | Menu at the client | Whoever sits at a client chooses the VM or the client's own system. After a countdown the usual VM starts. Off by default, set per client under **Boot menu**. |
+| Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
 | VM drives | Hard disks and CD/DVD drives in the order you choose: whole local drives, files (QCOW2, raw, VHDX) on a storage or on the client, iSCSI, NVMe over TCP, Ceph. Discs can be changed while the VM runs. |
 | NAS and SAN | A connection is set up once and works for all clients: `{id}` in a name leads each client to a disk of its own. With a preview, a test and exceptions. |
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
-| Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
+| Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32, LVM thin storage for VM disks) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
@@ -163,9 +178,38 @@ drive in the server, format that drive with ext4.
 1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open **Hardware** on a client whose VM is already right, and press **Save as VM profile**.
 2. Add the drives. Keep {id} in the name of a disk file, so that each client gets a disk of its own.
 3. Press **Clients** beside the profile and choose who gets it.
-4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page and choose what they boot.
+4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page, press **Command** and choose what they boot.
+
+To start the VM right away on clients that already run the QEMU hypervisor, choose **Start VM** as the command and then the profile. Clients that don't have the profile yet get it.
 
 A change to the profile reaches all its clients, at the next start of the VM.
+
+## One Windows for many clients
+
+1. Install Windows in the VM of one client, with everything that all clients need. Install the Windows agent in it too, from
+   **Server**, **Windows**.
+2. Open **Hardware** of that VM and press **Make root image**. Windows is prepared with sysprep and shuts down, and its disk
+   is copied. Without the agent, run `C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown` in the VM first.
+3. Open **Server**, **Root images** and press **Deploy to clients**. Choose the saved Windows answers and a computer name, tick the
+   clients, and press **Deploy**. Each gets its own copy, and the VMs start one after the other.
+
+The PC where you ran sysprep starts as a new Windows the next time. Keep a copy of its disk if you want to go on working in it.
+
+| Where the image and its copies are | How the clients reach them | Copies |
+|---|---|---|
+| A storage: a drive in the server, NFS or Windows share | NFS or SMB, as QCOW2 files | Only the differences. Works everywhere. |
+| LVM thin storage on a drive in the server | iSCSI or NVMe over TCP | Only the differences, with less work for the server. |
+| A Ceph connection | Ceph | Only the differences. |
+| Another SAN | iSCSI or NVMe over TCP | A full copy to the disk that you made there for each client. Takes longer. |
+
+- **New version:** change the original VM and make a root image again, under the same name. Copies stay on their version until
+  you press **Start fresh**, which deletes what was changed on that client.
+- **New clients:** under **Root images** you can choose a VM that every new client gets and starts by itself, to replace many PCs
+  quickly. This is off at first. Drives of the clients themselves are never touched.
+- All copies depend on the server and its drive. Use a fast SSD, and 10 Gbit/s for many clients. Format a drive that holds the files
+  with ext4.
+- A thin storage can promise more room than it has. You get a warning when it fills up, and new copies are refused from 90%.
+- Every copy of Windows needs a license.
 
 ## Backing up and restoring drives
 

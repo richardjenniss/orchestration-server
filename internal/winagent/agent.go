@@ -59,7 +59,7 @@ func newAgent(dir, exe string, m machine) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{dir: dir, exe: exe, cfg: *c, m: m, jobs: newJobRunner(dir, m), http: h}
-	a.jobs.open = a.openFile
+	a.jobs.open, a.jobs.drivers = a.openFile, a.virtioDrivers
 	return a, nil
 }
 

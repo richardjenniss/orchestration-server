@@ -32,6 +32,9 @@ type DiskUse struct {
 	File    string `json:"file,omitempty"`
 	VM      string `json:"vm,omitempty"`  // its UUID
 	Via     string `json:"via,omitempty"` // how the client writes to a storage of this server: nfs or smb
+	// A volume of a thin storage of this server. Via is iscsi or nvme then.
+	Pool     string `json:"pool,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
 const (
@@ -109,7 +112,7 @@ func validateDisks(st *State, c *Client, v *proto.VMConfig) error {
 		if err := validateDisk(st, c, d); err != nil {
 			return err
 		}
-		if k := strings.Join([]string{d.Kind, d.Path, d.Storage, d.File, d.Connection}, "|"); !d.CDROM {
+		if k := strings.Join([]string{d.Kind, d.Path, d.Storage, d.File, d.Connection}, "|"); !d.CDROM && d.Kind != proto.DiskClone {
 			if seen[k] {
 				return errors.New("a drive is listed twice")
 			}
@@ -186,6 +189,9 @@ func validateDisk(st *State, c *Client, d *proto.VMDisk) error {
 		if err := file(); err != nil {
 			return err
 		}
+		if what := st.ownVolume(d.Storage, d.File); what != "" {
+			return fmt.Errorf("that file is %s. Add a copy of a root image instead", what)
+		}
 	case proto.DiskLocal:
 		x, p := c.partition(d.Path)
 		if p == nil {
@@ -209,6 +215,11 @@ func validateDisk(st *State, c *Client, d *proto.VMDisk) error {
 			return errors.New("the connection of a drive is not there any more")
 		}
 		keep.Connection = d.Connection
+	case proto.DiskClone:
+		if err := st.validateClone(d); err != nil {
+			return err
+		}
+		keep.Image, keep.Place, keep.Via, keep.Answer, keep.Computer = d.Image, d.Place, d.Via, d.Answer, d.Computer
 	default:
 		return errors.New("unknown kind of drive")
 	}
@@ -233,10 +244,13 @@ type diskPlan struct {
 	file   string
 }
 
-func (s *Server) planDisk(st *State, c *Client, d proto.VMDisk) (*diskPlan, error) {
+func (s *Server) planDisk(st *State, c *Client, vm string, d proto.VMDisk) (*diskPlan, error) {
 	p := &diskPlan{disk: d}
 	if d.Empty() {
 		return p, nil
+	}
+	if d.Kind == proto.DiskClone {
+		return s.planClone(st, c, vm, d)
 	}
 	if d.Kind == proto.DiskDrive || d.Kind == proto.DiskLocal {
 		// Nobody else can reach it, and there is only one VM at a time.
@@ -308,8 +322,11 @@ func (s *Server) writeVia(x *Storage) string {
 	return ""
 }
 
-// writeSource completes the source of a file that the client writes to.
-func (s *Server) writeSource(st *State, p *diskPlan) {
+// complete fills in the share of a file that the client writes to.
+func (s *Server) complete(st *State, p *diskPlan) {
+	if p.use == nil || p.use.Storage == "" {
+		return
+	}
 	x := st.storage(p.use.Storage)
 	switch p.use.Via {
 	case viaSMB:
@@ -343,34 +360,25 @@ func (s *State) diskFree(client int, key string) error {
 	return nil
 }
 
-// openDisks reserves the disks of a VM, makes files that are missing, and
-// returns what the client needs to open them.
-func (s *Server) openDisks(id int, cfg *proto.VMConfig) (map[string]*proto.DiskSource, error) {
+// reserve makes sure that nobody else writes to these disks, and opens the
+// storages for the client. releaseDisks undoes it. vm is the UUID of the VM.
+func (s *Server) reserve(id int, vm string, plans []*diskPlan) error {
 	st := s.store.Get()
-	c := st.client(id)
-	if c == nil {
-		return nil, errors.New("no such client")
-	}
-	var plans []*diskPlan
 	uses := []DiskUse{}
-	for _, d := range cfg.Disks {
-		p, err := s.planDisk(st, c, d)
-		if err != nil {
-			return nil, err
+	for _, p := range plans {
+		if p.use == nil {
+			continue
 		}
-		if p.use != nil {
-			if d.Kind == proto.DiskFile {
-				if l := s.storage.Live(d.Storage); !l.Online {
-					return nil, fmt.Errorf("storage %q is not available: %s", st.storage(d.Storage).Name, l.Error)
-				}
+		if p.use.Storage != "" {
+			if l := s.storage.Live(p.use.Storage); !l.Online {
+				return fmt.Errorf("storage %q is not available: %s", st.placeName(p.use.Storage), l.Error)
 			}
-			if slices.ContainsFunc(uses, func(u DiskUse) bool { return u.Key == p.use.Key }) {
-				return nil, fmt.Errorf("two drives of the VM are the same disk: %s", p.use.Label)
-			}
-			p.use.VM = cfg.UUID
-			uses = append(uses, *p.use)
 		}
-		plans = append(plans, p)
+		if slices.ContainsFunc(uses, func(u DiskUse) bool { return u.Key == p.use.Key }) {
+			return fmt.Errorf("two drives of the VM are the same disk: %s", p.use.Label)
+		}
+		p.use.VM = vm
+		uses = append(uses, *p.use)
 	}
 	if err := s.store.Update(func(st *State) error {
 		for _, u := range uses {
@@ -385,10 +393,36 @@ func (s *Server) openDisks(id int, cfg *proto.VMConfig) (map[string]*proto.DiskS
 		c.Uses = uses
 		return nil
 	}); err != nil {
+		return err
+	}
+	if err := s.syncVMShares(); err != nil {
+		s.releaseDisks(id)
+		return err
+	}
+	return nil
+}
+
+// openDisks reserves the disks of a VM, makes files that are missing, and
+// returns what the client needs to open them.
+func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig) (map[string]*proto.DiskSource, error) {
+	st := s.store.Get()
+	c := st.client(id)
+	if c == nil {
+		return nil, errors.New("no such client")
+	}
+	var plans []*diskPlan
+	for _, d := range cfg.Disks {
+		p, err := s.planDisk(st, c, vm, d)
+		if err != nil {
+			return nil, err
+		}
+		plans = append(plans, p)
+	}
+	err := s.reserve(id, cfg.UUID, plans)
+	if err != nil {
 		return nil, err
 	}
 	out := map[string]*proto.DiskSource{}
-	err := s.syncVMShares()
 	var made []string
 	for _, p := range plans {
 		if err != nil {
@@ -397,8 +431,8 @@ func (s *Server) openDisks(id int, cfg *proto.VMConfig) (map[string]*proto.DiskS
 		if p.source == nil {
 			continue
 		}
+		s.complete(st, p)
 		if p.disk.Kind == proto.DiskFile && p.use != nil {
-			s.writeSource(st, p)
 			if strings.Contains(p.disk.File, "{") && !c.made(p.disk.Storage, p.file) {
 				if p.disk.Bytes > 0 {
 					if err = s.makeDisk(p.disk.Storage, p.file, p.disk.Format, p.disk.Bytes); errors.Is(err, errFileExists) {
@@ -460,6 +494,17 @@ func (s *Server) setStarting(id int, on bool) {
 	}
 }
 
+// tryStarting is setStarting for one that must be the only one.
+func (s *Server) tryStarting(id int) bool {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+	if s.startingVM[id] > 0 {
+		return false
+	}
+	s.startingVM[id]++
+	return true
+}
+
 func (s *Server) isStarting(id int) bool {
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
@@ -469,7 +514,7 @@ func (s *Server) isStarting(id int) bool {
 // vmReport releases the disks when a client says that no VM runs.
 func (s *Server) vmReport(id int, st *proto.Status) {
 	if st.VM.State == proto.VMStopped && !s.isStarting(id) {
-		if c := s.store.Get().client(id); c != nil && c.usesVMDisk() {
+		if c := s.store.Get().client(id); c != nil && (c.usesVMDisk() || c.copying()) {
 			return
 		}
 		s.releaseDisks(id)
@@ -500,7 +545,7 @@ func (s *Server) syncVMShares() error {
 			}
 		}
 	}
-	return errors.Join(s.storage.setWriters(st, nfs), s.setVMShares(st, smb))
+	return errors.Join(s.storage.setWriters(st, nfs), s.setVMShares(st, smb), s.syncVolumes(st))
 }
 
 // setVMShares is the same for the storages that go through Samba.
@@ -789,7 +834,7 @@ func (s *Server) changeMedia(id int, vm string, d proto.VMDisk) error {
 	if err := validateDisk(st, c, &d); err != nil {
 		return err
 	}
-	p, err := s.planDisk(st, c, d)
+	p, err := s.planDisk(st, c, vm, d)
 	if err != nil {
 		return err
 	}
@@ -844,7 +889,7 @@ func (s *Server) vmNow(c *Client) (string, *proto.VMConfig) {
 
 // hasDisk is false for a file with a placeholder in its name that was never made.
 func (c *Client) hasDisk(d *proto.VMDisk) bool {
-	if !strings.Contains(d.File, "{") {
+	if d.Kind == proto.DiskClone || !strings.Contains(d.File, "{") {
 		return true
 	}
 	f, err := c.expand(d.File)
@@ -934,6 +979,11 @@ func (s *State) diskLabels(c *Client, cfg *proto.VMConfig) map[string]string {
 				where = x.Name
 			}
 			label = f + " on " + where
+		case proto.DiskClone:
+			label = "Copy of a missing root image"
+			if x := s.image(d.Image); x != nil {
+				label = "Copy of " + x.Name
+			}
 		case proto.DiskSAN:
 			label = "a missing connection"
 			if x := s.connection(d.Connection); x != nil {

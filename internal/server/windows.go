@@ -11,6 +11,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/unattend"
+	"github.com/richardjenniss/orchestration-server/internal/winserver"
 )
 
 // Answer is a saved set of choices from the wizard. The autounattend.xml is
@@ -55,6 +56,15 @@ type Deploy struct {
 	Notes       []string                `json:"notes,omitempty"`   // what went wrong with updates and software
 	SignsIn     bool                    `json:"signsIn,omitempty"` // it signs in once by itself, and reports when that is done
 
+	VirtIO      bool                 `json:"virtio,omitempty"`      // it gets the VirtIO drivers, so a VM can use its drive that way
+	Paused      bool                 `json:"paused,omitempty"`      // Setup waits before it erases the drive
+	MoreDrivers []unattend.DriverSet `json:"moreDrivers,omitempty"` // chosen in the pause
+	VMD         []string             `json:"vmd,omitempty"`         // Intel controllers that the drivers of the answer file know
+	Drivers     int                  `json:"drivers,omitempty"`     // how many were added
+
+	Server *ServerSetup `json:"server,omitempty"` // what a Windows Server gets afterwards
+	InVM   bool         `json:"inVm,omitempty"`   // it then runs in the client's VM, and not on the machine itself
+
 	Linux *LinuxInstall `json:"linux,omitempty"` // it installs Linux, see linux.go
 }
 
@@ -72,6 +82,7 @@ func (d *Deploy) stage(s string) { d.Stage, d.Error, d.Changed = s, "", time.Now
 func (d *Deploy) fail(err error) {
 	d.Stage, d.Error, d.Changed = DeployFailed, err.Error(), time.Now()
 	d.Linux.forget()
+	d.Server = nil
 }
 
 func (s *State) answer(id string) *Answer {
@@ -84,12 +95,13 @@ func (s *State) answer(id string) *Answer {
 }
 
 type answerView struct {
-	ID      string        `json:"id"`
-	Name    string        `json:"name"`
-	Edition string        `json:"edition"`
-	ISO     *proto.ISORef `json:"iso"`
-	KeyMode string        `json:"keyMode"`
-	Updated time.Time     `json:"updated"`
+	ID      string             `json:"id"`
+	Name    string             `json:"name"`
+	Edition string             `json:"edition"`
+	ISO     *proto.ISORef      `json:"iso"`
+	KeyMode string             `json:"keyMode"`
+	Server  *winserver.Options `json:"server"`
+	Updated time.Time          `json:"updated"`
 }
 
 // saveAnswer checks and stores a wizard result. Every answer file has a name
@@ -101,6 +113,11 @@ func saveAnswer(st *State, a *Answer) error {
 	}
 	if err := a.Options.Validate(); err != nil {
 		return err
+	}
+	for _, d := range a.Options.Drivers {
+		if st.storage(d.ISO.Storage) == nil {
+			return errors.New("the storage with the driver ISO was removed. Choose the ISO again")
+		}
 	}
 	if a.Options.Software != "" && st.Software.list(a.Options.Software) == nil {
 		return errors.New("the package list was removed. Choose another")
@@ -127,7 +144,15 @@ func saveAnswer(st *State, a *Answer) error {
 	return nil
 }
 
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
 func (s *Server) windowsRoutes(mux *http.ServeMux) {
+	s.driverRoutes(mux)
 	ok := map[string]bool{"ok": true}
 	mux.HandleFunc("GET /api/windows/catalog", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -226,6 +251,8 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Answer string `json:"answer"`
 		Disk   string `json:"disk"`
+		InVM   bool   `json:"inVm"`
+		serverInput
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -234,6 +261,17 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	if err := s.busy(id); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
+	}
+	var vmd []string
+	if a := s.store.Get().answer(in.Answer); a != nil {
+		picks, err := s.driverPicks(&a.Options)
+		if err == nil {
+			vmd, err = s.checkDrivers(picks)
+		}
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	if !s.save(w, func(st *State) error {
 		c, a := st.client(id), st.answer(in.Answer)
@@ -257,9 +295,23 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		if maxVMMemory(c.Inventory) < 2048 {
 			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
 		}
+		setup, err := checkServer(st, c, a.Options.Server, &in.serverInput, nil, "")
+		if err != nil {
+			return err
+		}
+		if setup != nil {
+			if _, _, err := s.winProgram(); err != nil && !setup.Options.Empty() {
+				return errors.New("this server has no Windows agent, which sets up the roles")
+			}
+			setup.Secrets[winserver.SecretAdmin] = a.Options.AdminPassword
+		}
+		if in.InVM && len(c.VM.Disks) > 4 {
+			return errors.New("the VM of this client has no room for another drive")
+		}
+		st.dropDomains(c.ID)
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
 			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
-			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none"}
+			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none", VirtIO: a.Options.VirtIO, Paused: a.Options.Pause, VMD: vmd, Server: setup, InVM: in.InVM}
 		if u := a.Options.Updates; u.Install {
 			c.Deploy.Updates = &proto.WinUpdateOptions{Optional: u.Optional, Drivers: u.Drivers, Restart: proto.RestartAlways}
 		}
@@ -350,7 +402,8 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 		}
 	}
 	xml, err := unattend.Render(&a.Options, unattend.Target{ClientName: c.Name, Marker: c.Deploy.ID,
-		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready", Agent: string(agent)})
+		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready", Agent: string(agent),
+		Drivers: a.Options.VirtIO || len(a.Options.Drivers) > 0, Pause: a.Options.Pause})
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +412,8 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 		fw = "uefi" // the drive must fit the firmware of the machine itself
 	}
 	iso := proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskFile, Storage: a.Options.ISO.Storage, File: a.Options.ISO.Path}
-	return &proto.StartVM{Sources: map[string]*proto.DiskSource{"cd0": {Label: a.Options.ISO.Path, Share: src, File: a.Options.ISO.Path, ReadOnly: true}}, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil},
+	return &proto.StartVM{Sources: map[string]*proto.DiskSource{"cd0": {Label: a.Options.ISO.Path, Share: src, File: a.Options.ISO.Path, ReadOnly: true}}, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil,
+		Drivers: a.Options.VirtIO || len(a.Options.Drivers) > 0, Pause: a.Options.Pause, VMD: c.Deploy.VMD},
 		Config: proto.VMConfig{UUID: c.VM.UUID, Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
 			Firmware: fw, Disks: []proto.VMDisk{iso, {ID: "disk0", Kind: proto.DiskDrive, Path: c.Deploy.Disk, Bus: "sata"}}, NICs: []proto.VMNIC{}}}, nil
 }
@@ -376,13 +430,27 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 			return nil
 		}
 		d.stage(DeployStarting)
+		d.Drivers, d.Paused = in.DriversAdded, false
+		if l := in.DriversFailed; len(l) > 0 {
+			d.Notes = append(d.Notes, "Windows did not accept "+plural(len(l), "driver")+": "+clip(strings.Join(l, ", "), 500))
+			if slices.ContainsFunc(l, func(f string) bool { return strings.EqualFold(f, "viostor.inf") }) {
+				d.VirtIO = false
+			}
+		}
 		if partUUIDRE.MatchString(in.ESP) {
 			d.ESP = in.ESP
 		}
 		if biosDriveRE.MatchString(in.BIOSDrive) {
 			d.BIOSDrive = in.BIOSDrive
 		}
-		c.Orchestration, c.Next = choiceDrive+d.Disk, nil
+		c.Next = nil
+		if d.InVM {
+			c.Orchestration = OrchHypervisor
+			c.VM = installedVM(c, d)
+			c.NVRAM = nil // a new one finds Windows by itself
+			return nil
+		}
+		c.Orchestration = choiceDrive + d.Disk
 		return nil
 	})
 	if err == nil && in.State != proto.InstallDone {
@@ -394,6 +462,10 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 		go func() {
 			// Setup made a new partition table, and the boot file names it.
 			s.command(id, "Refresh hardware", proto.CmdRefresh, nil, 40*time.Second)
+			if c := s.store.Get().client(id); c != nil && c.Deploy != nil && c.Deploy.InVM {
+				s.startVM(id)
+				return
+			}
 			s.command(id, "Restart client to start Windows", proto.CmdReboot, nil, 20*time.Second)
 		}()
 	}

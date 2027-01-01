@@ -29,8 +29,12 @@ type WinPC struct {
 	Version  string       `json:"version"` // of the agent
 	IP       string       `json:"ip"`
 	LastSeen time.Time    `json:"lastSeen"`
-	Linux    bool         `json:"linux,omitempty"` // it is a Linux that this server installed
-	Jobs     []*WinRecord `json:"jobs"`            // oldest first
+	Linux    bool         `json:"linux,omitempty"`    // it is a Linux that this server installed
+	VirtIO   bool         `json:"virtio,omitempty"`   // it can start from a VirtIO drive
+	VM       string       `json:"vm,omitempty"`       // UUID of the client's VM that it ran in last
+	Features []string     `json:"features,omitempty"` // that a server had last
+	Setup    *ServerSetup `json:"setup,omitempty"`    // what a server still gets
+	Jobs     []*WinRecord `json:"jobs"`               // oldest first
 }
 
 type winConn struct {
@@ -196,7 +200,10 @@ func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, erro
 		}
 		h.UUID = strings.ToLower(h.UUID)
 		var shared bool
-		if c, shared = findClient(st, h.UUID, macs); c == nil {
+		if c = vmClient(st, h.UUID); c == nil {
+			c, shared = findClient(st, h.UUID, macs)
+		}
+		if c == nil {
 			c = newClient(st, h.UUID, macs, shared, time.Now())
 			c.VM.Disks, c.VM.NICs, c.VM.Firmware = []proto.VMDisk{}, []proto.VMNIC{}, "bios"
 			created = true
@@ -210,8 +217,33 @@ func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, erro
 	}
 	p := c.Windows
 	p.Linux = h.Linux
+	if r := c.vmByUUID(h.UUID); r != nil && r.Config.UUID != p.VM {
+		p.VM, p.VirtIO = r.Config.UUID, false // it tells in a moment whether it has the drivers
+	}
 	p.Hostname, p.OS, p.Version, p.IP, p.LastSeen = clip(h.Hostname, 64), clip(h.OS, 200), clip(h.Version, 64), ip, time.Now()
 	return c, created, nil
+}
+
+func (c *Client) vmByUUID(uuid string) *vmRef {
+	for _, r := range c.vms() {
+		if r.Config.UUID != "" && strings.EqualFold(r.Config.UUID, uuid) {
+			return &r
+		}
+	}
+	return nil
+}
+
+// vmClient finds the client one of whose VMs has this UUID: somebody installed that
+// system inside the VM, and set up the agent there.
+func vmClient(st *State, uuid string) *Client {
+	if usableUUID(uuid) {
+		for _, c := range st.Clients {
+			if c.vmByUUID(uuid) != nil {
+				return c
+			}
+		}
+	}
+	return nil
 }
 
 func macNICs(l []string) []proto.NIC {
@@ -336,6 +368,14 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			if s.hub.get(id) == nil { // otherwise Windows runs in the client's own VM
 				s.hub.record(id, &proto.Status{Host: proto.HostStatus{CPUPercent: st.CPUPercent, MemUsed: st.MemUsed}, VM: proto.VMStatus{State: proto.VMStopped}})
 			}
+			if c := s.store.Get().client(id); c != nil && c.Windows != nil && c.Windows.VirtIO != st.VirtIO {
+				s.store.Update(func(x *State) error {
+					if c := x.client(id); c != nil && c.Windows != nil {
+						c.Windows.VirtIO = st.VirtIO
+					}
+					return nil
+				})
+			}
 			s.windowsSeen(id, time.Duration(st.UptimeSec)*time.Second)
 			s.winDeployed(id, conn)
 			s.trackWinJob(id, conn, st.Job)
@@ -439,6 +479,7 @@ func (s *Server) deployReady(id int, deploy string) {
 			problem = errors.New("the agent is missing")
 			return nil
 		}
+		c.Windows.Setup, d.Server = d.Server, nil
 		for _, j := range jobs {
 			j.Deploy = d.ID
 			c.Windows.add(j)
@@ -457,6 +498,10 @@ func (s *Server) deployReady(id int, deploy string) {
 func (d *Deploy) jobs(sw *Software) ([]*WinRecord, error) {
 	var out []*WinRecord
 	var err error
+	var last []*WinRecord
+	if d.Server != nil { // updates come after the roles, because they also change those
+		out, last = d.Server.jobs()
+	}
 	files := sw.updateFiles(d.UpdateFiles)
 	var rest []proto.WinPackage
 	name := ""
@@ -480,6 +525,7 @@ func (d *Deploy) jobs(sw *Software) ([]*WinRecord, error) {
 	if d.Updates != nil {
 		out = append(out, &WinRecord{Name: "Windows updates", Job: proto.WinJob{Kind: proto.WinUpdates, Updates: d.Updates}})
 	}
+	out = append(out, last...)
 	if len(rest) > 0 {
 		out = append(out, &WinRecord{Name: name, Job: proto.WinJob{Kind: proto.WinSoftware, Packages: rest, Restart: proto.RestartAuto}})
 	}
@@ -690,9 +736,14 @@ func (s *Server) pumpWindows(id int) {
 	}
 	job := r.Job
 	var err error
-	if job.Builtin != "" {
+	if strings.HasPrefix(job.Builtin, serverJob) {
+		err = s.serverScript(id, &job)
+	} else if job.Builtin != "" {
 		if job.Script = builtinScript(job.Builtin, job.CheckOnly); job.Script == "" {
 			err = errors.New("this server does not have this command any more")
+		}
+		if job.Builtin == virtioJob {
+			err = s.testDrive(id, true)
 		}
 	}
 	if err == nil {
@@ -762,6 +813,18 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 	if err != nil {
 		return
 	}
+	if strings.HasPrefix(r.Job.Builtin, serverJob) {
+		s.store.Update(func(st *State) error {
+			if c := st.client(id); c != nil && c.Windows != nil {
+				serverStepDone(st, c, r, j)
+			}
+			return nil
+		})
+		s.changed()
+	}
+	if r.Job.Builtin == virtioJob {
+		go s.virtioPrepared(id, j.State == proto.JobPassed)
+	}
 	switch j.State {
 	case proto.JobPassed:
 		s.events.add(id, r.Name+" finished", nil)
@@ -817,6 +880,9 @@ func (s *Server) queueJobs(clients []int, name string, job proto.WinJob, linux b
 			if c.Windows.Linux != linux {
 				return fmt.Errorf("%s runs %s, so it can't do this", c.Name, c.Windows.system())
 			}
+			if builtin(job.Builtin) != nil && c.Windows.isServer() {
+				return fmt.Errorf("%s runs Windows Server. The hardening commands are made for Windows 10 and 11", c.Name)
+			}
 			n := 0
 			for _, r := range c.Windows.Jobs {
 				if r.Status.State == proto.JobWaiting {
@@ -849,11 +915,12 @@ func (s *Server) cancelWinJob(id int, job string) error {
 		return s.winCommand(id, proto.CmdWinCancel, proto.WinCancel{ID: job})
 	}
 	defer s.settleDeploy(id)
-	return s.updateWinJob(id, job, func(_ *WinPC, r *WinRecord) error {
+	return s.updateWinJob(id, job, func(p *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobWaiting {
 			return errors.New("this job has just started. Cancel it again")
 		}
 		r.Status.State, r.Finished = proto.JobCanceled, time.Now()
+		p.forgetSetup()
 		return nil
 	})
 }
@@ -873,6 +940,7 @@ type winJobView struct {
 	Counts   map[string]int `json:"counts"` // items by state
 	AfterRun bool           `json:"afterStart"`
 	Deploy   string         `json:"deploy"`
+	VirtIO   bool           `json:"virtio"` // it prepares Windows for a VirtIO drive
 }
 
 type winView struct {
@@ -883,8 +951,13 @@ type winView struct {
 	Version  string           `json:"version"`
 	IP       string           `json:"ip"`
 	LastSeen time.Time        `json:"lastSeen"`
-	Status   *proto.WinStatus `json:"status"` // without the job
-	Jobs     []winJobView     `json:"jobs"`   // newest first
+	VirtIO   bool             `json:"virtio"`
+	VMID     string           `json:"vmId"`     // the VM that it belongs to
+	Server   bool             `json:"server"`   // it is a Windows Server
+	Setup    bool             `json:"setup"`    // and still gets its roles
+	Features []string         `json:"features"` // that it had last
+	Status   *proto.WinStatus `json:"status"`   // without the job
+	Jobs     []winJobView     `json:"jobs"`     // newest first
 }
 
 // live is the record with the PC's current numbers.
@@ -907,7 +980,7 @@ func (s *Server) winView(c *Client) *winView {
 		return nil // prepared for an installation, but never connected
 	}
 	conn := s.win.get(c.ID)
-	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, Jobs: []winJobView{}}
+	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, VMID: c.windowsVM().ID, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, Jobs: []winJobView{}}
 	if conn != nil {
 		if st := conn.last(); st != nil {
 			x := *st
@@ -918,7 +991,7 @@ func (s *Server) winView(c *Client) *winView {
 	for _, r := range slices.Backward(p.Jobs) {
 		r = r.live(conn)
 		j := winJobView{ID: r.Job.ID, Kind: r.Job.Kind, Name: r.Name, State: r.Status.State, Step: r.Status.Step, Error: r.Status.Error, Restart: r.Status.Restart,
-			Created: r.Created, Seconds: r.Status.Seconds, Counts: map[string]int{}, AfterRun: r.AfterStart, Deploy: r.Deploy}
+			Created: r.Created, Seconds: r.Status.Seconds, Counts: map[string]int{}, AfterRun: r.AfterStart, Deploy: r.Deploy, VirtIO: r.Job.VirtIO}
 		for _, i := range r.Status.Items {
 			j.Counts[i.State]++
 		}

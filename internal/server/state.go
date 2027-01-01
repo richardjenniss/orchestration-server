@@ -38,10 +38,12 @@ type State struct {
 	Settings  Settings   `json:"settings"`
 	Clients   []*Client  `json:"clients"`
 	Storages  []*Storage `json:"storages"`
-	NextID    int        `json:"nextId"`
-	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
-	WinKey    string     `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
-	Software  *Software  `json:"software,omitempty"`
+	// Domains are Windows domains that our DNS server forwards to their own.
+	Domains  []domainServer `json:"domains,omitempty"`
+	NextID   int            `json:"nextId"`
+	Answers  []*Answer      `json:"answers,omitempty"` // for Windows Setup
+	WinKey   string         `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
+	Software *Software      `json:"software,omitempty"`
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 
@@ -69,6 +71,12 @@ type State struct {
 
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
+
+	Pools  []*Pool      `json:"pools,omitempty"`  // thin storages
+	Images []*RootImage `json:"images,omitempty"` // root images
+	Copies []*DiskCopy  `json:"copies,omitempty"` // and the clients' copies of them
+	// NewClients is the VM profile that every new client gets and starts.
+	NewClients string `json:"newClients,omitempty"`
 }
 
 type Settings struct {
@@ -119,6 +127,7 @@ type Client struct {
 	Scan          *JobRecord       `json:"scan,omitempty"`        // the last virus scan by ClamAV
 	FirmwareJob   *JobRecord       `json:"firmwareJob,omitempty"` // the last installation of firmware
 	Health        *HealthRecord    `json:"health,omitempty"`
+	Copy          *JobRecord       `json:"copy,omitempty"` // the last copy of a VM's disk
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 	Waiting       *WaitingJob      `json:"waiting,omitempty"` // a backup or restore, until the PC has left Windows
 	Back          *WayBack         `json:"back,omitempty"`    // what it returns to after that

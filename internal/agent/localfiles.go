@@ -26,6 +26,9 @@ func (a *Agent) diskQuestion(ctx context.Context, m proto.Message) (json.RawMess
 		var in proto.DiskSource
 		err := json.Unmarshal(m.Data, &in)
 		if err == nil {
+			err = a.jobs.busy() // a job may have disks open, and this closes all
+		}
+		if err == nil {
 			answer, err = a.vm.testDisk(ctx, &in)
 		}
 		if err != nil {

@@ -1,10 +1,11 @@
 // The views of the server itself: summary, clients, storage, network, backup.
-import { h, api, toast, button, panel, field, text, number, select, form, confirmBox } from './ui.js';
+import { h, api, toast, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
 import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { profilesPage } from './vms.js';
+import { imagesPage } from './images.js';
 import { mailPage } from './mail.js';
 import { schedulePage } from './schedule.js';
 import { virusPage } from './virus.js';
@@ -26,13 +27,29 @@ const inNetwork = (cidr, ip) => {
   return Math.floor(ipNumber(a) / size) === Math.floor(ipNumber(ip) / size);
 };
 
+// domainsPanel lists the Windows domains that our DNS server asks others about.
+function domainsPanel(s, refresh) {
+  const d = text('', { required: true, placeholder: 'ad.example.com' }), a = text('', { required: true, placeholder: '10.77.0.5' });
+  const where = x => x.client ? s.clients.find(c => c.id === x.client)?.name || 'A client' : 'Entered by hand';
+  return panel('Windows domains', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'This server sends DNS questions about these domains to their own DNS server, so that every client finds the domain. Domain controllers that you install from here are added by themselves.'),
+    s.domains?.length ? table(['Domain', 'DNS server', 'Added by', ''], s.domains.map(x => h('tr', {}, h('td', {}, x.domain), h('td', { class: 'num' }, x.address), h('td', {}, where(x)), h('td', {}, button('Remove', async () => {
+      if (!await confirmBox(`Remove ${x.domain}`, `Clients here then no longer find the domain through ${x.address}.`, 'Remove', true)) return;
+      try { await api('DELETE', `/windows/domains/${encodeURIComponent(x.domain)}/${x.address}`); refresh(); } catch (e) { toast(e.message, true); }
+    }, 'danger'))))) : null,
+    form([field('Domain', d), field('DNS server', a, 'Usually a domain controller.')], async () => { await api('POST', '/windows/domains', { domain: d.value, address: a.value }); toast('Domain added'); refresh(); }, 'Add domain')));
+}
+
 const network = {
   open(el, { refresh }) {
-    let shown = '';
+    let shown = '', known = '';
+    const main = h('div'), more = h('div', { style: 'margin-top:16px' });
+    el.append(main, more);
     return {
       update(s) {
+        const dom = JSON.stringify(s.domains);
+        if (dom !== known) { known = dom; more.replaceChildren(domainsPanel(s, refresh)); }
         const key = JSON.stringify([s.settings, s.host.nics.map(n => [n.mac, n.carrier])]);
-        if (key === shown || (shown && el.querySelector('form')?.dataset.dirty)) return;
+        if (key === shown || (shown && main.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         const c = s.settings, u = c.uplink;
         const nics = s.host.nics.map(n => [n.mac, nicText(n)]);
@@ -72,7 +89,7 @@ const network = {
           delete frm.dataset.dirty; toast('Network settings saved'); refresh();
         }, 'Save network settings');
         frm.addEventListener('input', () => { frm.dataset.dirty = 1; });
-        el.replaceChildren(frm);
+        main.replaceChildren(frm);
       },
     };
   },
@@ -115,7 +132,7 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'profiles', name: 'VM profiles', ...profilesPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'profiles', name: 'VM profiles', ...profilesPage }, { id: 'images', name: 'Root images', ...imagesPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'health', name: 'Health', ...serverHealth }, { id: 'schedules', name: 'Schedules', ...schedulePage }, { id: 'virus', name: 'Virus scan', ...virusPage }, { id: 'mail', name: 'Notifications', ...mailPage },
   { id: 'admin', name: 'Administration', ...admin },
 ];
