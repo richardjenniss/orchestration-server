@@ -302,6 +302,7 @@ type stateView struct {
 	GLPI       glpiView         `json:"glpi"`
 	Linux      linuxView        `json:"linux"`
 	VirtIO     VirtIOView       `json:"virtio"`
+	Domains    []domainServer   `json:"domains"`
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
 	Groups     []*Group         `json:"groups"`
@@ -357,7 +358,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...)}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
@@ -395,7 +396,7 @@ func (s *Server) view() stateView {
 		v.Storages = append(v.Storages, sv)
 	}
 	for _, a := range st.Answers {
-		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, KeyMode: a.Options.KeyMode, Updated: a.Updated})
+		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, KeyMode: a.Options.KeyMode, Server: a.Options.Server, Updated: a.Updated})
 	}
 	return v
 }

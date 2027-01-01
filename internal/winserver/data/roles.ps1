@@ -81,6 +81,14 @@ if ($o.ca) {
   } }
 }
 
+# A policy of the network policy server: members of the group may connect with MS-CHAP v2.
+function NpsPolicy($name, $sid) {
+  netsh nps delete np name="$name" 2>&1 | Out-Null
+  $r = netsh nps add np name="$name" state="enable" processingorder="1" policysource="0" conditionid="0x1fb5" conditiondata="$sid" profileid="0x100f" profiledata="TRUE" profileid="0x1009" profiledata="0x4" profileid="0x7" profiledata="0x1" profileid="0x6" profiledata="0x2"
+  if ($LASTEXITCODE) { throw ($r -join ' ') }
+  'Made'
+}
+
 if ($o.nps) {
   foreach ($r in @($o.nps.clients | Where-Object { $_ })) {
     Step "RADIUS client $($r.name)" {

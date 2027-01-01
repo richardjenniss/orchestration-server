@@ -236,6 +236,7 @@ type catalog struct {
 	Defaults Options `json:"defaults"`
 
 	ServerDefaults Options             `json:"serverDefaults"`
+	ServerTweaks   []string            `json:"serverTweaks"`
 	Features       []winserver.Feature `json:"features"`
 }
 
@@ -245,7 +246,7 @@ var cat = func() *catalog {
 		panic(err)
 	}
 	c.Tweaks, c.Defaults = tweaks, Defaults()
-	c.ServerDefaults, c.Features = ServerDefaults(), winserver.Features()
+	c.ServerDefaults, c.ServerTweaks, c.Features = ServerDefaults(), serverTweaks, winserver.Features()
 	return c
 }()
 

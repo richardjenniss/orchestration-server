@@ -95,12 +95,13 @@ func (s *State) answer(id string) *Answer {
 }
 
 type answerView struct {
-	ID      string        `json:"id"`
-	Name    string        `json:"name"`
-	Edition string        `json:"edition"`
-	ISO     *proto.ISORef `json:"iso"`
-	KeyMode string        `json:"keyMode"`
-	Updated time.Time     `json:"updated"`
+	ID      string             `json:"id"`
+	Name    string             `json:"name"`
+	Edition string             `json:"edition"`
+	ISO     *proto.ISORef      `json:"iso"`
+	KeyMode string             `json:"keyMode"`
+	Server  *winserver.Options `json:"server"`
+	Updated time.Time          `json:"updated"`
 }
 
 // saveAnswer checks and stores a wizard result. Every answer file has a name

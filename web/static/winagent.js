@@ -131,7 +131,7 @@ export function commandDialog(s, chosen, refresh, preset) {
     for (const x of typed) x.style.display = b ? 'none' : '';
     fixed.style.display = b ? '' : 'none'; keep.hidden = !!b; script.disabled = !!b;
     if (b) about.replaceChildren(...(hardenHelp[b.id] || [b.note]).map(t => h('p', { style: 'margin-top:0' }, t)),
-      h('div', { class: 'hint' }, b.check ? 'The old values are kept on the PC for the undo command. Not made or checked by the Center for Internet Security, and no proof of compliance.' : 'Settings that somebody changed since then stay as they are.'),
+      h('div', { class: 'hint' }, b.check ? 'The old values are kept on the PC for the undo command. Not made or checked by the Center for Internet Security, and no proof of compliance. Not for Windows Server yet.' : 'Settings that somebody changed since then stay as they are.'),
       ...(b.check ? [only] : []), button('Show the script', () => showScript(b, b.check && only.input.checked)));
   };
   which.addEventListener('change', load); load();
