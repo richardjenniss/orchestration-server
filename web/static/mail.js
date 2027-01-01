@@ -4,6 +4,7 @@ import { h, api, toast, when, button, panel, list, field, text, number, select, 
 const kinds = [
   ['backup', 'A scheduled backup failed'], ['virus', 'A virus scan found something'], ['drive', 'A drive is failing'],
   ['firmware', 'The firmware or hardware of a machine needs attention'], ['storage', 'A storage is nearly full'], ['network', 'A network link is at its limit for several minutes'],
+  ['internet', 'The internet or DNS stops working for three minutes, and when it works again'],
 ];
 const ports = { starttls: 587, tls: 465, none: 25 };
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;

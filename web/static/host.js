@@ -2,6 +2,7 @@
 import { h, api, toast, bytes, speed, pct, duration, when, button, panel, list, table, meter } from './ui.js';
 import { runningVMs } from './client.js';
 import { chart } from './chart.js';
+import { reachRows } from './reach.js';
 import { sendServer } from './glpi.js';
 import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
 
@@ -61,7 +62,7 @@ export const hostSummary = {
             list([['Drive', d ? d.disc ? 'Disc' : `${d.model || 'Unknown model'} (${d.name})` : 'Unknown'], d && !d.disc && ['Connected by', (d.kind || 'unknown').toUpperCase()], d && ['Size', bytes(d.size)], d && ['Traffic', `${speed(d.readPs)} read, ${speed(d.writePs)} written`],
               ['Settings', x.noSave ? 'Not saved' : 'Saved on this server']]))),
           panel('Overview', h('div', { class: 'in' }, list([['Web interface', 'https://' + s.serverIp], ['Clients', `${s.clients.length} known, ${s.clients.filter(c => c.online || c.windows?.online).length} connected`], ['Virtual machines', `${run} running`],
-            ...(x.services || []).map(v => { const [dot, text] = serviceState[v.state] || ['', v.state]; return [v.name, h('span', { class: 'st' }, h('span', { class: 'dot ' + dot }), text)]; })])))),
+            ...(x.services || []).map(v => { const [dot, text] = serviceState[v.state] || ['', v.state]; return [v.name, h('span', { class: 'st' }, h('span', { class: 'dot ' + dot }), text)]; }), ...reachRows(s.reach)])))),
         panel('Network adapters', table(['Adapter', 'Model', 'Used for', 'Cable', '#Speed', '#Receiving', '#Sending'], now.nics.map(n => h('tr', {}, h('td', {}, n.name, h('div', { class: 'mono muted' }, n.mac)), h('td', {}, nics[n.mac]?.model || 'Unknown'),
           h('td', {}, role(s, n.mac) || h('span', { class: 'muted' }, 'Nothing')), h('td', {}, n.up ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.up ? speedText(x.nics.find(y => y.mac === n.mac)?.speedMb) : ''), h('td', { class: 'num' }, speed(n.rxPs)), h('td', { class: 'num' }, speed(n.txPs)))), 'None')),
         s.storages.length ? panel('Storage', h('div', { class: 'in' }, s.storages.map(t => t.live.online && t.live.total ? space(t.name, t.live.total, t.live.free) : meter(t.name, 'Not available', 0))), button('Manage', () => { location.hash = 'server/storage'; }, '', { 'data-k': 'host-storage' })) : null);

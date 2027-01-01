@@ -288,3 +288,9 @@ td.mono { overflow-wrap: anywhere; }
 .netkey { padding: 6px 14px; }
 .term { padding: 6px 0 6px 8px; }
 .conbar strong { margin-right: 4px; }
+
+/* the state of the internet and DNS, and the DHCP leases */
+.view form .st, .view dd .st { white-space: normal; } .reach { display: flex; flex-wrap: wrap; gap: 2px 14px; } .reach > .mono { min-width: 15ch; }
+dialog.leases { width: min(1180px, calc(100vw - 32px)); } .leases .scroll { margin-top: 12px; max-height: 60vh; overflow: auto; } .leases th { position: sticky; top: 0; background: var(--panel); }
+.leases td.mono, .leases td:nth-child(5), .leases td:nth-child(6) { white-space: nowrap; } .leases th, .leases td { padding: 6px 10px; } .leases .hint { color: var(--muted); font-size: 13px; } .leases .hint.fail { color: var(--bad); white-space: normal; }
+.sort { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; text-align: left; } .sort:hover { text-decoration: underline; }
