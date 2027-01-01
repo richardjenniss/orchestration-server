@@ -22,6 +22,8 @@ type Target struct {
 	Drivers    bool   // drivers are on the same medium
 	Pause      bool   // wait for the continue file before the drive is erased
 	AskDisk    bool   // ask which drive to erase, instead of taking the only one
+
+	copy bool // for a Windows that was installed before, see RenderCopy
 }
 
 const (
@@ -208,6 +210,8 @@ func Render(o *Options, t Target) ([]byte, error) {
 
 	shell := ""
 	switch n := t.ClientName; {
+	case t.copy:
+		shell += el("ComputerName", n)
 	case o.NameMode == "custom":
 		shell += el("ComputerName", o.ComputerName)
 	case o.NameMode == "client" && n != "":
@@ -232,7 +236,9 @@ func Render(o *Options, t Target) ([]byte, error) {
 <!-- Made by the orchestration server, with scripts from https://github.com/cschneegans/unattend-generator (MIT License) -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
 `)
-	x.WriteString(pass("windowsPE", component("Microsoft-Windows-Setup", runSynchronous(pe))))
+	if !t.copy {
+		x.WriteString(pass("windowsPE", component("Microsoft-Windows-Setup", runSynchronous(pe))))
+	}
 	x.WriteString(pass("specialize", component("Microsoft-Windows-Deployment", runSynchronous(special))+component("Microsoft-Windows-Shell-Setup", shell)))
 	x.WriteString(pass("oobeSystem", component("Microsoft-Windows-International-Core", b.international())+component("Microsoft-Windows-Shell-Setup", b.oobe(first))))
 	x.WriteString(`<Extensions xmlns="https://schneegans.de/windows/unattend-generator/">` + "\n" + el("ExtractScript", data("ExtractScripts.ps1")))
@@ -241,6 +247,21 @@ func Render(o *Options, t Target) ([]byte, error) {
 	}
 	x.WriteString("</Extensions>\n</unattend>\n")
 	return []byte(strings.ReplaceAll(x.String(), "\n", "\r\n")), nil
+}
+
+// RenderCopy makes the answer file for a Windows that was copied after sysprep.
+// It has to be in C:\Windows\Panther before the first start. Without options,
+// Windows gets only its name and asks for the rest.
+func RenderCopy(o *Options, computer string) ([]byte, error) {
+	if !validComputerName(computer) {
+		return nil, fmt.Errorf("%q is not a possible computer name", computer)
+	}
+	if o != nil {
+		return Render(o, Target{ClientName: computer, copy: true})
+	}
+	return []byte(strings.ReplaceAll(`<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+`+pass("specialize", component("Microsoft-Windows-Shell-Setup", el("ComputerName", computer)))+"</unattend>\n", "\n", "\r\n")), nil
 }
 
 func (b *builder) isUser(name string) bool {
@@ -450,6 +471,7 @@ if( $key ) {
 	b.firstLogon.add(`Remove-Item -LiteralPath @(
   'C:\Windows\Panther\unattend.xml';
   'C:\Windows\Panther\unattend-original.xml';
+  'C:\Windows\Panther\Unattend\unattend.xml';
   'C:\Windows\Setup\Scripts\Wifi.xml';
 ) -Force -ErrorAction 'SilentlyContinue' -Verbose;`)
 	if t.ReportURL != "" {

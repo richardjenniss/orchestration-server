@@ -483,6 +483,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
 			func(ctx context.Context, j *job) error { return a.restore(ctx, j, &in) })
+	case proto.CmdDiskCopy:
+		var in proto.CopyDisk
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobCopy},
+			func(ctx context.Context, j *job) error { return a.copyDisk(ctx, j, &in) })
 	case proto.CmdBitLockerTest:
 		var in proto.BitLockerTest
 		if err := json.Unmarshal(m.Data, &in); err != nil {

@@ -340,6 +340,15 @@ func (s *Server) checkStorageSpace() {
 			s.alertOver(AlertStorage, x.ID)
 		}
 	}
+	for _, p := range st.Pools {
+		l := s.poolLive(p.ID)
+		if used := int(max(l.Percent, l.Meta)); used >= limit {
+			s.alert(AlertStorage, p.ID, 0, "Thin storage "+p.Name+" is nearly full",
+				fmt.Sprintf("Thin storage %q is %d%% full, of %s.\n\nWhen there is no space left, the VMs with disks on it stop. New copies of root images are refused from %d%% on.", p.Name, used, sizeText(l.Total), fullAt))
+		} else if l.Online && used < limit-2 {
+			s.alertOver(AlertStorage, p.ID)
+		}
+	}
 }
 
 type mailView struct {

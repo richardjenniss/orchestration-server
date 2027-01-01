@@ -2,7 +2,7 @@
 import { h, api, toast, sentence, when, button, panel, table, field, number, select, check, form, modal } from './ui.js';
 import { label, count } from './groups.js';
 
-const actions = [['boot', 'Choose what they boot'], ['restart', 'Restart'], ['poweroff', 'Shut down'], ['wake', 'Turn on (Wake-on-LAN)'], ['vm-start', 'Start VM'], ['vm-shutdown', 'Shut down VM'], ['vm-stop', 'Stop VM, like pulling the plug']];
+const actions = [['boot', 'Choose what they boot'], ['restart', 'Restart'], ['poweroff', 'Shut down'], ['wake', 'Turn on (Wake-on-LAN)'], ['vm-start', 'Start VM'], ['deploy', 'Deploy a VM profile'], ['vm-shutdown', 'Shut down VM'], ['vm-stop', 'Stop VM, like pulling the plug']];
 const risky = { 'vm-stop': true, poweroff: true, restart: true };
 // What every client can have. Single drives differ from client to client.
 const bootChoices = s => [['local', 'Its own system, from its main local drive'], ['qemu-hypervisor', 'QEMU hypervisor'],
@@ -15,18 +15,19 @@ export function bulkDialog(s, ids, refresh, action = 'boot') {
   const vm = check('Also start the VM each time the client starts', true), restart = check('Restart the clients now', true), wake = check('Turn on clients that are off (Wake-on-LAN)', true);
   const force = check('Stop a VM that does not shut down within 3 minutes', false), gap = number(2, { min: 0, max: 600 });
   const profiles = (s.profiles || []).map(p => ['vm:' + p.id, `VM profile ${p.name}`]), which = select('', [['', 'The usual VM of each client'], ...profiles]);
-  const rows = { which: field('VM to start', which, 'A client without the chosen profile gets it. What the client boots stays as it is.'), choice: field('Boot', choice), time: field('When', time), vm: field('VM', vm), now: field('Now', restart), off: field('If off', wake), force: field('Running VMs', force, 'Like pulling the plug: unsaved work is lost. Without this, such a client is left alone and you can try again.') };
+  const profile = select('', profiles), fresh = check('New copies of its root image. Everything in the old ones is lost', false);
+  const rows = { which: field('VM to start', which, 'A client without the chosen profile gets it. What the client boots stays as it is.'), profile: field('VM profile', profile, 'From then on, the clients start with this VM. Another VM that runs shuts down first.'), fresh: field('Start fresh', fresh), choice: field('Boot', choice), time: field('When', time), vm: field('VM', vm), now: field('Now', restart), off: field('If off', wake), force: field('Running VMs', force, 'Like pulling the plug: unsaved work is lost. Without this, such a client is left alone and you can try again.') };
   const sync = () => {
-    const a = what.value, boot = a === 'boot', starts = a === 'restart' || (boot && restart.input.checked);
+    const a = what.value, boot = a === 'boot', deploy = a === 'deploy', starts = a === 'restart' || deploy || (boot && restart.input.checked);
     const swap = a === 'vm-start' && which.value;
-    const on = { which: a === 'vm-start' && profiles.length, choice: boot, time: boot, vm: boot && /^(qemu-hypervisor$|vm:)/.test(choice.value), now: boot, off: starts, force: starts || swap || a === 'poweroff' || a === 'vm-shutdown' };
+    const on = { which: a === 'vm-start' && profiles.length, profile: deploy, fresh: deploy && s.profiles.find(p => 'vm:' + p.id === profile.value)?.config.disks.some(x => x.kind === 'clone'), choice: boot, time: boot, vm: boot && /^(qemu-hypervisor$|vm:)/.test(choice.value), now: boot, off: starts, force: starts || swap || a === 'poweroff' || a === 'vm-shutdown' };
     for (const k in rows) rows[k].style.display = on[k] ? '' : 'none';
   };
-  for (const x of [what, which, choice, restart.input]) x.addEventListener('change', sync);
+  for (const x of [what, which, choice, profile, restart.input]) x.addEventListener('change', sync);
   sync();
-  const body = () => ({ groups: [], clients: ids, action: what.value, choice: { boot: choice.value, 'vm-start': which.value }[what.value] || '', every: time.value === 'every', startVm: rows.vm.style.display !== 'none' && vm.input.checked,
+  const body = () => ({ groups: [], clients: ids, action: what.value, choice: { boot: choice.value, 'vm-start': which.value, deploy: profile.value }[what.value] || '', fresh: what.value === 'deploy' && rows.fresh.style.display !== 'none' && fresh.input.checked, every: time.value === 'every', startVm: rows.vm.style.display !== 'none' && vm.input.checked,
     restart: restart.input.checked, wake: wake.input.checked, force: rows.force.style.display !== 'none' && force.input.checked, gap: Number(gap.value) });
-  const ask = form([field('Command', what), rows.which, rows.choice, rows.time, rows.vm, rows.now, rows.off, rows.force, field('Pause between clients', gap, 'In seconds. Keeps many clients from loading everything at the same moment.')], async () => {
+  const ask = form([field('Command', what), rows.which, rows.profile, rows.fresh, rows.choice, rows.time, rows.vm, rows.now, rows.off, rows.force, field('Pause between clients', gap, 'In seconds. Keeps many clients from loading everything at the same moment.')], async () => {
     const b = body(), plan = await api('POST', '/bulk/plan', b), can = plan.items.filter(i => !i.error), no = plan.items.length - can.length;
     b.clients = can.map(i => i.client);
     const back = button('Back', () => d.querySelector('.in').replaceChildren(ask));
@@ -38,7 +39,7 @@ export function bulkDialog(s, ids, refresh, action = 'boot') {
     }, count(can.length, 'client').replace(/^/, 'Send to '), [back]);
     const send = go.querySelector('button[type=submit]');
     send.disabled = !can.length;
-    if (risky[b.action] || b.restart && b.action === 'boot') send.className = 'btn danger';
+    if (risky[b.action] || b.fresh || b.restart && b.action === 'boot') send.className = 'btn danger';
     d.querySelector('.in').replaceChildren(go);
   }, 'Next', [button('Cancel', () => d.close())]);
   const d = modal(ids.length === 1 ? `Command for ${label(s.clients.find(c => c.id === ids[0]))}` : `Command for ${ids.length} clients`, ask);

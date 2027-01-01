@@ -470,6 +470,16 @@ func (s *Server) deleteDisks(client int, l []DiskUse) error {
 	return nil
 }
 
+// dropProfileCopies deletes the copies of root images that clients had for a
+// profile which they don't have any more.
+func (s *Server) dropProfileCopies(profile string) error {
+	_, err := s.freshCopies(func(k *DiskCopy) bool {
+		c := s.store.Get().client(k.Client)
+		return k.VM == profile && (c == nil || c.vm(profile) == nil)
+	})
+	return err
+}
+
 func (s *Server) profileRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
 	// Further VMs of one client.
@@ -584,7 +594,11 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		s.events.add(id, "VM "+name+" deleted", nil)
 		s.menuChanged(id)
 		if r.URL.Query().Get("disks") != "" {
-			if err := s.deleteDisks(id, files); err != nil {
+			err := s.deleteDisks(id, files)
+			if _, cerr := s.freshCopies(func(k *DiskCopy) bool { return k.Client == id && k.VM == r.PathValue("vm") }); err == nil {
+				err = cerr
+			}
+			if err != nil {
 				httpError(w, http.StatusConflict, fmt.Errorf("the VM is deleted, but %w", err))
 				return
 			}
@@ -668,7 +682,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		s.events.add(0, "Clients of the VM profile "+name+" changed", nil)
 		s.menuChanged(0)
 		if in.Disks {
-			if err := s.deleteDisks(0, files); err != nil {
+			if err := errors.Join(s.deleteDisks(0, files), s.dropProfileCopies(id)); err != nil {
 				httpError(w, http.StatusConflict, err)
 				return
 			}
@@ -688,6 +702,9 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 				return err
 			}
 			st.Profiles = slices.DeleteFunc(st.Profiles, func(x *Profile) bool { return x.ID == id })
+			if st.NewClients == id {
+				st.NewClients = ""
+			}
 			return nil
 		}) {
 			return
@@ -695,7 +712,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		s.events.add(0, "VM profile "+name+" deleted", nil)
 		s.menuChanged(0)
 		if r.URL.Query().Get("disks") != "" {
-			if err := s.deleteDisks(0, files); err != nil {
+			if err := errors.Join(s.deleteDisks(0, files), s.dropProfileCopies(id)); err != nil {
 				httpError(w, http.StatusConflict, fmt.Errorf("the profile is deleted, but %w", err))
 				return
 			}
@@ -782,6 +799,13 @@ func (s *Server) sendMenu(id int, count bool, note string) {
 	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 	defer cancel()
 	a.call(ctx, proto.CmdMenu, m)
+}
+
+// menuNote tells something to whoever sits at the client, if it shows the menu.
+func (s *Server) menuNote(id int, note string) {
+	if c := s.store.Get().client(id); c != nil && c.Menu.On {
+		s.sendMenu(id, false, note)
+	}
 }
 
 // menuChanged is sendMenu for one client or, with 0, for all that show a menu.

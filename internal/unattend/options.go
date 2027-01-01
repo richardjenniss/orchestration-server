@@ -270,6 +270,9 @@ var (
 
 var reservedUsers = []string{"administrator", "guest", "defaultaccount", "system", "network service", "local service", "none", "wdagutilityaccount"}
 
+// ValidComputerName tells whether Windows accepts a name.
+func ValidComputerName(n string) bool { return validComputerName(n) }
+
 func validComputerName(n string) bool { return computerRE.MatchString(n) && !digitsRE.MatchString(n) }
 
 // printable refuses characters that XML can't carry.

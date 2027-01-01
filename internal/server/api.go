@@ -243,6 +243,7 @@ type clientView struct {
 	Test          *JobRecord     `json:"test"`
 	Backup        *JobRecord     `json:"backup"`
 	Restore       *JobRecord     `json:"restore"`
+	Copy          *JobRecord     `json:"copy"`
 	Health        *healthView    `json:"health"`
 	VMDisks       []vmDiskView   `json:"vmDisks"` // that can be backed up, besides the drives
 	Scan          *JobRecord     `json:"scan"`
@@ -340,6 +341,10 @@ type stateView struct {
 
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
+	Pools       []poolView       `json:"pools"`
+	Images      []*RootImage     `json:"images"`
+	Copies      []*DiskCopy      `json:"copies"`
+	NewClients  string           `json:"newClients"` // a VM profile
 	Bulk        []*bulkRun       `json:"bulk"`
 	USB         []usbView        `json:"usb"`
 	USBNotes    []usbNote        `json:"usbNotes"`
@@ -400,7 +405,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	s.applyMu.Lock()
@@ -415,7 +420,7 @@ func (s *Server) view() stateView {
 		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
-			HasNVRAM: len(*shown.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
+			HasNVRAM: len(*shown.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
 		cv.VMID, cv.VMs, cv.Menu = shown.ID, st.vmViews(c), c.Menu
@@ -431,6 +436,7 @@ func (s *Server) view() stateView {
 			cv.Status = a.status
 			a.mu.Unlock()
 			if cv.Status != nil {
+				cv.Copy = c.Copy.live(cv.Status.Job)
 				cv.Test, cv.Backup, cv.Restore, cv.Scan = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job), c.Scan.live(cv.Status.Job)
 			}
 		}
@@ -557,6 +563,11 @@ func (s *Server) api() http.Handler {
 			st.dropDomains(id)
 			st.leaveGroups(id)
 			st.dropExceptions(id)
+			for _, k := range st.Copies { // their disks stay until somebody deletes them
+				if k.Client == id {
+					k.Client = 0
+				}
+			}
 			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
 			return nil
 		}) {
@@ -590,6 +601,8 @@ func (s *Server) api() http.Handler {
 	s.diskRoutes(mux)
 	s.profileRoutes(mux)
 	s.printerRoutes(mux)
+	s.imageRoutes(mux)
+	s.poolRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
 	s.bootRoutes(mux)
@@ -667,6 +680,9 @@ func (s *Server) api() http.Handler {
 			return
 		}
 		if s.save(w, func(st *State) error {
+			if err := st.placeFree(id); err != nil {
+				return err
+			}
 			for _, c := range st.Clients {
 				if c.usesFile(id, "") {
 					return fmt.Errorf("a VM of %s still uses a file on this storage", c.Name)
@@ -1020,6 +1036,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkPrinters(); err != nil {
+		return err
+	}
+	if err := s.checkImages(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {
