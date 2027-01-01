@@ -114,6 +114,13 @@ func preseed(disc string, o *Options) (string, error) {
 		{"netcfg/hostname", "string", o.Hostname},
 		{"netcfg/get_hostname", "string", o.Hostname},
 		{"netcfg/get_domain", "string", o.Domain},
+		// With several adapters it takes the one the client started from, which is in BOOTIF.
+		{"netcfg/choose_interface", "select", "auto"},
+		// Without a router in the server's settings there is no way to the internet, and none is needed.
+		{"netcfg/no_default_route", "boolean", "true"},
+		// Some switches need up to half a minute before they let traffic through.
+		{"netcfg/link_wait_timeout", "string", "30"},
+		{"netcfg/dhcp_timeout", "string", "60"},
 		{"passwd/user-fullname", "string", o.User},
 		{"passwd/username", "string", o.User},
 		{"passwd/user-password-crypted", "password", o.PasswordHash},

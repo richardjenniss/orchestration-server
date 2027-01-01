@@ -49,7 +49,8 @@ func TestPreseed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"d-i time/zone string Etc/UTC\n", "d-i x/recipe string one \\\n  two\n", "d-i preseed/late_command string sh /orch/late.sh\n", "d-i partman-lvm/confirm boolean true\n", "d-i cis/grub-password password Boot-Loader-77x\n"} {
+	for _, want := range []string{"d-i time/zone string Etc/UTC\n", "d-i x/recipe string one \\\n  two\n", "d-i preseed/late_command string sh /orch/late.sh\n", "d-i partman-lvm/confirm boolean true\n", "d-i cis/grub-password password Boot-Loader-77x\n",
+		"d-i netcfg/choose_interface select auto\n", "d-i netcfg/no_default_route boolean true\n"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("%q is missing in\n%s", want, p)
 		}
