@@ -124,7 +124,8 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 
 | Part | How |
 |---|---|
-| Addresses and names | Kea (DHCP) and BIND (DNS). Clients get names such as `client-100.orch.lan`. |
+| Addresses and names | Kea (DHCP) and BIND (DNS). Clients get names such as `client-100.orch.lan`. **Show leases** under **Network** lists who has which address. There you can free an address, or always give a machine the same one. |
+| Internet and DNS check | Under **Network** and on the Summary: whether the internet works through your router, and each DNS server with its answer time. Checked every minute, by connecting to a well-known address such as 1.1.1.1. |
 | Boot files | One per client in the TFTP directory, `clients/uuid-….ipxe`, or `clients/mac-….ipxe` for machines without a usable UUID. |
 | New clients | Start the QEMU hypervisor and report their hardware. |
 | Groups | Named sets of clients, such as a classroom, made under **Clients**. A client can be in several. Wherever you choose clients, one click chooses a group. |
@@ -150,7 +151,7 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | Hardening | Ready-made commands that check, apply and undo up to 270 Windows settings along the lines of CIS Level 1. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
 | GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
-| Notifications | Email about failed scheduled backups, virus findings, failing drives, firmware problems, full storages and overloaded network links. You choose which, under **Notifications**. The server needs a way to your mail server. |
+| Notifications | Email about failed scheduled backups, virus findings, failing drives, firmware problems, full storages, overloaded network links, and the internet or DNS being down. You choose which, under **Notifications**. The server needs a way to your mail server. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |

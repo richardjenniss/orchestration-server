@@ -57,6 +57,8 @@ type State struct {
 	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
 	NetLimits  *NetLimits    `json:"netLimits,omitempty"`
 
+	Reservations []*Reservation `json:"reservations,omitempty"` // addresses, see leases.go
+
 	Mail     *MailSettings        `json:"mail,omitempty"`
 	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
 	TimeZone string               `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin

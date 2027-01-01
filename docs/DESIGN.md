@@ -481,6 +481,26 @@ links together and keeps an hour of them in memory.
 - Cisco switches that show their addresses only per VLAN give no ports for the clients. Their traffic is still shown.
 - A link that is red for three minutes sends the "network" notification. It can come again after five minutes without red.
 
+## Internet, DNS and leases
+
+`internal/server/reach.go` checks the internet and DNS every minute, and as soon as saved network settings are in effect. A result
+belongs to the settings it was measured with, so after a change the page shows "Checking..." and never the old state.
+
+- **Internet.** Any one of these has to accept a connection: 1.1.1.1, 8.8.8.8 or 9.9.9.9 on port 443, and if none does,
+  `deb.debian.org` or `github.com`. Nothing is sent over it. The connection is bound to the client network adapter, so it goes
+  through the clients' router even when the server has a better way out on its second adapter. Without a connection, an ARP
+  request tells a router that is off from one without internet, because routers may ignore a ping.
+- **DNS.** Each server under "Forward to" is asked by itself, and then our own at the address the clients use. The question is a
+  random name below `example.com`. No cache knows it, so even "no such name" proves that the lookup went all the way.
+- **Email.** A problem of three minutes is reported as "internet", and its end after two good checks. When the internet is down,
+  DNS isn't reported as well. The second email names both times, because the first one often can't be sent. A first one that is
+  still waiting when the problem ends is dropped.
+
+`internal/server/leases.go` reads the leases over Kea's control socket, with its library for lease commands. "Always this address" is a
+host reservation by MAC address. Kea accepts one entry per machine, so it shares that with the client's own DNS servers. A reservation
+that doesn't fit the network any more stays in the list but isn't given to Kea. Kea only knows when a lease was last renewed,
+not when it was first given out. The makers come from the hardware database of systemd. An address in use by a connected client can't be released.
+
 ## GLPI
 
 The server talks to GLPI through its legacy REST API (`apirest.php`), the clients never do. `internal/glpi`

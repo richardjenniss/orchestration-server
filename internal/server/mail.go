@@ -30,9 +30,10 @@ const (
 	AlertNetwork  = "network"  // a network link is at its limit for minutes
 	AlertVirus    = "virus"    // a scan found something
 	AlertFirmware = "firmware" // the firmware or hardware of a machine needs attention
+	AlertInternet = "internet" // the internet or DNS stopped working, see reach.go
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet}
 
 // How the connection to the mail server is protected.
 const (
@@ -234,7 +235,10 @@ func mailMessage(m *MailSettings, subject, text string, now time.Time) []byte {
 var mailRetries = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour}
 
 // email sends a message in the background.
-func (s *Server) email(subject, text string) {
+func (s *Server) email(subject, text string) { s.emailWhile(subject, text, nil) }
+
+// emailWhile gives up on a message that could not be sent yet when it is no longer true.
+func (s *Server) emailWhile(subject, text string, still func() bool) {
 	m := s.store.Get().Mail
 	if m == nil {
 		return
@@ -263,6 +267,9 @@ func (s *Server) email(subject, text string) {
 				return
 			case <-time.After(mailRetries[i]):
 			}
+			if still != nil && !still() {
+				return
+			}
 		}
 	}()
 }
@@ -271,11 +278,41 @@ func (s *Server) email(subject, text string) {
 // wanted. The same key is mailed once, until alertOver. An empty key is always
 // mailed. client is 0 for the server itself.
 func (s *Server) alert(kind, key string, client int, subject, text string) {
+	if !s.openAlert(kind, key, time.Now()) {
+		return
+	}
+	st := s.store.Get()
+	if !st.wantsMail(kind) {
+		return
+	}
+	if c := st.client(client); c != nil {
+		text = fmt.Sprintf("Client %d (%s)\n\n%s", c.ID, c.Name, text)
+	}
+	s.email(subject, text)
+}
+
+// alertSince is for a problem on the server that began earlier and is reported
+// when it ends too. Its email is not sent any more once it is over.
+func (s *Server) alertSince(kind, key string, since time.Time, subject, text string) {
+	if s.openAlert(kind, key, since) && s.store.Get().wantsMail(kind) {
+		s.emailWhile(subject, text, func() bool {
+			t, open := s.store.Get().Alerts[kind+":"+key]
+			return open && t.Equal(since)
+		})
+	}
+}
+
+func (s *State) wantsMail(kind string) bool {
+	return s.Mail != nil && slices.Contains(s.Mail.Events, kind)
+}
+
+// openAlert remembers a problem. It says no when it was known already.
+func (s *Server) openAlert(kind, key string, since time.Time) bool {
 	st := s.store.Get()
 	if key != "" {
 		key = kind + ":" + key
 		if _, open := st.Alerts[key]; open {
-			return
+			return false
 		}
 		err := s.store.Update(func(st *State) error {
 			if _, open := st.Alerts[key]; open {
@@ -284,20 +321,14 @@ func (s *Server) alert(kind, key string, client int, subject, text string) {
 			if st.Alerts == nil {
 				st.Alerts = map[string]time.Time{}
 			}
-			st.Alerts[key] = time.Now()
+			st.Alerts[key] = since
 			return nil
 		})
 		if err != nil {
-			return
+			return false
 		}
 	}
-	if st.Mail == nil || !slices.Contains(st.Mail.Events, kind) {
-		return
-	}
-	if c := st.client(client); c != nil {
-		text = fmt.Sprintf("Client %d (%s)\n\n%s", c.ID, c.Name, text)
-	}
-	s.email(subject, text)
+	return true
 }
 
 // alertOver lets the same problem be reported again.

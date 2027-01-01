@@ -101,6 +101,7 @@ type Server struct {
 	waits      bulkWaits
 	shots      shots
 	net        netMap
+	online     reachState
 
 	usb      *usbManager
 	printers printerManager
@@ -161,6 +162,7 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.win.m = map[int]*winConn{}
+	s.online.kick, s.online.probes = make(chan struct{}, 1), realProbes
 	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
 	s.host, s.install = newHostMonitor(sys), &progress{}
 	return s, err
@@ -279,6 +281,7 @@ func (s *Server) applyLoop() {
 		} else if err == nil && was != "" {
 			s.events.add(0, "Apply network services", nil)
 		}
+		s.reachApplied()
 	}
 }
 
@@ -305,6 +308,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.keepDefinitions()
 	go s.watchHealth()
 	go s.watchNetwork()
+	go s.watchReach()
 	go s.watchUSB()
 
 	os.Remove(s.cfg.Socket)
