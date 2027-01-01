@@ -38,6 +38,8 @@ func (c *Client) job(kind string) **JobRecord {
 		return &c.Backup
 	case proto.JobRestore:
 		return &c.Restore
+	case proto.JobScan:
+		return &c.Scan
 	}
 	return &c.Test
 }
@@ -60,7 +62,7 @@ func (s *Server) busy(id int) error {
 	case a.status.SAN.Connected() > 0:
 		return errors.New("other computers are connected to this client's drives over iSCSI")
 	case a.status.Job.Running():
-		return errors.New("a hardware test, a backup or a restore is still running on this client")
+		return errors.New("a hardware test, a virus scan, a backup or a restore is still running on this client")
 	}
 	return nil
 }
@@ -85,7 +87,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 	if c == nil {
 		return
 	}
-	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore} {
+	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan} {
 		r := *c.job(kind)
 		if r == nil || r.State != proto.JobRunning {
 			continue
@@ -128,7 +130,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			s.shares.adopt(s.storage, id, end.Storage, kind == proto.JobBackup)
 			go s.closeShare(id)
 		}
-		if kind != proto.JobTest && !s.held(id) {
+		if (kind == proto.JobBackup || kind == proto.JobRestore) && !s.held(id) {
 			go s.goBack(id, &end)
 		}
 	}
@@ -137,6 +139,8 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 func (s *Server) logJob(id int, r *JobRecord) {
 	what := "Hardware test"
 	switch r.Kind {
+	case proto.JobScan:
+		what = "Virus scan"
 	case proto.JobBackup:
 		what = "Backup of " + r.Drive
 	case proto.JobRestore:

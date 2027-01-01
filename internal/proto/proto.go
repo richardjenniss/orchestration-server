@@ -373,6 +373,8 @@ type JobStatus struct {
 	Left    int64        `json:"left,omitempty"`   // and the seconds that are left, 0 when unknown
 	Boot    string       `json:"boot,omitempty"`   // finished backup: uefi or bios, how its drive starts
 
+	Scan *ScanResult `json:"scan,omitempty"` // virus scan
+
 	Untouched bool `json:"untouched,omitempty"` // restore: nothing was written to the drive
 }
 

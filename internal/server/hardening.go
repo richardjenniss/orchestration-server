@@ -46,7 +46,7 @@ func builtin(id string) *BuiltinCommand {
 func builtinScript(id string, checkOnly bool) string {
 	b := builtin(id)
 	if b == nil {
-		return ""
+		return defenderBuiltin(id)
 	}
 	mode, table := b.mode, ""
 	if checkOnly && b.Check {

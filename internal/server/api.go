@@ -235,6 +235,7 @@ type clientView struct {
 	Test          *JobRecord       `json:"test"`
 	Backup        *JobRecord       `json:"backup"`
 	Restore       *JobRecord       `json:"restore"`
+	Scan          *JobRecord       `json:"scan"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
 	Windows       *winView         `json:"windows"`
@@ -305,6 +306,8 @@ type stateView struct {
 	TimeZone   string           `json:"timeZone"`
 	Schedules  []scheduleView   `json:"schedules"`
 	Runs       []*Run           `json:"runs"`
+	Findings   []*FoundFile     `json:"findings"`
+	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
 }
 
@@ -359,7 +362,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Groups: append([]*Group{}, st.Groups...)}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Groups: append([]*Group{}, st.Groups...)}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -383,7 +386,7 @@ func (s *Server) view() stateView {
 			cv.Status = a.status
 			a.mu.Unlock()
 			if cv.Status != nil {
-				cv.Test, cv.Backup, cv.Restore = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job)
+				cv.Test, cv.Backup, cv.Restore, cv.Scan = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job), c.Scan.live(cv.Status.Job)
 			}
 		}
 		v.Clients = append(v.Clients, cv)
@@ -532,6 +535,7 @@ func (s *Server) api() http.Handler {
 	s.backupRoutes(mux)
 	s.mailRoutes(mux)
 	s.scheduleRoutes(mux)
+	s.scanRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {

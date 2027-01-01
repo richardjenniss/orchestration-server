@@ -55,6 +55,9 @@ type State struct {
 	Schedules []*Schedule `json:"schedules,omitempty"`
 	Runs      []*Run      `json:"runs,omitempty"` // oldest first
 
+	Findings    []*FoundFile `json:"findings,omitempty"`    // of virus scans
+	VirusAction string       `json:"virusAction,omitempty"` // what scans do by themselves, empty: report
+
 	Groups []*Group `json:"groups,omitempty"`
 }
 
@@ -100,6 +103,7 @@ type Client struct {
 	Test          *JobRecord       `json:"test,omitempty"`    // the last hardware test
 	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup
 	Restore       *JobRecord       `json:"restore,omitempty"` // the last drive restore
+	Scan          *JobRecord       `json:"scan,omitempty"`    // the last virus scan by ClamAV
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 	Waiting       *WaitingJob      `json:"waiting,omitempty"` // a backup or restore, until the PC has left Windows
 	Back          *WayBack         `json:"back,omitempty"`    // what it returns to after that

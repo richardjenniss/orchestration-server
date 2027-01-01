@@ -332,6 +332,25 @@ files of partclone are compared with the checksums that were made while they wer
 backups that the same schedule made of that drive. The description of a backup holds the schedule, the client and the drive, so
 backups made by hand are never deleted.
 
+## Virus scans
+
+Every scan is a run as above, either of a schedule or of a `Plan` that is used once. Actions on findings are runs too, because the
+drives have to be free for them.
+
+With ClamAV, the agent (`scan.go`) loads the definitions from the server into memory and starts `clamd`, which runs as an
+unprivileged user. The agent mounts each partition read-only through a read-only loop device and hands `clamd` one open file after the
+other, so the scanner never sees a drive. BitLocker drives are opened with the saved recovery key. LVM, LUKS and RAID are not
+scanned, and neither are files over 200 MB. The result says so.
+
+Quarantine is a folder on the same volume. The file is moved there and every bit is flipped, so that it can't run and other scanners leave it
+alone. Before anything is done to a file, its checksum is compared with the one from the scan. `SystemFile` decides which files a system
+may need to start. Those are only removed when the administrator asks for it.
+
+With Microsoft Defender, the Windows agent runs a built-in PowerShell command, and the server reads the findings from its output.
+
+The server keeps the definitions in its save area (`clamav`, about 300 MB). `freshclam` updates them once a day while a scan is scheduled.
+They are signed by ClamAV, and `clamd` checks that.
+
 ## Notifications and the clock
 
 `alert` in `internal/server/mail.go` is the only way to report a problem by email. A problem has a key and is mailed once,
@@ -375,6 +394,7 @@ same drive normally leaves that area alone, and the server finds its settings ag
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
 - A VM with an adapter on the client network is on that network too.
+- A virus scan finds what its scanner knows. It can't prove that a PC is clean.
 - The password of a scheduled settings backup is stored readable in the save area, because the server needs it at night.
 - An administrator can run any command as root on a client, through the backup and restore commands.
 - An administrator can also run anything on a PC with the Windows agent. The saved keys in the state and in backups let

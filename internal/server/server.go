@@ -77,6 +77,7 @@ type Server struct {
 
 	visits holds
 	sched  scheduler
+	clam   definitions
 
 	driveMu sync.Mutex // one change to the server's drives at a time
 
@@ -248,6 +249,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchStorages()
 	s.holdClients()
 	go s.runSchedules()
+	go s.keepDefinitions()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)
@@ -293,6 +295,8 @@ func (s *Server) webHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /agent", s.handleAgent)
 	mux.HandleFunc("GET /agent/tunnel", s.handleTunnel)
+	mux.HandleFunc("GET /agent/clamav", s.serveDefinitions)
+	mux.HandleFunc("GET /agent/clamav/{name}", s.serveDefinitions)
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
 	mux.HandleFunc("POST /linux/report", s.handleLinuxReport)

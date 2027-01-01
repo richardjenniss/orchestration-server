@@ -97,6 +97,7 @@ by the Center for Internet Security, and are no proof of compliance.
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
 | Drive restore | A backup back to a drive of the same or another client, after you confirm the drive. |
 | Schedules | Backs up the drives of chosen clients or groups, or this server's settings, every day, week or month. Turns clients on for it and off again, checks every backup, and keeps as many as you choose. |
+| Virus scan | ClamAV checks the drives of clients from our Linux, where a virus can't hide, or Microsoft Defender checks them in the running Windows. At once or regularly. Infected files are reported, or put into quarantine or deleted by themselves if you choose that. |
 | Boot menu | What a client starts, every time or only the next time: the hypervisor, one of its own drives, an entry of its UEFI firmware, a USB drive, or iSCSI storage. If its own system can't be started, the hypervisor starts instead. |
 | Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
 | Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |

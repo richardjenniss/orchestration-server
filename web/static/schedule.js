@@ -4,8 +4,8 @@ import { targetPicker, count } from './groups.js';
 import { clockPanel } from './mail.js';
 import { jobOf } from './client.js';
 
-const kinds = { drives: 'Back up drives of clients', settings: 'Back up the settings of this server' };
-const creates = { drives: 'New drive backup', settings: 'New settings backup' };
+const kinds = { drives: 'Back up drives of clients', settings: 'Back up the settings of this server', scan: 'Virus scan of clients' };
+const creates = { drives: 'New drive backup', settings: 'New settings backup', scan: 'New virus scan' };
 const methods = { '': 'Automatic: VHDX for Windows, partclone for everything else', 'qemu-img': 'qemu-img: one VHDX file, for Hyper-V and Windows', partclone: 'partclone: fast and small, one file per partition', dd: 'dd: exact copy of every byte, compressed' };
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], week = [1, 2, 3, 4, 5, 6, 0];
 const states = { waiting: 'Waiting', running: 'Running', passed: 'OK', failed: 'Failed', canceled: 'Canceled', skipped: 'Skipped' };
@@ -29,9 +29,24 @@ function whenFields(w) {
     get value() { return { every: every.value, days: boxes.filter(b => b.input.checked).map(b => b.day0), day: Number(day.value), at: at.value.slice(0, 5) }; } };
 }
 
+// scanFields are shared with a scan that runs once.
+export function scanFields(s, x) {
+  const pick = targetPicker(s, x.targets), engine = select(x.engine, [['clamav', 'ClamAV, from our Linux'], ['defender', 'Microsoft Defender, in the running Windows']]), deep = select(x.thorough ? '1' : '', [['', 'Quick: the places that viruses use'], ['1', 'Full: every file']]);
+  const hint = h('div', { class: 'hint' }), wake = check('Turn on clients that are off, and turn them off again afterwards', x.wake), hours = number(x.signedHours, { min: 0, max: 72 }), par = number(x.parallel, { min: 1, max: 50 });
+  const wait = field('Wait for people to sign out (hours)', hours, 'If somebody is still signed in after this time, that PC is not scanned.');
+  const show = () => {
+    wait.hidden = engine.value !== 'clamav';
+    hint.textContent = engine.value === 'clamav' ? 'A PC restarts into our Linux for the scan and back afterwards, and a VM is shut down and started again, so a virus can\'t hide. Needs a client with at least 4 GB of memory.'
+      : 'Nothing restarts, and people can keep working. Needs the Windows agent. Defender decides by itself what to do with a virus, and reports it here.';
+  };
+  engine.addEventListener('change', show); show();
+  return { rows: [field('Clients', pick.el), field('Scanner', h('div', {}, engine, hint)), field('Files', deep), field('If a client is off', wake), wait, field('Clients at the same time', par)],
+    get value() { return { targets: pick.value, engine: engine.value, thorough: !!deep.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) }; } };
+}
+
 function edit(s, x, kind, refresh) {
   const isNew = !x;
-  x ||= { kind, name: kind === 'settings' ? 'Settings' : '', when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
+  x ||= { kind, name: { settings: 'Settings', scan: 'Virus scan' }[kind] || '', engine: 'clamav', thorough: false, when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
   const name = text(x.name, { maxlength: 60, required: true, placeholder: 'Weekly backup' }), on = check('Runs by itself', !x.off), w = whenFields(x.when);
   const stores = s.storages.filter(t => t.use !== 'files');
   const storage = select(x.storage || stores[0]?.id, stores.map(t => [t.id, t.name])), keep = number(x.keep, { min: 1, max: 1000 });
@@ -44,15 +59,19 @@ function edit(s, x, kind, refresh) {
       field('Wait for people to sign out (hours)', hours, 'A PC that runs Windows or Linux restarts into the hypervisor for the backup and back afterwards, but only while nobody is signed in. If somebody still is after this time, the backup of that PC fails.'),
       field('Clients at the same time', par));
     body = () => ({ targets: pick.value, drives: drives.value, method: method.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) });
+  } else if (x.kind === 'scan') {
+    const sc = scanFields(s, x);
+    rows.push(...sc.rows); body = () => sc.value;
   } else {
     const pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: x.hasPassword ? 'Unchanged' : '' }), none = x.hasPassword ? check('Save without a password from now on', false) : null;
     rows.push(field('Password of the backup', h('div', {}, pass, none), 'With a password the file is encrypted, and it includes the saved BitLocker keys. Without one it leaves them out.'));
     body = () => ({ targets: {}, password: none?.input.checked ? '' : pass.value || (x.hasPassword ? '(unchanged)' : '') });
   }
-  rows.push(field('Write to', storage, stores.length ? '' : h('span', {}, 'Add a storage for backups under ', h('a', { href: '#server/storage' }, 'Storage'), ' first.')),
-    field('Backups to keep', keep, x.kind === 'drives' ? 'For each drive. The oldest is deleted only after a new one was written and checked.' : 'The oldest is deleted only after a new one was written and checked.'), ...w.rows, field('Active', on));
+  if (x.kind !== 'scan') rows.push(field('Write to', storage, stores.length ? '' : h('span', {}, 'Add a storage for backups under ', h('a', { href: '#server/storage' }, 'Storage'), ' first.')),
+    field('Backups to keep', keep, x.kind === 'drives' ? 'For each drive. The oldest is deleted only after a new one was written and checked.' : 'The oldest is deleted only after a new one was written and checked.'));
+  rows.push(...w.rows, field('Active', on));
   const d = modal(isNew ? kinds[x.kind] : `Schedule ${x.name}`, form(rows, async () => {
-    await api(isNew ? 'POST' : 'PUT', '/schedules' + (isNew ? '' : '/' + x.id), { kind: x.kind, name: name.value, off: !on.input.checked, when: w.value, storage: storage.value, keep: Number(keep.value), ...body() });
+    await api(isNew ? 'POST' : 'PUT', '/schedules' + (isNew ? '' : '/' + x.id), { kind: x.kind, name: name.value, off: !on.input.checked, when: w.value, ...(x.kind === 'scan' ? {} : { storage: storage.value, keep: Number(keep.value) }), ...body() });
     d.close(); toast('Schedule saved'); refresh();
   }, 'Save schedule', [button('Cancel', () => d.close())]));
   name.focus();
@@ -62,24 +81,25 @@ const act = (f, done, refresh) => async () => { try { await f(); toast(done); } 
 
 function runRows(s, r) {
   return r.items.map(i => {
-    const c = s.clients.find(x => x.id === i.client), j = c && i.job && i.state === 'running' ? jobOf(c, 'backup') : null;
+    const c = s.clients.find(x => x.id === i.client), j = c && i.job && i.state === 'running' ? jobOf(c) : null;
     const live = j && j.id === i.job && j.state === 'running';
-    return [i.client ? h('a', { href: `#client/${i.client}/backup` }, `${i.client} (${i.clientName})`) : 'Server', i.name || '',
+    return [i.client ? h('a', { href: `#client/${i.client}/summary` }, `${i.client} (${i.clientName})`) : 'Server', i.name || '',
       live ? meter(j.step || 'Starting', `${j.percent.toFixed(0)}%`, j.percent / 100) : word(i),
-      h('div', {}, i.error ? sentence(i.error) : i.note || i.file || '', i.bytes ? h('span', { class: 'muted' }, ` ${bytes(i.bytes)}`) : null), i.seconds ? duration(i.seconds) : ''];
+      h('div', {}, i.error ? sentence(i.error) : i.note || i.file || i.detail || '', i.found?.length ? h('div', {}, h('a', { href: '#server/virus', class: 'fail' }, count(i.found.length, 'infected file'))) : null, (i.notes || []).map(n => h('div', { class: 'muted' }, sentence(n))), i.bytes ? h('span', { class: 'muted' }, ` ${bytes(i.bytes)}`) : null), i.seconds ? duration(i.seconds) : ''];
   });
 }
 
-function runPanel(s, r, refresh) {
-  return panel(`${r.name}, running since ${when(r.started)}`, grid(['Client', 'Drive', 'State', 'Details', 'Took'], runRows(s, r)),
+const part = r => ({ scan: '', act: 'File', settings: '' })[r.kind] ?? 'Drive';
+export function runPanel(s, r, refresh) {
+  return panel(`${r.name}, running since ${when(r.started)}`, grid(['Client', part(r), 'State', 'Details', 'Took'], runRows(s, r)),
     button('Cancel', async () => {
-      if (!await confirmBox(`Cancel ${r.name}`, 'The backup that is being written is deleted. Finished ones stay. The clients go back to what they ran before.', 'Cancel the run', true)) return;
+      if (!await confirmBox(`Cancel ${r.name}`, (r.kind === 'drives' ? 'The backup that is being written is deleted. Finished ones stay. ' : '') + 'The clients go back to what they ran before.', 'Cancel the run', true)) return;
       act(() => api('POST', `/runs/${r.id}/cancel`), 'Canceling', refresh)();
     }, 'danger'));
 }
 
-function showRun(s, r) {
-  modal(`${r.name}, ${when(r.started)}`, h('div', { class: 'in' }, r.error ? h('p', { class: 'fail' }, sentence(r.error)) : null, r.items.length ? grid(['Client', 'Drive', 'State', 'Details', 'Took'], runRows(s, r)) : null));
+export function showRun(s, r) {
+  modal(`${r.name}, ${when(r.started)}`, h('div', { class: 'in' }, r.error ? h('p', { class: 'fail' }, sentence(r.error)) : null, r.items.length ? grid(['Client', part(r), 'State', 'Details', 'Took'], runRows(s, r)) : null));
 }
 
 export const schedulePage = {
@@ -95,7 +115,7 @@ export const schedulePage = {
           runs.filter(r => r.state === 'running').map(r => runPanel(s, r, refresh)),
           panel('Schedules', grid(['Name', 'What', 'When', 'Next time', 'Last result', ''], s.schedules.map(x => {
             const l = last(x);
-            return [h('strong', {}, x.name), h('div', {}, kinds[x.kind], x.kind === 'drives' ? h('div', { class: 'muted' }, targetText(s, x)) : null), often(x.when), x.off ? 'Off' : inZone(s, x.due),
+            return [h('strong', {}, x.name), h('div', {}, kinds[x.kind], x.kind !== 'settings' ? h('div', { class: 'muted' }, targetText(s, x)) : null), often(x.when), x.off ? 'Off' : inZone(s, x.due),
               l ? h('div', {}, word(l), h('div', { class: 'muted' }, when(l.ended))) : 'Has not run yet',
               h('div', { class: 'chips' }, button('Run now', act(() => api('POST', `/schedules/${x.id}/run`), 'Started', refresh), '', { disabled: busy(x), 'data-k': 'run' + x.id }),
                 button('Edit', () => edit(now, now.schedules.find(y => y.id === x.id), x.kind, refresh), '', { 'data-k': 'edit' + x.id }),

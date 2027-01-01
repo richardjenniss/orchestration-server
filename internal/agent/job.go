@@ -18,7 +18,7 @@ import (
 
 var errCanceled = errors.New("canceled")
 
-// job is a hardware test, a backup or a restore. It goes on when the connection to the
+// job is a hardware test, a virus scan, a backup or a restore. It goes on when the connection to the
 // server drops, and its last state stays available for when it is back.
 type job struct {
 	cancel context.CancelFunc
@@ -67,6 +67,8 @@ func (m *jobManager) busy() error {
 			return errors.New("a backup is running on this client. Wait for it or cancel it first")
 		case proto.JobRestore:
 			return errors.New("a drive is being restored on this client. Wait for it or cancel it first")
+		case proto.JobScan:
+			return errors.New("a virus scan is running on this client. Wait for it or cancel it first")
 		}
 		return errors.New("a hardware test is running on this client. Wait for it or cancel it first")
 	}

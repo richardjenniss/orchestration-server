@@ -274,6 +274,8 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			var err error
 			if m.Name == proto.CmdRecord {
 				res.Data, err = a.readRecord(ctx, m.Data)
+			} else if m.Name == proto.CmdScanAct {
+				res.Data, err = a.actOnFinding(ctx, m.Data)
 			} else if m.Name == proto.CmdBackups {
 				res.Data, err = a.listBackups(ctx, m.Data)
 			} else {
@@ -373,6 +375,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
 			func(ctx context.Context, j *job) error { return a.backup(ctx, j, &in) })
+	case proto.CmdScan:
+		var in proto.StartScan
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobScan},
+			func(ctx context.Context, j *job) error { return a.scan(ctx, j, &in) })
 	case proto.CmdSAN:
 		if a.boot.Mode != proto.ModeStorage {
 			return errors.New("this client was not started as iSCSI storage")

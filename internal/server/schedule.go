@@ -37,6 +37,11 @@ type Schedule struct {
 	Keep     int    `json:"keep,omitempty"`
 	Password string `json:"password,omitempty"` // of a settings backup
 
+	// Virus scans.
+	Engine   string `json:"engine,omitempty"`
+	Thorough bool   `json:"thorough,omitempty"`
+	Act      string `json:"act,omitempty"` // schedAct: what to do
+
 	Due time.Time `json:"due"` // the next time
 }
 
@@ -44,6 +49,8 @@ type Schedule struct {
 const (
 	SchedDrives   = "drives"   // backs up the clients' drives
 	SchedSettings = "settings" // backs up this server's settings
+	SchedScan     = "scan"     // looks for viruses
+	schedAct      = "act"      // does something with findings. Only once, never in a schedule
 )
 
 const (
@@ -118,6 +125,7 @@ type Run struct {
 	Ended    time.Time      `json:"ended"`
 	Items    []*RunItem     `json:"items"`
 	Visits   map[int]*Visit `json:"visits,omitempty"`
+	Plan     *Schedule      `json:"plan,omitempty"` // without a schedule: what to do once
 }
 
 // RunItem is one drive of one client, or the server's settings.
@@ -134,6 +142,10 @@ type RunItem struct {
 	Bytes      uint64    `json:"bytes,omitempty"`
 	Started    time.Time `json:"started"`
 	Seconds    int64     `json:"seconds,omitempty"`
+	Detail     string    `json:"detail,omitempty"`
+	Notes      []string  `json:"notes,omitempty"`
+	Finding    string    `json:"finding,omitempty"` // schedAct: its ID
+	Found      []string  `json:"found,omitempty"`   // virus scan: IDs of findings
 }
 
 func (i *RunItem) open() bool { return i.State == proto.JobWaiting || i.State == proto.JobRunning }
@@ -188,6 +200,8 @@ func (x *Schedule) validate(st *State) error {
 		if x.Keep < 1 || x.Keep > 1000 {
 			return errors.New("keep between 1 and 1000 backups")
 		}
+	case SchedScan:
+		return x.validateScan(st)
 	default:
 		return errors.New("choose what the schedule does")
 	}
@@ -197,16 +211,28 @@ func (x *Schedule) validate(st *State) error {
 				return err
 			}
 		}
-		x.Targets, x.Method, x.Drives, x.Wake = Targets{}, "", "", false
+		x.Targets, x.Method, x.Drives, x.Wake, x.Engine, x.Thorough = Targets{}, "", "", false, "", false
 		return nil
 	}
-	x.Password = ""
+	x.Password, x.Engine, x.Thorough = "", "", false
 	if x.Drives != DrivesAll && x.Drives != DrivesSystem {
 		return errors.New("choose the drives")
 	}
 	if x.Method != "" && !image.Known(x.Method) {
 		return errors.New("choose how to copy the drives")
 	}
+	return x.validateVisit(st)
+}
+
+func (x *Schedule) validateScan(st *State) error {
+	if x.Engine != EngineClam && x.Engine != EngineDefender {
+		return errors.New("choose the virus scanner")
+	}
+	x.Storage, x.Method, x.Keep, x.Password, x.Drives, x.Act = "", "", 0, "", "", ""
+	return x.validateVisit(st)
+}
+
+func (x *Schedule) validateVisit(st *State) error {
 	if x.Parallel < 1 || x.Parallel > 50 {
 		return errors.New("the number of clients at the same time must be between 1 and 50")
 	}
@@ -322,6 +348,33 @@ func (s *Server) failRun(x *Schedule, why error) {
 	s.reportRun(r)
 }
 
+// runOnce does something without a schedule. For findings there is one item for each.
+func (s *Server) runOnce(x *Schedule, findings []*FoundFile) (string, error) {
+	r := &Run{ID: randomHex(8), Name: x.Name, Kind: x.Kind, Manual: true, State: proto.JobRunning, Started: time.Now(), Items: []*RunItem{}, Visits: map[int]*Visit{}, Plan: x}
+	err := s.store.Update(func(st *State) error {
+		for _, c := range st.targets(x.Targets) {
+			r.Visits[c.ID] = &Visit{}
+			if findings == nil {
+				r.Items = append(r.Items, &RunItem{Client: c.ID, ClientName: c.Name, State: proto.JobWaiting})
+			}
+		}
+		for _, f := range findings {
+			r.Items = append(r.Items, &RunItem{Client: f.Client, ClientName: f.ClientName, Name: f.Path, Finding: f.ID, State: proto.JobWaiting})
+		}
+		if len(r.Items) == 0 {
+			return errors.New("choose at least one client")
+		}
+		st.addRun(r)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	s.events.add(0, r.Name+" requested", nil)
+	s.startRun(r.ID)
+	return r.ID, nil
+}
+
 func (s *Server) newRun(id string, manual bool) (string, error) {
 	r := &Run{ID: randomHex(8), Schedule: id, Manual: manual, State: proto.JobRunning, Started: time.Now(), Items: []*RunItem{}, Visits: map[int]*Visit{}}
 	err := s.store.Update(func(st *State) error {
@@ -394,7 +447,10 @@ func (s *Server) doRun(ctx context.Context, id string) {
 	if r == nil {
 		return
 	}
-	x := st.schedule(r.Schedule)
+	x := r.Plan
+	if x == nil {
+		x = st.schedule(r.Schedule)
+	}
 	if x == nil {
 		s.updateRun(id, func(r *Run) { r.State, r.Error, r.Ended = proto.JobFailed, "the schedule was deleted", time.Now() })
 		return
@@ -452,18 +508,32 @@ func (s *Server) doRun(ctx context.Context, id string) {
 		return
 	}
 	var err error
-	what := "Schedule " + end.Name + " finished"
+	name := end.Name
+	if end.Plan == nil {
+		name = "Schedule " + name
+	}
+	what := name + " finished"
 	if end.State == proto.JobFailed {
-		what, err = "Schedule "+end.Name, errors.New(end.Error)
+		what, err = name, errors.New(end.Error)
 	} else if end.State == proto.JobCanceled {
-		what = "Schedule " + end.Name + " canceled"
+		what = name + " canceled"
 	}
 	s.events.add(0, what, err)
 	s.reportRun(end)
 }
 
-// reportRun mails what failed.
+// reportRun mails what failed, and what a virus scan found.
 func (s *Server) reportRun(r *Run) {
+	if r.Kind == SchedScan {
+		text := s.store.Get().scanReport(r)
+		if text == "" && r.State == proto.JobFailed {
+			text = r.Error + "\n"
+		}
+		if text != "" {
+			s.alert(AlertVirus, "", 0, "Virus scan: "+r.Name, text)
+		}
+		return
+	}
 	if r.State != proto.JobFailed || r.Kind != SchedDrives && r.Kind != SchedSettings {
 		return
 	}
@@ -576,14 +646,20 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 	}()
 	if running := slices.ContainsFunc(r.Items, func(i *RunItem) bool { return i.Client == client && i.Job != "" && i.open() }); !running {
 		o := visitOptions{wake: x.Wake, signed: time.Duration(x.SignedHours) * time.Hour, note: note}
-		if err := s.arrive(ctx, client, &v, save, o); err != nil {
+		visit := s.arrive
+		if x.Engine == EngineDefender {
+			visit = s.wakeWindows
+		}
+		if err := visit(ctx, client, &v, save, o); err != nil {
 			fail(err)
 			return
 		}
 		note("")
-		if err := s.listDrives(run, client, x); err != nil {
-			fail(err)
-			return
+		if x.Kind == SchedDrives {
+			if err := s.listDrives(run, client, x); err != nil {
+				fail(err)
+				return
+			}
 		}
 	}
 	for n, i := range s.store.Get().run(run).Items {
@@ -592,7 +668,21 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 				fail(errRunCanceled)
 				return
 			}
-			s.doItem(run, n, func(i *RunItem) error { return s.backupDrive(ctx, run, n, x, i) })
+			s.doItem(run, n, func(i *RunItem) error {
+				save := func() { s.updateRun(run, func(r *Run) { y := *i; r.Items[n] = &y }) }
+				switch {
+				case x.Kind == SchedScan && x.Engine == EngineDefender:
+					return s.defenderClient(ctx, x, i, save)
+				case x.Kind == SchedScan:
+					return s.scanClient(ctx, x, i, save)
+				case x.Kind == schedAct:
+					return s.actItem(ctx, x, i)
+				}
+				return s.backupDrive(ctx, x, i, save)
+			})
+			if x.Kind != SchedDrives {
+				continue
+			}
 			if r := s.store.Get().run(run); r != nil && r.Items[n].State == proto.JobPassed {
 				made = append(made, *r.Items[n])
 			}
@@ -647,12 +737,12 @@ func standardBackup(method, source, target string) (command, ext string) {
 	return "dd if=" + source + " bs=4M status=progress | zstd -q -T0 -o " + target, ".img.zst"
 }
 
-func (s *Server) backupDrive(ctx context.Context, run string, n int, x *Schedule, i *RunItem) error {
+func (s *Server) backupDrive(ctx context.Context, x *Schedule, i *RunItem, save func()) error {
 	if i.Job == "" {
 		if err := s.startDriveBackup(x, i); err != nil {
 			return err
 		}
-		s.updateRun(run, func(r *Run) { *r.Items[n] = *i })
+		save()
 	}
 	rec, err := s.awaitJob(ctx, i.Client, proto.JobBackup, i.Job)
 	if err != nil {
