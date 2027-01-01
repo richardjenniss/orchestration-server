@@ -81,7 +81,7 @@ function notes(c, refresh) {
   const inv = c.inventory;
   if (installing(c)) {
     if (c.deploy.linux) return [h('div', { class: 'note' }, h('span', {}, 'A Linux installation waits for this client to restart.'), button('Show installation', () => { location.hash = `client/${c.id}/linux`; }, 'primary'))];
-    return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/windows`; }, 'primary'))];
+    return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : c.deploy.paused ? 'Windows Setup is paused before it erases the drive. You can choose drivers now.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/windows`; }, 'primary'))];
   }
   out.push(...bootNotes(c, refresh));
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
