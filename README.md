@@ -214,7 +214,7 @@ turn on the simple picture in the client's **Boot menu**. Copy and paste works i
 has no programs of its own.
 
 Printing needs a driver on the Windows computer. Windows has one for PostScript printers, which is used if you enter no other. Windows
-Server offers the microphone only with the role Remote Desktop Session Host, not to an administrator's ordinary connection.
+Server lists no microphone in an administrator's ordinary connection. It probably needs the role Remote Desktop Session Host for that.
 
 ## Linux containers
 
