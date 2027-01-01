@@ -12,6 +12,7 @@ const (
 	DiskFile  = "file"  // a file on a storage of the server's list
 	DiskLocal = "local" // a file on a drive of the client
 	DiskSAN   = "san"   // block storage, through a saved connection
+	DiskClone = "clone" // this client's own copy of a root image
 )
 
 // VMDisk is a hard disk or CD/DVD drive of a VM.
@@ -29,6 +30,14 @@ type VMDisk struct {
 	Format     string `json:"format,omitempty"`     // of the file, one of DiskFormats
 	Bytes      uint64 `json:"bytes,omitempty"`      // size of a file that is made at the first start
 	Connection string `json:"connection,omitempty"` // DiskSAN
+
+	// DiskClone. Place is where the copies go: a storage, a thin storage or a
+	// connection. Empty is next to the image.
+	Image    string `json:"image,omitempty"`
+	Place    string `json:"place,omitempty"`
+	Via      string `json:"via,omitempty"`      // thin storage only: SANiSCSI or SANNVMe
+	Answer   string `json:"answer,omitempty"`   // saved answers for the first start of Windows
+	Computer string `json:"computer,omitempty"` // its computer name. Can contain placeholders
 }
 
 // DiskFormats are the kinds of files that can be a hard disk.
@@ -110,6 +119,25 @@ type DiskSource struct {
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	// Create makes the file with this size if it does not exist. Only for Device.
 	Create uint64 `json:"create,omitempty"`
+	// Prepare is done once, before the first start of a copy of a root image.
+	Prepare *Prepare `json:"prepare,omitempty"`
+}
+
+// Prepare gives the Windows on a copied disk an identity of its own.
+type Prepare struct {
+	Answer []byte `json:"answer"` // unattend.xml, which Windows reads at its first start
+}
+
+// CopyDisk copies a whole disk to another one. Both are opened like those of a VM.
+type CopyDisk struct {
+	ID    string     `json:"id"`
+	From  VMDisk     `json:"from"`
+	Read  DiskSource `json:"read"`
+	To    DiskSource `json:"to"`
+	Bytes uint64     `json:"bytes"`
+	Blank bool       `json:"blank"` // the target is new and reads as zeros
+	// Sysprep refuses a Windows that sysprep did not prepare.
+	Sysprep bool `json:"sysprep"`
 }
 
 // Kinds of block storage.
@@ -132,6 +160,7 @@ type SANDisk struct {
 	Pool      string   `json:"pool,omitempty"`
 	Namespace string   `json:"namespace,omitempty"` // of the Ceph pool
 	Image     string   `json:"image,omitempty"`
+	Snapshot  string   `json:"snapshot,omitempty"` // of the Ceph image, which is then only read
 }
 
 // ChangeMedia puts a disc into a CD/DVD drive of the running VM. Without a

@@ -25,6 +25,7 @@ const (
 	bulkVMStart    = "vm-start"
 	bulkVMShutdown = "vm-shutdown"
 	bulkVMStop     = "vm-stop" // like pulling the plug
+	bulkDeploy     = "deploy"  // give the clients the VM of a profile and start it
 )
 
 // choiceLocal stands for each client's own system, wherever that is.
@@ -40,6 +41,7 @@ type bulkRequest struct {
 	Wake    bool   `json:"wake"`    // turn on clients that are off, when they have to start
 	Force   bool   `json:"force"`   // stop a VM that does not shut down in time
 	Gap     int    `json:"gap"`     // seconds between two clients
+	Fresh   bool   `json:"fresh"`   // deploy only: new copies of the root image, without what was changed
 }
 
 func (r *bulkRequest) validate(st *State) error {
@@ -54,6 +56,12 @@ func (r *bulkRequest) validate(st *State) error {
 	}
 	switch r.Action {
 	case bulkBoot, bulkRestart, bulkPowerOff, bulkWake, bulkVMStart, bulkVMShutdown, bulkVMStop:
+		return nil
+	case bulkDeploy:
+		if st.profile(strings.TrimPrefix(r.Choice, choiceVM)) == nil {
+			return errors.New("choose a VM profile")
+		}
+		r.Every, r.StartVM = true, true
 		return nil
 	}
 	return errors.New("unknown command")
@@ -203,6 +211,12 @@ func (r *bulkRequest) title(st *State) string {
 			return "Restart and boot " + what + ", for " + when
 		}
 		return "Boot " + what + ", for " + when
+	case bulkDeploy:
+		what := "Deploy the VM profile "
+		if r.Fresh {
+			what = "Start fresh with the VM profile "
+		}
+		return what + st.profile(strings.TrimPrefix(r.Choice, choiceVM)).Name
 	case bulkRestart:
 		return "Restart"
 	case bulkPowerOff:
@@ -234,7 +248,7 @@ func (a *agentConn) occupied() error {
 	case st.SAN.Connected() > 0:
 		return errors.New("other computers are connected to its drives over iSCSI")
 	case st.Job.Running():
-		return errors.New("a hardware test, a backup or a restore is running on it")
+		return errors.New("a hardware test, a backup, a restore or a copy is running on it")
 	}
 	return nil
 }
@@ -253,14 +267,15 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 	a, win := s.hub.get(c.ID), s.win.get(c.ID)
 	var parts []string
 	restart := r.Action == bulkRestart || r.Action == bulkBoot && r.Restart
-	if r.Action == bulkBoot {
-		x := *c // what is set here goes nowhere
-		x.MoreVMs = nil
-		for _, v := range c.MoreVMs {
-			y := *v
-			x.MoreVMs = append(x.MoreVMs, &y)
+	if r.Action == bulkDeploy {
+		if err := st.bulkChoice(s.trial(c), r); err != nil {
+			return "", err
 		}
-		if err := st.bulkChoice(&x, r); err != nil {
+		return s.deployPlan(st, c, r)
+	}
+	if r.Action == bulkBoot {
+		x := s.trial(c)
+		if err := st.bulkChoice(x, r); err != nil {
 			return "", err
 		}
 		choice := x.Orchestration
@@ -372,7 +387,7 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 		cancel()
 		return "", errors.New("there is no client in the chosen groups")
 	}
-	if req.Action == bulkBoot {
+	if req.Action == bulkBoot || req.Action == bulkDeploy {
 		// All at once, because each change is written to the boot USB.
 		errs := map[int]error{}
 		err := s.store.Update(func(st *State) error {
@@ -392,7 +407,7 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 		for _, it := range run.Items {
 			if err := errs[it.Client]; err != nil {
 				it.State, it.Error = proto.JobFailed, err.Error()
-			} else if !req.Restart {
+			} else if !req.Restart && req.Action == bulkBoot {
 				it.State, it.Step = proto.JobPassed, "Saved"
 			}
 		}
@@ -541,6 +556,10 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 		return a.occupied()
 	}
 	switch r.Action {
+	case bulkDeploy:
+		if done, err := s.deployOne(ctx, c, a, r, step); done || err != nil {
+			return err
+		}
 	case bulkVMStart:
 		if err := needVM(); err != nil {
 			return err
@@ -580,6 +599,9 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 			return err
 		}
 		step("VM started")
+		if x := s.store.Get().client(id); x != nil && x.copying() {
+			step("Its disk is being copied, the VM starts after that")
+		}
 		return nil
 	case bulkVMShutdown, bulkVMStop:
 		if err := needVM(); err != nil {
@@ -647,7 +669,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 	if err := s.awaitStart(ctx, id, began, want, a == nil && win == nil, step); err != nil {
 		return err
 	}
-	if vm := c.vmOf(want); r.Action == bulkBoot && r.StartVM && vm != nil {
+	if vm := c.vmOf(want); (r.Action == bulkDeploy || r.Action == bulkBoot && r.StartVM) && vm != nil {
 		return s.awaitVM(ctx, c, vm, step)
 	}
 	return nil
@@ -660,10 +682,15 @@ func (s *Server) awaitVM(ctx context.Context, c *Client, vm *vmRef, step func(st
 	if c.Menu.On {
 		limit += time.Duration(c.Menu.Seconds) * time.Second // it counts down first
 	}
+	copies := false
 	ok, err := s.until(ctx, limit, func() bool {
 		a := s.hub.get(c.ID)
 		if a == nil {
 			return false
+		}
+		if x := s.store.Get().client(c.ID); x != nil && x.copying() { // that can take an hour
+			copies = true
+			return true
 		}
 		id, runs := a.vmID()
 		return runs && id == vm.ID
@@ -671,7 +698,9 @@ func (s *Server) awaitVM(ctx context.Context, c *Client, vm *vmRef, step func(st
 	if err == nil && !ok {
 		err = fmt.Errorf("it runs the QEMU hypervisor, but the VM %s did not start. The task list below says why", vm.Name)
 	}
-	if err == nil {
+	if err == nil && copies {
+		step("Its disk is being copied, the VM starts after that")
+	} else if err == nil {
 		step("Runs the VM " + vm.Name)
 	}
 	return err

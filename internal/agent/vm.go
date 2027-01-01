@@ -294,6 +294,13 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 	if err != nil {
 		return err
 	}
+	for i := range disks {
+		if s := sources[disks[i].ID]; s != nil && s.Prepare != nil {
+			if err := v.prepareCopy(ctx, &disks[i], s.Prepare); err != nil {
+				return fmt.Errorf("the copy of the root image could not be prepared: %w", err)
+			}
+		}
+	}
 	for i, n := range in.Config.NICs {
 		br, err := bridgeFor(ctx, n.Adapter, v.bootMAC)
 		if err != nil {
@@ -353,7 +360,9 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		if err = v.attach(&cfg); err == nil {
 			break
 		}
-		if i > 25 && v.pid() == 0 || i > 100 {
+		// A first start over a slow network takes seconds until QEMU is loaded.
+		gone := i > 5 && v.pid() == 0 && exec.Command("systemctl", "is-active", "--quiet", vmUnit).Run() != nil
+		if gone || i > 100 {
 			if t := strings.TrimSpace(readFile(logf)); t != "" {
 				return fmt.Errorf("QEMU did not start: %s", startError(t, in.Sources))
 			}

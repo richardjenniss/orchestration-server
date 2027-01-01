@@ -106,7 +106,7 @@ func TestBulkBusyAndRetry(t *testing.T) {
 	pc.report(proto.JobStatus{ID: "x", Kind: proto.JobTest, State: proto.JobRunning})
 	until(t, "no job", func() bool { return s.hub.get(100).occupied() != nil })
 	s.startBulk(only(bulkRequest{Action: bulkPowerOff, Force: true}))
-	if it := item(t, s); it.State != proto.JobFailed || !strings.Contains(it.Error, "backup or a restore") {
+	if it := item(t, s); it.State != proto.JobFailed || !strings.Contains(it.Error, "a restore or a copy") {
 		t.Fatalf("%+v", it)
 	}
 	pc.vm(proto.VMStopped)
