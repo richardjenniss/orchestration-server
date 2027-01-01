@@ -24,7 +24,7 @@ func main() {
 	fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	fs.StringVar(&c.Socket, "socket", "/run/orchd.sock", "local control socket")
 	fs.StringVar(&c.DataDir, "data", "/var/lib/orchestration", "save area")
-	fs.StringVar(&c.BootDir, "boot", "/run/live/medium/client", "client boot images")
+	fs.StringVar(&c.BootDir, "boot", "", "client boot images, if not those of the medium that this server runs from")
 	fs.StringVar(&c.WinAgent, "winagent", "/usr/local/share/orchestration/orch-agent.exe", "agent for Windows PCs")
 	fs.StringVar(&c.LinuxAgent, "linuxagent", "/usr/local/share/orchestration/orch-linux-agent", "agent for Linux that this server installs")
 	fs.StringVar(&c.TFTPDir, "tftp", "/srv/tftp", "TFTP directory")
