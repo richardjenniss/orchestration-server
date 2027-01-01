@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,7 +31,6 @@ import (
 
 const (
 	lvfsList = "/var/lib/fwupd/metadata/lvfs/firmware.xml.zst"
-	lvfsBase = "https://fwupd.org/downloads/"
 )
 
 // Fix is a newer firmware for a device of a machine.
@@ -49,29 +49,36 @@ type Fix struct {
 	Install  bool     `json:"install"` // fwupd can write it
 }
 
+// A release has the checksum of the firmware inside. What is loaded is the
+// artifact, a cabinet file with that and its signature.
 type lvfsRelease struct {
 	Version   string `xml:"version,attr"`
-	Date      string `xml:"date,attr"`
 	Timestamp int64  `xml:"timestamp,attr"`
 	Urgency   string `xml:"urgency,attr"`
-	Location  string `xml:"location"`
-	Checksums []struct {
-		Type   string `xml:"type,attr"`
-		Target string `xml:"target,attr"`
-		Value  string `xml:",chardata"`
-	} `xml:"checksum"`
-	Sizes []struct {
-		Type  string `xml:"type,attr"`
-		Value uint64 `xml:",chardata"`
-	} `xml:"size"`
-	Issues []struct {
-		Type  string `xml:"type,attr"`
-		Value string `xml:",chardata"`
-	} `xml:"issues>issue"`
+	Artifacts []struct {
+		Type      string     `xml:"type,attr"`
+		Location  string     `xml:"location"`
+		Checksums []lvfsPart `xml:"checksum"`
+		Sizes     []lvfsPart `xml:"size"`
+	} `xml:"artifacts>artifact"`
+	Issues      []lvfsPart `xml:"issues>issue"`
 	Description struct {
 		Paragraphs []string `xml:"p"`
 		Items      []string `xml:"ul>li"`
 	} `xml:"description"`
+}
+
+type lvfsPart struct {
+	Type  string `xml:"type,attr"`
+	Value string `xml:",chardata"`
+}
+
+// lvfsVersion asks for a version of the device itself, or of the one with this GUID.
+type lvfsVersion struct {
+	Compare string `xml:"compare,attr"`
+	Version string `xml:"version,attr"`
+	Depth   string `xml:"depth,attr"`
+	What    string `xml:",chardata"`
 }
 
 type lvfsComponent struct {
@@ -83,8 +90,9 @@ type lvfsComponent struct {
 	} `xml:"provides>firmware"`
 	Releases []lvfsRelease `xml:"releases>release"`
 	Requires struct {
-		Hardware    []string `xml:"hardware"`
-		NotHardware []string `xml:"not_hardware"`
+		Hardware    []string      `xml:"hardware"`
+		NotHardware []string      `xml:"not_hardware"`
+		Firmware    []lvfsVersion `xml:"firmware"`
 	} `xml:"requires"`
 	Custom []struct {
 		Key   string `xml:"key,attr"`
@@ -216,7 +224,7 @@ func (l *lvfs) fixes(h *proto.Health) (out []Fix) {
 		var bestVersion string
 		for _, g := range d.GUIDs {
 			for _, c := range parts[strings.ToLower(g)] {
-				if c.Branch != "" || !c.fits(h.HWIDs) {
+				if c.Branch != "" || !c.fits(h.HWIDs) || !c.follows(d, h.Devices) {
 					continue
 				}
 				for i := range c.Releases {
@@ -252,26 +260,81 @@ func (c *lvfsComponent) fits(hwids []string) bool {
 
 var shaRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// follows checks the versions that an update asks for, such as one that has to
+// be installed first. fwupd checks the rest when it installs.
+func (c *lvfsComponent) follows(d proto.FirmwarePart, all []proto.FirmwarePart) bool {
+	for _, x := range c.Requires.Firmware {
+		on := d
+		if w := strings.ToLower(strings.TrimSpace(x.What)); x.Depth != "" {
+			continue
+		} else if guidRE.MatchString(w) {
+			i := slices.IndexFunc(all, func(o proto.FirmwarePart) bool {
+				return slices.ContainsFunc(o.GUIDs, func(g string) bool { return strings.EqualFold(g, w) })
+			})
+			if i < 0 {
+				return false
+			}
+			on = all[i]
+		} else if w != "" {
+			continue // about the vendor or the way it is connected
+		}
+		n := newerRelease(x.Version, on)
+		ok := true
+		switch x.Compare {
+		case "ge":
+			ok = n <= 0
+		case "gt":
+			ok = n < 0
+		case "le":
+			ok = n >= 0
+		case "lt":
+			ok = n > 0
+		case "eq":
+			ok = n == 0
+		case "ne":
+			ok = n != 0
+		case "glob":
+			ok, _ = path.Match(x.Version, on.Version)
+		case "regex":
+			ok, _ = regexp.MatchString(x.Version, on.Version)
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+var guidRE = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+
 func (r *lvfsRelease) fix(c *lvfsComponent, d proto.FirmwarePart) *Fix {
-	f := &Fix{Device: d.ID, Name: cmp.Or(d.Name, c.Name), Current: d.Version, Version: showVersion(r.Version, d.Format), Urgency: r.Urgency, Released: r.Date, Issues: []string{}, Install: d.Updatable, URL: strings.TrimSpace(r.Location)}
+	f := &Fix{Device: d.ID, Name: cmp.Or(d.Name, c.Name), Current: d.Version, Version: showVersion(r.Version, d.Format), Urgency: r.Urgency, Issues: []string{}, Install: d.Updatable}
 	if r.Timestamp > 0 {
 		f.Released = time.Unix(r.Timestamp, 0).UTC().Format("2006-01-02")
 	}
-	for _, x := range r.Checksums {
-		if v := strings.ToLower(strings.TrimSpace(x.Value)); x.Type == "sha256" && x.Target != "content" && shaRE.MatchString(v) {
-			f.SHA256 = v
+	for _, a := range r.Artifacts {
+		if a.Type != "binary" {
+			continue
 		}
-	}
-	for _, x := range r.Sizes {
-		if x.Type == "download" {
-			f.Size = x.Value
+		f.URL = strings.TrimSpace(a.Location)
+		for _, x := range a.Checksums {
+			if v := strings.ToLower(strings.TrimSpace(x.Value)); x.Type == "sha256" && shaRE.MatchString(v) {
+				f.SHA256 = v
+			}
 		}
-	}
-	if !strings.Contains(f.URL, "://") {
-		f.URL = lvfsBase + filepath.Base(f.URL)
+		for _, x := range a.Sizes {
+			if x.Type == "download" {
+				f.Size, _ = strconv.ParseUint(strings.TrimSpace(x.Value), 10, 64)
+			}
+		}
 	}
 	if f.SHA256 == "" || !strings.HasPrefix(f.URL, "https://") {
-		return nil
+		f.Install = false
+	}
+	for _, x := range c.Custom {
+		if x.Key == "LVFS::InhibitDownload" {
+			f.Install = false
+		}
 	}
 	for _, x := range r.Issues {
 		f.Issues = append(f.Issues, strings.TrimSpace(x.Value))

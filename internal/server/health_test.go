@@ -17,11 +17,11 @@ const sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 func testLVFS(t *testing.T) *lvfs {
 	t.Helper()
 	release := func(v, urgency, extra string) string {
-		return `<release version="` + v + `" timestamp="1767225600" urgency="` + urgency + `"><location>https://fwupd.org/downloads/` + v + `.cab</location><checksum type="sha1" target="container">aa</checksum>
-<checksum type="sha256" target="container" filename="x">` + sha + `</checksum><checksum type="sha256" target="content">ff</checksum><size type="download">2048</size>` + extra + `</release>`
+		return `<release id="1" version="` + v + `" timestamp="1767225600" urgency="` + urgency + `"><location>` + v + `.cab</location><checksum type="sha256" filename="x" target="content">` + strings.Repeat("f", 64) + `</checksum>` + extra +
+			`<artifacts><artifact type="binary"><location>https://fwupd.org/downloads/` + v + `.cab</location><filename>` + v + `.cab</filename><checksum type="sha1">aa</checksum><checksum type="sha256">` + sha + `</checksum><size type="installed">9</size><size type="download">2048</size></artifact></artifacts></release>`
 	}
 	m, err := readLVFS(strings.NewReader(`<?xml version="1.0"?><components origin="lvfs" version="0.9">
-<component type="firmware"><id>a</id><name>BIOS</name><provides><firmware type="flashed">AAAA</firmware></provides><releases>` +
+<component type="firmware"><id>a</id><name>BIOS</name><provides><firmware type="flashed">AAAA</firmware></provides><requires><firmware compare="ge" version="1.5"/><firmware compare="eq" version="DMI:x">vendor-id</firmware></requires><releases>` +
 		release("1.2.0", "low", "") + release("1.10.0", "critical", `<issues><issue type="cve">CVE-2026-1</issue></issues><description><p>Fixes   a hole.</p></description>`) + `</releases></component>
 <component type="firmware"><provides><firmware type="flashed">bbbb</firmware></provides><requires><hardware>h1|h2</hardware></requires><releases>` + release("16908290", "high", "") + `</releases></component>
 <component type="firmware"><branch>coreboot</branch><provides><firmware type="flashed">aaaa</firmware></provides><releases>` + release("9", "high", "") + `</releases></component>
@@ -46,6 +46,10 @@ func TestFixes(t *testing.T) {
 		t.Errorf("%+v", x)
 	}
 	h.HWIDs, h.Devices[0].Version = nil, "1.10.0"
+	if f := l.fixes(h); len(f) != 0 {
+		t.Errorf("offered %+v", f)
+	}
+	h.Devices[0].Version = "1.4.0" // needs 1.5 first
 	if f := l.fixes(h); len(f) != 0 {
 		t.Errorf("offered %+v", f)
 	}
