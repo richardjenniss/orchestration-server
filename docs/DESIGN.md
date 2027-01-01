@@ -194,10 +194,49 @@ by itself.
 
 Limits:
 
-- The drive needs 32 GB or more. Drives behind Intel VMD (RST or RAID mode) are refused, because Windows has no
-  driver for them on its ISO. Turn VMD off in the BIOS setup.
+- The drive needs 32 GB or more. Drives behind Intel VMD (RST or RAID mode) are refused unless the answer file adds
+  drivers, because Windows has none for them on its ISO.
 - The script replaces Setup's own pages, so Microsoft's hardware requirements (TPM, processor) are not checked.
 - While Windows runs, the server has no console for that client.
+
+### Drivers
+
+Setup runs in a VM, so a driver is not loaded there. It is added to the new Windows with DISM, before its first start on
+the real hardware. That needs drivers with an `.inf` file. The agent reads the chosen folders of the driver ISOs over
+the network, and puts them on a second CD together with the answer file. Each driver's result is read from DISM's log. One
+that Windows refuses is reported and does not stop the installation.
+
+The VirtIO drivers come from the `virtio-win` ISO of the Fedora project. The server downloads it to a storage once, and
+takes only the folders for the Windows version that is installed.
+
+With **the pause**, Setup's script waits before it touches the drive, until a certain file appears on a CD. When the
+administrator continues, the agent changes the CD of the running VM for one with the chosen drivers and this file.
+
+**Prepare for VirtIO** is for a Windows that was installed without these drivers and runs in the VM from a SATA drive:
+
+1. The Windows agent installs the drivers with `pnputil`.
+2. The client's agent plugs an empty VirtIO drive of 64 MB into the VM. Windows then sets up the storage driver for
+   it, which makes it start early. The PC reports when that is the case.
+3. The test drive is removed, Windows shuts down, and the server changes the drives of the VM to VirtIO.
+
+If a step fails, the VM stays on SATA.
+
+### Windows Server
+
+`internal/winserver` has the options, checks and PowerShell scripts for roles. Windows gets its roles after it has set
+itself up, from the Windows agent in up to three jobs: the features, the domain, and the settings of the roles. The server
+restarts in between. A script asks for that by ending with exit code 3010. Each step can run again without harm, and reports
+what it did. One that fails doesn't stop the others.
+
+- **Passwords** for the domain, for repairs and for RADIUS are entered for each installation and are not in the answer
+  file. The server keeps them until the last job has ended, in its state. They reach the PC in the environment of the
+  job, so they are in no script, log or file there.
+- **DNS.** A new domain controller is its own DNS server. BIND on this server forwards questions about the domain to it, so
+  that every client finds it, and keeps a list of these domains under **Network**.
+- **DHCP** is refused on the client network, where this server does it. The role is only bound to the chosen other adapter.
+- **The feature list** in `internal/winserver/data/features.json` was read from Windows Server 2025 itself with
+  `Get-WindowsFeature`.
+- The hardening commands are for Windows 10 and 11 and are refused on servers.
 
 ## Linux on a client's own drive
 
@@ -288,6 +327,20 @@ A group is a name and a list of clients (`internal/server/groups.go`). What an a
 software, goes to the clients that were ticked. Settings that are kept, such as a schedule, save `Targets`, which names groups
 and single clients, and ask `State.targets` for the clients each time. So a client that joins the group later is included.
 Deleted groups and clients simply drop out. In the web interface `targetPicker` in `groups.js` chooses such targets.
+
+### Commands for many clients
+
+`internal/server/bulk.go`. First the summary: the server says for each client what would happen, or why it can't. Then every
+client goes its own way, a few seconds after the one before it, and gets its own result.
+
+- A VM is shut down properly first. If that takes longer than three minutes, the client is left alone, unless the
+  administrator allowed to stop it. Installations, tests, backups, restores and iSCSI connections are never interrupted.
+- People who are signed in to a PC with an agent get the usual minute.
+- "Done" means that the client was seen again: it connected, or it asked this server for the start of its own system and did not
+  come back as the hypervisor within 90 seconds. Without a sign of life for 15 minutes it counts as failed.
+- "Its own system" is the client's main local drive. That is set in its boot menu, or found: what it starts anyway, what was
+  installed from here, or the only drive with a system.
+- The list of commands is kept in memory. A restart of the server ends a command between two clients.
 
 ## GLPI
 

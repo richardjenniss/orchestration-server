@@ -107,6 +107,7 @@ type Client struct {
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
 	LastStart     *LastStart       `json:"lastStart,omitempty"`
 	SAN           *SAN             `json:"san,omitempty"`
+	MainDrive     string           `json:"mainDrive,omitempty"` // the boot choice for its own system, empty to find it
 }
 
 type Storage struct {

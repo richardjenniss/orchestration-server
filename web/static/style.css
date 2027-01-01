@@ -231,5 +231,6 @@ td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px
 .driverset { border: 1px solid var(--line-soft); border-radius: 4px; padding: 10px 12px; margin-bottom: 10px; } .driverset > .line { margin: 0 0 8px; } .driverset .line select { flex: 1; min-width: 0; } .driverset > :last-child { margin-bottom: 0; }
 .drivers { max-height: 46vh; overflow: auto; margin-top: 8px; } .drivers fieldset:first-child { border-top: 0; margin-top: 0; } .drivers .hint { overflow-wrap: anywhere; }
 .role { padding: 8px 0; border-top: 1px solid var(--line-soft); } .rolebox { padding: 6px 0 6px 14px; border-left: 2px solid var(--line); }
-input[type=search] { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: inherit; margin-bottom: 8px; }
+.wide-form input[type=search] { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: inherit; margin-bottom: 8px; }
 .features { height: 46vh; min-height: 220px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 4px; padding: 4px 12px; } .features details { margin: 0; } .features summary .check, .features summary label { display: inline-flex; } .features h4 { margin: 10px 0 4px; } .features .leaf { padding-left: 16px; }
+.planlist { max-height: 46vh; overflow: auto; }

@@ -1,5 +1,5 @@
 // What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
-import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, check, form, confirmBox } from './ui.js';
+import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, select, check, form, modal, confirmBox } from './ui.js';
 import { winOnly, windowsPower } from './winagent.js';
 
 export const bootsLocally = c => c.boot.local;
@@ -49,6 +49,15 @@ export const bootFacts = c => [['Boots', c.boot.name], c.boot.hasNext && ['Next 
 
 // ---- boot menu ----
 
+// mainDrive is what a command for many clients means by "its own system".
+function mainDrive(c, refresh) {
+  const l = c.boot.choices.filter(x => /^(drive|efi):/.test(x.id)), pick = select(c.boot.mainDrive, [['', 'Automatic'], ...l.map(x => [x.id, x.name])]);
+  const d = modal('Main local drive', form([h('p', { style: 'margin-top:0' }, 'A command for many clients, such as "restart and boot your own system", starts this one. Automatic takes the drive that the client starts anyway, or the only one with a system.'), field('Drive', pick)], async () => {
+    await api('PATCH', '/clients/' + c.id, { mainDrive: pick.value });
+    d.close(); toast('Main local drive saved'); refresh();
+  }, 'Save', [button('Cancel', () => d.close())]));
+}
+
 export const bootMenu = {
   open(el, { refresh, swap }) {
     const top = h('div'), box = h('div');
@@ -61,6 +70,8 @@ export const bootMenu = {
           try { await api('DELETE', `/clients/${c.id}/boot/next`); } catch (e) { toast(e.message, true); }
           refresh();
         }, '', { 'data-k': 'unset' })) : 'Not set'], ...bootFacts(c).slice(2),
+        ['Main local drive', h('span', {}, b.main || h('span', { class: 'muted' }, `Not known: ${b.mainError}`), b.mainDrive ? '' : b.main ? h('span', { class: 'muted' }, ' (found automatically)') : null, ' ',
+          button('Change', () => mainDrive(c, refresh), '', { 'data-k': 'main' }))],
         ['Boot file', h('div', { class: 'mono' }, c.bootFiles.map(f => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + f)))]])),
         up(c) ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
         const key = JSON.stringify([b.choices, c.orchestration, c.vm.autoStart, !!c.san, up(c), !!c.inventory]);

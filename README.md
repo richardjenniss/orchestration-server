@@ -34,6 +34,19 @@ To install Windows on a client's own drive instead:
    privacy, looks, apps to remove, your own scripts and more.
 3. Open **Windows** on the client, choose the answer file and the drive, and confirm. **The drive is erased.**
 
+The wizard can include the **VirtIO drivers**, which the server downloads, so that the same Windows also runs in the
+client's VM with fast VirtIO drives. It can add drivers from other ISO files, or **pause before the drive is erased** so
+that you choose them then. A client with an Intel RST or VMD storage controller needs this.
+
+**Windows Server 2025** has a wizard of its own: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
+Active Directory (a new domain, an extra domain controller, or a member), and roles with their settings: certificate
+authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Remote Desktop. Every other role and feature
+can be ticked in a list. You can add and remove roles later on the client's **Windows** page. An installation can run on
+the machine itself or in the client's VM.
+
+To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's **Windows**
+page. It installs the drivers, tries them with a small temporary drive, and then changes the VM.
+
 The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
 That copy asks which drive to erase.
@@ -92,6 +105,7 @@ by the Center for Internet Security, and are no proof of compliance.
 | Boot files | One per client in the TFTP directory, `clients/uuid-….ipxe`, or `clients/mac-….ipxe` for machines without a usable UUID. |
 | New clients | Start the QEMU hypervisor and report their hardware. |
 | Groups | Named sets of clients, such as a classroom, made under **Clients**. A client can be in several. Wherever you choose clients, one click chooses a group. |
+| Many clients at once | Tick clients or a group under **Clients** and press **Command**: choose what they boot, such as each client's own system, for the next or every start. Or restart, shut down, turn on, start or stop the VMs. You see a summary first, then a result per client with **Retry failed**. |
 | Hardware list | Everything Linux finds on a client, and the Windows product key built into the PC, if it has one. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
