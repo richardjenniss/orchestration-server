@@ -792,6 +792,16 @@ func folderName(p proto.Partition, dev string) string {
 	return n
 }
 
+// printBackend writes a job to a printer as it is. CUPS can do that itself, but
+// only with its filters, which are not in the image. A printer can be busy with
+// something else for a while.
+const printBackend = `#!/bin/sh
+[ $# -ge 5 ] || exit 0
+to=${DEVICE_URI#orch:}
+until [ -c "$to" ] && (: > "$to") 2>/dev/null; do sleep 2; done
+exec cat "${6:--}" > "$to"
+`
+
 // startCUPS offers the printers that are plugged into this client to FreeRDP.
 // They get the data as the driver on the remote computer made it.
 func (r *rdpManager) startCUPS(ctx context.Context) (names []string, socket string, stop func()) {
@@ -806,14 +816,20 @@ func (r *rdpManager) startCUPS(ctx context.Context) (names []string, socket stri
 	for _, d := range []string{"spool", "cache", "state"} {
 		os.MkdirAll(filepath.Join(dir, d), 0o755)
 	}
+	os.MkdirAll(filepath.Join(dir, "bin/backend"), 0o755)
+	os.Symlink("/usr/lib/cups/daemon", filepath.Join(dir, "bin/daemon"))
+	// Only root may run it, so CUPS runs it as root.
+	if err := os.WriteFile(filepath.Join(dir, "bin/backend/orch"), []byte(printBackend), 0o700); err != nil {
+		return nil, "", stop
+	}
 	socket = filepath.Join(dir, "sock")
-	files := fmt.Sprintf("FileDevice Yes\nSystemGroup root\nServerRoot %[1]s\nRequestRoot %[1]s/spool\nCacheDir %[1]s/cache\nStateDir %[1]s/state\nErrorLog %[1]s/error.log\nAccessLog %[1]s/access.log\nPageLog %[1]s/page.log\n", dir)
-	conf := "Listen " + socket + "\nBrowsing Off\nDefaultAuthType None\nMaxJobs 50\nJobRetryInterval 10\nPreserveJobHistory No\n<Location />\n  Order allow,deny\n  Allow all\n</Location>\n"
+	files := fmt.Sprintf("FileDevice Yes\nSystemGroup root\nServerRoot %[1]s\nServerBin %[1]s/bin\nRequestRoot %[1]s/spool\nCacheDir %[1]s/cache\nStateDir %[1]s/state\nErrorLog %[1]s/error.log\nAccessLog %[1]s/access.log\nPageLog %[1]s/page.log\n", dir)
+	conf := "Listen " + socket + "\nBrowsing Off\nDefaultAuthType None\nMaxJobs 50\nPreserveJobHistory No\n<Location />\n  Order allow,deny\n  Allow all\n</Location>\n"
 	list := ""
 	for _, p := range l {
 		n := "Printer-" + strings.TrimPrefix(filepath.Base(p), "lp")
 		names = append(names, n)
-		list += fmt.Sprintf("<Printer %s>\nInfo %s\nDeviceURI file://%s\nState Idle\nAccepting Yes\nShared No\nErrorPolicy retry-job\n</Printer>\n", n, n, p)
+		list += fmt.Sprintf("<Printer %s>\nInfo %s\nDeviceURI orch:%s\nState Idle\nAccepting Yes\nShared No\nErrorPolicy abort-job\n</Printer>\n", n, n, p)
 	}
 	for n, text := range map[string]string{"cups-files.conf": files, "cupsd.conf": conf, "printers.conf": list} {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte(text), 0o644); err != nil {
