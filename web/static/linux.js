@@ -13,7 +13,7 @@ const helpFor = (c, d) => ({
   waiting: c.online || c.windows?.online ? 'The client restarts now and then loads the installer from this server.' : 'Turn the client on, or restart it. The installation then starts by itself.',
   installing: 'This usually takes 10 to 30 minutes. Keep the client turned on, and press nothing on it.',
   starting: d.linux.agent ? 'The client restarts into Linux. This page shows that it is ready when its agent has connected.' : 'The client restarts into Linux.',
-  ready: `Linux runs on the client itself and starts each time, until you choose something else in the boot menu. Sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.hostname}. Before it starts a changed boot entry, the boot loader asks for the user "root" and the boot loader password.`,
+  ready: `Linux runs on the client itself and starts each time, until you choose something else in the boot menu. Sign in as ${d.linux.user} with ssh ${d.linux.user}@${c.windows?.ip || c.name}. Before it starts a changed boot entry, the boot loader asks for the user "root" and the boot loader password.`,
   failed: 'You can start the installation again.',
 }[d.stage]);
 
