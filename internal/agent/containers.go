@@ -293,6 +293,8 @@ func (c *container) setRecord(d ctDisk) error {
 	return os.WriteFile(c.file("rw/orchestration.json"), b, 0o600)
 }
 
+var errNeverStarted = errors.New("this container was never started")
+
 // open mounts the files of a container at root. It tells whether the disk is new.
 func (m *ctManager) open(ctx context.Context, c *container, write bool) (fresh bool, err error) {
 	for _, d := range []string{"lower", "shifted", "rw", "root"} {
@@ -320,7 +322,7 @@ func (m *ctManager) open(ctx context.Context, c *container, write bool) (fresh b
 	d := c.record()
 	if fresh = d.Template == ""; fresh {
 		if !write {
-			return false, errors.New("this container was never started")
+			return false, errNeverStarted
 		}
 		d.Template = cfg.Template
 		if !cfg.Privileged {

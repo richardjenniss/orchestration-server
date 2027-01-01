@@ -46,15 +46,19 @@ const maxNetDevices = 500
 type glpiState struct {
 	mu      sync.Mutex
 	tasks   []*glpiTask
-	records map[int]*clientRecord // by client, and serverRecord
+	records map[machineKey]*clientRecord // the client is serverRecord for this server
 	scans   map[string]*deviceScan
-	send    sync.Mutex // one transfer at a time, so that two can't add the same model twice
+	// One transfer at a time, so that two can't add the same model twice, and in
+	// the order of their start: a client comes before its VMs.
+	last    chan struct{} // closed when the last transfer is over
+	reading sync.Map      // *sync.Mutex by client. Its drives are read for one preview at a time
 	library netscan.Library
 }
 
 type clientRecord struct {
 	id     string
 	record *proto.Record
+	guest  *guestRecord // nil for a client and this server
 }
 
 type deviceScan struct {
@@ -68,6 +72,7 @@ type glpiTask struct {
 	ID       string    `json:"id"`
 	What     string    `json:"what"`
 	Client   int       `json:"client"`
+	Guest    string    `json:"guest,omitempty"` // "vm/" or "ct/" and its ID
 	Device   string    `json:"device,omitempty"`
 	State    string    `json:"state"` // waiting, running, passed or failed
 	Step     string    `json:"step"`
@@ -205,14 +210,17 @@ func (s *Server) withGLPI(ctx context.Context, f func(*glpi.Client) error) error
 const keptTasks = 30
 
 // transfer starts to send something to GLPI. f returns the address of the new entry.
-func (s *Server) transfer(client int, device, what string, f func(context.Context, *glpi.Client, *glpi.Report) (string, error)) string {
-	t := &glpiTask{ID: randomHex(8), What: what, Client: client, Device: device, State: proto.JobWaiting, At: time.Now()}
+func (s *Server) transfer(k machineKey, device, what string, f func(context.Context, *glpi.Client, *glpi.Report) (string, error)) string {
+	t := &glpiTask{ID: randomHex(8), What: what, Client: k.client, Guest: k.guest, Device: device, State: proto.JobWaiting, At: time.Now()}
 	set := func(f func()) {
 		s.glpi.mu.Lock()
 		defer s.glpi.mu.Unlock()
 		f()
 	}
+	var before chan struct{}
+	over := make(chan struct{})
 	set(func() {
+		before, s.glpi.last = s.glpi.last, over
 		s.glpi.tasks = append(s.glpi.tasks, t)
 		if n := len(s.glpi.tasks) - keptTasks; n > 0 { // the oldest ones that are over
 			s.glpi.tasks = slices.DeleteFunc(s.glpi.tasks, func(x *glpiTask) bool {
@@ -225,8 +233,10 @@ func (s *Server) transfer(client int, device, what string, f func(context.Contex
 		}
 	})
 	go func() {
-		s.glpi.send.Lock()
-		defer s.glpi.send.Unlock()
+		defer close(over)
+		if before != nil {
+			<-before
+		}
 		set(func() { t.State, t.Step = proto.JobRunning, "Signing in to GLPI" })
 		ctx, cancel := context.WithTimeout(s.ctx, time.Hour)
 		defer cancel()
@@ -242,7 +252,7 @@ func (s *Server) transfer(client int, device, what string, f func(context.Contex
 				t.State = proto.JobFailed
 			}
 		})
-		s.events.add(client, what, err)
+		s.events.add(k.client, what, err)
 	}()
 	return t.ID
 }
@@ -299,11 +309,20 @@ func (s *Server) readRecord(id int, keys []string) (*proto.Record, error) {
 	return r, nil
 }
 
+// readingOf waits until nothing else of a client is being read.
+func (s *Server) readingOf(client int) (unlock func()) {
+	v, _ := s.glpi.reading.LoadOrStore(client, &sync.Mutex{})
+	m := v.(*sync.Mutex)
+	m.Lock()
+	return m.Unlock
+}
+
 func (s *Server) handleRecord(w http.ResponseWriter, r *http.Request) {
-	id, found := s.pathClient(w, r)
+	k, found := s.pathMachine(w, r)
 	if !found {
 		return
 	}
+	id := k.client
 	var in struct {
 		Key string `json:"key"` // a BitLocker key to try besides the saved ones
 	}
@@ -315,49 +334,70 @@ func (s *Server) handleRecord(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, errNoGLPI)
 		return
 	}
+	if k.guest != "" {
+		unlock := s.readingOf(id)
+		rec, g, name, err := s.readGuest(k, in.Key)
+		unlock()
+		what := "Read a VM or container for GLPI"
+		if g != nil {
+			what = "Read " + g.Name + " for GLPI"
+		}
+		s.events.add(id, what, err)
+		if err != nil {
+			httpError(w, http.StatusConflict, err)
+			return
+		}
+		s.answerRecord(w, r, k, rec, g, name)
+		return
+	}
 	keys := st.recoveryKeys(st.client(id))
 	if in.Key != "" {
 		keys = append([]string{in.Key}, keys...)
 	}
+	unlock := s.readingOf(id)
 	rec, err := s.readRecord(id, keys)
+	unlock()
 	s.events.add(id, "Read hardware and Windows for GLPI", err)
 	if err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
-	s.answerRecord(w, r, id, rec)
+	s.answerRecord(w, r, k, rec, nil, "")
 }
 
-// answerRecord looks for the machine in GLPI and shows what would be sent. id
-// is the client's, or serverRecord.
-func (s *Server) answerRecord(w http.ResponseWriter, r *http.Request, id int, rec *proto.Record) {
-	var m *glpi.Match
+// answerRecord looks for the machine in GLPI and shows what would be sent. g
+// and name are for a VM or container, name is how to call it there.
+func (s *Server) answerRecord(w http.ResponseWriter, r *http.Request, k machineKey, rec *proto.Record, g *guestRecord, name string) {
+	var m, host *glpi.Match
 	err := s.withGLPI(r.Context(), func(c *glpi.Client) (err error) {
 		m, err = c.FindComputer(r.Context(), &rec.Hardware)
+		if err == nil && g != nil {
+			host, err = c.FindComputer(r.Context(), &g.host)
+		}
 		return err
 	})
 	if err != nil {
 		httpError(w, http.StatusBadGateway, err)
 		return
 	}
-	cr := &clientRecord{id: randomHex(8), record: rec}
+	cr := &clientRecord{id: randomHex(8), record: rec, guest: g}
 	s.glpi.mu.Lock()
 	if s.glpi.records == nil {
-		s.glpi.records = map[int]*clientRecord{}
+		s.glpi.records = map[machineKey]*clientRecord{}
 	}
-	s.glpi.records[id] = cr
+	s.glpi.records[k] = cr
 	s.glpi.mu.Unlock()
-	writeJSON(w, map[string]any{"id": cr.id, "record": rec, "match": m})
+	writeJSON(w, map[string]any{"id": cr.id, "record": rec, "match": m, "host": host, "name": name})
 }
 
 func (s *Server) handleSendClient(w http.ResponseWriter, r *http.Request) {
-	if id, found := s.pathClient(w, r); found {
-		s.sendRecord(w, r, id)
+	if k, found := s.pathMachine(w, r); found {
+		s.sendRecord(w, r, k)
 	}
 }
 
 // sendRecord sends what answerRecord showed.
-func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, id int) {
+func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, k machineKey) {
 	var in struct {
 		Record  string `json:"record"` // the preview that was confirmed
 		Name    string `json:"name"`
@@ -370,7 +410,7 @@ func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, id int) {
 		return
 	}
 	s.glpi.mu.Lock()
-	cr := s.glpi.records[id]
+	cr := s.glpi.records[k]
 	s.glpi.mu.Unlock()
 	if cr == nil || cr.id != in.Record {
 		httpError(w, http.StatusConflict, errors.New("the preview is out of date. Read the machine again"))
@@ -389,7 +429,12 @@ func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, id int) {
 			return
 		}
 	}
-	task := s.transfer(id, "", "Send "+m.Name+" to GLPI", func(ctx context.Context, c *glpi.Client, rep *glpi.Report) (string, error) {
+	if cr.guest != nil {
+		m.Guest, m.Host = &cr.guest.Guest, &cr.guest.host
+	} else if c := s.store.Get().client(k.client); c != nil {
+		m.Guests = s.guestsOf(c)
+	}
+	task := s.transfer(k, "", "Send "+m.Name+" to GLPI", func(ctx context.Context, c *glpi.Client, rep *glpi.Report) (string, error) {
 		now, err := c.FindComputer(ctx, &m.Hardware)
 		if err == nil {
 			err = same(now, in.Old)
@@ -400,8 +445,8 @@ func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, id int) {
 		return c.SendComputer(ctx, m, in.Old, in.Prune, rep)
 	})
 	s.glpi.mu.Lock()
-	if s.glpi.records[id] == cr {
-		delete(s.glpi.records, id) // sent once
+	if s.glpi.records[k] == cr {
+		delete(s.glpi.records, k) // sent once
 	}
 	s.glpi.mu.Unlock()
 	writeJSON(w, map[string]string{"task": task})
@@ -592,7 +637,7 @@ func (s *Server) handleSendDevice(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	task := s.transfer(0, d.ID, "Send "+cmp.Or(x.dev.Name, d.Address)+" to GLPI", func(ctx context.Context, c *glpi.Client, rep *glpi.Report) (string, error) {
+	task := s.transfer(machineKey{}, d.ID, "Send "+cmp.Or(x.dev.Name, d.Address)+" to GLPI", func(ctx context.Context, c *glpi.Client, rep *glpi.Report) (string, error) {
 		now, err := c.FindDevice(ctx, x.dev)
 		if err == nil {
 			err = same(now, in.Old)
@@ -705,7 +750,7 @@ func (s *Server) glpiRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, errNoGLPI)
 			return
 		}
-		writeJSON(w, map[string]string{"task": s.transfer(0, "", "Add template \""+in.Name+"\" to GLPI",
+		writeJSON(w, map[string]string{"task": s.transfer(machineKey{}, "", "Add template \""+in.Name+"\" to GLPI",
 			func(ctx context.Context, c *glpi.Client, rep *glpi.Report) (string, error) {
 				return c.SendPanel(ctx, &in, rep)
 			})})

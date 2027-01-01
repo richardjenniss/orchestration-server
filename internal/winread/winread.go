@@ -75,9 +75,41 @@ const (
 	firmwareSL = "/sys/firmware/acpi/tables/MSDM"
 )
 
+// registry is a part of the registry: a file, or that of the running Windows.
+type registry interface {
+	key(path string) regKey
+}
+
+type regKey interface {
+	Exists() bool
+	Text(name string) string
+	Number(name string) (uint64, bool)
+	data(name string) []byte
+	subkeys(f func(regKey) bool)
+}
+
+type hiveFile struct{ *regf.Hive }
+
+func (h hiveFile) key(path string) regKey { return hiveKey{h.Key(path)} }
+
+type hiveKey struct{ regf.Key }
+
+func (k hiveKey) data(name string) []byte { v, _ := k.Value(name); return v.Data }
+func (k hiveKey) subkeys(f func(regKey) bool) {
+	k.Subkeys(func(x regf.Key) bool { return f(hiveKey{x}) })
+}
+
 // Read collects the details of the Windows installation below root. notes says
 // what could not be read without failing the rest.
 func Read(root string) (w proto.Windows, notes []string, err error) {
+	return readFiles(root, FirmwareKey())
+}
+
+// ReadGuest is Read for the Windows of a VM, which the product key in the
+// firmware of this machine does not belong to.
+func ReadGuest(root string) (w proto.Windows, notes []string, err error) { return readFiles(root, "") }
+
+func readFiles(root, firmwareKey string) (w proto.Windows, notes []string, err error) {
 	soft, err := regf.Open(hive(root, "SOFTWARE"))
 	if err != nil {
 		return w, nil, fmt.Errorf("SOFTWARE: %w", err)
@@ -86,22 +118,51 @@ func Read(root string) (w proto.Windows, notes []string, err error) {
 	if err != nil {
 		return w, nil, fmt.Errorf("SYSTEM: %w", err)
 	}
-	cur, ok := system.Key("Select").Number("Current")
+	var people []registry
+	users := Path(root, "Users")
+	ents, _ := os.ReadDir(users)
+	for _, e := range ents {
+		if !e.IsDir() { // links to other profiles
+			continue
+		}
+		p := Path(users, e.Name(), "NTUSER.DAT")
+		if p == "" {
+			continue
+		}
+		h, err := regf.Open(p)
+		if err != nil {
+			notes = append(notes, userNote(e.Name(), err))
+			continue
+		}
+		people = append(people, hiveFile{h})
+	}
+	w, err = read(hiveFile{soft}, hiveFile{system}, people, firmwareKey)
+	return w, notes, err
+}
+
+func userNote(name string, err error) string {
+	return fmt.Sprintf("The software that only user %s has could not be read: %v", name, err)
+}
+
+// read collects the details from the machine's SOFTWARE and SYSTEM and from
+// what belongs to each user.
+func read(soft, system registry, people []registry, firmwareKey string) (w proto.Windows, err error) {
+	cur, ok := system.key("Select").Number("Current")
 	if !ok {
 		cur = 1
 	}
 	set := fmt.Sprintf(`ControlSet%03d\`, cur)
-	tcp := system.Key(set + `Services\Tcpip\Parameters`)
+	tcp := system.key(set + `Services\Tcpip\Parameters`)
 	w.Hostname = cmp.Or(tcp.Text("NV Hostname"), tcp.Text("Hostname"),
-		system.Key(set+`Control\ComputerName\ComputerName`).Text("ComputerName"))
-	w.Arch = system.Key(set + `Control\Session Manager\Environment`).Text("PROCESSOR_ARCHITECTURE")
+		system.key(set+`Control\ComputerName\ComputerName`).Text("ComputerName"))
+	w.Arch = system.key(set + `Control\Session Manager\Environment`).Text("PROCESSOR_ARCHITECTURE")
 	if n := map[string]string{"AMD64": "64-bit", "ARM64": "ARM 64-bit", "x86": "32-bit"}[w.Arch]; n != "" {
 		w.Arch = n
 	}
 
-	nt := soft.Key(currentNT)
+	nt := soft.key(currentNT)
 	if !nt.Exists() {
-		return w, nil, errors.New("SOFTWARE: the Windows version is missing")
+		return w, errors.New("SOFTWARE: the Windows version is missing")
 	}
 	build := cmp.Or(nt.Text("CurrentBuild"), nt.Text("CurrentBuildNumber"))
 	num, _ := strconv.Atoi(build)
@@ -128,29 +189,14 @@ func Read(root string) (w proto.Windows, notes []string, err error) {
 		w.Installed = time.Unix(int64(t), 0).UTC().Format(time.DateOnly)
 	}
 
-	id, _ := nt.Value("DigitalProductId")
 	w.Keys = rankKeys([]proto.ProductKey{
-		{Source: "built into the PC", Key: FirmwareKey()},
-		{Source: "registry of this Windows", Key: decodeKey(id.Data)},
-		{Source: "backup in the registry", Key: soft.Key(currentNT + `\SoftwareProtectionPlatform`).Text("BackupProductKeyDefault")}})
+		{Source: "built into the PC", Key: firmwareKey},
+		{Source: "registry of this Windows", Key: decodeKey(nt.data("DigitalProductId"))},
+		{Source: "backup in the registry", Key: soft.key(currentNT + `\SoftwareProtectionPlatform`).Text("BackupProductKeyDefault")}})
 
-	apps := append(software(soft.Key(uninstall)), software(soft.Key(wow+uninstall))...)
-	users := Path(root, "Users")
-	ents, _ := os.ReadDir(users)
-	for _, e := range ents {
-		if !e.IsDir() { // links to other profiles
-			continue
-		}
-		p := Path(users, e.Name(), "NTUSER.DAT")
-		if p == "" {
-			continue
-		}
-		h, err := regf.Open(p)
-		if err != nil {
-			notes = append(notes, fmt.Sprintf("The software that only user %s has could not be read: %v", e.Name(), err))
-			continue
-		}
-		apps = append(apps, software(h.Key(`Software\`+uninstall))...)
+	apps := append(software(soft.key(uninstall)), software(soft.key(wow+uninstall))...)
+	for _, h := range people {
+		apps = append(apps, software(h.key(`Software\`+uninstall))...)
 	}
 	seen := map[string]bool{}
 	w.Software = []proto.Software{}
@@ -164,18 +210,18 @@ func Read(root string) (w proto.Windows, notes []string, err error) {
 	slices.SortStableFunc(w.Software, func(a, b proto.Software) int {
 		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
-	return w, notes, nil
+	return w, nil
 }
 
 var dateRE = regexp.MustCompile(`^((?:19|20)\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$`)
 
-func software(k regf.Key) (out []proto.Software) {
-	k.Subkeys(func(a regf.Key) bool {
+func software(k regKey) (out []proto.Software) {
+	k.subkeys(func(a regKey) bool {
 		// Windows' own list of installed apps leaves these out too.
 		if n, _ := a.Number("SystemComponent"); n == 1 {
 			return true
 		}
-		if v, _ := a.Value("ParentKeyName"); len(v.Data) > 2 {
+		if len(a.data("ParentKeyName")) > 2 {
 			return true
 		}
 		s := proto.Software{Name: Clean(a.Text("DisplayName")), Version: Clean(a.Text("DisplayVersion")), Publisher: Clean(a.Text("Publisher"))}

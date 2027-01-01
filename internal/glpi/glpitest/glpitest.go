@@ -22,6 +22,7 @@ type GLPI struct {
 
 	AppToken string
 	Refuse   string // an item type that can't be added
+	Unknown  string // an item type that this version doesn't have
 	Logins   int
 }
 
@@ -96,6 +97,10 @@ func (g *GLPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	part := strings.Split(p, "/")
 	kind := part[0]
+	if kind == g.Unknown {
+		fail(w, 400, "ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM", "")
+		return
+	}
 	if len(part) == 1 && r.Method == "POST" {
 		g.add(w, r, kind)
 		return
