@@ -242,6 +242,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.storage.Run(ctx, s.store.Get)
 	s.watchWaiting()
 	go s.watchLinux()
+	go s.watchStorages()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

@@ -301,6 +301,8 @@ type stateView struct {
 	Builtins   []BuiltinCommand `json:"builtinCommands"`
 	GLPI       glpiView         `json:"glpi"`
 	Linux      linuxView        `json:"linux"`
+	Mail       *mailView        `json:"mail"`
+	TimeZone   string           `json:"timeZone"`
 }
 
 func memInfo() map[string]uint64 {
@@ -353,7 +355,8 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins}
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Mail: st.Mail.view(), TimeZone: st.TimeZone}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -522,6 +525,7 @@ func (s *Server) api() http.Handler {
 	s.consoleRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
+	s.mailRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
@@ -884,6 +888,11 @@ func checkBackup(s *State) error {
 	}
 	if err := s.checkGLPI(); err != nil {
 		return err
+	}
+	if s.Mail != nil {
+		if err := s.Mail.validate(); err != nil {
+			return err
+		}
 	}
 	for _, st := range s.Storages {
 		if st == nil || !storageIDRE.MatchString(st.ID) {
