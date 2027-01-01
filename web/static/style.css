@@ -233,6 +233,8 @@ td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px
 .role { padding: 8px 0; border-top: 1px solid var(--line-soft); } .rolebox { padding: 6px 0 6px 14px; border-left: 2px solid var(--line); }
 .wide-form input[type=search] { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: inherit; margin-bottom: 8px; }
 .features { height: 46vh; min-height: 220px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 4px; padding: 4px 12px; } .features details { margin: 0; } .features summary .check, .features summary label { display: inline-flex; } .features h4 { margin: 10px 0 4px; } .features .leaf { padding-left: 16px; }
+.row[hidden] { display: none; }
+.ok { color: var(--good, inherit); }
 .disks { margin-bottom: 10px; }
 .disk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .disk .what { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; } .disk select { width: auto; }

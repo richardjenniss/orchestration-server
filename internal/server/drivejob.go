@@ -28,7 +28,8 @@ type driveJob struct {
 	write     bool
 	rec       *JobRecord
 	data      func(share *proto.ISOSource) any
-	plan      string // of a backup: the command to offer again
+	vmDisk    *proto.VMDiskJob // a disk of the VM in place of a drive
+	plan      string           // of a backup: the command to offer again
 }
 
 // WaitingJob is a request that waits for the PC to restart.
@@ -66,6 +67,9 @@ func (s *Server) planDriveJob(id int, r driveRequest) (*driveJob, error) {
 }
 
 func (s *Server) startDriveJob(id int, r driveRequest) error {
+	if s.held(id) {
+		return errHeld
+	}
 	j, err := s.planDriveJob(id, r)
 	if err != nil {
 		return err
@@ -81,8 +85,22 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	if s.hub.get(id) == nil {
 		return errOffline
 	}
-	if err := s.busy(id); err != nil {
+	live := j.vmDisk != nil && j.rec.Kind == proto.JobBackup // the VM can go on
+	if err := s.busyWith(id, !live); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
+	}
+	if a := s.hub.get(id); j.vmDisk != nil && a != nil && !a.vmRuns() {
+		if c := s.store.Get().client(id); c != nil && !c.hasDisk(&j.vmDisk.Disk) {
+			return errors.New("this disk is made when the VM starts for the first time. Start it once")
+		}
+		// Reserves the disk, so that no other VM writes to it.
+		s.setStarting(id, true)
+		defer s.setStarting(id, false)
+		src, err := s.openDisks(id, &proto.VMConfig{Disks: []proto.VMDisk{j.vmDisk.Disk}})
+		if err != nil {
+			return err
+		}
+		j.vmDisk.Source = src[j.vmDisk.Disk.ID]
 	}
 	share, storage, err := s.shareFor(id, j.storage, j.write)
 	if err != nil {
@@ -271,7 +289,7 @@ func (s *Server) windowsSeen(id int, uptime time.Duration) {
 	w := c.Waiting
 	switch {
 	case w == nil:
-		if c.Back != nil {
+		if c.Back != nil && !s.held(id) {
 			s.store.Update(func(st *State) error {
 				if c := st.client(id); c != nil && c.Waiting == nil {
 					c.Back = nil
@@ -294,6 +312,9 @@ func (s *Server) driveJobOnConnect(c *Client, h *proto.Hello) bool {
 	if c.Waiting != nil {
 		go s.runWaiting(c.ID, c.Waiting, h.Mode)
 		return true
+	}
+	if s.held(c.ID) {
+		return true // what comes next is up to the scheduled job
 	}
 	if c.Back == nil || !h.FirstBoot {
 		return false

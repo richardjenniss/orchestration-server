@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os/exec"
@@ -61,7 +62,20 @@ const (
 // notices collects what the Summary shows at the top. s.view already covers a
 // problem with the network services and a server that can't save.
 func (s *Server) notices(st *State) []Notice {
-	return []Notice{}
+	out := []Notice{}
+	for _, r := range st.failedBackups() {
+		out = append(out, Notice{NoticeBad, "The last run of the schedule \"" + r.Name + "\" failed.", "#server/schedules"})
+	}
+	n := 0
+	for _, f := range st.Findings {
+		if f.State == proto.FoundOpen {
+			n++
+		}
+	}
+	if n > 0 {
+		out = append(out, Notice{NoticeBad, fmt.Sprintf("Virus scans found %d infected files that are still there.", n), "#server/virus"})
+	}
+	return append(out, s.healthNotices(st)...)
 }
 
 // services lists the units whose state the Summary shows.

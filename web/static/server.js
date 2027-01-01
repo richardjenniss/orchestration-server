@@ -5,6 +5,9 @@ import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { mailPage } from './mail.js';
+import { schedulePage } from './schedule.js';
+import { virusPage } from './virus.js';
+import { serverHealth } from './health.js';
 import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
 import { updatePanel, screenPanel } from './system.js';
@@ -128,6 +131,6 @@ const admin = {
 
 export const serverTabs = [
   { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
-  { id: 'network', name: 'Network', ...network }, { id: 'mail', name: 'Notifications', ...mailPage },
+  { id: 'network', name: 'Network', ...network }, { id: 'health', name: 'Health', ...serverHealth }, { id: 'schedules', name: 'Schedules', ...schedulePage }, { id: 'virus', name: 'Virus scan', ...virusPage }, { id: 'mail', name: 'Notifications', ...mailPage },
   { id: 'admin', name: 'Administration', ...admin },
 ];

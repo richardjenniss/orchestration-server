@@ -58,6 +58,15 @@ type State struct {
 	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
 	TimeZone string               `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
 
+	Schedules []*Schedule `json:"schedules,omitempty"`
+	Runs      []*Run      `json:"runs,omitempty"` // oldest first
+
+	HostHealth   *HealthRecord `json:"hostHealth,omitempty"`   // this server's own machine
+	HostFirmware *JobRecord    `json:"hostFirmware,omitempty"` // the last firmware that was installed on it
+
+	Findings    []*FoundFile `json:"findings,omitempty"`    // of virus scans
+	VirusAction string       `json:"virusAction,omitempty"` // what scans do by themselves, empty: report
+
 	Groups []*Group `json:"groups,omitempty"`
 
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
@@ -102,9 +111,12 @@ type Client struct {
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
 	Deploy        *Deploy          `json:"deploy,omitempty"`
-	Test          *JobRecord       `json:"test,omitempty"`    // the last hardware test
-	Backup        *JobRecord       `json:"backup,omitempty"`  // the last drive backup
-	Restore       *JobRecord       `json:"restore,omitempty"` // the last drive restore
+	Test          *JobRecord       `json:"test,omitempty"`        // the last hardware test
+	Backup        *JobRecord       `json:"backup,omitempty"`      // the last drive backup
+	Restore       *JobRecord       `json:"restore,omitempty"`     // the last drive restore
+	Scan          *JobRecord       `json:"scan,omitempty"`        // the last virus scan by ClamAV
+	FirmwareJob   *JobRecord       `json:"firmwareJob,omitempty"` // the last installation of firmware
+	Health        *HealthRecord    `json:"health,omitempty"`
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 	Waiting       *WaitingJob      `json:"waiting,omitempty"` // a backup or restore, until the PC has left Windows
 	Back          *WayBack         `json:"back,omitempty"`    // what it returns to after that
