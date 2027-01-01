@@ -13,7 +13,6 @@ sec|Wrong passwords count for 15 minutes|ResetLockoutCount|15|>=15
 sec|The Administrator account locks too|AllowAdministratorLockout|1
 # Lock screen and sign-in
 reg|The screen locks after 15 minutes|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|InactivityTimeoutSecs|D|900|1..900
-reg|The lock asks for the password right away|HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon|ScreenSaverGracePeriod|S|5|<=5
 reg|The PC asks for the password after sleep|HKLM\Software\Policies\Microsoft\Power\PowerSettings\0e796bdb-100d-47d6-a2d5-f7d2daa51f51|DCSettingIndex|D|1
 reg|The PC asks for the password after sleep|HKLM\Software\Policies\Microsoft\Power\PowerSettings\0e796bdb-100d-47d6-a2d5-f7d2daa51f51|ACSettingIndex|D|1
 reg|No network in standby|HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9|DCSettingIndex|D|0
@@ -29,7 +28,6 @@ reg|No choice of networks on the sign-in screen|HKLM\Software\Policies\Microsoft
 reg|No app notifications on the lock screen|HKLM\Software\Policies\Microsoft\Windows\System|DisableLockScreenAppNotifications|D|1
 reg|No pop-up notifications on the lock screen|USER\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications|NoToastApplicationNotificationOnLockScreen|D|1
 reg|No Spotlight on the lock screen|USER\Software\Policies\Microsoft\Windows\CloudContent|ConfigureWindowsSpotlight|D|2
-reg|No picture passwords|HKLM\SOFTWARE\Policies\Microsoft\Windows\System|BlockDomainPicturePassword|D|1
 reg|No simple PIN for domain accounts|HKLM\Software\Policies\Microsoft\Windows\System|AllowDomainPINLogon|D|0
 reg|No voice control above the lock screen|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy|LetAppsActivateWithVoiceAboveLock|D|2
 reg|Face recognition detects photos|HKLM\SOFTWARE\Policies\Microsoft\Biometrics\FacialFeatures|EnhancedAntiSpoofing|D|1

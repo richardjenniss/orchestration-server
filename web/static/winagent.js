@@ -102,9 +102,9 @@ async function showScript(b, checkOnly) {
 }
 
 const hardenHelp = {
-  harden: ['Changes about 300 settings of Windows 10 or 11 along the lines of CIS Level 1 for a stand-alone PC. Each result is listed with its old value.',
+  harden: ['Changes up to 270 settings of Windows 10 or 11 along the lines of CIS Level 1 for a stand-alone PC (version 5.0.1, Windows 11). Each result is listed with its old value.',
     'Left out: Secure Boot, BitLocker, TPM and Credential Guard, and what would stop this server\'s agent, winget or Windows Update. Passwords, lockout and the screen lock have their own command.',
-    'Afterwards, old file servers that don\'t sign their connections or need SMB 1 can\'t be reached, and a local account has no administrator rights over the network. Try it on one PC first.'],
+    'Afterwards the PC can\'t reach file servers that are older than SMB 3.1.1 or don\'t sign, finds no printers by mDNS, and needs a proxy typed in if the network has one. Try it on one PC first.'],
   'harden-signin': ['Passwords need 14 characters and change once a year, 5 wrong passwords lock an account for 15 minutes, and the screen locks after 15 minutes.',
     'Passwords that exist stay valid until they are changed. Picture passwords and automatic sign-in are turned off.'],
 };
@@ -181,7 +181,7 @@ function editPackage(p, refresh) {
       files.length > 1 ? [button('Up', () => move(i, -1), '', { disabled: i === 0, 'aria-label': `Move ${fileName(f.path)} up` }), button('Down', () => move(i, 1), '', { disabled: i === files.length - 1, 'aria-label': `Move ${fileName(f.path)} down` })] : null,
       button('Remove', () => { files.splice(i, 1); draw(); }, '', { 'aria-label': `Remove ${fileName(f.path)}` }))))) : null,
     !files.length || updates ? button(files.length ? 'Add another update' : 'Choose a file', add, files.length ? '' : 'primary') : null,
-    updates ? h('div', { class: 'hint' }, 'Some updates need older ones first. Put them all here, the oldest first. They are installed in this order, and the PC restarts once in the end.') : null].filter(Boolean));
+    updates ? h('div', { class: 'hint' }, 'Some updates need an older one first. Microsoft\'s update catalog then offers several files under Download. Put them all here, the oldest first. They are installed in this order, and the PC restarts once in the end.') : null].filter(Boolean));
     argRow.style.display = type.value === 'file' && (kind === 'msi' || kind === 'exe') ? '' : 'none';
     args.placeholder = kind === 'exe' ? '/S' : 'INSTALLDIR="C:\\App"';
     argHint.textContent = kind === 'exe' ? 'What makes this installer run without windows and questions. It depends on the installer, often /S, /silent or /quiet. Without it the installation can hang.'

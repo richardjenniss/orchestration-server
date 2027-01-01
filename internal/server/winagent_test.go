@@ -403,7 +403,7 @@ func TestBuiltinCommands(t *testing.T) {
 
 // The lists are read by a script on the PC, so mistakes would show up late.
 func TestHardeningLists(t *testing.T) {
-	kinds := map[string]int{"reg": 6, "reg?service": 6, "reg?msaccount": 6, "reg?onedrive": 6, "sec": 4, "right": 4, "deny": 4, "audit": 4, "svc": 3, "skip": 3}
+	kinds := map[string]int{"reg": 6, "reg?service": 6, "reg?msaccount": 6, "sec": 4, "right": 4, "deny": 4, "audit": 4, "svc": 3, "skip": 3}
 	where := map[string]string{}
 	for _, set := range []string{"main", "signin"} {
 		b, _ := hardenFiles.ReadFile("data/harden-" + set + ".txt")

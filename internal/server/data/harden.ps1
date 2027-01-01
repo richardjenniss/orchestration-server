@@ -1,7 +1,7 @@
 # The server puts three lines in front of this script: $Mode is check, apply or
 # undo, $Set names the list, and $Table is the list with one setting per line:
 #   reg|name|key|value|type|data|accepted data   (USER\... means every user)
-#   reg?service|..., reg?msaccount|..., reg?onedrive|...   only on a condition
+#   reg?service|..., reg?msaccount|...   only on a condition
 #   sec|name|policy|data|accepted data           passwords, lockout, accounts
 #   right|name|user right|accounts|accounts that may stay
 #   deny|name|user right|accounts that must be in it
@@ -278,18 +278,6 @@ function Skip-Reason($cond) {
         if ("$($u.PrincipalSource)" -eq 'MicrosoftAccount') { return 'Somebody uses a Microsoft account on this PC' }
       }
     }
-    'onedrive' {
-      foreach ($u in $users) {
-        $k = $hku.OpenSubKey("$($u.Root)\Software\Microsoft\OneDrive\Accounts")
-        if (-not $k) { continue }
-        try {
-          foreach ($n in $k.GetSubKeyNames()) {
-            $a = $k.OpenSubKey($n)
-            try { if ($a.GetValue('UserFolder')) { return 'Somebody uses OneDrive on this PC' } } finally { $a.Close() }
-          }
-        } finally { $k.Close() }
-      }
-    }
   }
 }
 
@@ -354,7 +342,7 @@ function Harden {
     $name = $f[1]
     if (-not $order.Contains($name)) { [void]$order.Add($name) }
     if ($kind -eq 'skip') { $skipped[$name] = $f[2]; continue }
-    if ($cond -eq 'msaccount' -or $cond -eq 'onedrive') {
+    if ($cond -eq 'msaccount') {
       if (-not $asked.ContainsKey($cond)) { $asked[$cond] = Skip-Reason $cond }
       if ($asked[$cond]) { $skipped[$name] = $asked[$cond]; continue }
     }

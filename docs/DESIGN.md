@@ -232,7 +232,11 @@ may not be copied into a product, so names and texts are our own, and nothing cl
 - Left out on purpose, and listed so in each result: Secure Boot, TPM, Credential Guard, BitLocker, turning winget or
   optional updates off, the proxy discovery service, encryption for every file share, and new names for the built-in
   accounts.
-- Left alone if they are in use: optional services such as SSH or the web server, OneDrive and Microsoft accounts.
+- Left alone if they are in use: optional services such as SSH or the web server, and Microsoft accounts.
+
+The choice of settings was compared with the titles of the CIS benchmark for stand-alone Windows 11, version 5.0.1, Level 1
+([list at Tenable](https://www.tenable.com/audits/CIS_Microsoft_Windows_11_Stand-alone_v5.0.1_L1)). That version has no
+settings for Microsoft Defender Antivirus, so these lists have none either.
 
 ## GLPI
 

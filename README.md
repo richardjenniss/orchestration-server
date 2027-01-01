@@ -55,8 +55,8 @@ updates and run your own PowerShell commands. Jobs for a PC that is off wait unt
 
 winget packages and Windows Update need the internet, so set a router under **Network** first. A package can also be a
 **file from a storage**: a downloaded Windows update (`.msu`, `.cab`) or an installer (`.msi`, `.exe`). The PC loads it
-from this server, so a big update is downloaded from Microsoft only once. Put updates that need each other into one
-package, the oldest first. For an `.exe` you type the option that makes it silent, such as `/S`.
+from this server, so a big update is downloaded from Microsoft only once. If Microsoft's
+update catalog offers several files for one update, put them all into one package, the oldest first. For an `.exe` you type the option that makes it silent, such as `/S`.
 
 The step **Updates and software** of the Windows wizard installs update files, then Windows updates (with optional
 updates and drivers if you want them), then a package list, all by itself once Windows is ready.
@@ -86,7 +86,7 @@ by the Center for Internet Security, and are no proof of compliance.
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
 | Software | winget packages, files from a storage (`.msu`, `.cab`, `.msi`, `.exe`) and package lists, installed silently on one or more PCs, with a result for each package. |
-| Hardening | Ready-made commands that check, apply and undo about 300 Windows settings along the lines of CIS Level 1. |
+| Hardening | Ready-made commands that check, apply and undo up to 270 Windows settings along the lines of CIS Level 1. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
 | GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
