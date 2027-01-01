@@ -44,6 +44,9 @@ func builtin(id string) *BuiltinCommand {
 // builtinScript puts the PowerShell of a command together, or returns "" if
 // there is no such command.
 func builtinScript(id string, checkOnly bool) string {
+	if id == virtioJob {
+		return virtioScript
+	}
 	b := builtin(id)
 	if b == nil {
 		return defenderBuiltin(id)

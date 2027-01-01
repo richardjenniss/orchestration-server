@@ -45,6 +45,7 @@ func readWIM(r io.ReaderAt) ([]unattend.Image, error) {
 			Windows struct {
 				Arch      int      `xml:"ARCH"`
 				Edition   string   `xml:"EDITIONID"`
+				Type      string   `xml:"INSTALLATIONTYPE"`
 				Languages []string `xml:"LANGUAGES>LANGUAGE"`
 				Default   string   `xml:"LANGUAGES>DEFAULT"`
 				Build     string   `xml:"VERSION>BUILD"`
@@ -58,7 +59,7 @@ func readWIM(r io.ReaderAt) ([]unattend.Image, error) {
 	out := []unattend.Image{}
 	for _, x := range d.Images {
 		i := unattend.Image{Index: x.Index, Name: x.Display, Edition: x.Windows.Edition, Build: x.Windows.Build, Bytes: x.Bytes,
-			Arch: map[int]string{0: "x86", 9: "x64", 12: "arm64"}[x.Windows.Arch], Languages: []string{}}
+			Arch: map[int]string{0: "x86", 9: "x64", 12: "arm64"}[x.Windows.Arch], Languages: []string{}, Core: strings.EqualFold(x.Windows.Type, "Server Core")}
 		if i.Name == "" {
 			i.Name = x.Name
 		}

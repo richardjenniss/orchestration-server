@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/winserver"
 )
 
 //go:embed data
@@ -73,6 +74,10 @@ type Options struct {
 	NumLock      string   `json:"numLock"`      // default, on or off
 	CapsLock     string   `json:"capsLock"`     // default or ignore
 
+	VirtIO  bool        `json:"virtio"`          // add the VirtIO drivers, for running this Windows in a VM
+	Pause   bool        `json:"pauseForDrivers"` // wait for the administrator before the drive is erased
+	Drivers []DriverSet `json:"drivers"`
+
 	Tweaks  []string `json:"tweaks"`
 	Remove  []string `json:"remove"` // apps
 	Scripts []Script `json:"scripts"`
@@ -80,6 +85,9 @@ type Options struct {
 	Software    string   `json:"software"`    // package list that the server installs in the end
 	UpdateFiles []string `json:"updateFiles"` // packages with updates from a storage, installed first
 	Updates     Updates  `json:"updates"`
+
+	// Server is what a Windows Server gets on top. Nil for other editions.
+	Server *winserver.Options `json:"server,omitempty"`
 }
 
 // Updates is what the server installs from Windows Update before the software.
@@ -87,6 +95,34 @@ type Updates struct {
 	Install  bool `json:"install"`
 	Optional bool `json:"optional"`
 	Drivers  bool `json:"drivers"`
+}
+
+// DriverSet is an ISO with drivers and the folders to take from it.
+type DriverSet struct {
+	ISO     *proto.ISORef `json:"iso"`
+	Folders []string      `json:"folders"` // none means all drivers on the ISO
+}
+
+// CheckDrivers checks a choice of drivers.
+func CheckDrivers(l []DriverSet) error {
+	if len(l) > 5 {
+		return errors.New("at most five ISOs with drivers are supported")
+	}
+	for i := range l {
+		d := &l[i]
+		if d.ISO == nil || d.ISO.Storage == "" || !fs.ValidPath(d.ISO.Path) || d.ISO.Path == "." {
+			return errors.New("choose the ISO with the drivers")
+		}
+		if d.Folders == nil {
+			d.Folders = []string{}
+		}
+		for _, f := range d.Folders {
+			if !fs.ValidPath(f) {
+				return errors.New("a folder with drivers has an unusable name")
+			}
+		}
+	}
+	return nil
 }
 
 // Image is one edition inside an ISO.
@@ -98,6 +134,7 @@ type Image struct {
 	Arch      string   `json:"arch"`
 	Languages []string `json:"languages"`
 	Bytes     uint64   `json:"bytes"`
+	Core      bool     `json:"core,omitempty"` // a server without a desktop
 }
 
 type Locale struct {
@@ -145,8 +182,17 @@ func Defaults() Options {
 		LockoutMode: "default", LockoutTries: 10, LockoutMin: 10,
 		Privacy: "off", Wifi: Wifi{Mode: "skip", Security: "wpa2"},
 		Hidden: "hide", Search: "box", Effects: "default", Theme: Theme{Transparency: true, Accent: "#0078d4"},
-		NumLock: "default", CapsLock: "default", Tweaks: []string{}, Remove: []string{}, Scripts: []Script{}, UpdateFiles: []string{},
+		VirtIO: true, Drivers: []DriverSet{}, NumLock: "default", CapsLock: "default", Tweaks: []string{}, Remove: []string{}, Scripts: []Script{}, UpdateFiles: []string{},
 	}
+}
+
+// ServerDefaults is where a new answer file for a Windows Server starts.
+func ServerDefaults() Options {
+	o := Defaults()
+	o.KeyMode, o.SkipNetCheck = "none", false
+	o.Accounts, o.Logon = []Account{}, "administrator"
+	o.Server = &winserver.Options{Tools: true, Features: []string{}}
+	return o
 }
 
 // ---- catalog ----
@@ -188,6 +234,10 @@ type catalog struct {
 	Apps     []app   `json:"apps"`
 	Tweaks   []tweak `json:"tweaks"`
 	Defaults Options `json:"defaults"`
+
+	ServerDefaults Options             `json:"serverDefaults"`
+	ServerTweaks   []string            `json:"serverTweaks"`
+	Features       []winserver.Feature `json:"features"`
 }
 
 var cat = func() *catalog {
@@ -196,6 +246,7 @@ var cat = func() *catalog {
 		panic(err)
 	}
 	c.Tweaks, c.Defaults = tweaks, Defaults()
+	c.ServerDefaults, c.ServerTweaks, c.Features = ServerDefaults(), serverTweaks, winserver.Features()
 	return c
 }()
 
@@ -269,6 +320,13 @@ func (o *Options) Validate() error {
 			return errors.New("choose a keyboard")
 		}
 	}
+	if o.IsServer() {
+		if err := o.validateServer(); err != nil {
+			return err
+		}
+	} else if o.Server != nil {
+		return errors.New("this answer file is for a Windows Server. Choose an ISO with one, or make a new answer file")
+	}
 	byID := func(n named) string { return n.ID }
 	if err := known("the country", []string{o.Country}, cat.Countries, byID); err != nil {
 		return err
@@ -306,6 +364,12 @@ func (o *Options) Validate() error {
 	}
 	if o.RecoveryMB != 0 && (o.RecoveryMB < 500 || o.RecoveryMB > 100000) {
 		return errors.New("the recovery partition must have at least 500 MB")
+	}
+	if o.Drivers == nil {
+		o.Drivers = []DriverSet{}
+	}
+	if err := CheckDrivers(o.Drivers); err != nil {
+		return err
 	}
 	if err := o.validateAccounts(); err != nil {
 		return err
@@ -363,6 +427,41 @@ func (o *Options) Validate() error {
 	}
 	if o.Scripts == nil {
 		o.Scripts = []Script{}
+	}
+	return nil
+}
+
+// IsServer says whether the chosen edition is a Windows Server.
+func (o *Options) IsServer() bool { return strings.HasPrefix(o.Image.Edition, "Server") }
+
+// serverTweaks are the settings that make sense on a server.
+var serverTweaks = []string{"showExtensions", "remoteDesktop", "longPaths", "noUpdateRestart", "noWpbt", "noDeviceEncryption", "auditProcesses"}
+
+// validateServer leaves out what only belongs to a PC for people.
+func (o *Options) validateServer() error {
+	d := ServerDefaults()
+	if o.Server == nil {
+		o.Server = d.Server
+	}
+	if o.KeyMode == "firmware" {
+		o.KeyMode = "none"
+	}
+	o.AccountMode, o.Accounts, o.Logon, o.SkipNetCheck = "local", []Account{}, "administrator", false
+	o.Privacy, o.Wifi, o.Hidden, o.Search, o.Effects, o.Theme, o.Wallpaper = d.Privacy, d.Wifi, d.Hidden, d.Search, d.Effects, d.Theme, ""
+	o.DesktopIcons, o.StartFolders, o.NumLock, o.CapsLock, o.Remove = nil, nil, d.NumLock, d.CapsLock, []string{}
+	for _, t := range o.Tweaks {
+		if !slices.Contains(serverTweaks, t) {
+			return fmt.Errorf("the setting %q is not for servers", t)
+		}
+	}
+	if !winserver.StrongPassword(o.AdminPassword) {
+		return errors.New("the Administrator password needs at least 8 characters, and three of these: capitals, small letters, digits, and other characters")
+	}
+	if err := o.Server.Validate(); err != nil {
+		return err
+	}
+	if o.Image.Core && o.Server.RDS != nil {
+		return errors.New("Server Core can't be a Remote Desktop host. Choose an edition with a desktop")
 	}
 	return nil
 }

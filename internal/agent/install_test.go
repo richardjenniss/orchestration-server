@@ -36,3 +36,12 @@ func TestNewBootEntry(t *testing.T) {
 		t.Error(m)
 	}
 }
+
+func TestDriverLog(t *testing.T) {
+	added, failed := driverLog("Deployment Image Servicing and Management tool\r\nVersion: 10.0\r\n\r\nFound 2 driver package(s) to install.\r\n" +
+		"Installing 1 of 2 - E:\\drivers\\0\\viostor.inf: The driver package was successfully installed.\r\n" +
+		"Installing 2 of 2 - E:\\drivers\\more\\0\\bad.inf: Error - An error occurred. The driver package could not be installed.\r\n")
+	if added != 1 || len(failed) != 1 || failed[0] != "bad.inf" {
+		t.Error(added, failed)
+	}
+}

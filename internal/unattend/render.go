@@ -19,6 +19,8 @@ type Target struct {
 	Marker     string // written to the new Windows once everything is copied
 	ReportURL  string // called at the first sign-in
 	Agent      string // configuration of the Windows agent, which is on the same medium
+	Drivers    bool   // drivers are on the same medium
+	Pause      bool   // wait for the continue file before the drive is erased
 	AskDisk    bool   // ask which drive to erase, instead of taking the only one
 }
 
@@ -155,6 +157,15 @@ func runSynchronous(commands []string) string {
 
 const extractCommand = `powershell.exe -WindowStyle "Normal" -NoProfile -Command "$xml = [xml]::new(); $xml.Load('C:\Windows\Panther\unattend.xml'); $sb = [scriptblock]::Create( $xml.unattend.Extensions.ExtractScript ); Invoke-Command -ScriptBlock $sb -ArgumentList $xml;"`
 
+// publicKeys are the ones that Microsoft publishes for Windows Server 2025 in
+// companies with their own activation server. They activate nothing by
+// themselves, but without a key a server stops and asks for one.
+// https://learn.microsoft.com/en-us/windows-server/get-started/kms-client-activation-keys
+var publicKeys = map[string]string{
+	"ServerStandard":   "TVRH6-WHNXV-R9WG3-9XRFY-MY832",
+	"ServerDatacenter": "D764K-2NDRG-47T6Q-P8T8W-YP6DF",
+}
+
 // maxCommand is how long Setup allows a command to be.
 const maxCommand = 259
 
@@ -209,6 +220,8 @@ func Render(o *Options, t Target) ([]byte, error) {
 	}
 	if o.KeyMode == "own" {
 		shell += el("ProductKey", o.Key)
+	} else if k := publicKeys[o.Image.Edition]; k != "" && strings.HasPrefix(o.Image.Build, "26100") {
+		shell += el("ProductKey", k)
 	}
 	if o.TimeZone != "" {
 		shell += el("TimeZone", o.TimeZone)
@@ -639,6 +652,18 @@ echo:
 set "TARGET_DISK="
 set /p "TARGET_DISK=Number of the disk to ERASE and install Windows on: " || goto :choice`)
 	}
+	if t.Pause {
+		add(`call :print "Setup is paused. Nothing has been erased yet."
+echo:Choose drivers in the web interface of the orchestration server,
+echo:on the Windows page of this client, and press Continue there.
+echo:
+echo:Shift+F10 opens a command prompt.
+:wait
+ping.exe -n 4 127.0.0.1 >nul
+set "GO="
+for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\` + proto.ContinueFile + ` set "GO=1"
+if not defined GO goto :wait`)
+	}
 	for _, gpt := range []bool{true, false} {
 		name := map[bool]string{true: "GPT", false: "MBR"}[gpt]
 		l = append(l, `>X:\`+name+`.txt (`)
@@ -660,6 +685,24 @@ call :print "Copying Windows to the drive"`)
 bcdboot.exe W:\Windows /s S: || call :fail "The drive could not be made bootable."`)
 	if o.RecoveryMB == 0 {
 		add(`del W:\Windows\System32\Recovery\winre.wim`)
+	}
+	if t.Drivers || t.Pause {
+		// A driver that Windows refuses is reported, and doesn't stop the installation.
+		add(`mkdir W:\Windows\Panther
+mkdir W:\orch-tmp
+set "DRIVERS="
+for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\` + proto.DriverDir + ` set "DRIVERS=%%d:\` + proto.DriverDir + `"
+if not defined DRIVERS goto :nodrivers
+call :print "Adding drivers"
+set "LOG=W:\` + strings.ReplaceAll(proto.DriverLog, "/", `\`) + `"
+dism.exe /English /Image:W:\ /ScratchDir:W:\orch-tmp /Add-Driver /Driver:%DRIVERS% /Recurse >%LOG%
+type %LOG%
+:nodrivers
+rmdir /s /q W:\orch-tmp`)
+	}
+	if o.Server != nil && slices.Contains(o.Server.Features, "NET-Framework-Core") {
+		// Windows doesn't bring these files along, and would look for them on the internet.
+		add(`for %%d in (C D E F G H I J K L M N O P Q T U V Y Z) do if exist %%d:\sources\sxs\*.cab robocopy %%d:\sources\sxs W:\Windows\Setup\orch-sxs *netfx3*.cab >nul`)
 	}
 	add(`mkdir W:\Windows\Panther
 copy %XML_FILE% W:\Windows\Panther\unattend.xml || call :fail "The answer file could not be copied."`)

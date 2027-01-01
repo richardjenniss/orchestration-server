@@ -38,10 +38,12 @@ type State struct {
 	Settings  Settings   `json:"settings"`
 	Clients   []*Client  `json:"clients"`
 	Storages  []*Storage `json:"storages"`
-	NextID    int        `json:"nextId"`
-	Answers   []*Answer  `json:"answers,omitempty"` // for Windows Setup
-	WinKey    string     `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
-	Software  *Software  `json:"software,omitempty"`
+	// Domains are Windows domains that our DNS server forwards to their own.
+	Domains  []domainServer `json:"domains,omitempty"`
+	NextID   int            `json:"nextId"`
+	Answers  []*Answer      `json:"answers,omitempty"` // for Windows Setup
+	WinKey   string         `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
+	Software *Software      `json:"software,omitempty"`
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 

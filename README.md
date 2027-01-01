@@ -34,6 +34,20 @@ To install Windows on a client's own drive instead:
    privacy, looks, apps to remove, your own scripts and more.
 3. Open **Windows** on the client, choose the answer file and the drive, and confirm. **The drive is erased.**
 
+The wizard can include the **VirtIO drivers**, which the server downloads, so that the same Windows also runs in the
+client's VM with fast VirtIO drives. It can add drivers from other ISO files, or **pause before the drive is erased** so
+that you choose them then. A client with an Intel RST or VMD storage controller needs this.
+
+**Windows Server 2025** has a wizard of its own: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
+Active Directory (a new domain, an extra domain controller, or a member), and roles with their settings: certificate
+authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Remote Desktop. Every other role and feature
+can be ticked in a list. You can add and remove roles later on the client's **Windows** page. An installation can run on
+the machine itself or in the client's VM.
+
+To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's **Windows**
+page. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
+hand in the VM, add a second CD/DVD drive with the `virtio-win` ISO and use **Load driver** in Windows Setup.
+
 The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
 **Download** in the list of answer files gives you the `autounattend.xml` for use on other installation media.
 That copy asks which drive to erase.

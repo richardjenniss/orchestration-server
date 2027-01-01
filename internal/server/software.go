@@ -317,6 +317,7 @@ func (r *winRequest) job(sw *Software) (string, proto.WinJob, error) {
 
 func (s *Server) softwareRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
+	s.domainRoutes(mux)
 	mux.HandleFunc("GET /api/windows/agent", func(w http.ResponseWriter, r *http.Request) {
 		b, err := s.winSetup()
 		if err != nil {

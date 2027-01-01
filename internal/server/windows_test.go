@@ -48,7 +48,7 @@ func windowsServer(t *testing.T) *Server {
 	o := unattend.Defaults()
 	o.ISO = &proto.ISORef{Storage: "s00000001", Path: "win.iso"}
 	o.Image = unattend.Image{Index: 6, Name: "Windows 11 Pro", Arch: "x64", Languages: []string{"en-US"}}
-	o.Accounts[0].Password = "hunter22"
+	o.Accounts[0].Password, o.VirtIO = "hunter22", false
 	if err := s.store.Update(func(st *State) error {
 		reg(t, st, h, "")
 		st.Storages = []*Storage{{ID: "s00000001", Name: "x", Kind: "nfs", Server: "nas", Share: "/iso"}}
