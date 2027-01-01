@@ -26,7 +26,7 @@ func fromServer(r *http.Request) bool {
 // viewOnlyPaths are what a screen that nobody uses may go on to read, when it
 // shows the clients' screens or the network map. A path that ends with a slash
 // stands for everything below it.
-var viewOnlyPaths = []string{"/api/state", "/api/session", "/api/logout", "/api/screens/", "/api/network/map"}
+var viewOnlyPaths = []string{"/api/state", "/api/session", "/api/logout", "/api/screens/", "/api/network/map", "/api/network/history"}
 
 func viewOnly(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.URL.Path != "/api/logout" {

@@ -317,6 +317,7 @@ type stateView struct {
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
 	Groups     []*Group         `json:"groups"`
+	Bulk       []*bulkRun       `json:"bulk"`
 }
 
 func memInfo() map[string]uint64 {
@@ -373,7 +374,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...)}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -541,6 +542,7 @@ func (s *Server) api() http.Handler {
 	s.linuxRoutes(mux)
 	s.glpiRoutes(mux)
 	s.groupRoutes(mux)
+	s.bulkRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
@@ -691,6 +693,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		Orchestration *string         `json:"orchestration"`
 		DNS           *proto.DNS      `json:"dns"`
 		VM            *proto.VMConfig `json:"vm"`
+		MainDrive     *string         `json:"mainDrive"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -720,6 +723,12 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			}
 			c.Orchestration, c.Next = *in.Orchestration, nil
 			what = append(what, "Boot choice set to "+c.choiceName(c.Orchestration))
+		}
+		if in.MainDrive != nil {
+			if err := c.setMainDrive(*in.MainDrive); err != nil {
+				return err
+			}
+			what = append(what, "Main local drive changed")
 		}
 		if in.DNS != nil {
 			in.DNS.Search = strings.ToLower(strings.Trim(in.DNS.Search, ". "))

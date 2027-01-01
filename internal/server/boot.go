@@ -641,6 +641,10 @@ type bootView struct {
 	Choices  []bootChoice `json:"choices"`
 	Wake     bool         `json:"wake"` // an adapter supports Wake-on-LAN
 
+	MainDrive string `json:"mainDrive"` // as it was set
+	Main      string `json:"main"`      // name of the one that counts now
+	MainError string `json:"mainError"`
+
 	Back      string `json:"back"`      // what it returns to after a backup or restore that starts from Windows
 	Returning bool   `json:"returning"` // it does so after the current one
 	Stays     bool   `json:"stays"`     // it does not, because a restore was not finished
@@ -648,6 +652,12 @@ type bootView struct {
 
 func (c *Client) bootView(a *agentConn) bootView {
 	v := bootView{Name: c.choiceName(c.Orchestration), Local: c.startsLocally(), Last: c.LastStart, Choices: c.bootChoices()}
+	v.MainDrive = c.MainDrive
+	if m, err := c.mainLocal(); err != nil {
+		v.MainError = err.Error()
+	} else {
+		v.Main = c.choiceName(m)
+	}
 	if c.Next != nil {
 		v.Next, v.HasNext = c.choiceName(c.Next.Choice), true
 	}

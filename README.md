@@ -92,6 +92,7 @@ by the Center for Internet Security, and are no proof of compliance.
 | Boot files | One per client in the TFTP directory, `clients/uuid-….ipxe`, or `clients/mac-….ipxe` for machines without a usable UUID. |
 | New clients | Start the QEMU hypervisor and report their hardware. |
 | Groups | Named sets of clients, such as a classroom, made under **Clients**. A client can be in several. Wherever you choose clients, one click chooses a group. |
+| Many clients at once | Tick clients or a group under **Clients** and press **Command**: choose what they boot, such as each client's own system, for the next or every start. Or restart, shut down, turn on, start or stop the VMs. You see a summary first, then a result per client with **Retry failed**. |
 | Hardware list | Everything Linux finds on a client, and the Windows product key built into the PC, if it has one. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
