@@ -271,7 +271,18 @@ func TestLinuxProfiles(t *testing.T) {
 	if l.Profile != id || l.Address != "10.77.0.20" || l.PasswordHash != hash || l.User != "sysadm" {
 		t.Errorf("%+v", l)
 	}
+	fakeKea(t, s, func(string, map[string]any) string { return `{"result":0,"arguments":{"leases":[]}}` })
+	// Fixed addresses and the ones that DHCP keeps for a machine don't collide.
+	keep := func(address string) int {
+		return do(t, api, "PUT", "/api/network/reservations/02:00:00:00:00:99", `{"address":"`+address+`"}`).Code
+	}
+	if keep("10.77.0.20") < 400 || keep("10.77.0.21") != 200 {
+		t.Error("DHCP keeps the fixed address of a client for another machine, or refuses a free one")
+	}
 	do(t, api, "DELETE", "/api/clients/100/deploy", "")
+	if install("10.77.0.21") < 400 {
+		t.Error("the address is kept for another machine")
+	}
 	if p := s.store.Get().linuxProfile(id); p.PasswordHash != hash || p.GrubPassword == "" {
 		t.Error("canceling emptied the profile")
 	}

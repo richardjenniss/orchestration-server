@@ -123,6 +123,11 @@ func debPackages(names []string) (out []proto.WinPackage) {
 	return
 }
 
+// hasFixed says whether Linux on this client was installed with this address.
+func (c *Client) hasFixed(address string) bool {
+	return c.Deploy.linux() && (c.Deploy.active() || c.Deploy.installed()) && c.Deploy.Linux.Address == address
+}
+
 // fixedAddress checks the address that one client gets.
 func (s *State) fixedAddress(c *Client, fixed bool, address string) (string, error) {
 	if !fixed {
@@ -147,8 +152,13 @@ func (s *State) fixedAddress(c *Client, fixed bool, address string) (string, err
 	if x := a.String(); x == s.Settings.IP() || x == s.Settings.Router || x == s.Settings.DNS2 {
 		return "", fmt.Errorf("the address %s is taken by this server, the router or the secondary DNS server", a)
 	}
+	for _, r := range s.Reservations {
+		if r.Address == a.String() && !slices.Contains(c.MACs, r.MAC) {
+			return "", fmt.Errorf("the address %s is kept for another machine, under Network, DHCP", a)
+		}
+	}
 	for _, x := range s.Clients {
-		if x.ID != c.ID && (x.LastIP == a.String() || x.Deploy.linux() && (x.Deploy.active() || x.Deploy.installed()) && x.Deploy.Linux.Address == a.String()) {
+		if x.ID != c.ID && (x.LastIP == a.String() || x.hasFixed(a.String())) {
 			return "", fmt.Errorf("the address %s already belongs to %s", a, x.Name)
 		}
 	}
