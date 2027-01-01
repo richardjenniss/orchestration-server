@@ -2,7 +2,7 @@
 import { h, api, toast, sentence, when, button, panel, table, field, number, select, check, form, modal } from './ui.js';
 import { label, count } from './groups.js';
 
-const actions = [['boot', 'Choose what they boot'], ['restart', 'Restart'], ['poweroff', 'Shut down'], ['wake', 'Turn on (Wake-on-LAN)'], ['vm-start', 'Start VM'], ['deploy', 'Start a VM profile'], ['vm-shutdown', 'Shut down VM'], ['vm-stop', 'Stop VM, like pulling the plug']];
+const actions = [['boot', 'Choose what they boot'], ['restart', 'Restart'], ['poweroff', 'Shut down'], ['wake', 'Turn on (Wake-on-LAN)'], ['vm-start', 'Start VM'], ['deploy', 'Deploy a VM profile'], ['vm-shutdown', 'Shut down VM'], ['vm-stop', 'Stop VM, like pulling the plug']];
 const risky = { 'vm-stop': true, poweroff: true, restart: true };
 // What every client can have. Single drives differ from client to client.
 const bootChoices = s => [['local', 'Its own system, from its main local drive'], ['qemu-hypervisor', 'QEMU hypervisor'],
