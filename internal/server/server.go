@@ -48,20 +48,21 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	ctx     context.Context
-	store   *Store
-	hub     *hub
-	sys     *System
-	storage *storageManager
-	events  *eventLog
-	auth    *sessions
-	shares  smbShares
-	win     winHub
-	host    *hostMonitor
-	install *progress // an installation or an update of the server itself
-	relMu   sync.Mutex
-	latest  *release
+	cfg         Config
+	ctx         context.Context
+	store       *Store
+	hub         *hub
+	sys         *System
+	storage     *storageManager
+	events      *eventLog
+	auth        *sessions
+	shares      smbShares
+	win         winHub
+	host        *hostMonitor
+	puttingBack sync.Map  // versions of root images, see startPutBack
+	install     *progress // an installation or an update of the server itself
+	relMu       sync.Mutex
+	latest      *release
 
 	applyKick chan struct{}
 	applyMu   sync.Mutex

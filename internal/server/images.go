@@ -942,6 +942,7 @@ func (s *Server) poolViews(st *State) []poolView {
 }
 
 func (s *Server) imageRoutes(mux *http.ServeMux) {
+	s.imageBackupRoutes(mux)
 	ok := map[string]bool{"ok": true}
 	fail := func(w http.ResponseWriter, err error) { httpError(w, http.StatusConflict, err) }
 	mux.HandleFunc("POST /api/images", func(w http.ResponseWriter, r *http.Request) {

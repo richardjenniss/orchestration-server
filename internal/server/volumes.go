@@ -218,33 +218,11 @@ func (s *Server) dropVolume(place, file string, image bool) error {
 
 // rbd runs Ceph's own tool with the login of a connection.
 func (s *Server) rbd(x *Connection, args ...string) (string, error) {
-	d, err := x.check(&Client{ID: 1, Name: "server", StorageKey: "server"}) // only the image can have a placeholder
+	a, done, err := s.rbdLogin(x)
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", "ceph-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(dir)
-	auth := "none"
-	if d.Password != "" {
-		auth = "cephx"
-	}
-	conf := fmt.Sprintf("[global]\nmon_host = %s\nauth_client_required = %s\nkeyring = /dev/null\nlog_to_stderr = false\nrados_mon_op_timeout = 20\nrados_osd_op_timeout = 60\nclient_mount_timeout = 20\n", strings.Join(d.Hosts, ","), auth)
-	if err := os.WriteFile(dir+"/conf", []byte(conf), 0o600); err != nil {
-		return "", err
-	}
-	a := []string{"--conf", dir + "/conf", "--id", cmp.Or(d.User, "admin"), "--pool", d.Pool}
-	if d.Namespace != "" {
-		a = append(a, "--namespace", d.Namespace)
-	}
-	if d.Password != "" {
-		if err := os.WriteFile(dir+"/key", []byte(d.Password), 0o600); err != nil {
-			return "", err
-		}
-		a = append(a, "--keyfile", dir+"/key")
-	}
+	defer done()
 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "rbd", append(a, args...)...)
@@ -259,6 +237,43 @@ func (s *Server) rbd(x *Connection, args ...string) (string, error) {
 		return "", fmt.Errorf("Ceph refused it: %s", l[len(l)-1])
 	}
 	return string(out), nil
+}
+
+// rbdLogin returns the first arguments of rbd. They work until done is called.
+func (s *Server) rbdLogin(x *Connection) (args []string, done func(), err error) {
+	d, err := x.check(&Client{ID: 1, Name: "server", StorageKey: "server"}) // only the image can have a placeholder
+	if err != nil {
+		return nil, nil, err
+	}
+	dir, err := os.MkdirTemp("", "ceph-")
+	if err != nil {
+		return nil, nil, err
+	}
+	done = func() { os.RemoveAll(dir) }
+	defer func() {
+		if err != nil {
+			done()
+		}
+	}()
+	auth := "none"
+	if d.Password != "" {
+		auth = "cephx"
+	}
+	conf := fmt.Sprintf("[global]\nmon_host = %s\nauth_client_required = %s\nkeyring = /dev/null\nlog_to_stderr = false\nrados_mon_op_timeout = 20\nrados_osd_op_timeout = 60\nclient_mount_timeout = 20\n", strings.Join(d.Hosts, ","), auth)
+	if err := os.WriteFile(dir+"/conf", []byte(conf), 0o600); err != nil {
+		return nil, nil, err
+	}
+	a := []string{"--conf", dir + "/conf", "--id", cmp.Or(d.User, "admin"), "--pool", d.Pool}
+	if d.Namespace != "" {
+		a = append(a, "--namespace", d.Namespace)
+	}
+	if d.Password != "" {
+		if err := os.WriteFile(dir+"/key", []byte(d.Password), 0o600); err != nil {
+			return nil, nil, err
+		}
+		a = append(a, "--keyfile", dir+"/key")
+	}
+	return a, done, nil
 }
 
 // planVolume says how a client reaches a volume.

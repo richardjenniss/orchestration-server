@@ -563,6 +563,11 @@ network in the clear. The kernel offers a volume only once, so a client that rea
 When the pool is full, writes fail at once and the VMs halt, instead of losing data. The server reads the use every 15 seconds,
 writes an email, and refuses new copies from 90%.
 
+**Backups.** A schedule of the kind `images` copies each finished version once, because it never changes, and only checks that
+copy later (`imagebackup.go`). The server reads the image itself: with `qemu-img` into a VHDX file, and from Ceph as a compressed
+stream. **Put back** makes a lost volume again under its old name, so the copies that build on it work again. It refuses while the
+volume is there, and gives the new one its name only when it is complete.
+
 **Deploying to many.** The wizard saves a VM profile and runs the command "deploy" on the chosen clients. It works like the
 other commands for many clients. With "new clients", a computer that the server has never seen gets the profile when it signs up.
 
