@@ -31,6 +31,7 @@ type WinPC struct {
 	LastSeen time.Time    `json:"lastSeen"`
 	Linux    bool         `json:"linux,omitempty"`    // it is a Linux that this server installed
 	VirtIO   bool         `json:"virtio,omitempty"`   // it can start from a VirtIO drive
+	VM       string       `json:"vm,omitempty"`       // UUID of the client's VM that it ran in last
 	Features []string     `json:"features,omitempty"` // that a server had last
 	Setup    *ServerSetup `json:"setup,omitempty"`    // what a server still gets
 	Jobs     []*WinRecord `json:"jobs"`               // oldest first
@@ -216,16 +217,28 @@ func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, erro
 	}
 	p := c.Windows
 	p.Linux = h.Linux
+	if r := c.vmByUUID(h.UUID); r != nil && r.Config.UUID != p.VM {
+		p.VM, p.VirtIO = r.Config.UUID, false // it tells in a moment whether it has the drivers
+	}
 	p.Hostname, p.OS, p.Version, p.IP, p.LastSeen = clip(h.Hostname, 64), clip(h.OS, 200), clip(h.Version, 64), ip, time.Now()
 	return c, created, nil
 }
 
-// vmClient finds the client whose VM has this UUID: somebody installed that
+func (c *Client) vmByUUID(uuid string) *vmRef {
+	for _, r := range c.vms() {
+		if r.Config.UUID != "" && strings.EqualFold(r.Config.UUID, uuid) {
+			return &r
+		}
+	}
+	return nil
+}
+
+// vmClient finds the client one of whose VMs has this UUID: somebody installed that
 // system inside the VM, and set up the agent there.
 func vmClient(st *State, uuid string) *Client {
 	if usableUUID(uuid) {
 		for _, c := range st.Clients {
-			if strings.EqualFold(c.VM.UUID, uuid) {
+			if c.vmByUUID(uuid) != nil {
 				return c
 			}
 		}
@@ -939,6 +952,7 @@ type winView struct {
 	IP       string           `json:"ip"`
 	LastSeen time.Time        `json:"lastSeen"`
 	VirtIO   bool             `json:"virtio"`
+	VMID     string           `json:"vmId"`     // the VM that it belongs to
 	Server   bool             `json:"server"`   // it is a Windows Server
 	Setup    bool             `json:"setup"`    // and still gets its roles
 	Features []string         `json:"features"` // that it had last
@@ -966,7 +980,7 @@ func (s *Server) winView(c *Client) *winView {
 		return nil // prepared for an installation, but never connected
 	}
 	conn := s.win.get(c.ID)
-	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, Jobs: []winJobView{}}
+	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, VMID: c.windowsVM().ID, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, Jobs: []winJobView{}}
 	if conn != nil {
 		if st := conn.last(); st != nil {
 			x := *st

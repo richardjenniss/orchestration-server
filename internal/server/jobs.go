@@ -235,6 +235,7 @@ func (s *Server) updateInventory(id int, inv *proto.Inventory) {
 			came, went = hardwareDiff(c.Inventory, inv), hardwareDiff(inv, c.Inventory)
 		}
 		c.Inventory, c.InventoryAt = inv, time.Now()
+		st.followProfiles(c, true)
 		return nil
 	})
 	if err != nil {

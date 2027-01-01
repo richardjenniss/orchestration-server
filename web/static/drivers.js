@@ -100,8 +100,8 @@ export function pausePanel(refresh) {
 
 // ---- VirtIO for a Windows that is already there ----
 
-// virtioKnown: as far as the server knows, the client's Windows can start from a VirtIO drive.
-export const virtioKnown = c => !!(c.windows?.virtio || c.deploy?.virtio && c.deploy.drivers > 0);
+// virtioKnown: as far as the server knows, the Windows in this VM of the client can start from a VirtIO drive.
+export const virtioKnown = (c, v) => !!(c.windows?.virtio && c.windows.vmId === v.id || !v.id && c.deploy?.virtio && c.deploy.drivers > 0);
 
 // virtioWarning is asked before drives that used SATA are saved with VirtIO.
 export const virtioWarning = (c, drives) => confirmBox('Use VirtIO without its driver?', h('div', {},
@@ -109,9 +109,10 @@ export const virtioWarning = (c, drives) => confirmBox('Use VirtIO without its d
   h('p', {}, 'If Windows is on it, use "Prepare for VirtIO" on the Windows page of this client instead. Linux has the driver already.')), 'Use VirtIO', true);
 
 export function virtioPC(s, c, refresh) {
-  const w = c.windows, sata = (c.vm?.disks || []).filter(d => !d.cdrom && d.bus !== 'virtio');
+  const w = c.windows, vm = c.vms.find(v => v.id === w?.vmId), sata = (vm?.config.disks || []).filter(d => !d.cdrom && d.bus !== 'virtio');
   if (!w || w.linux || !c.inventory || !sata.length) return null;
   const busy = w.jobs.some(j => j.virtio && (j.state === 'running' || j.state === 'waiting')), inVM = w.online && c.online;
+  if (vm.profile) return panel('VirtIO in the VM', h('div', { class: 'in' }, h('p', { class: 'lead' }, `The VM ${vm.name} comes from a VM profile, and its drive uses SATA. To use VirtIO, prepare this Windows in a VM of the client's own, and then change the drive in the profile.`)));
   const go = button(w.virtio ? 'Use VirtIO' : 'Prepare for VirtIO', async () => {
     try { await api('POST', `/clients/${c.id}/windows/virtio`); toast(w.virtio ? 'The VM uses VirtIO from its next start' : 'Requested'); } catch (e) { toast(e.message, true); }
     refresh();

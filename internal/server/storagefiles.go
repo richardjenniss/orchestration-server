@@ -81,6 +81,7 @@ func (g *storageManager) remount(st *Storage, mode string) error {
 }
 
 var (
+	errNoFile      = errors.New("that file is not there any more")
 	errFileExists  = errors.New("a file with that name is already there")
 	errStorageFull = errors.New("there is not enough free space on the storage")
 )
@@ -332,7 +333,7 @@ func (s *Server) deleteFile(id, p string) error {
 	rerr := s.storage.release(x)
 	s.storage.Kick()
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("that file is not there any more")
+		return errNoFile
 	}
 	if isNotEmpty(err) {
 		return errors.New("only an empty folder can be deleted")

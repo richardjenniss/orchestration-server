@@ -185,7 +185,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 			continue
 		}
 		macs := append([]string{}, cl.MACs...)
-		for _, n := range cl.VM.NICs {
+		for _, n := range cl.vmNICs() {
 			macs = append(macs, n.MAC)
 		}
 		for _, mac := range macs {
@@ -227,7 +227,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 func netbootClasses(s *State) []m {
 	var vms []string
 	for _, c := range s.Clients {
-		for _, n := range c.VM.NICs {
+		for _, n := range c.vmNICs() {
 			if macRE.MatchString(n.MAC) {
 				vms = append(vms, "pkt4.mac == 0x"+strings.ReplaceAll(n.MAC, ":", ""))
 			}

@@ -61,3 +61,37 @@ func TestPrepareVirtIO(t *testing.T) {
 		t.Error("prepared twice")
 	}
 }
+
+// A client can have several VMs, and its Windows can be in any of them.
+func TestWindowsInAnotherVM(t *testing.T) {
+	const uuid = "5f0c1a52-7d0e-4b52-9f3a-2f6f1f0c9a77"
+	s := driverServer(t)
+	s.store.Update(func(st *State) error {
+		c := st.Clients[0]
+		sata := func() []proto.VMDisk {
+			return []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, File: "a.qcow2", Bus: "sata"}}
+		}
+		c.VM.Disks = sata()
+		c.MoreVMs = []*ClientVM{{ID: "v1", Name: "Second", Config: proto.VMConfig{UUID: uuid, Disks: sata()}}}
+		return nil
+	})
+	s.store.Update(func(st *State) error {
+		h := &proto.WinHello{EnrollKey: st.WinKey, UUID: strings.ToUpper(uuid), MACs: []string{"52:54:00:00:00:09"}}
+		c, created, err := enroll(st, h, "", "10.77.0.9")
+		if err != nil || created || c.ID != 100 || c.windowsVM().ID != "v1" {
+			t.Fatal(c, created, err)
+		}
+		return nil
+	})
+	if err := s.useVirtIO(100); err != nil {
+		t.Fatal(err)
+	}
+	c := s.store.Get().client(100)
+	if c.VM.Disks[0].Bus != "sata" || c.vm("v1").Config.Disks[0].Bus != "virtio" {
+		t.Error("changed the wrong VM")
+	}
+	s.store.Update(func(st *State) error { st.client(100).MoreVMs[0].Profile = true; return nil })
+	if s.useVirtIO(100) == nil {
+		t.Error("changed a VM that follows a profile")
+	}
+}

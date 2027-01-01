@@ -13,10 +13,13 @@ import { windowsKeyPanel } from './windowskey.js';
 import { consoleTab } from './console.js';
 import { clientHealth } from './health.js';
 import { diskEditor, diskKind, storageIdentity, reserved } from './disks.js';
+import { vmFields, addVM, renameVM, deleteVM, profileFrom, editProfile, profileNote } from './vms.js';
 import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore, c.scan, c.health.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
+
+const nameOfVM = (c, id) => c.vms.find(v => v.id === id)?.name || 'VM';
 
 export function clientState(c) {
   if (waiting(c)) return `Restarting for a ${waiting(c).kind}`;
@@ -28,15 +31,16 @@ export function clientState(c) {
   if (c.mode !== 'hypervisor') return c.needsReboot ? 'Restart needed' : 'Waiting for an orchestration';
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
-  return { running: 'VM running', paused: vm.detail ? `VM halted (${vm.detail})` : 'VM paused', stopped: 'VM stopped' }[vm.state];
+  const name = c.vms.length > 1 && vm.state !== 'stopped' ? nameOfVM(c, vm.vmId || '') : 'VM';
+  return { running: `${name} running`, paused: vm.detail ? `${name} halted (${vm.detail})` : `${name} paused`, stopped: 'VM stopped' }[vm.state];
 }
 export function clientDot(c) {
   const s = vmOf(c)?.state;
   return h('span', { class: 'dot ' + (s === 'running' || winOnly(c) ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : ''), title: clientState(c) });
 }
 
-async function act(c, action, refresh, force) {
-  try { await api('POST', `/clients/${c.id}/action`, { action, force: !!force }); } catch (e) { toast(e.message, true); }
+async function act(c, action, refresh, force, vm) {
+  try { await api('POST', `/clients/${c.id}/action`, { action, force: !!force, vm }); } catch (e) { toast(e.message, true); }
   refresh();
 }
 export async function deleteClient(c, refresh) {
@@ -60,14 +64,17 @@ const refreshButton = (c, refresh) => button('Refresh hardware', async e => {
 }, '', { disabled: !c.online, 'data-k': 'refresh-hw' });
 const askAct = (c, action, refresh, title, msg, label, danger) => async () => { if (await confirmBox(title, msg, label, danger)) act(c, action, refresh, true); };
 
+const toStart = new Map(); // the VM that was picked beside Start, by client
+
 export function clientBar(c, refresh) {
   const vm = vmOf(c), on = vm && vm.state !== 'stopped', paused = vm?.state === 'paused', job = jobOf(c);
   const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : null;
   const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh), cls, { disabled: !enabled, title: why, 'data-k': 'act-' + action });
+  const chosen = toStart.get(c.id), which = select(c.vms.some(v => v.id === chosen) ? chosen : c.vmId, c.vms.map(v => [v.id, v.name]), { 'aria-label': 'VM to start', 'data-k': 'which-vm', onchange: e => toStart.set(c.id, e.target.value) });
   const head = [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' })];
   if (winOnly(c)) return [...head, windowsBar(c, refresh)];
   return [...head, c.online ? null : wakeButton(c, refresh),
-    b('Start', 'start', vm && !on && !job, 'primary'), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
+    vm && !on && c.vms.length > 1 ? which : null, button('Start', () => act(c, 'start', refresh, false, which.value), 'primary', { disabled: !(vm && !on && !job), title: why, 'data-k': 'act-start' }), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
     button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true), '', { disabled: !on, title: why }),
     button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true), 'danger', { disabled: !on, title: why }),
     button('Console', () => { location.hash = `client/${c.id}/console`; }, '', { disabled: !on, title: why })];
@@ -137,7 +144,7 @@ const summary = {
             meter('Processor', `${pct(vm.cpuPercent)} of ${vm.config.cores} ${vm.config.cores === 1 ? "core" : "cores"}`, vm.cpuPercent / 100),
             vm.guestInfo ? meter('Memory', `${bytes(vm.guestTotal - vm.guestAvail)} of ${bytes(vm.guestTotal)}, ${bytes(vm.guestAvail)} available`, 1 - vm.guestAvail / vm.guestTotal)
               : meter('Memory held on the client', `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
-          list([['State', on ? clientState(c) : c.online ? 'Stopped' : 'Unknown'], on && ['Running for', duration(vm.uptimeSec)], ['Boots from', boot], ['Firmware', c.vm.firmware.toUpperCase()],
+          list([c.vms.length > 1 && ['VM', `${nameOfVM(c, c.vmId)}${on ? '' : ', the usual one'}`], ['State', on ? clientState(c) : c.online ? 'Stopped' : 'Unknown'], on && ['Running for', duration(vm.uptimeSec)], ['Boots from', boot], ['Firmware', c.vm.firmware.toUpperCase()],
             on && vm.guestInfo && ['Swap in the VM', `${bytes(vm.swapIn)} read, ${bytes(vm.swapOut)} written`],
             on && ['Network', `${speed(vm.netRxPs)} received, ${speed(vm.netTxPs)} sent`],
             on && vm.width && ['Screen size', `${vm.width} x ${vm.height}`], on && ['Client\'s monitor', c.console.noScreen ? 'Turned off' : monitor[vm.screen] || 'Not in use'], on && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
@@ -165,23 +172,10 @@ const summary = {
 
 // ---- hardware ----
 
-// The same list is in internal/proto.
-const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080'];
-const nice = s => s.replace('x', ' x ');
-
-// screenSlider has one stop for each size.
-function screenSlider(value) {
-  const at = h('output', { class: 'size' }), i = h('input', { type: 'range', min: 0, max: screenSizes.length - 1, step: 1, 'aria-label': 'Screen size', value: Math.max(0, screenSizes.indexOf(value)) });
-  const show = () => { at.textContent = nice(screenSizes[i.value]); i.setAttribute('aria-valuetext', at.textContent); };
-  i.addEventListener('input', show); show();
-  const ticks = h('div', { class: 'ticks', 'aria-hidden': 'true' }, screenSizes.map(() => h('i')));
-  return { el: h('div', { class: 'slider' }, h('div', { class: 'track' }, i, ticks), at), get value() { return screenSizes[i.value]; } };
-}
-
 // foundHardware lists everything Linux sees on the client, usable by the VM or not.
 function foundHardware(c, refresh) {
   const i = c.inventory;
-  const inVM = d => c.vm.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path))), nicInVM = n => c.vm.nics.some(x => x.adapter === n.mac);
+  const inVM = d => c.vms.flatMap(v => v.config.disks).some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path))), nicInVM = n => c.vms.flatMap(v => v.config.nics).some(x => x.adapter === n.mac);
   return [
     h('div', { class: 'sechead' }, h('h2', { class: 'sec' }, 'Everything found on this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), refreshButton(c, refresh)),
     h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. The VM can use the drives and wired network adapters. The rest is listed for information.'),
@@ -196,55 +190,52 @@ function foundHardware(c, refresh) {
 
 const hardware = {
   open(el, { refresh, swap }) {
-    let shown = '', inv = null, state = null; // inv is always the latest, also while the form is being edited
+    let shown = '', inv = null, state = null, client = null, vmId = null; // these are always the latest, also while the form is being edited
     const box = h('div'), found = h('div'), inUse = h('div');
     el.append(box, found);
-    return {
+    const dirty = () => box.querySelector('form')?.dataset.dirty;
+    const show = id => { vmId = id; shown = ''; delete box.querySelector('form')?.dataset.dirty; if (client) view.update(state, client); };
+    const view = {
       update(s, c) {
-        inv = c.inventory; state = s;
-        const vm = vmOf(c);
-        inUse.textContent = vm?.width && vm.state !== 'stopped' ? `In use now: ${vm.width} x ${vm.height}` : '';
+        inv = c.inventory; state = s; client = c;
+        const vm = vmOf(c), v = c.vms.find(x => x.id === (vmId ?? c.vmId)) || c.vms[0], live = vm && vm.state !== 'stopped' && (vm.vmId || '') === v.id;
+        vmId ??= v.id; // one that was just added is in the next update
+        inUse.textContent = vm?.width && live ? `In use now: ${vm.width} x ${vm.height}` : '';
         swap(found, inv ? foundHardware(c, refresh) : null);
-        const key = JSON.stringify([c.vm, c.storageKey, vm?.state, s.storages.map(t => t.name), s.connections.map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
-        if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
+        const key = JSON.stringify([v, c.vms.map(x => x.name), c.storageKey, live, s.storages.map(t => t.name), s.connections.map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
+        if (key === shown || (shown && dirty())) return;
         shown = key;
         if (!inv) { box.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
-        const v = structuredClone(c.vm);
-        const cores = number(v.cores, { min: 1, max: inv.threads }), mem = number(v.memoryMb, { min: 128, max: c.maxMemoryMb, step: 1 });
-        const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]);
-        const size = screenSlider(v.screen);
-        const auto = check('Start the VM when this client starts', v.autoStart), local = check('Clock in local time (for Windows)', v.localTime);
-
-        const nics = h('div');
+        const which = select(v.id, c.vms.map(x => [x.id, x.name + (x.profile ? ' (VM profile)' : '')]), { 'aria-label': 'VM', onchange: async e => {
+          const to = e.target.value;
+          if (dirty() && !await confirmBox('Leave without saving', `The changes to ${v.name} are not saved yet.`, 'Leave', true)) { which.value = v.id; return; }
+          show(to);
+        } });
+        const head = [h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of the VM'), c.vms.length > 1 ? which : null, button('Add VM', () => addVM(c, refresh, show), '', { 'data-k': 'add-vm' }), v.profile ? null : button('Rename', () => renameVM(c, v, refresh)),
+          v.profile ? null : button('Save as VM profile', () => { const { profile, left } = profileFrom(c, v); editProfile(() => state, profile, refresh, 'Many clients can have a VM profile. Put {id} into the name of a disk file, so that each of them gets a disk of its own.' + (left ? ' The drives of this client were left out, because other clients don\'t have them.' : '')); }),
+          v.id ? button(v.profile ? 'Take off this client' : 'Delete VM', () => deleteVM(c, v, refresh, show), 'danger') : null,
+          h('span', { class: 'sp' }), button('Show everything found on this client', () => found.scrollIntoView({ behavior: 'smooth' })))];
+        if (v.profile) { box.replaceChildren(...head, ...profileNote(() => state, c, v, refresh)); return; }
         const mark = () => { frm.dataset.dirty = 1; };
-        const disks = diskEditor(c, () => state, mark, refresh);
-        const nicRow = n => {
-          const row = h('div', { class: 'line' }, select(n.adapter, inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`]).concat(inv.nics.some(x => x.mac === n.adapter) ? [] : [[n.adapter, `Missing: ${n.adapter}`]]), { class: 'wide', 'aria-label': 'Connected to' }),
-            select(n.model, [['e1000e', 'Intel e1000e'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Model' }), text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }), button('Remove', () => { row.remove(); mark(); }, 'danger'));
-          nics.append(row);
-        };
-        const read = (box, f) => [...box.children].map(r => f([...r.querySelectorAll('select,input')].map(x => x.value)));
-        const frm = form([
-          panel('System', h('div', { class: 'in' }, field('Processor cores', cores, `This client has ${inv.threads} threads.`), field('Memory (MB)', mem, `Up to ${c.maxMemoryMb} MB. The rest is kept for the hypervisor, which runs from memory.`), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
-          panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), inUse]))),
-          disks.el, storageIdentity(c, refresh),
-          panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => { nicRow({ adapter: c.bootMac, model: 'e1000e', mac: '' }); mark(); })))], async () => {
-          const next = {
-            uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto.input.checked, localTime: local.input.checked, screen: size.value,
-            disks: disks.get(), nics: read(nics, ([adapter, model, mac]) => ({ adapter, model, mac })),
-          };
+        const disks = diskEditor(c, () => state, mark, refresh, { id: v.id, config: v.config });
+        const f = vmFields(v.config, {
+          disks, mark, inUse, auto: true, mac: true, identity: storageIdentity(c, refresh), maxCores: inv.threads, maxMemory: c.maxMemoryMb,
+          coresHint: `This client has ${inv.threads} threads.`, memoryHint: `Up to ${c.maxMemoryMb} MB. The rest is kept for the hypervisor, which runs from memory.`,
+          adapters: inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`]),
+        });
+        const frm = form(f.els, async () => {
           const added = disks.added();
           if (added.length && !await confirmBox('Attach local drives', h('div', {}, 'The VM will be able to change or erase everything on:', h('ul', {}, added.map(d => { const x = inv.disks.find(y => y.path === d.path); return h('li', {}, `${x.model || x.name}, ${bytes(x.sizeBytes)}`, x.partitions.length ? h('span', { class: 'muted' }, ` (has ${x.partitions.length} partition${x.partitions.length > 1 ? 's' : ''})`) : null); }))), 'Attach')) return;
-          const faster = next.disks.filter(d => !d.cdrom && d.bus === 'virtio' && v.disks.some(x => x.id === d.id && x.bus !== 'virtio')).map(d => d.file || d.path || 'block storage');
-          if (faster.length && !virtioKnown(c) && !await virtioWarning(c, faster)) return;
-          await api('PATCH', '/clients/' + c.id, { vm: next });
+          const next = f.get(), faster = next.disks.filter(d => !d.cdrom && d.bus === 'virtio' && v.config.disks.some(x => x.id === d.id && x.bus !== 'virtio')).map(d => d.file || d.path || 'block storage');
+          if (faster.length && !virtioKnown(c, v) && !await virtioWarning(c, faster)) return;
+          await api('PATCH', '/clients/' + c.id, { vm: next, vmId: v.id });
           delete frm.dataset.dirty; shown = ''; toast('VM hardware saved'); refresh();
         }, 'Save hardware');
-        v.nics.forEach(nicRow);
         frm.addEventListener('input', mark);
-        box.replaceChildren(h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of the VM'), h('span', { class: 'sp' }), button('Show everything found on this client', () => found.scrollIntoView({ behavior: 'smooth' }))), frm);
+        box.replaceChildren(...head, frm);
       },
     };
+    return view;
   },
 };
 

@@ -89,6 +89,12 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	if err := s.busyWith(id, !live); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
 	}
+	if a := s.hub.get(id); j.vmDisk != nil && a != nil {
+		// QEMU only knows the disks of the VM that it runs.
+		if vm, _, _ := splitVMDisk(j.vmDisk.Drive); a.runsOther(vm) {
+			return errors.New("another VM runs on this client now. Shut it down first")
+		}
+	}
 	if a := s.hub.get(id); j.vmDisk != nil && a != nil && !a.vmRuns() {
 		if c := s.store.Get().client(id); c != nil && !c.hasDisk(&j.vmDisk.Disk) {
 			return errors.New("this disk is made when the VM starts for the first time. Start it once")
@@ -122,7 +128,7 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 // wayBack is what the PC would return to: what it was told to start last.
 func (c *Client) wayBack() string {
 	switch {
-	case c.Next != nil && c.Next.Choice != OrchHypervisor:
+	case c.Next != nil && !bootsVM(c.Next.Choice):
 		return c.Next.Choice
 	case c.LastStart != nil && !c.LastStart.Failed && bootsLocally(c.LastStart.Choice):
 		return c.LastStart.Choice

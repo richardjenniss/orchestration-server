@@ -194,7 +194,7 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 	}
 	adapter := x.Adapter
 	if s.hub.get(id) != nil { // it runs in the client's VM, whose adapters have addresses of their own
-		for _, n := range c.VM.NICs {
+		for _, n := range c.windowsVM().Config.NICs {
 			if n.Adapter == x.Adapter {
 				adapter = n.MAC
 			}

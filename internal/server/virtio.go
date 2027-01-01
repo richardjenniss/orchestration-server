@@ -16,12 +16,27 @@ import (
 
 const virtioJob = "virtio"
 
+var errProfileVM = errors.New("this VM comes from a profile. Change it there")
+
 //go:embed data/virtio.ps1
 var virtioScript string
 
+// windowsVM is the VM in which the client's Windows was seen last. One that
+// only ran on the machine itself belongs to the first VM.
+func (c *Client) windowsVM() *vmRef {
+	if c.Windows != nil && c.Windows.VM != "" {
+		for _, r := range c.vms() {
+			if r.Config.UUID == c.Windows.VM {
+				return &r
+			}
+		}
+	}
+	return c.vm("")
+}
+
 // sataDrives counts the drives of the VM that could use VirtIO.
-func (c *Client) sataDrives() (n int) {
-	for _, d := range c.VM.Disks {
+func (r *vmRef) sataDrives() (n int) {
+	for _, d := range r.Config.Disks {
 		if !d.CDROM && d.Bus != "virtio" {
 			n++
 		}
@@ -38,11 +53,13 @@ func (s *Server) handlePrepareVirtIO(w http.ResponseWriter, r *http.Request) {
 	}
 	err := func() error {
 		c := s.store.Get().client(id)
-		if c.sataDrives() == 0 {
-			return errors.New("the drives of this VM use VirtIO already")
-		}
 		if c.Windows == nil || c.Windows.Linux {
 			return errors.New("the Windows on this client has no agent yet. Get it on the Software page")
+		}
+		if v := c.windowsVM(); v.sataDrives() == 0 {
+			return errors.New("the drives of this VM use VirtIO already")
+		} else if v.Profile {
+			return errProfileVM
 		}
 		if c.Windows.VirtIO {
 			s.events.add(id, "VM drives changed to VirtIO", s.useVirtIO(id))
@@ -88,9 +105,13 @@ func (s *Server) useVirtIO(id int) error {
 		if c == nil {
 			return errors.New("the client was removed")
 		}
-		for i := range c.VM.Disks {
-			if !c.VM.Disks[i].CDROM {
-				c.VM.Disks[i].Bus = "virtio"
+		v := c.windowsVM()
+		if v.Profile {
+			return errProfileVM
+		}
+		for i := range v.Config.Disks {
+			if !v.Config.Disks[i].CDROM {
+				v.Config.Disks[i].Bus = "virtio"
 			}
 		}
 		return nil
