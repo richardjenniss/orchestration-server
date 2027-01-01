@@ -239,6 +239,7 @@ type clientView struct {
 	BackupTargets []BackupTarget   `json:"backupTargets"`
 	Windows       *winView         `json:"windows"`
 	Boot          bootView         `json:"boot"`
+	Screen        string           `json:"screen"` // the kind of picture it has for the Screens page
 	SAN           *SAN             `json:"san"`
 	SANTargets    []sanTarget      `json:"sanTargets"`
 
@@ -369,7 +370,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
@@ -525,6 +526,7 @@ func (s *Server) api() http.Handler {
 	s.glpiRoutes(mux)
 	s.groupRoutes(mux)
 	s.bulkRoutes(mux)
+	s.screenRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)

@@ -229,3 +229,16 @@ tr.sub td:first-child { padding-left: 34px; }
 .panel > .listbar { padding: 8px 14px; }
 td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px; padding-right: 0; }
 .planlist { max-height: 46vh; overflow: auto; }
+.conbar .filter { width: auto !important; max-width: 210px; } .conbar .check { padding: 0 4px 0 0; } .pages { align-items: center; margin: 0; }
+.tiles { --tile: 320px; flex: 1; min-height: 0; overflow: auto; padding: 8px; display: grid; gap: 10px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), 100%), 1fr)); background: var(--bg); }
+.tiles.fit { overflow: hidden; }
+.tile { border: 1px solid var(--line); border-radius: 5px; background: var(--panel); overflow: hidden; min-width: 0; } .tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.tile .shot { display: block; position: relative; aspect-ratio: 16 / 10; background: #1c1c1c; color: #ddd; text-decoration: none; }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; } .tile img[hidden] { display: none; } .tile img:not([hidden]) { background: #1c1c1c; }
+.tile .card { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 2px; align-items: center; justify-content: center; text-align: center; padding: 10px; font-size: 13px; overflow: hidden; } .tile .card .hint { color: #aaa; }
+.tile label { display: flex; gap: 8px; align-items: center; padding: 5px 9px; cursor: pointer; } .tile .st { min-width: 0; overflow: hidden; } .tile .st span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.none { padding: 20px; }
+.tabs[hidden] { display: none; }
+.ico { flex: none; width: 12px; height: 12px; margin: 0 -1px; } .ico.screens { background: conic-gradient(currentColor 0 0) 0 0 / 5px 5px no-repeat, conic-gradient(currentColor 0 0) 100% 0 / 5px 5px no-repeat, conic-gradient(currentColor 0 0) 0 100% / 5px 5px no-repeat, conic-gradient(currentColor 0 0) 100% 100% / 5px 5px no-repeat; color: var(--muted); }
+.tiles { grid-auto-rows: max-content; } .conbar input.filter { max-width: 150px; }
+.tiles.fit { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }

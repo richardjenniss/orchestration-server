@@ -14,6 +14,8 @@ type Group struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Clients []int  `json:"clients"` // in ascending order
+	// AgentScreens allows pictures of the screens of its PCs that run Windows directly.
+	AgentScreens bool `json:"agentScreens,omitempty"`
 }
 
 const maxGroups = 200

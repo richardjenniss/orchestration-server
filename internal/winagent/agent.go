@@ -37,6 +37,7 @@ type machine interface {
 	wingetPath() (exe string, path []string) // the newest winget, and folders with the libraries it needs
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
 	tempDir() string
+	screen(ctx context.Context, width int) (*proto.ScreenPicture, error)
 }
 
 type Agent struct {
@@ -221,6 +222,10 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 			continue
 		}
 		res := proto.Message{Type: proto.MsgResult, ID: m.ID}
+		if m.Name == proto.CmdScreen {
+			go a.sendScreen(ctx, ws, &m, res) // takes a moment, and may not hold up the rest
+			continue
+		}
 		if err := a.command(&m); err != nil {
 			res.Err = err.Error()
 		}
@@ -231,6 +236,23 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 			return err
 		}
 	}
+}
+
+func (a *Agent) sendScreen(ctx context.Context, ws *websocket.Conn, m *proto.Message, res proto.Message) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var in proto.ScreenRequest
+	err := json.Unmarshal(m.Data, &in)
+	if err == nil {
+		var p *proto.ScreenPicture
+		if p, err = a.m.screen(ctx, in.Width); err == nil {
+			res.Data, err = json.Marshal(p)
+		}
+	}
+	if err != nil {
+		res.Err = err.Error()
+	}
+	wsjson.Write(ctx, ws, res)
 }
 
 func remoteHost(addr string) string {
