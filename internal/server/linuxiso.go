@@ -96,6 +96,8 @@ func staySecure(r *http.Request, via []*http.Request) error {
 	return nil
 }
 
+var errNotThere = errors.New("not found")
+
 func fetch(ctx context.Context, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -111,6 +113,9 @@ func fetch(ctx context.Context, url string) (*http.Response, error) {
 	}
 	if r.StatusCode != http.StatusOK {
 		r.Body.Close()
+		if r.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%s has no file %s: %w", siteName(req.URL.Host), path.Base(req.URL.Path), errNotThere)
+		}
 		return nil, fmt.Errorf("%s answered %s for %s", siteName(req.URL.Host), r.Status, path.Base(req.URL.Path))
 	}
 	return r, nil

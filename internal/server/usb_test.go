@@ -74,6 +74,28 @@ func (p *usbPC) run(vm string, own ...string) {
 	wsjson.Write(p.t.Context(), p.ws, proto.Message{Type: proto.MsgStatus, Data: b})
 }
 
+// runCT reports one container, with these of the client's own devices.
+func (p *usbPC) runCT(id, state string, own ...proto.Device) {
+	x := proto.CTStatus{ID: id, State: state}
+	for _, d := range own {
+		x.USB = append(x.USB, proto.USBPort{Port: d.ID, Kind: d.Kind})
+	}
+	b, _ := json.Marshal(proto.Status{VM: proto.VMStatus{State: proto.VMStopped}, Containers: []proto.CTStatus{x}})
+	wsjson.Write(p.t.Context(), p.ws, proto.Message{Type: proto.MsgStatus, Data: b})
+}
+
+func setCTUSB(s *Server, client int, id string, l ...proto.USBRef) {
+	s.store.Update(func(st *State) error {
+		c := st.client(client)
+		if x := c.container(id); x != nil {
+			x.Config.USB = l
+		} else {
+			c.Containers = append(c.Containers, &ClientCT{ID: id, Name: "Box " + id, Config: proto.CTConfig{USB: l}})
+		}
+		return nil
+	})
+}
+
 func (p *usbPC) serve() {
 	ctx := context.Background()
 	for {
@@ -81,7 +103,10 @@ func (p *usbPC) serve() {
 		if wsjson.Read(ctx, p.ws, &m) != nil {
 			return
 		}
-		var in struct{ Tunnel, Port, ID string }
+		var in struct {
+			Tunnel, Port, ID, CT string
+			Devices              []proto.USBPort
+		}
 		json.Unmarshal(m.Data, &in)
 		answer := proto.Message{Type: proto.MsgResult, ID: m.ID}
 		if answer.Err = p.deny; p.deny == "" && in.Tunnel != "" {
@@ -125,10 +150,18 @@ func (p *usbPC) serve() {
 			}
 		}
 		if strings.Contains(m.Name, "usb") {
-			p.got <- strings.TrimSpace(m.Name + " " + in.Port + in.ID)
+			p.got <- strings.TrimSpace(m.Name + " " + in.Port + in.ID + in.CT + devices(in.Devices))
 		}
 		wsjson.Write(ctx, p.ws, answer)
 	}
+}
+
+func devices(l []proto.USBPort) string {
+	out := ""
+	for _, d := range l {
+		out += " " + d.Port
+	}
+	return out
 }
 
 // expect waits for these commands, in any order.
@@ -381,7 +414,7 @@ func TestCheckUSB(t *testing.T) {
 			t.Errorf("%+v was accepted", r)
 		}
 	}
-	if validateUSB(&proto.VMConfig{USB: []proto.USBRef{ok, ok}}) == nil || validateUSB(&proto.VMConfig{USB: []proto.USBRef{ok}}) != nil {
+	if validateUSB([]proto.USBRef{ok, ok}) == nil || validateUSB([]proto.USBRef{ok}) != nil {
 		t.Error("the list is not checked")
 	}
 	st := newState()
@@ -394,4 +427,45 @@ func TestCheckUSB(t *testing.T) {
 	if st.checkPrinters() == nil {
 		t.Error("two printers at one port")
 	}
+}
+
+func TestUSBInContainers(t *testing.T) {
+	const one, two = "c00000001", "c00000002"
+	s, url := usbServer(t)
+	a := usbClient(t, s, url, uuidA, macA, serialPort, scanner)
+	b := usbClient(t, s, url, "", macB)
+
+	// A device of the client itself.
+	setCTUSB(s, 100, one, refTo(100, serialPort))
+	a.quiet()
+	a.runCT(one, proto.CTRunning)
+	a.expect("ct.usb " + one + " 1-1")
+	a.quiet() // it waits for the client's report
+	a.runCT(one, proto.CTRunning, serialPort)
+	until(t, "not shown", func() bool {
+		l, _ := s.usbViews(s.store.Get())
+		return l[0].Client == 100 && l[0].VM == "Box "+one && l[0].Up && notes(s) == ""
+	})
+	if w := do(t, s.localOnly(s.api()), "POST", "/api/clients/100/usb", `{"id":"1-1","attach":true}`); w.Code == 200 {
+		t.Error("the VM got the device of a container")
+	}
+
+	// A container of another client waits for it, and gets another one.
+	setCTUSB(s, 101, two, refTo(100, serialPort), refTo(100, scanner))
+	b.runCT(two, proto.CTRunning)
+	a.expect("usb.share 1-2")
+	b.expect("vm.usb.use "+two, "data device")
+	until(t, "no reason", func() bool { return strings.Contains(notes(s), "the container Box "+one+" of client-100 has it") })
+
+	// Taken out of the settings, so the other one gets it.
+	setCTUSB(s, 100, one)
+	a.expect("ct.usb " + one)
+	a.runCT(one, proto.CTRunning)
+	a.expect("usb.share 1-1")
+	b.expect("vm.usb.use "+two, "data device")
+
+	// The container ends, and with it both connections.
+	b.runCT(two, proto.CTStopped)
+	until(t, "still connected", func() bool { l, _ := s.usbViews(s.store.Get()); return l[0].Client == 0 && l[1].Client == 0 })
+	a.quiet()
 }

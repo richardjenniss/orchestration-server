@@ -201,6 +201,19 @@ is pulled out, and takes it again when it returns to the same port, so the agent
 Each USB request makes the round trip through the server. That suits serial ports, scanners, printers, keys and drives.
 Webcams and sound need steady timing and are likely to fail. A PC that runs its own system can neither lend nor borrow.
 
+### In a container
+
+The client's kernel has the drivers, so nothing is handed over. The container gets the files in `/dev` that belong to the
+device: its own one below `/dev/bus/usb`, and those of a driver, such as `/dev/ttyUSB0`. An unprivileged container can't
+make such files. They are in a small file system of the client (`internal/agent/ctusb.go`), which the container sees as
+`/dev/orch-usb`, with links from their usual places. Everybody in the container may use them. The agent compares them with
+`/sys` every two seconds, because a device gets a new file when it is plugged in again. Files of drives and input devices
+are left out, and a device that is only a drive or a network adapter is refused.
+
+A client's own devices arrive as a list (`ct.usb`), which replaces the one before. To take one back, the agent also
+switches the device off and on (`authorized`), because a program may still have it open. Devices of other machines come
+through the same tunnels as for VMs.
+
 ### Shared printers
 
 A shared printer is a USB printer on a client that runs our Linux, or on the server. Each gets a port between 9100 and
@@ -656,6 +669,9 @@ container with `lxc-attach`. Sockets in it are opened with `openat2`, so that a 
 **Terminal and desktop.** The browser's terminal (xterm.js) and noVNC reach the client through the same tunnel as the VM's console. The terminal
 is a shell of root in the container. The desktop is XFCE on TigerVNC's X server, which listens only on a socket in the container.
 
+**Restart from the inside.** LXC restarts a container on its own, but fails when its console was in use on the client's monitor. A hook
+notes the restart, and then the agent starts LXC again on the same mounted files.
+
 **The client's monitor** shows the VM while one runs, unless somebody picked a container since. Otherwise it shows the container that started
 last: its desktop, or its text console on the eighth terminal of the client. The agent draws the desktop itself from VNC
 and passes the keyboard and mouse on, as it does for the VM.
@@ -735,7 +751,7 @@ the session loses every right but to look at them. The next key or click asks fo
 - Everybody who is signed in to the web interface is root in every container. The passwords of containers are saved as bcrypt hashes.
 - Shared printers take jobs from everyone on the client network, without a password and without encryption, as network
   printers do. Borrowed USB devices are encrypted on their way, but their data passes through the server in the clear.
-- A USB device that a VM gets from another client can attack that VM's client and the VM just like one that is plugged in there.
+- A USB device that a VM or container gets from another client can attack that client and the VM just like one that is plugged in there.
 - A virus scan finds what its scanner knows. It can't prove that a PC is clean.
 - The firmware check finds known flaws, weak settings and changed versions. A firmware that was manipulated well can lie about itself.
 - The password of a scheduled settings backup is stored readable in the save area, because the server needs it at night.

@@ -197,7 +197,7 @@ func validateVM(st *State, c *Client, old, v *proto.VMConfig) error {
 	if err := validateDisks(st, c, v); err != nil {
 		return err
 	}
-	if err := validateUSB(v); err != nil {
+	if err := validateUSB(v.USB); err != nil {
 		return err
 	}
 	seen := map[string]bool{}

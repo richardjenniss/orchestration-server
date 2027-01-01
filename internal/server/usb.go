@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -16,28 +17,28 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
-// USB devices of one machine in the VM of another. A VM's settings name the
-// devices it should have, see VMConfig.USB. watchUSB compares that with what is
+// USB devices of one machine in the VM or a container of another. Their settings
+// name the devices they should have, see VMConfig.USB and CTConfig.USB. watchUSB compares that with what is
 // plugged in and what is connected, and connects or disconnects the rest. So it
 // doesn't matter whether a VM, a client or a device comes first.
 //
 // A connection goes from the machine with the device through this server to the
 // client with the VM. Both halves are tunnels that the clients opened.
 
-const maxUSB = 8 // for one VM
+const maxUSB = 8 // for one VM or container
 
 type usbPort struct {
 	From int
 	Port string
 }
 
-// usbLink is a device that the VM of another client has, or is about to get.
+// usbLink is a device that a VM or container of another client has, or is about to get.
 type usbLink struct {
 	id     string
 	at     usbPort
 	ref    proto.USBRef
 	client int
-	vm     string
+	vm     string     // the ID of the VM, or ctOwner of a container
 	a, b   *agentConn // of the machine with the device, nil for this server, and of the client
 	up     bool
 	cancel context.CancelFunc
@@ -58,11 +59,12 @@ type usbManager struct {
 	tries map[string]*usbTry
 	// given are the client's own devices that its running VM got from here. When
 	// somebody takes one back in the console, it stays out until the VM's next start.
-	given map[int]map[string]proto.USBRef
+	given  map[int]map[string]proto.USBRef
+	giving map[string]bool // containers that get their list of devices now
 }
 
 func newUSBManager() *usbManager {
-	return &usbManager{kick: make(chan struct{}, 1), links: map[usbPort]*usbLink{}, tries: map[string]*usbTry{}, given: map[int]map[string]proto.USBRef{}}
+	return &usbManager{kick: make(chan struct{}, 1), links: map[usbPort]*usbLink{}, tries: map[string]*usbTry{}, given: map[int]map[string]proto.USBRef{}, giving: map[string]bool{}}
 }
 
 func (u *usbManager) look() {
@@ -86,15 +88,15 @@ func checkUSBRef(r *proto.USBRef) error {
 }
 
 // validateUSB doesn't ask whether the devices are there. They come and go.
-func validateUSB(v *proto.VMConfig) error {
-	if len(v.USB) > maxUSB {
+func validateUSB(l []proto.USBRef) error {
+	if len(l) > maxUSB {
 		return fmt.Errorf("at most %d USB devices are supported", maxUSB)
 	}
-	for i := range v.USB {
-		if err := checkUSBRef(&v.USB[i]); err != nil {
+	for i := range l {
+		if err := checkUSBRef(&l[i]); err != nil {
 			return err
 		}
-		if slices.ContainsFunc(v.USB[:i], v.USB[i].Same) {
+		if slices.ContainsFunc(l[:i], l[i].Same) {
 			return errors.New("a USB device is listed twice")
 		}
 	}
@@ -109,6 +111,32 @@ func (s *State) machineName(id int) string {
 		return c.Name
 	}
 	return "a client that was deleted"
+}
+
+// usbUser names a VM or container of a client that has a device, for a message.
+func (s *State) usbUser(client int, vm string) string {
+	if isCTOwner(vm) {
+		name := "a container"
+		if x := s.client(client).container(strings.TrimPrefix(vm, choiceCT)); x != nil {
+			name = "the container " + x.Name
+		}
+		return name + " of " + s.machineName(client)
+	}
+	return "the VM of " + s.machineName(client)
+}
+
+// usbUserName is the name of a VM or container alone.
+func (c *Client) usbUserName(vm string) string {
+	if c == nil {
+		return ""
+	}
+	if x := c.container(strings.TrimPrefix(vm, choiceCT)); isCTOwner(vm) && x != nil {
+		return x.Name
+	}
+	if r := c.vm(vm); !isCTOwner(vm) && r != nil {
+		return r.Name
+	}
+	return ""
 }
 
 // usbDevices lists what is plugged into a machine, or says why that is not known.
@@ -157,7 +185,7 @@ func usbTryKey(client int, vm string, r proto.USBRef) string {
 	return fmt.Sprintf("%d|%s|%d|%s|%s|%s", client, vm, r.From, r.Kind, r.Serial, r.Port)
 }
 
-// usbWant is a device that a running VM should have.
+// usbWant is a device that a running VM or container should have.
 type usbWant struct {
 	client int
 	vm     string
@@ -172,7 +200,12 @@ func (s *Server) syncUSB() {
 	st, u, now := s.store.Get(), s.usb, time.Now()
 	var wants []usbWant
 	missing := map[string]string{}
-	inVM := map[usbPort]int{} // a client's own devices in its VM
+	inVM := map[usbPort]string{} // a client's own devices, in its VM or a container
+	type ctKey struct {
+		client int
+		id     string
+	}
+	inCT, forCT := map[ctKey][]proto.USBPort{}, map[ctKey][]proto.USBPort{} // what a container has, and should have
 	runs := map[int]bool{}
 	for _, c := range st.Clients {
 		a := s.hub.get(c.ID)
@@ -180,37 +213,55 @@ func (s *Server) syncUSB() {
 			continue
 		}
 		vm, on := a.vmID()
-		if !on || c.Deploy.active() {
-			continue
-		}
-		runs[c.ID] = true
-		a.mu.Lock()
-		own := a.status.VM.USB
-		a.mu.Unlock()
-		for _, p := range own {
-			inVM[usbPort{c.ID, p}] = c.ID
-		}
-		r := c.vm(vm)
-		if r == nil || a.version != Version {
-			continue
-		}
-		for _, ref := range r.Config.USB {
-			w := usbWant{client: c.ID, vm: vm, key: usbTryKey(c.ID, vm, ref), ref: ref, to: a}
-			l, from, err := s.usbDevices(st, ref.From)
-			var d *proto.Device
-			if err == nil {
-				d, err = ref.Find(l)
+		on = on && !c.Deploy.active()
+		refs := map[string][]proto.USBRef{}
+		if on {
+			runs[c.ID] = true
+			a.mu.Lock()
+			own := a.status.VM.USB
+			a.mu.Unlock()
+			for _, p := range own {
+				inVM[usbPort{c.ID, p}] = vm
 			}
-			if err != nil {
-				missing[w.key] = err.Error()
+			if r := c.vm(vm); r != nil {
+				refs[vm] = r.Config.USB
+			}
+		}
+		for _, x := range a.containers() {
+			if x.State != proto.CTRunning {
 				continue
 			}
-			w.at, w.from = usbPort{ref.From, d.ID}, from
-			if p := s.printerAt(st, w.at); p != nil {
-				missing[w.key] = "it is shared as the printer " + p.Name
-				continue
+			inCT[ctKey{c.ID, x.ID}] = x.USB
+			for _, p := range x.USB {
+				inVM[usbPort{c.ID, p.Port}] = ctOwner(x.ID)
 			}
-			wants = append(wants, w)
+			if r := c.container(x.ID); r != nil {
+				refs[ctOwner(x.ID)] = r.Config.USB
+			}
+		}
+		if a.version != Version {
+			clear(refs)
+		}
+		for _, user := range slices.Sorted(maps.Keys(refs)) {
+			for _, ref := range refs[user] {
+				vm := user
+				w := usbWant{client: c.ID, vm: vm, key: usbTryKey(c.ID, vm, ref), ref: ref, to: a}
+				l, from, err := s.usbDevices(st, ref.From)
+				var d *proto.Device
+				if err == nil {
+					d, err = ref.Find(l)
+				}
+				if err != nil {
+					missing[w.key] = err.Error()
+					continue
+				}
+				w.at, w.from = usbPort{ref.From, d.ID}, from
+				if p := s.printerAt(st, w.at); p != nil {
+					missing[w.key] = "it is shared as the printer " + p.Name
+					continue
+				}
+				wants = append(wants, w)
+			}
 		}
 	}
 
@@ -232,7 +283,7 @@ func (s *Server) syncUSB() {
 		}
 		for port, ref := range m {
 			at := usbPort{id, port}
-			if slices.ContainsFunc(wants, func(w usbWant) bool { return w.client == id && w.at == at }) {
+			if slices.ContainsFunc(wants, func(w usbWant) bool { return w.client == id && w.at == at && !isCTOwner(w.vm) }) {
 				continue
 			}
 			if c := st.client(id); c != nil {
@@ -241,7 +292,7 @@ func (s *Server) syncUSB() {
 				}
 			}
 			delete(m, port)
-			if inVM[at] == id {
+			if vm, ok := inVM[at]; ok && !isCTOwner(vm) {
 				take = append(take, usbWant{client: id, at: at, ref: ref})
 			}
 		}
@@ -257,12 +308,43 @@ func (s *Server) syncUSB() {
 		}
 		note := func(text string) { u.tries[w.key] = &usbTry{text: text} }
 		l := u.links[w.at]
+		has, used := inVM[w.at]
+		_, soon := u.given[w.at.From][w.at.Port] // on its way to the VM
+		if w.at.From == w.client && isCTOwner(w.vm) {
+			switch {
+			case l != nil:
+				note(st.usbUser(l.client, l.vm) + " has it")
+			case used && has != w.vm:
+				note(st.usbUser(w.client, has) + " has it")
+			case !used && soon:
+				note(st.usbUser(w.client, "") + " has it")
+			default:
+				k, p := ctKey{w.client, strings.TrimPrefix(w.vm, choiceCT)}, proto.USBPort{Port: w.at.Port, Kind: w.ref.Kind}
+				if slices.Contains(inCT[k], p) {
+					delete(u.tries, w.key)
+				} else if !u.due(w.key, now) {
+					continue
+				} else {
+					t := usbTry{}
+					if u.tries[w.key] != nil {
+						t = *u.tries[w.key]
+					}
+					t.next = now.Add(usbPause) // until the client reports it
+					u.tries[w.key] = &t
+				}
+				inVM[w.at] = w.vm
+				forCT[k] = append(forCT[k], p)
+			}
+			continue
+		}
 		if w.at.From == w.client {
 			_, done := u.given[w.client][w.at.Port]
 			switch {
 			case l != nil:
-				note("the VM of " + st.machineName(l.client) + " has it")
-			case inVM[w.at] != 0:
+				note(st.usbUser(l.client, l.vm) + " has it")
+			case used && isCTOwner(has):
+				note(st.usbUser(w.client, has) + " has it")
+			case used:
 				delete(u.tries, w.key)
 			case done && u.tries[w.key] != nil && u.tries[w.key].text == "" && !u.due(w.key, now):
 				// It is on its way.
@@ -279,19 +361,24 @@ func (s *Server) syncUSB() {
 			continue
 		}
 		switch {
-		case l != nil && l.client == w.client:
+		case l != nil && l.client == w.client && l.vm == w.vm:
 			if l.up {
 				delete(u.tries, w.key)
 			}
 		case l != nil:
-			note("the VM of " + st.machineName(l.client) + " has it")
-		case inVM[w.at] != 0:
-			note("the VM of " + st.machineName(w.at.From) + " has it")
+			note(st.usbUser(l.client, l.vm) + " has it")
+		case used:
+			note(st.usbUser(w.at.From, has) + " has it")
 		case u.due(w.key, now):
 			ctx, cancel := context.WithCancel(s.ctx)
 			l := &usbLink{id: randomHex(6), at: w.at, ref: w.ref, client: w.client, vm: w.vm, a: w.from, b: w.to, cancel: cancel}
 			u.links[w.at] = l
 			go s.runUSBLink(ctx, l, w.key)
+		}
+	}
+	for k, have := range inCT {
+		if list := forCT[k]; !sameDevices(have, list) {
+			go s.giveCT(k.client, k.id, list)
 		}
 	}
 	for _, w := range give {
@@ -307,6 +394,50 @@ func (s *Server) syncUSB() {
 	}
 	for _, w := range take {
 		go s.command(w.client, "Take USB device back from the VM: "+w.ref.Name, proto.CmdUSB, proto.USBAction{ID: w.at.Port}, 30*time.Second)
+	}
+}
+
+func sameDevices(a, b []proto.USBPort) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(p proto.USBPort) bool { return !slices.Contains(b, p) })
+}
+
+// giveCT has a container use these of its client's own devices, and no others.
+func (s *Server) giveCT(client int, id string, list []proto.USBPort) {
+	s.usb.mu.Lock()
+	key := fmt.Sprint(client, "/", id)
+	busy := s.usb.giving[key]
+	s.usb.giving[key] = true
+	s.usb.mu.Unlock()
+	if busy {
+		return
+	}
+	defer func() {
+		s.usb.mu.Lock()
+		delete(s.usb.giving, key)
+		s.usb.mu.Unlock()
+	}()
+	a, c := s.hub.get(client), s.store.Get().client(client)
+	if a == nil || c == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	err := a.call(ctx, proto.CmdCTUSB, proto.CTUSB{ID: id, Devices: list})
+	known := false // it is tried again and again
+	if x := c.container(id); x != nil && err != nil {
+		for _, ref := range x.Config.USB {
+			if ref.From == client && slices.ContainsFunc(list, func(p proto.USBPort) bool { return p.Kind == ref.Kind }) {
+				key := usbTryKey(client, ctOwner(id), ref)
+				s.usb.mu.Lock()
+				t := s.usb.tries[key]
+				known = known || t != nil && t.text == err.Error()
+				s.usb.mu.Unlock()
+				s.usb.failed(key, err)
+			}
+		}
+	}
+	if !known {
+		s.events.add(client, "Change the USB devices of the container "+c.usbUserName(ctOwner(id)), err)
 	}
 }
 
@@ -327,6 +458,10 @@ func (u *usbManager) failed(key string, err error) {
 // runUSBLink connects a device and stays until the connection ends.
 func (s *Server) runUSBLink(ctx context.Context, l *usbLink, key string) {
 	name := l.ref.Name + " of " + s.store.Get().machineName(l.at.From)
+	to := "the VM"
+	if isCTOwner(l.vm) {
+		to = "the container " + s.store.Get().client(l.client).usbUserName(l.vm)
+	}
 	s.usb.mu.Lock()
 	before := ""
 	if t := s.usb.tries[key]; t != nil {
@@ -339,7 +474,7 @@ func (s *Server) runUSBLink(ctx context.Context, l *usbLink, key string) {
 		l.up = true
 		delete(s.usb.tries, key)
 		s.usb.mu.Unlock()
-		s.events.add(l.client, "USB device connected to the VM: "+name, nil)
+		s.events.add(l.client, "USB device connected to "+to+": "+name, nil)
 	})
 	s.usb.mu.Lock()
 	up := l.up
@@ -349,11 +484,11 @@ func (s *Server) runUSBLink(ctx context.Context, l *usbLink, key string) {
 		if ctx.Err() == nil && time.Since(since) < time.Minute { // don't try again at once, and again, and again
 			s.usb.failed(key, errors.New("the connection was lost"))
 		}
-		s.events.add(l.client, "USB device disconnected from the VM: "+name, nil)
+		s.events.add(l.client, "USB device disconnected from "+to+": "+name, nil)
 	} else if err != nil && s.ctx.Err() == nil && ctx.Err() == nil {
 		s.usb.failed(key, err)
 		if err.Error() != before { // it is tried again and again
-			s.events.add(l.client, "Connect USB device to the VM: "+name, err)
+			s.events.add(l.client, "Connect USB device to "+to+": "+name, err)
 		}
 	}
 	l.cancel()
@@ -391,7 +526,11 @@ func (s *Server) usbConnect(ctx context.Context, l *usbLink, connected func()) e
 	}
 	defer dev.Close()
 	vm, answer, err := s.openTunnel(tctx, l.b, proto.CmdUSBUse, func(t string) any {
-		return proto.USBUse{Link: l.id, Tunnel: t, Info: info}
+		use := proto.USBUse{Link: l.id, Tunnel: t, Info: info}
+		if isCTOwner(l.vm) {
+			use.CT = strings.TrimPrefix(l.vm, choiceCT)
+		}
+		return use
 	})
 	if err != nil {
 		return err
@@ -463,8 +602,8 @@ func (s *Server) openTunnel(ctx context.Context, a *agentConn, cmd string, data 
 type usbView struct {
 	proto.USBRef
 	Class   string `json:"class"`
-	Client  int    `json:"client,omitempty"` // whose VM has it
-	VM      string `json:"vm,omitempty"`     // the name of that VM
+	Client  int    `json:"client,omitempty"` // whose VM or container has it
+	VM      string `json:"vm,omitempty"`     // the name of that VM or container
 	Up      bool   `json:"up"`
 	Printer string `json:"printer,omitempty"` // the ID of the shared printer
 }
@@ -490,15 +629,18 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 		if err != nil {
 			continue
 		}
-		var own []string
-		vmName := ""
+		own := map[string]string{} // the name of who has the device in a port
 		if a != nil {
 			if vm, on := a.vmID(); on {
 				a.mu.Lock()
-				own = a.status.VM.USB
+				for _, p := range a.status.VM.USB {
+					own[p] = st.client(id).usbUserName(vm)
+				}
 				a.mu.Unlock()
-				if r := st.client(id).vm(vm); r != nil {
-					vmName = r.Name
+			}
+			for _, x := range a.containers() {
+				for _, p := range x.USB {
+					own[p.Port] = st.client(id).usbUserName(ctOwner(x.ID))
 				}
 			}
 		}
@@ -507,16 +649,13 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 				continue
 			}
 			x := usbView{USBRef: proto.USBRef{From: id, Kind: d.Kind, Serial: d.Serial, Port: d.ID, Name: d.Name}, Class: d.Class}
-			if slices.Contains(own, d.ID) {
-				x.Client, x.VM, x.Up = id, vmName, true
+			if name, ok := own[d.ID]; ok {
+				x.Client, x.VM, x.Up = id, name, true
 			}
 			at := usbPort{id, d.ID}
 			u.mu.Lock()
 			if k := u.links[at]; k != nil {
-				x.Client, x.Up = k.client, k.up
-				if c := st.client(k.client); c != nil && c.vm(k.vm) != nil {
-					x.VM = c.vm(k.vm).Name
-				}
+				x.Client, x.Up, x.VM = k.client, k.up, st.client(k.client).usbUserName(k.vm)
 			}
 			u.mu.Unlock()
 			if p := s.printerAt(st, at); p != nil {
@@ -528,12 +667,31 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for _, c := range st.Clients {
-		for _, r := range c.vms() {
-			for _, ref := range r.Config.USB {
-				if t := u.tries[usbTryKey(c.ID, r.ID, ref)]; t != nil && t.text != "" {
-					notes = append(notes, usbNote{c.ID, r.ID, ref, t.text, t.bad})
+		add := func(vm string, l []proto.USBRef) {
+			for _, ref := range l {
+				if t := u.tries[usbTryKey(c.ID, vm, ref)]; t != nil && t.text != "" {
+					notes = append(notes, usbNote{c.ID, vm, ref, t.text, t.bad})
 				}
 			}
+		}
+		for _, r := range c.vms() {
+			add(r.ID, r.Config.USB)
+		}
+		var has []proto.CTStatus
+		if a := s.hub.get(c.ID); a != nil {
+			has = a.containers()
+		}
+		for _, x := range c.Containers {
+			// A refusal is for the whole list. What the container has is fine.
+			var l []proto.USBRef
+			for _, ref := range x.Config.USB {
+				if !slices.ContainsFunc(has, func(y proto.CTStatus) bool {
+					return y.ID == x.ID && ref.From == c.ID && slices.ContainsFunc(y.USB, func(p proto.USBPort) bool { return p.Kind == ref.Kind })
+				}) {
+					l = append(l, ref)
+				}
+			}
+			add(ctOwner(x.ID), l)
 		}
 	}
 	return out, notes
@@ -545,7 +703,14 @@ func (s *Server) usbTaken(st *State, at usbPort) error {
 	l := s.usb.links[at]
 	s.usb.mu.Unlock()
 	if l != nil {
-		return fmt.Errorf("the VM of %s has this device", st.machineName(l.client))
+		return fmt.Errorf("%s has this device", st.usbUser(l.client, l.vm))
+	}
+	if a := s.hub.get(at.From); a != nil {
+		for _, x := range a.containers() {
+			if slices.ContainsFunc(x.USB, func(p proto.USBPort) bool { return p.Port == at.Port }) {
+				return fmt.Errorf("%s has this device", st.usbUser(at.From, ctOwner(x.ID)))
+			}
+		}
 	}
 	if p := s.printerAt(st, at); p != nil {
 		return fmt.Errorf("this device is shared as the printer %s", p.Name)
