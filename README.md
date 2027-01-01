@@ -178,7 +178,9 @@ drive in the server, format that drive with ext4.
 1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open **Hardware** on a client whose VM is already right, and press **Save as VM profile**.
 2. Add the drives. Keep {id} in the name of a disk file, so that each client gets a disk of its own.
 3. Press **Clients** beside the profile and choose who gets it.
-4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page and choose what they boot.
+4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page, press **Command** and choose what they boot.
+
+To start the VM right away on clients that already run the QEMU hypervisor, choose **Start VM** as the command and then the profile. Clients that don't have the profile yet get it.
 
 A change to the profile reaches all its clients, at the next start of the VM.
 
