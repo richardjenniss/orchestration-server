@@ -147,8 +147,9 @@ func preseed(disc string, o *Options) (string, error) {
 }
 
 const earlySh = `#!/bin/sh
-# Runs before the installer does anything.
-/orch/` + proto.LinuxAgentFile + ` installer watch >/dev/null 2>/var/log/orch.log </dev/null &
+# Runs before the installer does anything. The watcher must not keep the pipes
+# of debconf open, or the installer waits for it.
+/orch/` + proto.LinuxAgentFile + ` installer watch >/dev/null 2>/var/log/orch.log </dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
 set -e
 sh /cdrom/cis/early.sh
 cp /orch/disk.sh /lib/partman/init.d/00orch_disk

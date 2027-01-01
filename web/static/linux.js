@@ -64,7 +64,7 @@ function source(s, x, refresh) {
 // passwordProblem says what the hardened system would refuse. The server checks again.
 function passwordProblem(p) {
   const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter(r => r.test(p)).length;
-  return p.length < 14 ? 'the password needs at least 14 characters' : kinds < 4 ? 'the password needs small and capital letters, digits and other characters' : '';
+  return p.length < 14 ? 'the password needs at least 14 characters' : kinds < 3 ? 'the password needs three of these: small letters, capital letters, digits, other characters' : '';
 }
 const secret = () => h('input', { type: 'password', autocomplete: 'new-password', required: true, maxlength: 128 });
 
@@ -81,8 +81,8 @@ function installForm(s, c, x, disks, refresh) {
     isos.length > 1 ? field('Installer', iso) : null,
     field('Computer name', host, 'Small letters, digits and dashes.'),
     field('Administrator', user, 'The name you sign in with. "admin" and "root" are reserved. There is no password for root, this account uses sudo.'),
-    field('Password', pass, 'At least 14 characters, with small and capital letters, digits and other characters. The hardening asks for this.'), field('Repeat password', pass2),
-    field('Boot loader password', boot, 'Asked only when somebody changes a boot entry at the computer. A normal start does not ask.'), field('Repeat it', boot2),
+    field('Password', pass, 'At least 14 characters, with three of these: small letters, capital letters, digits, other characters. The hardening asks for this.'), field('Repeat password', pass2),
+    field('Boot loader password', boot, 'At least 14 characters. Asked only when somebody changes a boot entry at the computer. A normal start does not ask.'), field('Repeat it', boot2),
     field('Drive', disk, disks.some(d => d.transport === 'usb') ? 'Everything on it is erased. It needs at least 20 GB. USB drives are left out, because the hardening turns them off.' : 'Everything on it is erased. It needs at least 20 GB.'),
     field('Agent', h('div', {}, agent), 'Restart, shut down, usage and commands from this server. It only connects out to this server and opens no port.')], async () => {
     const d = disks.find(y => y.path === disk.value), name = host.value.trim().toLowerCase(), who = user.value.trim();

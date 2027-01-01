@@ -46,6 +46,22 @@ The server hands out network addresses, so only connect it to a network that has
 Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD-V. Clients need at least
 2 GB of memory for the hypervisor alone, since it runs entirely from memory.
 
+### Installing Linux on a client
+
+Open **Linux** on the client. The server offers
+[Debian Server 13 with kernel 7.3, hardened to CIS Level 1](https://github.com/richardjenniss/Debian_Server_Trixie_Kernel7.3_CIS_L1).
+
+1. Get the installer onto a storage: **Download** takes the newest release from GitHub and checks its checksum. Without
+   internet on the server, download the ISO elsewhere and use **Upload ISO**.
+2. Enter the computer name, the administrator, the two passwords and the drive, and confirm. **The drive is erased.**
+
+The client restarts, loads the installer over the network and installs without questions. The page shows the progress.
+Afterwards the client starts Linux each time, until you choose something else in its boot menu. It needs 3 GB of memory
+and a drive of 20 GB that is not a USB drive.
+
+The **Linux agent** is ticked by default: restart, shut down, usage and shell commands from the server. It connects out
+to the server and opens no port. To remove it later, run `sudo orch-linux-agent uninstall` on the computer.
+
 ### Managing PCs that run Windows
 
 Windows that the server installs has the **Windows agent**. For other PCs on the client network, open **Software**,
@@ -73,6 +89,7 @@ Software and updates come from the internet, so set a router under **Network** f
 | iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. |
 | BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it, and typed in for you when a VM starts Windows from that drive. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
+| Linux | The server installs Debian Server 13 with CIS Level 1 hardening on a client's own drive over the network, without questions, with an agent for restart, shut down, usage and commands. |
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
 | Software | winget packages and package lists, installed silently on one or more PCs, with a result for each package. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |

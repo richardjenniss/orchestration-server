@@ -1,0 +1,151 @@
+package debinst
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+func write(t *testing.T, p, text string) {
+	t.Helper()
+	if os.MkdirAll(filepath.Dir(p), 0o755) != nil || os.WriteFile(p, []byte(text), 0o644) != nil {
+		t.Fatal("can't write", p)
+	}
+}
+
+func TestChecks(t *testing.T) {
+	for v, want := range map[string]bool{"deb-1": true, "": false, "-a": false, "A": false, "a.b": false, "a b": false, strings.Repeat("a", 64): false} {
+		if (CheckHostname(v) == nil) != want {
+			t.Errorf("hostname %q", v)
+		}
+	}
+	for v, want := range map[string]bool{"sysadm": true, "admin": false, "root": false, "1a": false, "a\nd-i x": false, "systemd-x": false} {
+		if (CheckUser(v) == nil) != want {
+			t.Errorf("user %q", v)
+		}
+	}
+	for v, want := range map[string]bool{"Correct-Horse-77": true, "Short-1": false, "alllowercaseletters": false, "Correct-Horse-7\n": false, "Großes Wort 12345": true} {
+		if (CheckPassword(v) == nil) != want {
+			t.Errorf("password %q", v)
+		}
+	}
+	for v, want := range map[string]bool{`Boot$'"&#Load%77`: true, "with a space 1234": false, `back\slash-123456`: false, "short": false} {
+		if (CheckGrubPassword(v) == nil) != want {
+			t.Errorf("boot loader password %q", v)
+		}
+	}
+}
+
+var opts = Options{Hostname: "deb", Domain: "lan", User: "sysadm", PasswordHash: "$6$salt$" + strings.Repeat("a", 86), GrubPassword: "Boot-Loader-77x"}
+
+func TestPreseed(t *testing.T) {
+	disc := "# note \\\nd-i time/zone string Etc/UTC\nd-i preseed/late_command string sh a; \\\n  sh b\nd-i x/recipe string one \\\n  two\nd-i cdrom-detect/eject boolean true\n"
+	p, err := preseed(disc, &opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"d-i time/zone string Etc/UTC\n", "d-i x/recipe string one \\\n  two\n", "d-i preseed/late_command string sh /orch/late.sh\n", "d-i partman-lvm/confirm boolean true\n", "d-i cis/grub-password password Boot-Loader-77x\n"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("%q is missing in\n%s", want, p)
+		}
+	}
+	for _, bad := range []string{"sh b", "eject boolean true"} {
+		if strings.Contains(p, bad) {
+			t.Errorf("%q is still there", bad)
+		}
+	}
+	x := opts
+	x.PasswordHash = "$6$a\nd-i preseed/run string evil"
+	if _, err := preseed(disc, &x); err == nil {
+		t.Error("a broken hash was accepted")
+	}
+}
+
+// The archive is read with the real cpio, as the kernel would.
+func TestCpio(t *testing.T) {
+	disc := t.TempDir()
+	write(t, filepath.Join(disc, ".disk/info"), "Debian")
+	write(t, filepath.Join(disc, "pool/a.deb"), strings.Repeat("x", 70001))
+	os.Symlink("a.deb", filepath.Join(disc, "pool/b.deb"))
+	l, err := Disc(disc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := WriteCpio(&b, l); err != nil {
+		t.Fatal(err)
+	}
+	if int64(b.Len()) != CpioSize(l) {
+		t.Errorf("size %d, announced %d", b.Len(), CpioSize(l))
+	}
+	if _, err := exec.LookPath("cpio"); err != nil {
+		t.Skip("no cpio here")
+	}
+	out := t.TempDir()
+	cmd := exec.Command("cpio", "-idm", "--quiet")
+	cmd.Dir, cmd.Stdin = out, &b
+	if m, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(m))
+	}
+	for f, n := range map[string]int{"cdrom/.disk/info": 6, "cdrom/pool/b.deb": 70001} {
+		if x, err := os.ReadFile(filepath.Join(out, f)); err != nil || len(x) != n {
+			t.Error(f, len(x), err)
+		}
+	}
+}
+
+func TestPickDisk(t *testing.T) {
+	root := t.TempDir()
+	for n, s := range map[string]string{"sda": "A1", "sdb": "B2", "sdc": "B2"} {
+		size := "100"
+		if n == "sdc" {
+			size = "300"
+		}
+		write(t, filepath.Join(root, "sys/block", n, "size"), size+"\n")
+		write(t, filepath.Join(root, "sys/block", n, "device/serial"), s+"\n")
+		write(t, filepath.Join(root, "dev", n), "")
+	}
+	os.MkdirAll(filepath.Join(root, "dev/disk/by-id"), 0o755)
+	os.Symlink("../../sdb", filepath.Join(root, "dev/disk/by-id/ata-x"))
+	for _, c := range []struct {
+		proto.LinuxSetup
+		want string
+	}{
+		{proto.LinuxSetup{Disk: "/dev/disk/by-id/ata-x", Bytes: 51200, Serial: "B2"}, "/dev/sdb"},
+		{proto.LinuxSetup{Disk: "/dev/disk/by-id/ata-x", Bytes: 153600, Serial: "B2"}, ""}, // another size
+		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone", Bytes: 51200, Serial: "A1"}, "/dev/sda"},
+		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone", Bytes: 51200, Serial: "C3"}, ""},
+		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone", Bytes: 51200}, ""}, // two fit
+		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone", Bytes: 153600}, "/dev/sdc"},
+		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone"}, ""},
+	} {
+		if got, err := pickDisk(&c.LinuxSetup, root); got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%+v: %q %v", c.LinuxSetup, got, err)
+		}
+	}
+}
+
+func TestBootOrder(t *testing.T) {
+	list := "BootCurrent: 0001\nBootOrder: 0003,0001,0002\nBoot0001* UEFI PXE\nBoot0002* USB\nBoot0003* debian\tHD(1)\n"
+	if o := newOrder(list); o != "0001,0002,0003" {
+		t.Error(o)
+	}
+	if o := newOrder(strings.Replace(list, "0003,0001,0002", "0001,0002,0003", 1)); o != "" {
+		t.Error("nothing to change, but", o)
+	}
+}
+
+func TestParseDisk(t *testing.T) {
+	d, err := parseDisk([]byte(`{"blockdevices":[{"name":"sda","type":"disk","size":9,"pttype":"gpt","ptuuid":"ABCD","children":[{"name":"sda1","type":"part","size":3,"parttype":"21686148-6449-6E6F-744E-656564454649","partuuid":"EF","children":[{"name":"vg0-root","type":"lvm"}]}]}]}`))
+	if err != nil || d.TableID != "abcd" || len(d.Partitions) != 1 || d.Partitions[0].ID != "ef" {
+		t.Errorf("%+v %v", d, err)
+	}
+	if _, err := parseDisk([]byte(`{"blockdevices":[{"name":"sda"}]}`)); err == nil {
+		t.Error("an empty drive was accepted")
+	}
+}

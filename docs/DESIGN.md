@@ -178,6 +178,28 @@ Limits:
 - The script replaces Setup's own pages, so Microsoft's hardware requirements (TPM, processor) are not checked.
 - While Windows runs, the server has no console for that client.
 
+## Linux on a client's own drive
+
+`internal/server/linux.go` installs it, `linuxiso.go` gets the ISO, and `internal/debinst` holds what runs in the
+Debian installer. The list `linuxSystems` has one entry today. Others based on the same kind of ISO can be added there.
+
+- The client starts the Debian installer itself over the network, without the hypervisor or a temporary VM.
+- The installer's kernel can't mount an ISO from the network. So the server sends the ISO's content as a cpio archive that
+  the kernel unpacks to `/cdrom`, and a second one with our answers and our program. `rootfstype=ramfs` is needed because
+  the kernel otherwise limits the first file system to half of the memory.
+- The ISO stays as it is. Our `preseed.cfg` is the ISO's own plus the answers from the web interface.
+- The installer is handed out once per request. A client that restarts in the middle gets the hypervisor, and the
+  installation counts as failed. So nothing is ever erased a second time by itself.
+- Our program in the installer finds the confirmed drive again by its identifier and size, or its serial number. When it
+  is not sure, it stops and nothing is erased. It also follows the installer's log and reports progress over HTTPS with the
+  server's pinned certificate. After a failure it reports the last lines of the log and restarts the client.
+- At the end it reports the new partition table, and the drive becomes the client's choice for every start. On UEFI,
+  Debian's own boot entry is moved behind the others, so that the client still asks the server first.
+- USB drives are refused, because the hardening turns USB storage off.
+
+The Linux agent is the Windows agent's code with another `machine` (`machine_linux.go`), as the service
+`orch-linux-agent`. It runs as root. Commands run in bash.
+
 ## The Windows agent
 
 `orch-agent.exe` is a Windows service. Like the Linux agent it dials the server and trusts only the certificate it was
@@ -269,6 +291,11 @@ same drive normally leaves that area alone, and the server finds its settings ag
 - Windows answer files hold the passwords of the new accounts, the Wi-Fi password and the product key. They are
   stored readable in the save area and in backups, and Windows itself needs them that way in the file. The script
   that ends the setup removes the file from the new computer.
+- The answers for a Linux installation go to the client without encryption: the administrator's password as a hash, and
+  the boot loader password readable, because the installer's own script needs it that way. They are served only under a
+  random address while the installation runs, and removed from the server's save area when it ends.
+- An administrator can run anything as root on a computer with the Linux agent. When the agent updates itself, the
+  hardening's file check (AIDE) reports the changed program.
 - BitLocker recovery keys are stored readable in the save area, because the server uses them without anyone there.
   A settings backup contains them only when it has a password, which encrypts the whole file (AES-256-GCM, with a
   key made by Argon2id). Deleting a client deletes the keys of its drives.

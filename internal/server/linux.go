@@ -325,13 +325,15 @@ func (s *Server) handleLinuxBoot(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, linuxInstallerScript(c.ID, s.store.Get().Settings.IP(), token))
 }
 
+// linuxInstallerScript loads everything into memory. Without rootfstype the
+// kernel limits the first file system to half of it, too little for the disc.
 func linuxInstallerScript(id int, ip, token string) string {
 	at := "http://" + ip + "/linux/" + token
 	return fmt.Sprintf(`#!ipxe
 %s# Client %d: Linux installer
 imgfree
 echo Loading the Linux installer, about 800 MB
-kernel %[3]s/vmlinuz initrd=initrd.magic auto=true priority=critical locale=en_US.UTF-8 keymap=us BOOTIF=01-${netX/mac:hexhyp} vga=788 --- quiet
+kernel %[3]s/vmlinuz initrd=initrd.magic rootfstype=ramfs auto=true priority=critical locale=en_US.UTF-8 keymap=us BOOTIF=01-${netX/mac:hexhyp} vga=788 --- quiet
 initrd %[3]s/initrd.gz
 initrd %[3]s/disc.cpio
 initrd %[3]s/answers.cpio
