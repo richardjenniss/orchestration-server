@@ -7,6 +7,7 @@ import { sendClients } from './glpi.js';
 import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton, waiting } from './boot.js';
 import { backup } from './backup.js';
 import { bitLockerPanel } from './bitlocker.js';
+import { windowsKeyPanel } from './windowskey.js';
 import { consoleTab } from './console.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running') || waiting(c);
@@ -71,6 +72,9 @@ export function clientBar(c, refresh) {
 
 const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode' };
 
+// hardwareOf leaves out what has no effect on a running VM.
+const hardwareOf = vm => JSON.stringify({ ...vm, autoStart: null });
+
 function notes(c, refresh) {
   const vm = vmOf(c), out = [];
   const inv = c.inventory;
@@ -86,7 +90,7 @@ function notes(c, refresh) {
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
   if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset, Stop and Console are off.'), button('Show targets', () => { location.hash = `client/${c.id}/san`; })));
   if (vm?.lastError) out.push(h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(vm.lastError))));
-  if (vm && vm.state !== 'stopped' && JSON.stringify(vm.config) !== JSON.stringify(c.vm)) out.push(h('div', { class: 'note warn' }, h('span', {}, 'The VM hardware was changed after this VM started. Shut it down and start it again to use the new settings.')));
+  if (vm && vm.state !== 'stopped' && hardwareOf(vm.config) !== hardwareOf(c.vm)) out.push(h('div', { class: 'note warn' }, h('span', {}, 'The VM hardware was changed after this VM started. Shut it down and start it again to use the new settings.')));
   const u = vm?.unlock;
   if (u && (u.state === 'refused' || u.state === 'failed')) out.push(h('div', { class: 'note warn' }, h('span', {}, `BitLocker: ${sentence(u.error)}`), button('Open console', () => { location.hash = `client/${c.id}/console`; })));
   if (c.mode === 'hypervisor' && inv && !inv.kvm) out.push(h('div', { class: 'note warn' }, h('span', {}, 'Hardware virtualization is off, so the VM will be very slow. Turn on VT-x or AMD-V in this machine\'s BIOS setup.')));
@@ -128,7 +132,7 @@ const summary = {
           list([['State', on ? clientState(c) : c.online ? 'Stopped' : 'Unknown'], on && ['Running for', duration(vm.uptimeSec)], ['Boots from', boot], ['Firmware', c.vm.firmware.toUpperCase()],
             on && vm.guestInfo && ['Swap in the VM', `${bytes(vm.swapIn)} read, ${bytes(vm.swapOut)} written`],
             on && ['Network', `${speed(vm.netRxPs)} received, ${speed(vm.netTxPs)} sent`],
-            on && ['Client\'s monitor', c.console.noScreen ? 'Turned off' : monitor[vm.screen] || 'Not in use'], on && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
+            on && vm.width && ['Screen size', `${vm.width} x ${vm.height}`], on && ['Client\'s monitor', c.console.noScreen ? 'Turned off' : monitor[vm.screen] || 'Not in use'], on && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
           ),
           panel('Client', h('div', { class: 'in' }, hst ? [
             meter('Processor', `${pct(hst.cpuPercent)} of ${c.inventory.threads} threads`, hst.cpuPercent / 100),
@@ -153,6 +157,19 @@ const summary = {
 
 // ---- hardware ----
 
+// The same list is in internal/proto.
+const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080'];
+const nice = s => s.replace('x', ' x ');
+
+// screenSlider has one stop for each size.
+function screenSlider(value) {
+  const at = h('output', { class: 'size' }), i = h('input', { type: 'range', min: 0, max: screenSizes.length - 1, step: 1, 'aria-label': 'Screen size', value: Math.max(0, screenSizes.indexOf(value)) });
+  const show = () => { at.textContent = nice(screenSizes[i.value]); i.setAttribute('aria-valuetext', at.textContent); };
+  i.addEventListener('input', show); show();
+  const ticks = h('div', { class: 'ticks', 'aria-hidden': 'true' }, screenSizes.map(() => h('i')));
+  return { el: h('div', { class: 'slider' }, h('div', { class: 'track' }, i, ticks), at), get value() { return screenSizes[i.value]; } };
+}
+
 // foundHardware lists everything Linux sees on the client, usable by the VM or not.
 function foundHardware(c, refresh) {
   const i = c.inventory, mods = i.modules || [], devs = i.devices || [];
@@ -166,7 +183,7 @@ function foundHardware(c, refresh) {
       panel('Processor and memory', h('div', { class: 'in' }, list([['Processor', i.cpu], ['Layout', `${i.sockets} socket${i.sockets > 1 ? 's' : ''}, ${i.cores} cores, ${i.threads} threads`], ['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.'], ['Memory', bytes(i.memoryBytes)], ['Graphics', i.gpus.length ? i.gpus.map(g => h('div', {}, g)) : 'None found']])))),
     panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, d.transport === 'usb' ? 'USB drive' : `${(d.transport || '').toUpperCase()} ${d.rotational ? 'hard disk' : 'solid state'}`), h('td', { class: 'num' }, bytes(d.sizeBytes)),
       h('td', {}, d.partitions.map(p => `${p.name}${p.fsType ? ' ' + p.fsType : ''}${p.label ? ` "${p.label}"` : ''}`).join(', ') || 'None'), h('td', {}, d.bootDrive ? 'iPXE start' : inVM(d) ? 'VM' : h('span', { class: 'muted' }, 'Nothing')))), 'No drives found.')),
-    bitLockerPanel(c, refresh),
+    windowsKeyPanel(c), bitLockerPanel(c, refresh),
     panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used by'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.speedMb > 0 ? `${n.speedMb} Mb/s` : ''),
       h('td', {}, [n.boot || n.mac === c.bootMac ? 'Hypervisor' : '', nicInVM(n) ? 'VM' : ''].filter(Boolean).join(' and ') || h('span', { class: 'muted' }, 'Nothing')))), 'None')),
     mods.length ? panel('Memory modules', table(['Slot', '#Size', 'Type', '#Speed', 'Maker', 'Part number'], mods.map(m => h('tr', {}, h('td', {}, m.slot), m.sizeBytes ? [h('td', { class: 'num' }, bytes(m.sizeBytes, 0)), h('td', {}, m.type), h('td', { class: 'num' }, m.speedMt ? `${m.speedMt} MT/s` : ''), h('td', {}, m.maker), h('td', { class: 'mono' }, m.part)] : h('td', { colspan: 5, class: 'muted' }, 'Empty'))), '')) : null,
@@ -178,11 +195,13 @@ function foundHardware(c, refresh) {
 const hardware = {
   open(el, { refresh, swap }) {
     let shown = '', inv = null; // inv is always the latest, also while the form is being edited
-    const box = h('div'), found = h('div');
+    const box = h('div'), found = h('div'), inUse = h('div');
     el.append(box, found);
     return {
       update(s, c) {
         inv = c.inventory;
+        const vm = vmOf(c);
+        inUse.textContent = vm?.width && vm.state !== 'stopped' ? `In use now: ${vm.width} x ${vm.height}` : '';
         swap(found, inv ? foundHardware(c, refresh) : null);
         const isos = s.storages.map(t => [t.id, t.name, t.live.isos.map(i => i.path), t.live.online]);
         const key = JSON.stringify([c.vm, isos, inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
@@ -196,6 +215,7 @@ const hardware = {
         const isoOpts = [['', 'None'], ...isos.flatMap(([sid, n, l]) => l.map(p => [JSON.stringify([sid, p]), `${p} (${n})`]))];
         if (isoVal && !isoOpts.some(o => o[0] === isoVal)) isoOpts.push([isoVal, `${v.iso.path} (not available now)`]);
         const iso = select(isoVal, isoOpts);
+        const size = screenSlider(v.screen);
         const auto = check('Start the VM when this client starts', v.autoStart), local = check('Clock in local time (for Windows)', v.localTime);
 
         const usable = () => inv.disks.filter(d => !d.bootDrive);
@@ -214,12 +234,13 @@ const hardware = {
         const read = (box, f) => [...box.children].map(r => f([...r.querySelectorAll('select,input')].map(x => x.value)));
         const frm = form([
           panel('System', h('div', { class: 'in' }, field('Processor cores', cores, `This client has ${inv.threads} threads.`), field('Memory (MB)', mem, `Up to ${c.maxMemoryMb} MB. The rest is kept for the hypervisor, which runs from memory.`), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
+          panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), inUse]))),
           panel('Boot', h('div', { class: 'in' }, field('Boot from', boot), field('ISO file', iso, isos.length ? 'Stays inserted as a CD when the VM boots from a local drive.' : h('span', {}, 'Add ISO storage first, under ', h('a', { href: '#server/storage' }, 'Storage'), '.')))),
           panel('Local drives', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, 'The VM gets the whole physical drive and can change or erase everything on it.'), disks,
             button('Attach drive', () => { const used = read(disks, x => x[0]); const d = usable().find(x => !used.includes(x.path)); if (!d) return toast(usable().length ? 'All drives of this client are attached' : 'This client has no local drives', true); diskRow({ path: d.path, bus: 'sata' }); mark(); }))),
           panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => { nicRow({ adapter: c.bootMac, model: 'e1000e', mac: '' }); mark(); })))], async () => {
           const next = {
-            uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, boot: boot.value, autoStart: auto.input.checked, localTime: local.input.checked,
+            uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, boot: boot.value, autoStart: auto.input.checked, localTime: local.input.checked, screen: size.value,
             iso: iso.value ? (([storage, path]) => ({ storage, path }))(JSON.parse(iso.value)) : null,
             disks: read(disks, ([path, bus]) => ({ path, bus })), nics: read(nics, ([adapter, model, mac]) => ({ adapter, model, mac })),
           };

@@ -55,6 +55,7 @@ type Settings struct {
 	DHCPStart    string   `json:"dhcpStart"`
 	DHCPEnd      string   `json:"dhcpEnd"`
 	LeaseSeconds int      `json:"leaseSeconds"`
+	DNS2         string   `json:"dnsSecondary"` // handed out after this server's own address, optional
 	Domain       string   `json:"domain"`
 	Router       string   `json:"router"`      // default gateway for clients, optional
 	UpstreamDNS  []string `json:"upstreamDns"` // where BIND forwards outside names
@@ -230,6 +231,15 @@ func (s *Settings) validate() error {
 			return errors.New("the router can't be inside the DHCP range")
 		}
 	}
+	if s.DNS2 != "" {
+		d, err := parseV4("the secondary DNS server", s.DNS2)
+		if err != nil {
+			return err
+		}
+		if d == p.Addr() {
+			return errors.New("the secondary DNS server must be another one than this server")
+		}
+	}
 	for _, d := range s.UpstreamDNS {
 		if _, err := parseV4("DNS server "+d, d); err != nil {
 			return err
@@ -311,6 +321,11 @@ func decodeState(b []byte) (*State, error) {
 		return nil, fmt.Errorf("saved data has version %d, this server understands %d", st.Version, stateVersion)
 	}
 	migrateBoot(&st)
+	for _, c := range st.Clients {
+		if c != nil && c.VM.UUID != "" && c.VM.Screen == "" { // saved before there was a choice
+			c.VM.Screen = proto.DefaultScreen
+		}
+	}
 	return &st, nil
 }
 

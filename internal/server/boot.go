@@ -571,6 +571,8 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 		var in struct {
 			Choice string `json:"choice"`
 			Once   bool   `json:"once"`
+			// AutoStart is the same setting as in the VM's hardware. Left out, it stays.
+			AutoStart *bool `json:"autoStart"`
 		}
 		if !readJSON(w, r, &in) {
 			return
@@ -582,13 +584,20 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 				return errors.New("no such client")
 			}
 			name = c.choiceName(in.Choice)
+			onlyVM := false
+			if in.AutoStart != nil && *in.AutoStart != c.VM.AutoStart {
+				c.VM.AutoStart, onlyVM = *in.AutoStart, in.Choice == c.Orchestration
+			}
 			if in.Once {
 				return c.setNext(in.Choice)
 			}
 			if err := c.checkChoice(in.Choice); err != nil {
 				return err
 			}
-			c.Orchestration, c.Next = in.Choice, nil
+			c.Orchestration = in.Choice
+			if !onlyVM { // who only changes that box wants to keep the choice for the next start
+				c.Next = nil
+			}
 			return nil
 		}) {
 			return

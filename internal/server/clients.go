@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -148,7 +149,7 @@ func defaultVM(c *Client) proto.VMConfig {
 	return proto.VMConfig{
 		UUID: newUUID(), Cores: max(1, inv.Threads), MemoryMB: maxVMMemory(inv) / 256 * 256,
 		// Local drives are never given to the VM until the administrator picks them.
-		Firmware: fw, Boot: "iso", Disks: []proto.VMDisk{},
+		Firmware: fw, Boot: "iso", Screen: proto.DefaultScreen, Disks: []proto.VMDisk{},
 		NICs: []proto.VMNIC{{Adapter: c.BootMAC, Model: "e1000e", MAC: newMAC()}},
 	}
 }
@@ -170,6 +171,9 @@ func validateVM(c *Client, v *proto.VMConfig) error {
 	}
 	if v.Boot != "disk" && v.Boot != "iso" {
 		return errors.New("choose whether to boot from a local drive or an ISO")
+	}
+	if v.Screen = cmp.Or(v.Screen, c.VM.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
+		return errors.New("unknown screen size")
 	}
 	if v.Disks == nil {
 		v.Disks = []proto.VMDisk{}

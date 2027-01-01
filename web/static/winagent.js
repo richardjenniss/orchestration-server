@@ -177,7 +177,7 @@ function editPackage(p, refresh) {
   const move = (i, by) => { [files[i], files[i + by]] = [files[i + by], files[i]]; draw(); };
   const draw = () => {
     const kind = files.length ? fileKind(files[0].path) : '', updates = ['msu', 'cab'].includes(kind);
-    box.replaceChildren(...[files.length ? h('ol', { class: 'files' }, files.map((f, i) => h('li', {}, h('div', { class: 'line' }, h('span', { class: 'grow' }, fileName(f.path), h('span', { class: 'muted' }, ` on ${storageName(f)}`)),
+    box.replaceChildren(...[files.length ? h('ol', { class: 'filelist' }, files.map((f, i) => h('li', {}, h('div', { class: 'line' }, h('span', { class: 'grow' }, fileName(f.path), h('span', { class: 'muted' }, ` on ${storageName(f)}`)),
       files.length > 1 ? [button('Up', () => move(i, -1), '', { disabled: i === 0, 'aria-label': `Move ${fileName(f.path)} up` }), button('Down', () => move(i, 1), '', { disabled: i === files.length - 1, 'aria-label': `Move ${fileName(f.path)} down` })] : null,
       button('Remove', () => { files.splice(i, 1); draw(); }, '', { 'aria-label': `Remove ${fileName(f.path)}` }))))) : null,
     !files.length || updates ? button(files.length ? 'Add another update' : 'Choose a file', add, files.length ? '' : 'primary') : null,

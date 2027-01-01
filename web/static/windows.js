@@ -67,7 +67,7 @@ function stepWindows(d, redraw) {
       : d.imagesError ? field('Edition', h('div', { class: 'err' }, sentence(d.imagesError)), button('Try again', () => { readImages(d, redraw); redraw(); }))
         : o.iso ? field('Edition', edition, o.image.build ? `Windows build ${o.image.build}.` : null) : null,
     o.image.index ? field('Display language', pick(o, 'language', langs.map(l => [l, langName(l)])), langs.length > 1 ? null : 'This ISO contains only this language.') : null,
-    field('Product key', pick(o, 'keyMode', [['firmware', 'Use the key stored in the computer, if any'], ['own', 'Use this key'], ['none', 'Enter it later in Windows']], redraw), 'Many computers sold with Windows hold a key in their firmware. The edition must match the key.'),
+    field('Product key', pick(o, 'keyMode', [['firmware', 'Use this PC\'s built-in key'], ['own', 'Use this key'], ['none', 'Enter it later in Windows']], redraw), 'Many PCs sold with Windows have a key built in, which a client shows on its Hardware page. It only fits the edition it was made for, such as Home or Pro. If a PC has none, Windows asks for one later.'),
     o.keyMode === 'own' ? field('Key', type(o, 'key', { required: true, class: 'mono', placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX', pattern: '\\s*([A-Za-z0-9]{5}-){4}[A-Za-z0-9]{5}\\s*', title: 'five groups of five letters and digits' })) : null];
 }
 
@@ -197,7 +197,7 @@ function stepSoftware(d, redraw) {
     checks('1. Update files from a storage', [files.length ? files.map(p => member(o, 'updateFiles', p)) : h('div', { class: 'muted plain' }, 'There are none yet. Add a downloaded update under ', software, ' as a package of the type "File from storage". This wizard stays open.'),
       h('div', { class: 'hint' }, 'They come from this server\'s network, so Windows Update does not download them again.')]),
     checks('2. Windows Update', [flag(u, 'install', 'Install Windows updates', 'Looks for updates, installs them, restarts and looks again until there are none.', redraw),
-      u.install ? h('div', { class: 'sub' }, flag(u, 'optional', 'Optional updates'), flag(u, 'drivers', 'Drivers')) : null]),
+      u.install ? h('div', { class: 'indent' }, flag(u, 'optional', 'Optional updates'), flag(u, 'drivers', 'Drivers')) : null]),
     checks('3. Software', [field('Package list', pick(o, 'software', [['', 'None'], ...lists.map(l => [l.id, l.name])]), lists.length ? 'The list is taken as it is when Windows is ready. Update files in it are installed in the first step.' : h('span', {}, 'There are no package lists yet. Make one under ', h('a', { href: '#server/software' }, 'Software'), '. This wizard stays open.'))]),
     h('p', { class: 'muted' }, 'If something can\'t be installed, the client\'s page says so and the rest still goes on.'),
     d.router ? null : h('div', { class: 'note warn' }, h('span', {}, 'No router is set, so the clients have no internet. Windows Update and winget packages need it. Set one under ', h('a', { href: '#server/network' }, 'Network'), '.'))];
@@ -222,7 +222,7 @@ function stepReview(d) {
   return [list([
     ['Name', d.name || h('span', { class: 'err' }, 'Missing')],
     ['Windows', o.image.name ? `${o.image.name}, ${langName(o.language)}` : h('span', { class: 'err' }, 'No edition chosen')], ['ISO', o.iso?.path || h('span', { class: 'err' }, 'None chosen')],
-    ['Product key', { firmware: 'From the computer, if any', none: 'Later', own: o.key }[o.keyMode]],
+    ['Product key', { firmware: 'Built into the PC, if any', none: 'Later', own: o.key }[o.keyMode]],
     ['Region', o.locales.map(l => `${nameIn(catalog.locales, l.locale)}, ${nameIn(catalog.keyboards, l.keyboard)} keyboard`).map(t => h('div', {}, t))],
     ['Country', `${nameIn(catalog.countries, o.country)}, ${o.timeZone ? nameIn(catalog.timeZones, o.timeZone) : 'time zone chosen by Windows'}`],
     ['Computer name', pickName[o.nameMode]],
@@ -369,7 +369,7 @@ export const clientWindows = {
       update(s, c) {
         swap(top, agentPanels(s, c, refresh), progress(c, refresh));
         const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive);
-        const key = JSON.stringify([s.answers, disks, installing(c), c.deploy?.id]);
+        const key = JSON.stringify([s.answers, c.windowsKey, disks, installing(c), c.deploy?.id]);
         if (key === shown) return;
         shown = key;
         if (!inv) return bottom.replaceChildren(h('div', { class: 'note' }, 'Installing Windows from here becomes possible after the client has started once from its iPXE drive.'));
@@ -379,8 +379,16 @@ export const clientWindows = {
         const ans = select(prev[0]?.value || c.deploy?.answer, [['', 'Choose an answer file'], ...s.answers.map(a => [a.id, `${a.name} (${a.edition})`])], { required: true });
         const what = d => `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
         const disk = select(prev[1]?.value || '', [['', 'Choose a drive'], ...disks.filter(d => d.sizeBytes >= MIN_DRIVE).map(d => [d.path, what(d)])], { required: true });
+        const productKey = h('div');
+        const about = () => {
+          const a = s.answers.find(x => x.id === ans.value);
+          productKey.textContent = a?.keyMode !== 'firmware' ? '' : !c.windowsKey ? 'This PC has no built-in product key, so Windows asks for one later.'
+            : c.windowsKey.generic ? 'This PC\'s built-in product key is a generic one that does not activate Windows.'
+              : `This PC's built-in product key is used. It only fits the edition it was made for, such as Home or Pro. This answer file installs ${a.edition}.`;
+        };
+        ans.addEventListener('change', about); about();
         bottom.replaceChildren(panel('Install Windows', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'Windows is installed on the client\'s own drive and then runs directly on the machine, without the hypervisor.'), form([
-          field('Answer file', ans, h('span', {}, 'Made with the wizard under ', h('a', { href: '#server/windows' }, 'Windows'), ' on the server.')),
+          field('Answer file', ans, [h('span', {}, 'Made with the wizard under ', h('a', { href: '#server/windows' }, 'Windows'), ' on the server.'), productKey]),
           field('Drive', disk, 'Everything on this drive is erased. It needs at least 32 GB.')], async () => {
           const d = disks.find(x => x.path === disk.value), a = s.answers.find(x => x.id === ans.value);
           const parts = d.partitions || [];
