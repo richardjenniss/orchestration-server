@@ -70,7 +70,7 @@ function usedBy(s, d) {
     const l = s.clients.flatMap(c => usersOf(c).filter(v => v.config.usb?.some(x => same(x, d))).map(v => h('div', {}, link(c, v), ' (not connected now)')));
     return l.length ? l : h('span', { class: 'muted' }, 'Nothing');
   }
-  const c = s.clients.find(x => x.id === d.client), v = usersOf(c).find(x => x.name === d.vm);
+  const c = s.clients.find(x => x.id === d.client), v = usersOf(c).find(x => x.owner === (d.user || ''));
   return [v ? link(c, v) : `${nameOf(s, d.client)}${d.vm ? `, ${d.vm}` : ''}`, d.up ? null : ' (connecting)'];
 }
 
@@ -105,7 +105,7 @@ async function takeOff(s, d, refresh) {
   if (users.some(v => v.profile)) { toast(`It belongs to the profile ${users.find(v => v.profile).name}. Remove it there`, true); return; }
   if (!await confirmBox(`Take ${d.name} away from ${c.name}`, 'This is like pulling the plug. Close programs there that use the device first.', 'Take away', true)) return;
   try {
-    if (d.from === d.client && !users.some(v => v.ct && v.name === d.vm)) await api('POST', `/clients/${c.id}/usb`, { id: d.port, attach: false });
+    if (d.from === d.client && !d.user?.startsWith('ct:')) await api('POST', `/clients/${c.id}/usb?vm=${d.user || ''}`, { id: d.port, attach: false });
     for (const v of users) await saveUSB(c, v, v.config.usb.filter(x => !same(x, d)));
     toast('USB device taken back');
   } catch (e) { toast(e.message, true); }
