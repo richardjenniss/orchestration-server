@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -49,10 +48,13 @@ type storageManager struct {
 
 	mu   sync.Mutex
 	live map[string]*StorageLive
+
+	writeMu sync.Mutex
+	holds   map[string]int // how many are writing to a storage now
 }
 
 func newStorageManager(base string, sys *System) *storageManager {
-	return &storageManager{base: base, sys: sys, kick: make(chan struct{}, 1), live: map[string]*StorageLive{}}
+	return &storageManager{base: base, sys: sys, kick: make(chan struct{}, 1), live: map[string]*StorageLive{}, holds: map[string]int{}}
 }
 
 func (g *storageManager) Kick() {
@@ -148,7 +150,10 @@ func (g *storageManager) check(st *Storage, c Settings) *StorageLive {
 	if err != nil {
 		return fail(err)
 	}
-	l.Online, l.ISOs = true, isos
+	l.Online = true
+	if st.forFiles() {
+		l.ISOs = isos
+	}
 	return l
 }
 
@@ -172,7 +177,11 @@ func (g *storageManager) mount(st *Storage, dir string, c Settings) error {
 			g.unexport(dir, c)
 			g.sys.run("umount", "-l", dir)
 		}
-		args := []string{"-o", "ro,nosuid,nodev,noexec", dev, dir}
+		mode := "ro"
+		if g.held(st.ID) {
+			mode = "rw"
+		}
+		args := []string{"-o", mode + ",nosuid,nodev,noexec", dev, dir}
 		if t, _ := g.sys.run("blkid", "-o", "value", "-s", "TYPE", dev); strings.TrimSpace(t) == "ntfs" {
 			args = append([]string{"-t", "ntfs3"}, args...) // the name of this kernel's NTFS driver
 		}
@@ -183,7 +192,7 @@ func (g *storageManager) mount(st *Storage, dir string, c Settings) error {
 		return nil
 	}
 	src := MountSource(st)
-	return mountShare(src, dir)
+	return mountShare(src, dir, "ro")
 }
 
 // MountSource describes a NAS share the way both the server and clients mount it.
@@ -192,10 +201,10 @@ func MountSource(st *Storage) proto.ISOSource {
 		Password: st.Password, Domain: st.Domain, Version: st.Version}
 }
 
-func mountShare(src proto.ISOSource, dir string) error {
+func mountShare(src proto.ISOSource, dir, mode string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	cmd, cleanup, err := proto.MountCommand(ctx, src, dir, "ro", true)
+	cmd, cleanup, err := proto.MountCommand(ctx, src, dir, mode, true)
 	if err != nil {
 		return err
 	}
@@ -254,8 +263,7 @@ func listISOs(dir string) ([]ISOFile, error) {
 			}
 			rel, _ := filepath.Rel(dir, p)
 			if d.IsDir() {
-				if p != dir && (strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "$") ||
-					d.Name() == "System Volume Information" || strings.Count(rel, "/") >= 4) {
+				if p != dir && (hidden(d.Name()) || strings.Count(rel, "/") >= 4) {
 					return fs.SkipDir
 				}
 				return nil
@@ -352,12 +360,15 @@ func (st *Storage) validate() error {
 	if strings.ContainsAny(st.Server+st.Share+st.User+st.Password+st.Domain, "\n\r\x00") {
 		return errors.New("line breaks are not allowed")
 	}
+	if st.Use != "" && st.Use != UseFiles && st.Use != UseBackups {
+		return errors.New("choose what the storage is for")
+	}
 	switch st.Kind {
 	case "usb":
 		if !fsUUIDRE.MatchString(st.FSUUID) {
 			return errors.New("choose a drive")
 		}
-		*st = Storage{ID: st.ID, Name: st.Name, Kind: st.Kind, FSUUID: st.FSUUID, Relay: st.Relay}
+		*st = Storage{ID: st.ID, Name: st.Name, Kind: st.Kind, FSUUID: st.FSUUID, Relay: st.Relay, Use: st.Use}
 	case "nfs", "cifs":
 		st.FSUUID = ""
 		if !hostRE.MatchString(st.Server) {
@@ -404,8 +415,7 @@ func (g *storageManager) isoSource(s *State, ref *proto.ISORef) (*proto.ISOSourc
 		if !l.Online {
 			return nil, fmt.Errorf("storage %q is not available: %s", st.Name, l.Error)
 		}
-		u := url.URL{Scheme: "http", Host: s.Settings.IP(), Path: "/iso/" + isoToken(s.Secret, st.ID, ref.Path) + "/" + st.ID + "/" + ref.Path}
-		return &proto.ISOSource{Kind: "http", URL: u.String()}, nil
+		return &proto.ISOSource{Kind: "http", URL: s.fileURL(st.ID, ref.Path)}, nil
 	}
 	if st.Kind == "usb" {
 		if !l.Online {

@@ -74,6 +74,9 @@ func (s *Server) backupTargets(st *State, c *Client) []BackupTarget {
 		out = append(out, t)
 	}
 	for _, x := range st.Storages {
+		if !x.forBackups() {
+			continue
+		}
 		l := s.storage.Live(x.ID)
 		t := BackupTarget{ID: "storage:" + x.ID, Name: x.Name, Free: l.Free, Size: l.Total, storage: x}
 		if !l.Online {

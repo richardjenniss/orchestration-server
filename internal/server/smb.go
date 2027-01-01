@@ -90,12 +90,12 @@ func (s *Server) openShare(client int, id string, write bool) (*proto.ISOSource,
 	return &proto.ISOSource{Kind: "cifs", Server: st.Settings.IP(), Share: id, User: smbUser, Password: smbPassword(st.Secret)}, nil
 }
 
-var errWriting = errors.New("a client is using this storage for a backup or a restore. Wait for it or cancel it first")
+var errWriting = errors.New("this storage is in use for an upload, a backup or a restore. Wait for it or cancel it first")
 
 func (s *Server) shareOpen(id string) bool {
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
-	return id != "" && slices.Contains(s.shares.uses().ids(), id)
+	return id != "" && (slices.Contains(s.shares.uses().ids(), id) || s.storage.held(id))
 }
 
 func (s *Server) reopenShare(client int, id string, write bool) {
@@ -124,10 +124,13 @@ func (s *Server) closeShare(client int) {
 }
 
 // adopt remembers a share that was opened before this program restarted.
-func (x *smbShares) adopt(client int, id string, write bool) {
+func (x *smbShares) adopt(g *storageManager, client int, id string, write bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.open[client].id == "" {
+		if write && !slices.Contains(x.uses().writable(), id) {
+			g.adopt(id)
+		}
 		x.open[client] = shareUse{id, write}
 	}
 }
@@ -155,9 +158,9 @@ func (s *Server) applyShares(st *State, was shareUses) error {
 	now, before := uses.ids(), was.ids()
 	rw, rwBefore := uses.writable(), was.writable()
 	for _, id := range rw {
-		if !slices.Contains(rwBefore, id) {
-			if _, err := s.sys.run("mount", "-o", "remount,rw", filepath.Join(s.cfg.StorageDir, id)); err != nil {
-				return errors.New("this server can't write to the storage. If the drive came from a Windows machine, shut that down fully and try again")
+		if x := st.storage(id); x != nil && !slices.Contains(rwBefore, id) {
+			if err := s.storage.hold(x); err != nil {
+				return err
 			}
 		}
 	}
@@ -188,10 +191,10 @@ func (s *Server) applyShares(st *State, was shareUses) error {
 	}
 	for _, id := range rwBefore {
 		if !slices.Contains(rw, id) {
-			dir := filepath.Join(s.cfg.StorageDir, id)
-			s.sys.run("sync", "-f", dir)
-			if _, err := s.sys.run("mount", "-o", "remount,ro", dir); err != nil {
-				return err
+			if x := st.storage(id); x != nil {
+				if err := s.storage.release(x); err != nil {
+					return err
+				}
 			}
 		}
 	}
