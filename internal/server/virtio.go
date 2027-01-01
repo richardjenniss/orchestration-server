@@ -1,0 +1,96 @@
+package server
+
+import (
+	_ "embed"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// A Windows that was installed without the VirtIO drivers can't start from a
+// VirtIO drive. To prepare it, it runs in the client's VM as before, gets the
+// drivers, and tries them with a small extra drive. Then the VM is changed.
+
+const virtioJob = "virtio"
+
+//go:embed data/virtio.ps1
+var virtioScript string
+
+// sataDrives counts the drives of the VM that could use VirtIO.
+func (c *Client) sataDrives() (n int) {
+	for _, d := range c.VM.Disks {
+		if d.Bus != "virtio" {
+			n++
+		}
+	}
+	return n
+}
+
+// handlePrepareVirtIO starts the preparation, or only changes the VM when its
+// Windows has the drivers already.
+func (s *Server) handlePrepareVirtIO(w http.ResponseWriter, r *http.Request) {
+	id, found := s.pathClient(w, r)
+	if !found {
+		return
+	}
+	err := func() error {
+		c := s.store.Get().client(id)
+		if c.sataDrives() == 0 {
+			return errors.New("the drives of this VM use VirtIO already")
+		}
+		if c.Windows == nil || c.Windows.Linux {
+			return errors.New("the Windows on this client has no agent yet. Get it on the Software page")
+		}
+		if c.Windows.VirtIO {
+			s.events.add(id, "VM drives changed to VirtIO", s.useVirtIO(id))
+			return nil
+		}
+		if s.win.get(id) == nil || s.hub.get(id) == nil {
+			return errors.New("start this Windows in the client's VM first, with its drive on SATA")
+		}
+		if ref, _ := s.virtio(); ref == nil {
+			return errNoVirtIO
+		}
+		if slices.ContainsFunc(c.Windows.Jobs, func(r *WinRecord) bool { return r.open() && r.Job.Builtin == virtioJob }) {
+			return errors.New("this is already running")
+		}
+		return s.queueWindows([]int{id}, "Prepare for VirtIO", proto.WinJob{Kind: proto.WinCommand, Builtin: virtioJob, VirtIO: true, Minutes: 30})
+	}()
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) testDrive(id int, on bool) error {
+	name := "Add a VirtIO test drive"
+	if !on {
+		name = "Remove the VirtIO test drive"
+	}
+	return s.command(id, name, proto.CmdVMTestDrive, proto.VMTestDrive{On: on}, 40*time.Second)
+}
+
+func (s *Server) virtioPrepared(id int, ok bool) {
+	s.testDrive(id, false)
+	if ok {
+		s.events.add(id, "VM drives changed to VirtIO. This counts from the next start of the VM", s.useVirtIO(id))
+	}
+}
+
+// useVirtIO changes the drives of the VM. It counts from its next start.
+func (s *Server) useVirtIO(id int) error {
+	return s.store.Update(func(st *State) error {
+		c := st.client(id)
+		if c == nil {
+			return errors.New("the client was removed")
+		}
+		for i := range c.VM.Disks {
+			c.VM.Disks[i].Bus = "virtio"
+		}
+		return nil
+	})
+}

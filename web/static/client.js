@@ -1,4 +1,5 @@
 // The views of one client: status, console, hardware, tests, orchestration.
+import { virtioKnown, virtioWarning } from './drivers.js';
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { clientWindows, deployState, installing } from './windows.js';
@@ -248,6 +249,8 @@ const hardware = {
           };
           const added = next.disks.filter(d => !v.disks.some(x => x.path === d.path));
           if (added.length && !await confirmBox('Attach local drives', h('div', {}, 'The VM will be able to change or erase everything on:', h('ul', {}, added.map(d => { const x = inv.disks.find(y => y.path === d.path); return h('li', {}, `${x.model || x.name}, ${bytes(x.sizeBytes)}`, x.partitions.length ? h('span', { class: 'muted' }, ` (has ${x.partitions.length} partition${x.partitions.length > 1 ? 's' : ''})`) : null); }))), 'Attach')) return;
+          const faster = next.disks.filter(d => d.bus === 'virtio' && v.disks.some(x => x.path === d.path && x.bus !== 'virtio')).map(d => d.path);
+          if (faster.length && !virtioKnown(c) && !await virtioWarning(c, faster)) return;
           await api('PATCH', '/clients/' + c.id, { vm: next });
           delete frm.dataset.dirty; shown = ''; toast('VM hardware saved'); refresh();
         }, 'Save hardware');

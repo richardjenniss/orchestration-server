@@ -359,6 +359,12 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		return a.vm.simple("stop")
 	case proto.CmdVMResume:
 		return a.vm.simple("cont")
+	case proto.CmdVMTestDrive:
+		var in proto.VMTestDrive
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.vm.testDrive(in.On)
 	case proto.CmdVNCOpen:
 		var in proto.VNCOpen
 		if err := json.Unmarshal(m.Data, &in); err != nil {

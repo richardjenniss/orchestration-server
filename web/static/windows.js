@@ -2,7 +2,7 @@
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, field, text, number, select, check, form, confirmBox } from './ui.js';
 
 import { agentPanels, isUpdate } from './winagent.js';
-import { pickDrivers, cleanDrivers, virtioBox, virtioPanel, pausePanel } from './drivers.js';
+import { pickDrivers, cleanDrivers, virtioBox, virtioPanel, virtioPC, pausePanel } from './drivers.js';
 
 let catalog = null;
 let draft = null; // the open wizard, kept while the administrator looks at other pages
@@ -383,7 +383,7 @@ export const clientWindows = {
     return {
       update(s, c) {
         pause.update(s, c);
-        swap(top, c.windows?.linux ? null : agentPanels(s, c, refresh), progress(c, refresh));
+        swap(top, c.windows?.linux ? null : agentPanels(s, c, refresh), virtioPC(s, c, refresh), progress(c, refresh));
         const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive);
         const key = JSON.stringify([s.answers, c.windowsKey, disks, installing(c), c.deploy?.id]);
         if (key === shown) return;

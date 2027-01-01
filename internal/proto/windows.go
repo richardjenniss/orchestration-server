@@ -53,6 +53,7 @@ type WinStatus struct {
 	Users         []string      `json:"users"` // who is signed in
 	RestartNeeded bool          `json:"restartNeeded"`
 	Setup         bool          `json:"setup"`         // Windows is still setting itself up
+	VirtIO        bool          `json:"virtio"`        // it can start from a VirtIO drive
 	Job           *WinJobStatus `json:"job,omitempty"` // the running job, or the last one
 }
 
@@ -77,6 +78,9 @@ type WinJob struct {
 	// Settings means that the command reports single settings, as lines such
 	// as "[changed] Name | detail". They become the job's items.
 	Settings bool `json:"settings,omitempty"`
+	// VirtIO means that the script needs the server's VirtIO drivers. They are
+	// in the folder that ORCH_DRIVERS names.
+	VirtIO bool `json:"virtio,omitempty"`
 	// Restart is what to do when packages from files need a restart.
 	Restart string `json:"restart,omitempty"`
 }

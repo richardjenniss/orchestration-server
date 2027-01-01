@@ -483,6 +483,7 @@ func (s *Server) handleContinue(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) driverRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
+	mux.HandleFunc("POST /api/clients/{id}/windows/virtio", s.handlePrepareVirtIO)
 	mux.HandleFunc("GET /api/windows/drivers", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		var l []DriverInfo

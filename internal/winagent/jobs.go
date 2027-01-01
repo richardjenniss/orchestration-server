@@ -34,6 +34,7 @@ type jobRunner struct {
 	m       machine
 	changed chan struct{}
 	open    func(ctx context.Context, f proto.WinFile, from int64) (io.ReadCloser, int64, error) // a file on the server
+	drivers func(ctx context.Context, dir string) error                                          // the VirtIO drivers from the server
 
 	mu      sync.Mutex
 	cur     *savedJob
@@ -279,6 +280,19 @@ type scripter interface {
 }
 
 func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
+	env := []string{"ORCH_DIR=" + r.m.tempDir()} // a script can keep files there. Only administrators can read it
+	if j.VirtIO {
+		r.set(false, func(s *proto.WinJobStatus) { s.Step = "Loading the drivers" })
+		dir, err := os.MkdirTemp(r.m.tempDir(), "job-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		if err := r.drivers(ctx, dir); err != nil {
+			return fmt.Errorf("the drivers could not be loaded from the server: %w", err)
+		}
+		env = append(env, "ORCH_DRIVERS="+dir)
+	}
 	r.set(false, func(s *proto.WinJobStatus) { s.Step = "Running the command" })
 	limit := time.Duration(max(1, j.Minutes)) * time.Minute
 	tctx, cancel := context.WithTimeout(ctx, limit)
@@ -297,8 +311,7 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 	if m, ok := r.m.(scripter); ok {
 		code, err = m.script(tctx, j.Script, line)
 	} else {
-		// A script can keep files in this folder. Only administrators can read it.
-		code, err = r.powershell(tctx, []string{"ORCH_DIR=" + r.m.tempDir()}, j.Script, line)
+		code, err = r.powershell(tctx, env, j.Script, line)
 	}
 	if ctx.Err() == nil && tctx.Err() != nil {
 		return fmt.Errorf("the command was stopped, because it took longer than %d minutes", j.Minutes)

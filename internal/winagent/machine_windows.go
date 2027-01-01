@@ -117,7 +117,7 @@ func (w *windowsPC) cpu() float64 {
 
 func (w *windowsPC) status() proto.WinStatus {
 	st := proto.WinStatus{UptimeSec: int64(windows.DurationSinceBoot().Seconds()), Threads: runtime.NumCPU(), CPUPercent: w.cpu(),
-		Drives: []proto.WinDrive{}, Users: signedIn(), RestartNeeded: restartPending()}
+		Drives: []proto.WinDrive{}, Users: signedIn(), RestartNeeded: restartPending(), VirtIO: virtioReady()}
 	var m struct {
 		length, load                                                    uint32
 		total, avail, pageTotal, pageAvail, virtTotal, virtAvail, extra uint64
@@ -177,6 +177,25 @@ func signedIn() []string {
 		t.Close()
 	}
 	return out
+}
+
+// virtioReady says whether Windows loads the VirtIO storage driver at its start.
+func virtioReady() bool {
+	const key = `SYSTEM\CurrentControlSet\Services\viostor`
+	start := func(path, name string) (uint64, error) {
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE)
+		if err != nil {
+			return 0, err
+		}
+		defer k.Close()
+		n, _, err := k.GetIntegerValue(name)
+		return n, err
+	}
+	if n, err := start(key, "Start"); err != nil || n != 0 {
+		return false
+	}
+	n, err := start(key+`\StartOverride`, "0") // Windows turns off drivers that it did not need for a while
+	return err != nil || n == 0
 }
 
 func restartPending() bool {

@@ -472,7 +472,7 @@ func qemuArgs(c *proto.VMConfig, iso *isoDrive, dir string, kvm bool) []string {
 		}
 		a = append(a, "-netdev", nd, "-device", jsonArg(dev))
 	}
-	return a
+	return append(a, sparePort()...)
 }
 
 // ---- status ----

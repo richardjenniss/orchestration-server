@@ -29,8 +29,9 @@ type WinPC struct {
 	Version  string       `json:"version"` // of the agent
 	IP       string       `json:"ip"`
 	LastSeen time.Time    `json:"lastSeen"`
-	Linux    bool         `json:"linux,omitempty"` // it is a Linux that this server installed
-	Jobs     []*WinRecord `json:"jobs"`            // oldest first
+	Linux    bool         `json:"linux,omitempty"`  // it is a Linux that this server installed
+	VirtIO   bool         `json:"virtio,omitempty"` // it can start from a VirtIO drive
+	Jobs     []*WinRecord `json:"jobs"`             // oldest first
 }
 
 type winConn struct {
@@ -335,6 +336,14 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			conn.mu.Unlock()
 			if s.hub.get(id) == nil { // otherwise Windows runs in the client's own VM
 				s.hub.record(id, &proto.Status{Host: proto.HostStatus{CPUPercent: st.CPUPercent, MemUsed: st.MemUsed}, VM: proto.VMStatus{State: proto.VMStopped}})
+			}
+			if c := s.store.Get().client(id); c != nil && c.Windows != nil && c.Windows.VirtIO != st.VirtIO {
+				s.store.Update(func(x *State) error {
+					if c := x.client(id); c != nil && c.Windows != nil {
+						c.Windows.VirtIO = st.VirtIO
+					}
+					return nil
+				})
 			}
 			s.windowsSeen(id, time.Duration(st.UptimeSec)*time.Second)
 			s.winDeployed(id, conn)
@@ -694,6 +703,9 @@ func (s *Server) pumpWindows(id int) {
 		if job.Script = builtinScript(job.Builtin, job.CheckOnly); job.Script == "" {
 			err = errors.New("this server does not have this command any more")
 		}
+		if job.Builtin == virtioJob {
+			err = s.testDrive(id, true)
+		}
 	}
 	if err == nil {
 		err = s.winCommand(id, proto.CmdWinJob, job)
@@ -761,6 +773,9 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 	})
 	if err != nil {
 		return
+	}
+	if r.Job.Builtin == virtioJob {
+		go s.virtioPrepared(id, j.State == proto.JobPassed)
 	}
 	switch j.State {
 	case proto.JobPassed:
@@ -873,6 +888,7 @@ type winJobView struct {
 	Counts   map[string]int `json:"counts"` // items by state
 	AfterRun bool           `json:"afterStart"`
 	Deploy   string         `json:"deploy"`
+	VirtIO   bool           `json:"virtio"` // it prepares Windows for a VirtIO drive
 }
 
 type winView struct {
@@ -883,6 +899,7 @@ type winView struct {
 	Version  string           `json:"version"`
 	IP       string           `json:"ip"`
 	LastSeen time.Time        `json:"lastSeen"`
+	VirtIO   bool             `json:"virtio"`
 	Status   *proto.WinStatus `json:"status"` // without the job
 	Jobs     []winJobView     `json:"jobs"`   // newest first
 }
@@ -907,7 +924,7 @@ func (s *Server) winView(c *Client) *winView {
 		return nil // prepared for an installation, but never connected
 	}
 	conn := s.win.get(c.ID)
-	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, Jobs: []winJobView{}}
+	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, Jobs: []winJobView{}}
 	if conn != nil {
 		if st := conn.last(); st != nil {
 			x := *st
@@ -918,7 +935,7 @@ func (s *Server) winView(c *Client) *winView {
 	for _, r := range slices.Backward(p.Jobs) {
 		r = r.live(conn)
 		j := winJobView{ID: r.Job.ID, Kind: r.Job.Kind, Name: r.Name, State: r.Status.State, Step: r.Status.Step, Error: r.Status.Error, Restart: r.Status.Restart,
-			Created: r.Created, Seconds: r.Status.Seconds, Counts: map[string]int{}, AfterRun: r.AfterStart, Deploy: r.Deploy}
+			Created: r.Created, Seconds: r.Status.Seconds, Counts: map[string]int{}, AfterRun: r.AfterStart, Deploy: r.Deploy, VirtIO: r.Job.VirtIO}
 		for _, i := range r.Status.Items {
 			j.Counts[i.State]++
 		}

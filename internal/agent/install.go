@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"archive/zip"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/unzip"
 )
 
 // An installation runs Windows Setup in a temporary VM that gets one of the
@@ -136,57 +136,17 @@ func (a *Agent) fetchDrivers(query string) error {
 	}
 	dir := a.vm.file("drivers")
 	os.RemoveAll(dir)
-	if err := unzip(file, dir, room); err != nil {
+	if err := unzip.File(file, dir, room); err != nil {
 		os.RemoveAll(dir)
+		if errors.Is(err, unzip.ErrRoom) {
+			return errDriverRoom
+		}
 		return fail(err)
 	}
 	return nil
 }
 
 var errDriverRoom = errors.New("the chosen drivers are too large for this client's memory. Choose fewer")
-
-func unzip(file, dir string, room int64) error {
-	z, err := zip.OpenReader(file)
-	if err != nil {
-		return err
-	}
-	defer z.Close()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(dir) // names in the file can't lead out of it
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for _, x := range z.File {
-		if room -= int64(x.UncompressedSize64); room < 0 {
-			return errDriverRoom
-		}
-		if !x.Mode().IsRegular() {
-			continue
-		}
-		if err := root.MkdirAll(filepath.Dir(x.Name), 0o700); err != nil {
-			return err
-		}
-		if err := func() error {
-			r, err := x.Open()
-			if err != nil {
-				return err
-			}
-			defer r.Close()
-			w, err := root.Create(x.Name)
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(w, r)
-			return errors.Join(err, w.Close())
-		}(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 // makeAnswers writes the CD with the answer file and what goes with it.
 func (v *vmManager) makeAnswers(name string) error {

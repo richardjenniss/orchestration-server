@@ -30,23 +30,24 @@ const (
 
 // Commands the server sends.
 const (
-	CmdVMStart    = "vm.start"
-	CmdVMShutdown = "vm.shutdown"
-	CmdVMStop     = "vm.stop"
-	CmdVMReset    = "vm.reset"
-	CmdVMPause    = "vm.pause"
-	CmdVMResume   = "vm.resume"
-	CmdVNCOpen    = "vnc.open"
-	CmdSetDNS     = "dns.set"
-	CmdReboot     = "host.reboot"
-	CmdPowerOff   = "host.poweroff"
-	CmdRefresh    = "inventory.refresh"
-	CmdTest       = "job.test"
-	CmdBackup     = "job.backup"
-	CmdRestore    = "job.restore"
-	CmdBackups    = "backup.list" // answers with a list of image.Found
-	CmdJobCancel  = "job.cancel"
-	CmdSAN        = "san.apply"
+	CmdVMStart     = "vm.start"
+	CmdVMShutdown  = "vm.shutdown"
+	CmdVMStop      = "vm.stop"
+	CmdVMReset     = "vm.reset"
+	CmdVMPause     = "vm.pause"
+	CmdVMResume    = "vm.resume"
+	CmdVMTestDrive = "vm.testdrive" // VMTestDrive
+	CmdVNCOpen     = "vnc.open"
+	CmdSetDNS      = "dns.set"
+	CmdReboot      = "host.reboot"
+	CmdPowerOff    = "host.poweroff"
+	CmdRefresh     = "inventory.refresh"
+	CmdTest        = "job.test"
+	CmdBackup      = "job.backup"
+	CmdRestore     = "job.restore"
+	CmdBackups     = "backup.list" // answers with a list of image.Found
+	CmdJobCancel   = "job.cancel"
+	CmdSAN         = "san.apply"
 
 	CmdBitLockerTest = "bitlocker.test"
 	CmdUnlock        = "vm.unlock"      // type the BitLocker key now
@@ -585,4 +586,10 @@ func (s *SANStatus) Connected() int {
 		}
 	}
 	return n
+}
+
+// VMTestDrive adds or removes a small empty VirtIO drive while the VM runs, so
+// that its Windows can try the driver.
+type VMTestDrive struct {
+	On bool `json:"on"`
 }

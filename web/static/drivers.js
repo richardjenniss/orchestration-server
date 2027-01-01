@@ -1,5 +1,5 @@
 // Drivers for Windows: the VirtIO ISO, and the choice of drivers from an ISO.
-import { h, api, toast, sentence, bytes, button, panel, select, check, meter } from './ui.js';
+import { h, api, toast, sentence, bytes, button, panel, select, check, meter, confirmBox } from './ui.js';
 
 const key = i => i ? JSON.stringify([i.storage, i.path]) : '';
 const scans = new Map(); // what each ISO holds, by key
@@ -96,4 +96,29 @@ export function pausePanel(refresh) {
     },
     el,
   };
+}
+
+// ---- VirtIO for a Windows that is already there ----
+
+// virtioKnown: as far as the server knows, the client's Windows can start from a VirtIO drive.
+export const virtioKnown = c => !!(c.windows?.virtio || c.deploy?.virtio && c.deploy.drivers > 0);
+
+// virtioWarning is asked before drives that used SATA are saved with VirtIO.
+export const virtioWarning = (c, drives) => confirmBox('Use VirtIO without its driver?', h('div', {},
+  h('p', { style: 'margin-top:0' }, `These drives used SATA until now: ${drives.join(', ')}. A Windows without the VirtIO driver stops at its start with the error INACCESSIBLE_BOOT_DEVICE. Nothing is lost then, and changing the drive back to SATA helps.`),
+  h('p', {}, 'If Windows is on it, use "Prepare for VirtIO" on the Windows page of this client instead. Linux has the driver already.')), 'Use VirtIO', true);
+
+export function virtioPC(s, c, refresh) {
+  const w = c.windows, sata = (c.vm?.disks || []).filter(d => d.bus !== 'virtio');
+  if (!w || w.linux || !c.inventory || !sata.length) return null;
+  const busy = w.jobs.some(j => j.virtio && (j.state === 'running' || j.state === 'waiting')), inVM = w.online && c.online;
+  const go = button(w.virtio ? 'Use VirtIO' : 'Prepare for VirtIO', async () => {
+    try { await api('POST', `/clients/${c.id}/windows/virtio`); toast(w.virtio ? 'The VM uses VirtIO from its next start' : 'Requested'); } catch (e) { toast(e.message, true); }
+    refresh();
+  }, 'primary', { 'data-k': 'virtio-go', disabled: busy || !w.virtio && (!inVM || !s.virtio.iso) });
+  return panel('VirtIO in the VM', h('div', { class: 'in' }, h('p', { class: 'lead' }, w.virtio ? 'This Windows has the VirtIO drivers, but the drive of its VM still uses SATA. VirtIO is faster.'
+    : 'The drive of this client\'s VM uses SATA. VirtIO is faster, but Windows needs the driver first. This installs the drivers, tries them with a small extra drive, and then changes the VM.'),
+  busy ? h('p', { role: 'status' }, 'The preparation is running. See Jobs.') : w.virtio ? null : !s.virtio.iso ? h('p', {}, 'The server needs the VirtIO drivers first. Get them on the server\'s ', h('a', { href: '#server/windows' }, 'Windows page'), '.')
+    : inVM ? null : h('p', {}, 'Start this Windows in the client\'s VM first, with its drive on SATA.'),
+  h('p', { class: 'hint' }, 'It counts from the next start of the VM: shut it down and start it again, a restart inside the VM is not enough. The network adapter can be changed to VirtIO under Hardware afterwards. Windows treats it as a new adapter, so a fixed address has to be entered again.'), go));
 }
