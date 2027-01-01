@@ -3,7 +3,8 @@
 # only finds its own drive at the start if the storage driver loads that early.
 $ErrorActionPreference = 'Stop'
 pnputil.exe /add-driver "$env:ORCH_DRIVERS\*.inf" /subdirs /install
-if ($LASTEXITCODE -notin 0, 259, 3010) { "The drivers could not be installed."; exit 1 }
+# A driver for something else may fail. The test drive shows whether the one that counts works.
+if ($LASTEXITCODE -notin 0, 259, 3010) { "Not all drivers could be installed. The test shows if Windows can do without them." }
 
 "Waiting for the test drive"
 $drive = $null

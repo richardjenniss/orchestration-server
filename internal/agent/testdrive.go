@@ -10,7 +10,7 @@ import (
 // sparePort is a place in the VM where a device can be added while it runs.
 // It comes last, so that the other devices keep their places.
 func sparePort() []string {
-	return []string{"-device", jsonArg(obj{"driver": "pcie-root-port", "id": "spare", "chassis": 20, "slot": 20})}
+	return []string{"-device", jsonArg(obj{"driver": "pcie-root-port", "id": "spare", "chassis": 20, "slot": 20, "io-reserve": 4096})}
 }
 
 // testDrive adds a small empty VirtIO drive to the running VM, or takes it out.
@@ -50,7 +50,10 @@ func (v *vmManager) testDrive(on bool) error {
 		os.Remove(p)
 		return err
 	}
-	if _, err := q.call("device_add", obj{"driver": "virtio-blk-pci", "id": dev, "bus": "spare", "drive": node}); err != nil {
+	// QEMU gives a drive in this place another device ID than the real drives,
+	// unless it is told to keep the old interface. Windows can only start from
+	// a kind of device that it has used before.
+	if _, err := q.call("device_add", obj{"driver": "virtio-blk-pci", "id": dev, "bus": "spare", "drive": node, "disable-legacy": "off"}); err != nil {
 		gone()
 		return fmt.Errorf("the test drive could not be added. Shut the VM down, start it again, and try once more: %w", err)
 	}

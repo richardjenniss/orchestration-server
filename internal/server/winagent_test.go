@@ -106,6 +106,12 @@ func TestWindowsAgentEnrolls(t *testing.T) {
 	if c := s.store.Get().client(100); r.id != 100 || r.created || c.Windows.Hostname != "PC1" || c.VM.UUID == "" || len(c.VM.NICs) != 1 {
 		t.Errorf("%+v %+v", r, c)
 	}
+	// So is a Windows that was installed by hand in its VM.
+	in := h
+	in.UUID, in.MACs, in.Hostname = strings.ToUpper(s.store.Get().client(100).VM.UUID), []string{s.store.Get().client(100).VM.NICs[0].MAC}, "PC1"
+	if q := connectPC(t, s, ts.URL, key, in); q.wel.ClientID != 100 {
+		t.Errorf("%+v", q.wel)
+	}
 	h.EnrollKey = ""
 	if q := connectPC(t, s, ts.URL, p.wel.Token, h); q.wel.ClientID != 100 || q.wel.Token != "" {
 		t.Errorf("%+v", q.wel)

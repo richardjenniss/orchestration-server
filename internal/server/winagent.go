@@ -199,7 +199,10 @@ func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, erro
 		}
 		h.UUID = strings.ToLower(h.UUID)
 		var shared bool
-		if c, shared = findClient(st, h.UUID, macs); c == nil {
+		if c = vmClient(st, h.UUID); c == nil {
+			c, shared = findClient(st, h.UUID, macs)
+		}
+		if c == nil {
 			c = newClient(st, h.UUID, macs, shared, time.Now())
 			c.VM.Disks, c.VM.NICs, c.VM.Firmware = []proto.VMDisk{}, []proto.VMNIC{}, "bios"
 			created = true
@@ -215,6 +218,19 @@ func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, erro
 	p.Linux = h.Linux
 	p.Hostname, p.OS, p.Version, p.IP, p.LastSeen = clip(h.Hostname, 64), clip(h.OS, 200), clip(h.Version, 64), ip, time.Now()
 	return c, created, nil
+}
+
+// vmClient finds the client whose VM has this UUID: somebody installed that
+// system inside the VM, and set up the agent there.
+func vmClient(st *State, uuid string) *Client {
+	if usableUUID(uuid) {
+		for _, c := range st.Clients {
+			if strings.EqualFold(c.VM.UUID, uuid) {
+				return c
+			}
+		}
+	}
+	return nil
 }
 
 func macNICs(l []string) []proto.NIC {

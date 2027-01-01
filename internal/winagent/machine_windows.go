@@ -182,7 +182,8 @@ func signedIn() []string {
 	return out
 }
 
-// virtioReady says whether Windows loads the VirtIO storage driver at its start.
+// virtioReady says whether Windows can start from a VirtIO drive of our VMs.
+// It has to load the driver at its start, and to have used such a drive before.
 func virtioReady() bool {
 	const key = `SYSTEM\CurrentControlSet\Services\viostor`
 	start := func(path, name string) (uint64, error) {
@@ -197,8 +198,16 @@ func virtioReady() bool {
 	if n, err := start(key, "Start"); err != nil || n != 0 {
 		return false
 	}
-	n, err := start(key+`\StartOverride`, "0") // Windows turns off drivers that it did not need for a while
-	return err != nil || n == 0
+	if n, err := start(key+`\StartOverride`, "0"); err == nil && n != 0 { // Windows turns off drivers that it did not need for a while
+		return false
+	}
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Enum\PCI`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	l, _ := k.ReadSubKeyNames(-1)
+	return slices.ContainsFunc(l, func(s string) bool { return strings.HasPrefix(strings.ToUpper(s), "VEN_1AF4&DEV_1001&") })
 }
 
 func restartPending() bool {
