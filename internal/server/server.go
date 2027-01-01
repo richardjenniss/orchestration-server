@@ -234,6 +234,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.changed()
 	go s.applyLoop()
 	go s.storage.Run(ctx, s.store.Get)
+	s.watchWaiting()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

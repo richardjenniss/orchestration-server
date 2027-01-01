@@ -627,12 +627,23 @@ type bootView struct {
 	Fallback bool         `json:"fallback"` // it runs the hypervisor because its choice failed
 	Choices  []bootChoice `json:"choices"`
 	Wake     bool         `json:"wake"` // an adapter supports Wake-on-LAN
+
+	Back      string `json:"back"`      // what it returns to after a backup or restore that starts from Windows
+	Returning bool   `json:"returning"` // it does so after the current one
+	Stays     bool   `json:"stays"`     // it does not, because a restore was not finished
 }
 
 func (c *Client) bootView(a *agentConn) bootView {
 	v := bootView{Name: c.choiceName(c.Orchestration), Local: c.startsLocally(), Last: c.LastStart, Choices: c.bootChoices()}
 	if c.Next != nil {
 		v.Next, v.HasNext = c.choiceName(c.Next.Choice), true
+	}
+	if back := c.wayBack(); c.Back != nil {
+		r := c.Restore
+		v.Back, v.Stays = c.choiceName(c.Back.Choice), c.Back.Broken && r != nil && (r.State == proto.JobFailed || r.State == proto.JobCanceled)
+		v.Returning = !v.Stays
+	} else if back != "" {
+		v.Back = c.choiceName(back)
 	}
 	if c.Inventory != nil {
 		v.Wake = slices.ContainsFunc(c.Inventory.NICs, func(n proto.NIC) bool { return n.Wake })

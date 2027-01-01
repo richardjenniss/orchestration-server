@@ -327,7 +327,7 @@ const (
 
 // States of a job and of each test in it.
 const (
-	JobWaiting  = "waiting" // tests only
+	JobWaiting  = "waiting" // a test, or a backup or restore until the PC has restarted
 	JobRunning  = "running"
 	JobPassed   = "passed"
 	JobFailed   = "failed"
@@ -349,6 +349,8 @@ type JobStatus struct {
 	Rate    float64      `json:"rate,omitempty"`   // backup and restore: bytes per second
 	Left    int64        `json:"left,omitempty"`   // and the seconds that are left, 0 when unknown
 	Boot    string       `json:"boot,omitempty"`   // finished backup: uefi or bios, how its drive starts
+
+	Untouched bool `json:"untouched,omitempty"` // restore: nothing was written to the drive
 }
 
 func (j *JobStatus) Running() bool { return j != nil && j.State == JobRunning }

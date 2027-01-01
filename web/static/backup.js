@@ -1,6 +1,7 @@
 // The Backup tab of a client: copy a drive, and write a copy back.
 import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, form, confirmBox } from './ui.js';
 import { jobOf, vmBusy, result, lost, cancelButton } from './client.js';
+import { winOnly, usersOf } from './winagent.js';
 
 const methods = {
   'qemu-img': {
@@ -44,19 +45,35 @@ function hyperV(file, boot) {
 
 function jobPanel(c, j, refresh) {
   const isBackup = j.kind === 'backup', run = j.state === 'running', what = isBackup ? 'backup' : 'restore';
+  if (j.state === 'waiting') {
+    return panel(isBackup ? 'Backup waits for the restart' : 'Restore waits for the restart', h('div', { class: 'in' },
+      h('p', { style: 'margin-top:0' }, `The PC restarts into the hypervisor, and then the ${what} starts by itself. People who are signed in to Windows have one minute to save their work.${c.boot.returning ? ` Afterwards the PC goes back to ${c.boot.back}.` : ''}`),
+      list([['Drive', j.drive], [isBackup ? 'Written to' : 'Backup', `${j.target}, ${j.file}`], ['Requested', when(j.at)]])),
+    cancelButton(c, refresh, what, ' If the PC is restarting already, it goes back to what it ran before.'));
+  }
+  const back = run ? c.boot.returning && ['Afterwards', `The PC restarts into ${c.boot.back}`] : !isBackup && c.boot.stays && ['Afterwards', 'The client stays in the hypervisor, because the drive may hold only part of the backup'];
   const pace = [j.rate && speed(j.rate), j.left && `about ${duration(j.left)} left`].filter(Boolean).join(', ');
   return panel(run ? (isBackup ? 'Backup in progress' : 'Restore in progress') : `Last ${what}`, h('div', { class: 'in' },
     run ? [meter(`${j.step || 'Starting'}, running for ${duration(j.seconds)}`, `${j.percent.toFixed(1)}%`, j.percent / 100), pace && h('div', { class: 'num muted' }, pace), lost(c)]
-      : h('div', {}, result(j.state, j.state === 'passed' ? 'Finished' : j.state === 'failed' ? sentence(j.error) : isBackup ? 'Canceled' : 'Canceled. The drive may hold only part of the backup.')),
+      : h('div', {}, result(j.state, j.state === 'passed' ? 'Finished' : j.state === 'failed' ? sentence(j.error) : isBackup || j.untouched ? 'Canceled' : 'Canceled. The drive may hold only part of the backup.')),
     h('div', { style: 'margin-top:12px' }, list(isBackup
-      ? [['Drive', j.drive], ['Written to', `${j.target}, ${j.file}`], j.method && ['Method', j.method], ['Started', when(j.at)], !run && ['Took', duration(j.seconds)], j.bytes && ['Backup size', bytes(j.bytes)]]
-      : [['Backup', `${j.target}, ${j.file}`], ['Written to', j.drive], ['Method', j.method], ['Started', when(j.at)], !run && ['Took', duration(j.seconds)]])),
+      ? [['Drive', j.drive], ['Written to', `${j.target}, ${j.file}`], j.method && ['Method', j.method], ['Started', when(j.at)], !run && ['Took', duration(j.seconds)], j.bytes && ['Backup size', bytes(j.bytes)], back]
+      : [['Backup', `${j.target}, ${j.file}`], ['Written to', j.drive], ['Method', j.method], ['Started', when(j.at)], !run && ['Took', duration(j.seconds)], back])),
     isBackup && j.state === 'passed' && /\.vhdx$/i.test(j.file) ? h('div', { style: 'margin-top:12px' }, hyperV(j.file, j.boot)) : null,
     j.output ? h('pre', { class: 'out' }, j.output) : null),
   run && c.online ? cancelButton(c, refresh, what, isBackup ? '' : ' The drive then holds only part of the backup, and can\'t be used until you restore again.') : null);
 }
 
-const blocked = (c, job, verb) => !c.online ? 'The client is offline.' : vmBusy(c) ? `Shut the VM down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
+// A PC that runs Windows with our agent restarts for the job, and back.
+const restarts = (c, what) => `This PC runs Windows now. It restarts into the hypervisor for the ${what}${c.boot.back ? `, and goes back to ${c.boot.back} afterwards` : ' and stays there'}.`;
+const restartNote = (c, what) => winOnly(c) ? h('div', { class: 'note' }, h('div', {}, restarts(c, what), h('div', { class: 'muted' }, `The drives are listed as of ${when(c.inventoryAt)}, when the hypervisor last ran.`),
+  c.windows.status?.restartNeeded ? h('div', {}, 'Windows still has updates to finish. Restart Windows first, so that they are complete.') : null)) : null;
+function restartText(c, what) {
+  const users = usersOf(c);
+  return h('div', {}, h('p', {}, restarts(c, what)), h('p', {}, users.length ? `${users.join(', ')} ${users.length > 1 ? 'are' : 'is'} signed in. Windows shows a warning and restarts after one minute. Work that is not saved is lost.` : 'Nobody is signed in.'));
+}
+
+const blocked = (c, job, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : vmBusy(c) ? `Shut the VM down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
 
 function saveForm(c, job, drives, refresh) {
   const plan = c.backupPlan || {}, now = new Date(), two = n => String(n).padStart(2, '0');
@@ -95,17 +112,20 @@ function saveForm(c, job, drives, refresh) {
   // An edited command keeps following the choices above it.
   cmd.addEventListener('input', () => { const p = paths(); tmpls[method.value] = cmd.value.replaceAll(p.target, '{target}').replaceAll(p.source, '{source}'); });
   const why = blocked(c, job, 'A copy of a drive that is in use would be damaged.');
-  const f = form([field('Drive to back up', drive), field('Method', h('div', {}, method, methodHint)), field('Write to', h('div', {}, target, hint)), field('Name', file),
+  const win = winOnly(c);
+  const f = form([restartNote(c, 'backup'), field('Drive to back up', drive), field('Method', h('div', {}, method, methodHint)), field('Write to', h('div', {}, target, hint)), field('Name', file),
     field('Command', cmd, 'Runs as root on the client. Change it if you want other options.'), note, why ? h('p', { class: 'muted' }, why) : null], async () => {
+    if (win && !await confirmBox(`Restart ${c.name} for the backup`, restartText(c, 'backup'), 'Restart and back up')) return;
     await api('POST', `/clients/${c.id}/backup`, { drive: drive.value, target: target.value, file: file.value.trim(), method: method.value, command: cmd.value });
-    delete f.dataset.dirty; toast('Backup started'); refresh();
-  }, 'Start backup', [button('Use the standard command', () => { delete tmpls[method.value]; fill(); })]);
+    delete f.dataset.dirty; toast(win ? 'The PC restarts, then the backup starts' : 'Backup started'); refresh();
+  }, win ? 'Restart and back up' : 'Start backup', [button('Use the standard command', () => { delete tmpls[method.value]; fill(); })]);
   f.querySelector('button[type=submit]').disabled = !!why || !!job;
   return f;
 }
 
 function restoreForm(c, job, drives, refresh) {
-  const from = select('', [['', 'Choose where the backup is'], ...c.backupTargets.map(t => [t.id, targetLabel(t) + (t.problem ? ', not available' : '')])]);
+  const win = winOnly(c); // its own drives can't be searched then
+  const from = select('', [['', 'Choose where the backup is'], ...c.backupTargets.filter(t => !win || !t.drive).map(t => [t.id, targetLabel(t) + (t.problem ? ', not available' : '')])]);
   const file = h('select', { disabled: true }), about = h('div'), drive = h('select'), driveHint = h('div', { class: 'hint' }), cmd = h('textarea', { class: 'mono', rows: 3, spellcheck: 'false' });
   let found = [], tmpl = '', ask = 0;
   const rest = h('div', { hidden: true });
@@ -153,20 +173,22 @@ function restoreForm(c, job, drives, refresh) {
   cmd.addEventListener('input', () => { if (!pickedDrive()) return; const p = paths(); tmpl = cmd.value.replaceAll(p.source, '{source}').replaceAll(p.target, '{target}'); });
   rest.append(about, field('Restore to', h('div', {}, drive, driveHint)), field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
   const why = blocked(c, job, 'A restore needs the drive to itself.');
-  const f = form([field('Backup is on', from), field('Backup', file, 'Backups of other clients can be restored here too, for example to copy a prepared PC.'), rest, why ? h('p', { class: 'muted' }, why) : null], async () => {
+  const f = form([restartNote(c, 'restore'), field('Backup is on', win ? h('div', {}, from, h('div', { class: 'hint' }, 'To use a backup on a drive in this PC, restart it into the hypervisor first, in the boot menu.')) : from), field('Backup', file, 'Backups of other clients can be restored here too, for example to copy a prepared PC.'), rest, why ? h('p', { class: 'muted' }, why) : null], async () => {
     const b = picked(), d = pickedDrive();
     if (!b) throw new Error('choose a backup');
     if (!d) throw new Error('choose the drive to restore to');
     if (!await confirmBox('Erase the drive and restore the backup', h('div', {}, h('p', { style: 'margin-top:0' }, `Everything on this drive of ${c.name} will be erased:`),
       list([['Drive', d.name], ['Model', d.model || 'Unknown'], ['Size', bytes(d.sizeBytes)], ['Serial number', d.serial || 'None'], ['Now on it', d.partitions.length ? d.partitions.map(p => `${p.label ? `"${p.label}" ` : ''}${p.fsType || 'unknown'}, ${bytes(p.sizeBytes)}`).join('; ') : 'No partitions']]),
       h('p', {}, `Then ${b.path} is written to it.`),
-      h('p', { class: 'muted' }, 'The copy has the same drive and partition identifiers as the original. Don\'t start a PC with both drives in it.')), 'Erase and restore', true)) return;
+      h('p', { class: 'muted' }, 'The copy has the same drive and partition identifiers as the original. Don\'t start a PC with both drives in it.'), win ? restartText(c, 'restore') : null), win ? 'Restart, erase and restore' : 'Erase and restore', true)) return;
     await api('POST', `/clients/${c.id}/restore`, { from: from.value, file: b.path, method: b.method, drive: d.path, driveBytes: d.sizeBytes, driveModel: d.model, command: cmd.value });
-    delete f.dataset.dirty; toast('Restore started'); refresh();
-  }, 'Restore', [button('Use the standard command', () => { if (picked()) { tmpl = restoreCommand(picked()); fill(); } })]);
+    delete f.dataset.dirty; toast(win ? 'The PC restarts, then the restore starts' : 'Restore started'); refresh();
+  }, win ? 'Restart and restore' : 'Restore', [button('Use the standard command', () => { if (picked()) { tmpl = restoreCommand(picked()); fill(); } })]);
   f.querySelector('button[type=submit]').disabled = !!why || !!job;
   return f;
 }
+
+const busy = j => j.state === 'running' || j.state === 'waiting';
 
 export const backup = {
   open(el, { refresh, swap }) {
@@ -175,9 +197,9 @@ export const backup = {
     return {
       update(s, c) {
         const inv = c.inventory, job = jobOf(c);
-        swap(out, [c.backup, c.restore].filter(Boolean).sort((a, b) => (b.state === 'running') - (a.state === 'running') || new Date(b.at) - new Date(a.at)).map(j => jobPanel(c, j, refresh)));
+        swap(out, [c.backup, c.restore].filter(Boolean).sort((a, b) => busy(b) - busy(a) || new Date(b.at) - new Date(a.at)).map(j => jobPanel(c, j, refresh)));
         const drives = (inv?.disks || []).filter(d => !d.bootDrive);
-        const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), !!job]);
+        const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), !!job, winOnly(c), winOnly(c) && [c.boot.back, c.windows.status?.restartNeeded]]);
         [['Back up a local drive', saveForm], ['Restore a backup to a local drive', restoreForm]].forEach(([title, make], i) => {
           const box = boxes[i];
           if (key === shown[i] || (shown[i] && box.querySelector('form')?.dataset.dirty && !job)) return;
