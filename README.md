@@ -91,6 +91,7 @@ by the Center for Internet Security, and are no proof of compliance.
 | Addresses and names | Kea (DHCP) and BIND (DNS). Clients get names such as `client-100.orch.lan`. |
 | Boot files | One per client in the TFTP directory, `clients/uuid-….ipxe`, or `clients/mac-….ipxe` for machines without a usable UUID. |
 | New clients | Start the QEMU hypervisor and report their hardware. |
+| Groups | Named sets of clients, such as a classroom, made under **Clients**. A client can be in several. Wherever you choose clients, one click chooses a group. |
 | Hardware list | Everything Linux finds on a client, and the Windows product key built into the PC, if it has one. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
@@ -107,6 +108,7 @@ by the Center for Internet Security, and are no proof of compliance.
 | Hardening | Ready-made commands that check, apply and undo up to 270 Windows settings along the lines of CIS Level 1. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
 | GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
+| Notifications | Email about failed scheduled backups, virus findings, failing drives, firmware problems, full storages and overloaded network links. You choose which, under **Notifications**. The server needs a way to your mail server. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |

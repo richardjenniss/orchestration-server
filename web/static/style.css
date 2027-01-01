@@ -224,3 +224,13 @@ label.check .hint { margin-top: 1px; }
 details.settings { margin: 10px 0; } details.settings > summary { cursor: pointer; font-weight: 500; }
 tr.sub td:first-child { padding-left: 34px; }
 .st.ok { color: inherit; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; } .chips .btn { padding: 3px 10px; font-size: 13px; }
+.listbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; border-bottom: 1px solid var(--line-soft); } .listbar .sp { flex: 1; } select.filter { width: auto !important; max-width: 260px; }
+.panel > .listbar { padding: 8px 14px; }
+td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px; padding-right: 0; }
+
+.kioskbar { position: fixed; top: 8px; right: 110px; z-index: 5; }
+.kioskbar .btn { background: transparent; color: var(--head-text); border-color: #ffffff55; }
+.kioskbar .btn:hover:not(:disabled) { background: #ffffff1c; }
+.kiosk .kioskbar:has(~ dialog[open]) { visibility: hidden; }
+.kiosk #app:has(.login) ~ .kioskbar .btn { color: var(--text); border-color: var(--line); background: var(--panel); }

@@ -282,6 +282,13 @@ The choice of settings was compared with the titles of the CIS benchmark for sta
 ([list at Tenable](https://www.tenable.com/audits/CIS_Microsoft_Windows_11_Stand-alone_v5.0.1_L1)). That version has no
 settings for Microsoft Defender Antivirus, so these lists have none either.
 
+## Groups of clients
+
+A group is a name and a list of clients (`internal/server/groups.go`). What an administrator does once, such as installing
+software, goes to the clients that were ticked. Settings that are kept, such as a schedule, save `Targets`, which names groups
+and single clients, and ask `State.targets` for the clients each time. So a client that joins the group later is included.
+Deleted groups and clients simply drop out. In the web interface `targetPicker` in `groups.js` chooses such targets.
+
 ## GLPI
 
 The server talks to GLPI through its legacy REST API (`apirest.php`), the clients never do. `internal/glpi`
@@ -306,6 +313,15 @@ library](https://github.com/netbox-community/devicetype-library) (CC0) does. The
 uses the built-in copy (`internal/netscan/library.json.gz`) when it can't be reached.
 
 `TestLive` in `internal/glpi` sends a saved record to a real GLPI server; the file says how.
+
+## Notifications and the clock
+
+`alert` in `internal/server/mail.go` is the only way to report a problem by email. A problem has a key and is mailed once,
+until `alertOver` says that it is gone. What was reported is saved, so a restart doesn't mail it again. A message that
+can't be delivered is tried four more times within about three hours.
+
+The server runs in UTC. Schedules and emails use the time zone that was chosen in the web interface. With a way to the
+internet the clock follows `systemd-timesyncd`. Without one, the web interface compares it with the browser's and can set it.
 
 ## Networking on the client
 
@@ -364,6 +380,7 @@ same drive normally leaves that area alone, and the server finds its settings ag
   client's console if they shouldn't.
 - Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
   share directly receive its password.
+- The password of the mail account is stored readable in the save area and in backups without a password.
 - The password of the GLPI account, its application token and the SNMP communities and passwords are stored
   readable in the save area and in backups without a password. Use a GLPI account that may only add and change
   assets, and SNMP access that may only read. The GLPI password is sent without encryption only after you agree to

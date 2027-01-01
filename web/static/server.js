@@ -1,24 +1,15 @@
 // The views of the server itself: summary, clients, storage, network, backup.
-import { h, api, toast, bytes, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
+import { h, api, toast, button, panel, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
 import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
+import { mailPage } from './mail.js';
+import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
-import { clientDot, clientState, deleteClient } from './client.js';
+import { updatePanel, screenPanel } from './system.js';
 
-const live = draw => ({
-  open(el, ctx) { return { update: s => ctx.swap(el, draw(s, ctx)) }; },
-});
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
-
-const clients = live((s, { refresh }) => [panel('Clients', table(['Client', 'State', 'Boots', 'Address', 'Machine', '#Processors', '#Memory', ''], s.clients.map(c =>
-  h('tr', { class: 'go', onclick: () => { location.hash = `client/${c.id}/summary`; } },
-    h('td', {}, h('a', { href: `#client/${c.id}/summary` }, `${c.id} (${c.name})`)), h('td', {}, h('span', { class: 'st' }, clientDot(c), clientState(c))),
-    h('td', {}, c.boot.name), h('td', { class: 'num' }, c.ip), h('td', {}, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : ''),
-    h('td', { class: 'num' }, c.inventory?.threads ?? ''), h('td', { class: 'num' }, c.inventory ? bytes(c.inventory.memoryBytes) : ''),
-    h('td', {}, button('Delete', e => { e.stopPropagation(); deleteClient(c, refresh); }, 'danger')))),
-  'No clients yet. Start a machine from the network or from an iPXE drive, and it appears here by itself.'))]);
 
 // ---- network ----
 
@@ -86,7 +77,8 @@ const network = {
 // ---- backup and administration ----
 
 const admin = {
-  open(el, { refresh }) {
+  open(el, { refresh, swap }) {
+    const version = h('div');
     const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Backup file' });
     const seal = h('input', { type: 'password', autocomplete: 'new-password' }), unseal = h('input', { type: 'password', autocomplete: 'off' });
     const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true }), a = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 }), b = h('input', { type: 'password', autocomplete: 'new-password', required: true });
@@ -94,8 +86,8 @@ const admin = {
       if (!await confirmBox(title, 'Virtual machines on the clients keep running, but you can\'t manage them until the server is back. A VM that uses an ISO from this server\'s USB drive waits for it.', label, true)) return;
       try { await api('POST', '/server/' + action); toast(label + ' requested'); } catch (e) { toast(e.message, true); }
     };
-    el.replaceChildren(
-      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
+    el.replaceChildren(version,
+      panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
         form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys are left out.')], async () => {
           if (!seal.value) { h('a', { href: '/api/backup', download: '' }).click(); return; }
           const data = await api('POST', '/backup', { password: seal.value }), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
@@ -114,11 +106,12 @@ const admin = {
         toast('Password changed. Please sign in again'); refresh();
       }, 'Change password'))),
       panel('Power', h('div', { class: 'in actions', style: 'margin:0' }, button('Restart server', power('reboot', 'Restart the server', 'Restart server')), button('Shut down server', power('poweroff', 'Shut down the server', 'Shut down server'), 'danger'))));
-    return {};
+    return { update: s => swap(version, updatePanel(s, refresh), screenPanel(s, refresh)) };
   },
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
-  { id: 'network', name: 'Network', ...network }, { id: 'admin', name: 'Administration', ...admin },
+  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'network', name: 'Network', ...network }, { id: 'mail', name: 'Notifications', ...mailPage },
+  { id: 'admin', name: 'Administration', ...admin },
 ];

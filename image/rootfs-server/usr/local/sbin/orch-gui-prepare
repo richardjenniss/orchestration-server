@@ -1,0 +1,6 @@
+#!/bin/sh
+# Notes which certificate the browser may trust: the server's own, self-made one.
+openssl s_client -connect 127.0.0.1:443 </dev/null 2>/dev/null | openssl x509 -noout -pubkey \
+  | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64 > /run/orch-gui/key
+chown orchgui /run/orch-gui/key
+[ "$(wc -c < /run/orch-gui/key)" -gt 40 ]

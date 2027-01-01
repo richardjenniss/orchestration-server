@@ -45,8 +45,17 @@ type State struct {
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 
+	// StartGUI opens the web interface on the server's own screen at each start.
+	StartGUI bool `json:"startGui,omitempty"`
+
 	GLPI       *GLPISettings `json:"glpi,omitempty"`
 	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
+
+	Mail     *MailSettings        `json:"mail,omitempty"`
+	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
+	TimeZone string               `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
+
+	Groups []*Group `json:"groups,omitempty"`
 }
 
 type Settings struct {

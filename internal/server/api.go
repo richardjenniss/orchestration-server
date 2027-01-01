@@ -54,11 +54,14 @@ const (
 type sessions struct {
 	mu    sync.Mutex
 	m     map[string]time.Time
+	view  map[string]bool // those that may only look, see screen.go
 	fails int
 	until time.Time
 }
 
-func newSessions() *sessions { return &sessions{m: map[string]time.Time{}} }
+func newSessions() *sessions {
+	return &sessions{m: map[string]time.Time{}, view: map[string]bool{}}
+}
 
 func (a *sessions) create() string {
 	t := randomHex(32)
@@ -68,6 +71,7 @@ func (a *sessions) create() string {
 	for k, exp := range a.m {
 		if now.After(exp) {
 			delete(a.m, k)
+			delete(a.view, k)
 		}
 	}
 	a.m[t] = now.Add(sessionLife)
@@ -82,7 +86,7 @@ func (a *sessions) valid(r *http.Request) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	exp, ok := a.m[c.Value]
-	if !ok || time.Now().After(exp) {
+	if !ok || time.Now().After(exp) || a.view[c.Value] && !viewOnly(r) {
 		return false
 	}
 	a.m[c.Value] = time.Now().Add(sessionLife)
@@ -91,7 +95,7 @@ func (a *sessions) valid(r *http.Request) bool {
 
 func (a *sessions) clear() {
 	a.mu.Lock()
-	a.m = map[string]time.Time{}
+	a.m, a.view = map[string]time.Time{}, map[string]bool{}
 	a.mu.Unlock()
 }
 
@@ -135,7 +139,7 @@ func (s *Server) localOnly(h http.Handler) http.Handler {
 }
 
 func (s *Server) requireLogin(h http.Handler) http.Handler {
-	open := map[string]bool{"/api/session": true, "/api/login": true}
+	open := map[string]bool{"/api/session": true, "/api/login": true, "/api/server/close-screen": true}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Browsers always name the origin of a cross-site write.
 		if o := r.Header.Get("Origin"); r.Method != http.MethodGet && o != "" && o != "https://"+r.Host {
@@ -292,6 +296,8 @@ type hostView struct {
 	Inventory   *proto.Inventory `json:"inventory"`
 	InventoryAt time.Time        `json:"inventoryAt"`
 	Notices     []Notice         `json:"notices"`
+	System      systemView       `json:"system"`
+	StartGUI    bool             `json:"startGui"`
 }
 
 type stateView struct {
@@ -308,6 +314,9 @@ type stateView struct {
 	Builtins   []BuiltinCommand `json:"builtinCommands"`
 	GLPI       glpiView         `json:"glpi"`
 	Linux      linuxView        `json:"linux"`
+	Mail       *mailView        `json:"mail"`
+	TimeZone   string           `json:"timeZone"`
+	Groups     []*Group         `json:"groups"`
 }
 
 func memInfo() map[string]uint64 {
@@ -355,6 +364,7 @@ func (s *Server) hostInfo() hostView {
 	h.SaveSize, h.SaveFree = diskSpace(s.cfg.DataDir)
 	h.NoSave = sysfs("/run/orch-save") == "none" // written by orch-setup
 	s.host.fill(&h)
+	h.System, h.StartGUI = s.systemView(), s.store.Get().StartGUI
 	h.Notices = s.notices(s.store.Get())
 	return h
 }
@@ -362,7 +372,8 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins}
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...)}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -428,13 +439,15 @@ func (s *Server) api() http.Handler {
 	ok := map[string]bool{"ok": true}
 
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != ""})
+		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != "", "onServer": fromServer(r)})
 	})
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/server/close-screen", s.closeScreen)
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(sessionCookie); err == nil {
 			s.auth.mu.Lock()
 			delete(s.auth.m, c.Value)
+			delete(s.auth.view, c.Value)
 			s.auth.mu.Unlock()
 		}
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
@@ -499,6 +512,7 @@ func (s *Server) api() http.Handler {
 		}
 		if s.save(w, func(st *State) error {
 			st.dropBitLockerKeys(id)
+			st.leaveGroups(id)
 			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
 			return nil
 		}) {
@@ -526,11 +540,13 @@ func (s *Server) api() http.Handler {
 	s.softwareRoutes(mux)
 	s.linuxRoutes(mux)
 	s.glpiRoutes(mux)
+	s.groupRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
+	s.mailRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
@@ -620,6 +636,8 @@ func (s *Server) api() http.Handler {
 	s.driveRoutes(mux)
 	s.hostRoutes(mux)
 	s.installRoutes(mux)
+	s.updateRoutes(mux)
+	s.screenRoutes(mux)
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
 	// ---- backup and power ----
@@ -894,6 +912,14 @@ func checkBackup(s *State) error {
 		}
 	}
 	if err := s.checkGLPI(); err != nil {
+		return err
+	}
+	if s.Mail != nil {
+		if err := s.Mail.validate(); err != nil {
+			return err
+		}
+	}
+	if err := s.checkGroups(); err != nil {
 		return err
 	}
 	for _, st := range s.Storages {

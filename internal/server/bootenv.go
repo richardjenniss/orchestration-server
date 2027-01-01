@@ -139,7 +139,7 @@ func writeEnv(root string, e bootEnv) error {
 const grubConfig = `set timeout=3
 set default=0
 insmod all_video
-set gfxpayload=keep
+if [ "$grub_platform" = efi ]; then set gfxpayload=keep; else set gfxpayload=auto,1024x768; fi
 load_env
 set pick=$slot
 set extra=
