@@ -34,6 +34,10 @@ type NetDevice struct {
 	Kind   string    `json:"kind,omitempty"`  // GLPI's type of network equipment
 	ScanAt time.Time `json:"scanAt,omitzero"` // the last scan that worked
 	SentAt time.Time `json:"sentAt,omitzero"`
+
+	// For the network map.
+	OnMap  bool   `json:"onMap,omitempty"`
+	Uplink string `json:"uplink,omitempty"` // name of the port that leads to the router or the internet
 }
 
 const maxNetDevices = 500

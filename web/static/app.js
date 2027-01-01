@@ -2,14 +2,20 @@ import { h, api, toast, sentence, button, form } from './ui.js';
 import { startKiosk } from './kiosk.js';
 import { serverTabs } from './server.js';
 import { clientTabs, clientBar, clientDot } from './client.js';
+import { screensPage } from './screens.js';
+import { networkPage } from './network.js';
+
+// Pages over all clients, without tabs.
+const pages = { screens: screensPage, 'network-map': networkPage };
 
 const app = document.getElementById('app');
 let state = null, view = null, shell = null, timer = 0;
 
-// The address after # says what is open: #server/clients or #client/101/console
+// The address after # says what is open: #server/clients, #client/101/console or #screens
 function route() {
   const p = location.hash.slice(1).split('/');
   if (p[0] === 'client') return { kind: 'client', id: Number(p[1]), tab: p[2] || 'summary' };
+  if (pages[p[0]]) return { kind: p[0], id: 0, tab: '' };
   return { kind: 'server', id: 0, tab: p[1] || 'summary' };
 }
 export const go = to => { location.hash = to; };
@@ -59,13 +65,15 @@ function drawFrame() {
   const node = (to, cls, dot, name, current) => h('button', { type: 'button', class: cls, 'data-k': to, 'aria-current': String(current), onclick: () => { shell.root.classList.remove('open'); go(to); } }, dot, h('span', { class: 'name' }, name));
   swap(shell.tree,
     node('server/summary', '', h('span', { class: 'dot ' + (state.applyError ? 'err' : 'run') }), 'Server', r.kind === 'server'),
+    Object.entries(pages).map(([k, x]) => node(k, '', x.icon(), x.name, r.kind === k)),
     h('div', { class: 'head' }, 'Clients'),
     state.clients.length ? state.clients.map(c => node(`client/${c.id}/${r.kind === 'client' ? r.tab : 'summary'}`, 'kid', clientDot(c), `${c.id} (${c.name})`, c === client))
       : h('div', { class: 'empty' }, 'None yet. Start a machine from the network or an iPXE drive.'));
 
-  const tabs = client ? clientTabs : serverTabs;
-  const tab = tabs.find(t => t.id === r.tab) || tabs[0];
-  swap(shell.bar, client ? clientBar(client, refresh) : h('h2', {}, 'Server ' + state.serverIp));
+  const whole = pages[r.kind], tabs = whole ? [] : client ? clientTabs : serverTabs;
+  const tab = whole || tabs.find(t => t.id === r.tab) || tabs[0];
+  shell.tabs.hidden = !!whole;
+  swap(shell.bar, client ? clientBar(client, refresh) : whole ? h('h2', {}, whole.name) : h('h2', {}, 'Server ' + state.serverIp));
   swap(shell.tabs, tabs.map(t => h('button', { type: 'button', role: 'tab', 'data-k': 'tab-' + t.id, 'aria-selected': String(t === tab), onclick: () => go(client ? `client/${client.id}/${t.id}` : `server/${t.id}`) }, t.name)));
   swap(shell.log, h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Client', 'Task', 'Result'].map(x => h('th', {}, x)))),
     h('tbody', {}, [...state.events].reverse().slice(0, 100).map(e => {
@@ -74,7 +82,7 @@ function drawFrame() {
         h('td', {}, e.what), h('td', { class: e.error ? 'fail' : '' }, e.error ? 'Failed: ' + sentence(e.error) : 'OK'));
     }))));
 
-  const key = `${r.kind}/${r.id}/${tab.id}`;
+  const key = `${r.kind}/${r.id}/${tab.id || ''}`;
   if (view?.key !== key) {
     view?.close?.();
     shell.view.replaceChildren();

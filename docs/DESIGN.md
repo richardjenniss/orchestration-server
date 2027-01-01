@@ -303,6 +303,35 @@ client goes its own way, a few seconds after the one before it, and gets its own
   installed from here, or the only drive with a system.
 - The list of commands is kept in memory. A restart of the server ends a command between two clients.
 
+## Screens
+
+`internal/server/screens.go`, `web/static/screens.js`. The page asks for each picture that is in view, about every three
+seconds and a few at a time. The server asks the client only then, and keeps the answer for 1.5 seconds so that several
+viewers cause no extra work. Without a viewer, no pictures are made.
+
+- On our Linux, the client's agent takes QEMU's `screendump`, makes it smaller and sends a JPEG. While it types a BitLocker
+  recovery key it refuses, because the digits are on the screen.
+- A PC that runs Windows directly shows a card. Pictures need `agentScreens` in one of its groups, which the server checks
+  for every picture. A service can't see a desktop, so the agent starts itself once more in the session of the person who is
+  signed in, with that person's rights. That copy shows a notice at the top of the screen before the first picture, and ends 20
+  seconds after the last one. The sign-in screen and a locked PC can't be seen.
+- What a client sends is checked to be a small JPEG before it goes to the browser.
+
+## The network map
+
+`internal/server/network.go`, `internal/netscan/traffic.go`, `web/static/network.js`. Every ten seconds the server puts the
+links together and keeps an hour of them in memory.
+
+- The numbers come from the machine itself where possible: our Linux on the client, the agent in Windows or Linux, and this
+  server. Only without these does the port of the switch count. Each link says its source.
+- Devices on the map are those of the GLPI page with `onMap`. Reading uses IF-MIB, and BRIDGE-MIB or Q-BRIDGE-MIB for the
+  addresses behind each port. A machine is on the port with the fewest other addresses, because all switches on the way know it.
+  Two switches are connected if they see each other and no third one is between them.
+- RouterOS may count what the switch chip moves only in `mtxrInterfaceStatsTable`. For each port the larger number is used.
+  When a switch still counts less than a quarter of what a machine reports, three times in a row, the map says so.
+- Cisco switches that show their addresses only per VLAN give no ports for the clients. Their traffic is still shown.
+- A link that is red for three minutes sends the "network" notification. It can come again after five minutes without red.
+
 ## GLPI
 
 The server talks to GLPI through its legacy REST API (`apirest.php`), the clients never do. `internal/glpi`

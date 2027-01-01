@@ -235,3 +235,30 @@ td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px
 .kiosk .kioskbar:has(~ dialog[open]) { visibility: hidden; }
 .kiosk #app:has(.login) ~ .kioskbar .btn { color: var(--text); border-color: var(--line); background: var(--panel); }
 .planlist { max-height: 46vh; overflow: auto; }
+.conbar .filter { width: auto !important; max-width: 210px; } .conbar .check { padding: 0 4px 0 0; } .pages { align-items: center; margin: 0; }
+.tiles { --tile: 320px; flex: 1; min-height: 0; overflow: auto; padding: 8px; display: grid; gap: 10px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), 100%), 1fr)); background: var(--bg); }
+.tiles.fit { overflow: hidden; }
+.tile { border: 1px solid var(--line); border-radius: 5px; background: var(--panel); overflow: hidden; min-width: 0; } .tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.tile .shot { display: block; position: relative; aspect-ratio: 16 / 10; background: #1c1c1c; color: #ddd; text-decoration: none; }
+.tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; } .tile img[hidden] { display: none; } .tile img:not([hidden]) { background: #1c1c1c; }
+.tile .card { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 2px; align-items: center; justify-content: center; text-align: center; padding: 10px; font-size: 13px; overflow: hidden; } .tile .card .hint { color: #aaa; }
+.tile label { display: flex; gap: 8px; align-items: center; padding: 5px 9px; cursor: pointer; } .tile .st { min-width: 0; overflow: hidden; } .tile .st span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.none { padding: 20px; }
+.tabs[hidden] { display: none; }
+.ico { flex: none; width: 12px; height: 12px; margin: 0 -1px; } .ico.screens { background: conic-gradient(currentColor 0 0) 0 0 / 5px 5px no-repeat, conic-gradient(currentColor 0 0) 100% 0 / 5px 5px no-repeat, conic-gradient(currentColor 0 0) 0 100% / 5px 5px no-repeat, conic-gradient(currentColor 0 0) 100% 100% / 5px 5px no-repeat; color: var(--muted); }
+.tiles { grid-auto-rows: max-content; } .conbar input.filter { max-width: 150px; }
+.tiles.fit { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+.lv-ok { --lv: var(--good); } .lv-amber { --lv: var(--warn); } .lv-red { --lv: var(--bad); } .lv-down, .lv-nodata { --lv: var(--muted); }
+.ico.net { border: 2px solid var(--muted); border-radius: 2px; height: 7px; margin-bottom: 5px; box-shadow: -4px 6px 0 -2.5px var(--muted), 4px 6px 0 -2.5px var(--muted); }
+.lvdot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--lv); }
+.netkey { align-items: center; color: var(--muted); } .netkey i { background: var(--lv); width: 18px; height: 4px; } .netkey i.lv-down, .netkey i.lv-nodata { background: repeating-linear-gradient(90deg, var(--lv) 0 5px, transparent 5px 8px); } .netkey i.lv-nodata { background: repeating-linear-gradient(90deg, var(--lv) 0 2px, transparent 2px 5px); }
+.netscroll { flex: 1; min-height: 0; overflow: auto; background: var(--bg); padding: 10px; } .nethint { margin: 2px 14px 8px; }
+.netmap { position: relative; min-width: 320px; } .netmap > svg { position: absolute; inset: 0; display: block; }
+.wire { fill: none; stroke: var(--lv); stroke-linejoin: round; } .wire.lv-down { stroke-dasharray: 7 5; opacity: .6; } .wire.lv-nodata { stroke-dasharray: 2 5; }
+.netcard, .netbar { position: absolute; font: inherit; color: inherit; text-align: left; border: 1px solid var(--line); background: var(--panel); border-radius: 5px; }
+.netcard { display: flex; flex-direction: column; justify-content: center; padding: 3px 10px; line-height: 1.35; cursor: pointer; border-left: 4px solid var(--lv); overflow: hidden; } .netcard:hover, button.netbar:hover { border-color: var(--lv, var(--accent)); background: var(--hover); }
+.netcard b, .netcard small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .netcard b { font-weight: 600; } .netcard small { color: var(--muted); font-size: 12px; } .netcard .slow { color: var(--warn); font-weight: 600; }
+.netcard .rates, .cable { display: flex; gap: 8px; } .netcard.lv-red { background: var(--bad-bg); } .netcard.lv-amber { background: var(--warn-bg); } .netcard.lv-down .rates, .netcard.lv-nodata .rates { color: var(--muted); }
+.netbar { display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--head); color: var(--head-text); border-color: var(--head); } button.netbar { cursor: pointer; } button.netbar:hover { background: var(--head); filter: brightness(1.15); } .netbar .sp { flex: 1; } .netbar.bad { background: var(--bad); border-color: var(--bad); color: #fff; } .netbar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn.cable { position: absolute; } td.behind { max-width: 260px; font-size: 13px; }
+.netkey { padding: 6px 14px; }

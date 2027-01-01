@@ -37,6 +37,7 @@ type machine interface {
 	wingetPath() (exe string, path []string) // the newest winget, and folders with the libraries it needs
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
 	tempDir() string
+	screen(ctx context.Context, width int) (*proto.ScreenPicture, error)
 }
 
 type Agent struct {
@@ -171,6 +172,7 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 	}
 	log.Printf("connected to %s as client %d (%s)", addr, w.ClientID, w.Name)
 
+	main := adapterTo(addr)
 	update := make(chan error, 1)
 	if w.SHA256 != "" && w.SHA256 != hello.SHA256 && a.exe != "" {
 		go func() {
@@ -190,6 +192,9 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 		for {
 			st := a.m.status()
 			st.Job = a.jobs.status()
+			for i := range st.NICs {
+				st.NICs[i].Main = main != "" && st.NICs[i].MAC == main
+			}
 			b, _ := json.Marshal(st)
 			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 			err := wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -221,6 +226,10 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 			continue
 		}
 		res := proto.Message{Type: proto.MsgResult, ID: m.ID}
+		if m.Name == proto.CmdScreen {
+			go a.sendScreen(ctx, ws, &m, res) // takes a moment, and may not hold up the rest
+			continue
+		}
 		if err := a.command(&m); err != nil {
 			res.Err = err.Error()
 		}
@@ -231,6 +240,46 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 			return err
 		}
 	}
+}
+
+func (a *Agent) sendScreen(ctx context.Context, ws *websocket.Conn, m *proto.Message, res proto.Message) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var in proto.ScreenRequest
+	err := json.Unmarshal(m.Data, &in)
+	if err == nil {
+		var p *proto.ScreenPicture
+		if p, err = a.m.screen(ctx, in.Width); err == nil {
+			res.Data, err = json.Marshal(p)
+		}
+	}
+	if err != nil {
+		res.Err = err.Error()
+	}
+	wsjson.Write(ctx, ws, res)
+}
+
+// adapterTo finds the address of the network adapter that leads to the server.
+func adapterTo(addr string) string {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(addr, "443")
+	}
+	c, err := net.Dial("udp", addr) // sends nothing
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	me, _ := c.LocalAddr().(*net.UDPAddr)
+	l, _ := net.Interfaces()
+	for _, i := range l {
+		as, _ := i.Addrs()
+		for _, a := range as {
+			if n, ok := a.(*net.IPNet); ok && me != nil && n.IP.Equal(me.IP) {
+				return i.HardwareAddr.String()
+			}
+		}
+	}
+	return ""
 }
 
 func remoteHost(addr string) string {
