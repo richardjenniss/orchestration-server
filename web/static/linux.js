@@ -1,6 +1,6 @@
 // Linux: installing it on a client, and the ISOs it is installed from.
-import { h, api, toast, sentence, bytes, when, button, panel, list, meter, field, text, select, check, form, confirmBox } from './ui.js';
-import { agentPanels } from './winagent.js';
+import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, select, check, form, confirmBox } from './ui.js';
+import { agentPanels, shellDialog, usersOf, jobCell } from './winagent.js';
 import { uploadButton } from './storage.js';
 
 const MIN_DRIVE = 20e9;
@@ -105,7 +105,43 @@ function installForm(s, c, x, disks, refresh) {
   }, 'Install Linux');
 }
 
-export const clientLinux = {
+// linuxPC is the page of a client whose own Linux has our agent.
+export const linuxPC = {
+  open(el, { refresh, swap }) {
+    return { update(s, c) { swap(el, agentPanels(s, c, refresh), c.deploy?.stage === 'ready' ? null : progress(c, refresh)); } };
+  },
+};
+
+// ---- the server's pages ----
+
+export const linuxPCsPage = {
+  open(el, { refresh, swap }) {
+    let last = null;
+    return {
+      update(s) {
+        last = s;
+        const pcs = s.clients.filter(c => c.windows?.linux);
+        swap(el, panel('Linux PCs', table(['Client', 'Linux', 'Signed in', 'Last job', ''], pcs.map(c => h('tr', {}, h('td', {}, h('a', { href: `#client/${c.id}/system` }, `${c.id} (${c.name})`)),
+          h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (c.windows.online ? 'run' : '') }), c.windows.online ? c.windows.os : 'Offline')), h('td', {}, usersOf(c).join(', ')),
+          h('td', {}, c.windows.jobs[0] ? [h('div', {}, c.windows.jobs[0].name), jobCell(c.windows.jobs[0])] : ''), h('td', { class: 'num' }, button('Show', () => { location.hash = `client/${c.id}/system`; }, '', { 'data-k': 'pc-' + c.id })))),
+        'No PC has the Linux agent yet. Linux that this server installs gets it by itself.'), button('Run command', () => shellDialog(last, [], refresh), 'primary', { disabled: !pcs.length, 'data-k': 'run' })));
+      },
+    };
+  },
+};
+
+export const linuxSystemPage = {
+  open(el, { refresh, swap }) {
+    return {
+      update(s) {
+        swap(el, s.linux.systems.map(x => [panel(x.name, h('div', { class: 'in' }, h('p', { style: 'margin:0' }, x.about), h('p', { class: 'muted', style: 'margin-bottom:0' }, 'To install it, open the Boot menu of a client, under Settings, and press Install Linux.'))), source(s, x, refresh)]));
+      },
+    };
+  },
+};
+
+// deployLinux installs Linux on a drive of the client and shows how that goes.
+export const deployLinux = {
   open(el, { refresh, swap }) {
     const top = h('div'), pick = h('div'), src = h('div'), bottom = h('div');
     el.append(top, pick, src, bottom);
@@ -113,7 +149,7 @@ export const clientLinux = {
     return {
       update(s, c) {
         const systems = s.linux.systems, x = systems.find(y => y.id === system) || systems[0], inv = c.inventory;
-        swap(top, c.windows?.linux ? agentPanels(s, c, refresh) : null, progress(c, refresh));
+        swap(top, progress(c, refresh));
         const busy = active(c);
         const choose = () => h('select', { 'aria-label': 'System', onchange: e => { system = e.target.value; refresh(); } }, systems.map(y => h('option', { value: y.id, selected: y.id === x.id }, y.name)));
         swap(pick, busy ? null : panel('Linux systems', h('div', { class: 'in' }, systems.length > 1 ? choose() : h('b', {}, x.name), h('p', { class: 'muted', style: 'margin-bottom:0' }, x.about + ' Installed on the client\'s own drive, without the hypervisor.'))));

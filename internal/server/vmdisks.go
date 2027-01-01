@@ -275,7 +275,7 @@ func (s *Server) planDisk(st *State, c *Client, vm string, d proto.VMDisk) (*dis
 	if d.Kind == proto.DiskSAN {
 		x := st.connection(d.Connection)
 		if x == nil {
-			return nil, errors.New("the connection of a drive was removed. Change it under Hardware")
+			return nil, errors.New("the connection of a drive was removed. Change it under Hardware of the VM")
 		}
 		n, err := x.check(c)
 		if err != nil {
@@ -287,7 +287,7 @@ func (s *Server) planDisk(st *State, c *Client, vm string, d proto.VMDisk) (*dis
 	}
 	x := st.storage(d.Storage)
 	if x == nil {
-		return nil, errors.New("the storage of a drive was removed. Change it under Hardware")
+		return nil, errors.New("the storage of a drive was removed. Change it under Hardware of the VM")
 	}
 	f, err := c.expand(d.File)
 	if err == nil {

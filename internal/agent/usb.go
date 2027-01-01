@@ -134,7 +134,7 @@ func usbFree(dir string, macs, vmDisks []string) error {
 			}
 			for _, d := range vmDisks {
 				if x, err := filepath.EvalSymlinks(d); err == nil && filepath.Base(x) == name {
-					return errors.New("the VM already has this drive, under Hardware")
+					return errors.New("the VM already has this drive, under its Hardware")
 				}
 			}
 			if err := checkFree("/dev/" + name); err != nil {

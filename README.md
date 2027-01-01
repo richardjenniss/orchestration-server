@@ -24,28 +24,28 @@ iSCSI storage, all controlled from one web interface.
    order. Or put the USB drive first. Start the client. It appears in the list with its hardware and runs the QEMU hypervisor.
 6. Under **Storage**, format a drive in the server, or add a drive, NAS or Windows share that already holds your ISO files.
    **Upload** copies ISO files there from your browser.
-7. Open the client. Under **Hardware**, insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
+7. Open the client, then **Hypervisor**, **Main**, **Settings**, **Hardware**. There insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
    **Console**.
 
 To install Windows on a client's own drive instead:
 
 1. Put a Windows 10 or 11 ISO (64-bit, for Intel and AMD) on the storage.
-2. Open **Windows** on the server and make an answer file. The wizard asks for the edition, language, accounts,
+2. On the server, open **Deployments**, **Windows**, **Windows 11** and make an answer file. The wizard asks for the edition, language, accounts,
    privacy, looks, apps to remove, your own scripts and more.
-3. Open **Windows** on the client, choose the answer file and the drive, and confirm. **The drive is erased.**
+3. On the client, open **Settings**, **Boot menu**, press **Install Windows**, choose the answer file and the drive, and confirm. **The drive is erased.**
 
 The wizard can include the **VirtIO drivers**, which the server downloads, so that the same Windows also runs in the
 client's VM with fast VirtIO drives. It can add drivers from other ISO files, or **pause before the drive is erased** so
 that you choose them then. A client with an Intel RST or VMD storage controller needs this.
 
-**Windows Server 2025** has a wizard of its own: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
+**Windows Server 2025** has a wizard of its own, under **Deployments**, **Windows**, **Server**: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
 Active Directory (a new domain, an extra domain controller, or a member), and roles with their settings: certificate
 authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Remote Desktop. Every other role and feature
-can be ticked in a list. You can add and remove roles later on the client's **Windows** page. An installation can run on
+can be ticked in a list. You can add and remove roles later on the client's page **Windows on this PC** or **Windows in the VM**. An installation can run on
 the machine itself or in the client's VM.
 
-To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's **Windows**
-page. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
+To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's page
+**Windows in the VM**. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
 hand in the VM, add a second CD/DVD drive with the `virtio-win` ISO and use **Load driver** in Windows Setup.
 
 The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
@@ -63,7 +63,7 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 
 ### Installing Linux on a client
 
-Open **Linux** on the client. The server offers
+On the client, open **Settings**, **Boot menu** and press **Install Linux**. The server offers
 [Debian Server 13 with kernel 7.3, hardened to CIS Level 1](https://github.com/richardjenniss/Debian_Server_Trixie_Kernel7.3_CIS_L1).
 
 1. Get the installer onto a storage: **Download** takes the newest release from GitHub and checks its checksum. Without
@@ -79,8 +79,8 @@ to the server and opens no port. To remove it later, run `sudo orch-linux-agent 
 
 ### Managing PCs that run Windows
 
-Windows that the server installs has the **Windows agent**. For other PCs on the client network, open **Software**,
-press **Set up another PC** and run the command shown there on that PC. Under **Software** you then add winget packages,
+Windows that the server installs has the **Windows agent**. For other PCs on the client network, open **Deployments**, **Windows** on the server,
+press **Set up another PC** and run the command shown there on that PC. Under **Windows**, **Software** you then add winget packages,
 such as `7zip.7zip`, group them into package lists, and install them on any of these PCs. You can also install Windows
 updates and run your own PowerShell commands. Jobs for a PC that is off wait until its Windows starts.
 
@@ -100,7 +100,7 @@ by the Center for Internet Security, and are no proof of compliance.
 
 ### Sharing USB devices and printers
 
-To use a USB device of one client in the VM of another, open the other client, then **Hardware**, **Add**, **USB device**,
+To use a USB device of one client in the VM of another, open **Hardware** of that VM, then **Add**, **USB device**,
 and choose it from the list. In a VM profile it works the same way, and for a container you find it under **Edit**. The VM starts without the device if it is missing, and
 gets it as soon as it is plugged in. **USB and printers** on the server shows every device and who uses it. The client with the
 device has to run our Linux, and so does the one with the VM. Webcams and sound devices usually don't work over the network. USB drives and network adapters work
@@ -184,14 +184,14 @@ and tells you when that happens. To try it, copy a large file between two client
    `iqn.2005-10.org.freenas.ctl:{id}`. **Show what each client gets** lists the result and warns if two clients get the same disk.
 3. Allow the shown name of each client (initiator) on the storage, if it asks for one.
 4. Press **Clients and test**, then **Test** beside a client. This changes nothing on the disk.
-5. Under **Hardware** of the client, press **Add**, **Hard disk** and choose the connection.
+5. Under **Hardware** of the client's VM, press **Add**, **Hard disk** and choose the connection.
 
 A VM whose storage doesn't answer is halted after about 30 seconds and goes on by itself when the storage is back. For VM disks as files on a
 drive in the server, format that drive with ext4.
 
 ## One VM for many clients
 
-1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open **Hardware** on a client whose VM is already right, and press **Save as VM profile**.
+1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open a client whose VM is already right, then **Settings**, **Boot menu** of that VM, and press **Save as VM profile**.
 2. Add the drives. Keep {id} in the name of a disk file, so that each client gets a disk of its own.
 3. Press **Clients** beside the profile and choose who gets it.
 4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page, press **Command** and choose what they boot.
@@ -219,14 +219,14 @@ Server lists no microphone in an administrator's ordinary connection. It probabl
 
 ## Linux containers
 
-1. Open **Server**, **Containers** and press **Download**. Or press **Upload** for a template file that you have, such as a
+1. Open **Server**, **Deployments**, **Linux**, **LXC containers** and press **Download**. Or press **Upload** for a template file that you have, such as a
    system template from a Proxmox server. Templates are kept on a storage.
-2. Open **Containers** on a client that runs the QEMU hypervisor and press **Add container**. Choose the template and a disk.
+2. Open **Hypervisor**, **Containers** on a client that runs the QEMU hypervisor and press **Add container**. Choose the template and a disk.
    Without a disk, the container starts fresh from its template each time.
 3. Press **Start**, then **Terminal**.
 
 Each container gets an address of its own from this server. To have one container on many clients, add a container profile
-under **Server**, **Containers**, and press **Clients** beside it. To start it on many of them at once, use **Start container**
+under **Server**, **LXC containers**, and press **Clients** beside it. To start it on many of them at once, use **Start container**
 under **Command** on the **Clients** page.
 
 **With desktop** and extra packages need Debian or Ubuntu as the template, and the internet: set a router under **Network**
@@ -240,10 +240,10 @@ Containers share the kernel of the client. So they only run Linux, and can't use
 ## One Windows for many clients
 
 1. Install Windows in the VM of one client, with everything that all clients need. Install the Windows agent in it too, from
-   **Server**, **Windows**.
-2. Open **Hardware** of that VM and press **Make root image**. Windows is prepared with sysprep and shuts down, and its disk
+   **Server**, **Deployments**, **Windows**.
+2. Open **Settings**, **Boot menu** of that VM and press **Make root image**. Windows is prepared with sysprep and shuts down, and its disk
    is copied. Without the agent, run `C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown` in the VM first.
-3. Open **Server**, **Root images** and press **Deploy to clients**. Choose the saved Windows answers and a computer name, tick the
+3. Open **Server**, **Deployments**, **Windows**, **Root images** and press **Deploy to clients**. Choose the saved Windows answers and a computer name, tick the
    clients, and press **Deploy**. Each gets its own copy, and the VMs start one after the other.
 
 The PC where you ran sysprep starts as a new Windows the next time. Keep a copy of its disk if you want to go on working in it.
@@ -313,7 +313,7 @@ Under **Schedules** on the server, choose the clients or groups, the storage and
 
 Disks of VMs and containers in files or on a SAN are included if you tick the box for them. A container is stopped only while its own
 disk is copied. That disk holds only the differences from its template, so make a schedule for root images and container templates
-too. If a template is lost, press **Put back** beside it under **Server**, **Containers**.
+too. If a template is lost, press **Put back** beside it under **Server**, **LXC containers**.
 
 PCs are restarted only while nobody is signed in. Waking a client needs Wake-on-LAN in its BIOS setup. Choose your time
 zone at the bottom of the page first. Under **Notifications** the server can email you when a backup fails. **Run now** starts a

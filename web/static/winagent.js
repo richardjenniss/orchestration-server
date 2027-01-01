@@ -6,7 +6,7 @@ import { pickFile } from './storage.js';
 import { groupButtons } from './groups.js';
 
 export const osOf = c => c.windows?.linux ? 'Linux' : 'Windows';
-const page = c => `client/${c.id}/${c.windows?.linux ? 'linux' : 'windows'}`; // where its agent is shown
+const page = c => `client/${c.id}/system`; // where its agent is shown
 const go = to => () => { location.hash = to; };
 
 // winOnly: the machine itself runs Windows, or Linux with our agent, and not in the client's VM.
@@ -150,7 +150,7 @@ export function shellDialog(s, chosen, refresh) {
   () => send({ linux: true, clients: pick.ids(), kind: 'command', script: script.value, minutes: Number(minutes.value) }, d, refresh), 'Run', [button('Cancel', () => d.close())]));
 }
 
-// ---- the server's Software page ----
+// ---- the server's pages ----
 
 const saveSoftware = async (change, refresh) => {
   const next = structuredClone(last.software);
@@ -265,21 +265,34 @@ async function agentDialog() {
 
 const jobText = j => ({ waiting: j.afterStart ? 'Waits for the restart' : 'Waiting', running: j.step || 'Running', passed: 'Finished', failed: sentence(j.error || 'Failed'), canceled: 'Canceled' })[j.state];
 const jobDot = j => ({ running: 'pause', passed: 'run', failed: 'err' })[j.state] || '';
-const jobCell = j => h('span', { class: 'st ' + (j.state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + jobDot(j) }), jobText(j));
+export const jobCell = j => h('span', { class: 'st ' + (j.state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + jobDot(j) }), jobText(j));
 
-export const softwarePage = {
+const row = (...b) => h('td', {}, h('div', { class: 'actions tight', style: 'justify-content:flex-end' }, b));
+
+export const windowsPCsPage = {
   open(el, { refresh, swap }) {
-    const row = (...b) => h('td', {}, h('div', { class: 'actions tight', style: 'justify-content:flex-end' }, b));
     return {
       update(s) {
         last = s;
-        const sw = s.software, pcs = withAgent(s), any = !pcs.length;
-        swap(el, pcs.length || sw.packages.length ? offlineNote(s) : null,
+        const pcs = withAgent(s), any = !pcs.length;
+        swap(el, pcs.length ? offlineNote(s) : null,
           panel('Windows PCs', table(['Client', 'Windows', 'Signed in', 'Last job', ''], pcs.map(c => h('tr', {},
-            h('td', {}, h('a', { href: `#client/${c.id}/windows` }, `${c.id} (${c.name})`)), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (c.windows.online ? 'run' : '') }), c.windows.online ? c.windows.os : 'Offline')),
+            h('td', {}, h('a', { href: `#client/${c.id}/system` }, `${c.id} (${c.name})`)), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (c.windows.online ? 'run' : '') }), c.windows.online ? c.windows.os : 'Offline')),
             h('td', {}, usersOf(c).join(', ')), h('td', {}, c.windows.jobs[0] ? [h('div', {}, c.windows.jobs[0].name), jobCell(c.windows.jobs[0])] : ''),
-            row(button('Show', go(`client/${c.id}/windows`))))), 'No PC has the agent yet. Windows that this server installs gets it by itself.'),
-          button('Set up another PC', agentDialog), button('Windows updates', () => updatesDialog(last, [], refresh), '', { disabled: any }), button('Run command', () => commandDialog(last, [], refresh), '', { disabled: any }), button('Install software', () => installDialog(last, [], refresh), 'primary', { disabled: any })),
+            row(button('Show', go(page(c)))))), 'No PC has the agent yet. Windows that this server installs gets it by itself.'),
+          button('Set up another PC', agentDialog), button('Windows updates', () => updatesDialog(last, [], refresh), '', { disabled: any }), button('Run command', () => commandDialog(last, [], refresh), '', { disabled: any }), button('Install software', () => installDialog(last, [], refresh), 'primary', { disabled: any })));
+      },
+    };
+  },
+};
+
+export const softwarePage = {
+  open(el, { refresh, swap }) {
+    return {
+      update(s) {
+        last = s;
+        const sw = s.software, any = !withAgent(s).length;
+        swap(el, sw.packages.length ? offlineNote(s) : null,
           panel('Packages', table(['Name', 'Type', 'Package', ''], sw.packages.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, kindName(p)),
             h('td', { class: 'mono' }, p.files?.length ? p.files.map(f => h('div', {}, fileName(f.path))) : p.id + (p.version ? ` ${p.version}` : '')),
             row(button('Install', () => installDialog(last, [], refresh, { package: p.id }), '', { disabled: any }), button('Edit', () => editPackage(p, refresh)), button('Remove', () => remove('Remove the package', `${p.name} is removed from this server and its package lists. PCs that have it keep it.`, x => {
@@ -350,7 +363,7 @@ function jobDialog(c, id, refresh) {
   draw();
 }
 
-// agentPanels is the upper part of a client's Windows page.
+// agentPanels is the upper part of the page of a client's own system.
 export function agentPanels(s, c, refresh) {
   last = s;
   const w = c.windows;
@@ -358,7 +371,7 @@ export function agentPanels(s, c, refresh) {
   const st = w.status, b = (label, fn, cls) => button(label, () => fn(last, [c.id], refresh), cls, { 'data-k': 'win-' + label });
   const os = osOf(c);
   return [st?.restartNeeded && w.online ? h('div', { class: 'note warn' }, h('span', {}, `${os} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary', { 'data-k': 'win-note' })) : null,
-    panel(`${os} on this PC`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`]])),
+    panel(`${os} ${w.online && c.online ? 'in the VM' : 'on this PC'}`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`]])),
       w.linux ? b('Run command', shellDialog, 'primary') : [b('Windows updates', updatesDialog), b('Run command', commandDialog), b('Install software', installDialog, 'primary')]),
     panel('Jobs', table(['Job', 'Result', 'Requested', ''], w.jobs.map(j => h('tr', {}, h('td', {}, j.name), h('td', {}, jobCell(j)), h('td', { class: 'num' }, when(j.created)),
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];

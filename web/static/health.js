@@ -59,7 +59,7 @@ export const serverHealth = {
       const rank = { bad: 0, warn: 1, '': 2, good: 3 }, l = [...s.clients].sort((a, b) => rank[a.health.level] - rank[b.health.level] || a.id - b.id);
       swap(el, h('h2', {}, 'This server'), one(0, 'this server', s.health, s, refresh, true),
         panel('Clients', h('div', {}, table(['Client', 'State', 'What was found', 'Updates', 'Firmware checked', ''], l.map(c => { const v = c.health, x = v.items.filter(i => i.level !== 'info'); return h('tr', {},
-          h('td', {}, h('a', { href: `#client/${c.id}/health` }, `${c.id} (${c.name})`)), h('td', {}, v.busy ? 'Checking' : mark(v.level)),
+          h('td', {}, h('a', { href: `#client/${c.id}/hardware/health` }, `${c.id} (${c.name})`)), h('td', {}, v.busy ? 'Checking' : mark(v.level)),
           h('td', {}, x.slice(0, 3).map(i => h('div', {}, `${i.title}`)), x.length > 3 ? h('div', { class: 'muted' }, `and ${x.length - 3} more`) : null),
           h('td', {}, v.fixes.length ? count(v.fixes.length, 'update') : ''), h('td', {}, never(v.checked) ? '' : when(v.checked)),
           h('td', {}, button('Check again', () => again(c.id, refresh), '', { disabled: v.busy, 'data-k': 'again' + c.id }))); }), 'No clients yet.'),
