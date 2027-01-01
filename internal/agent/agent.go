@@ -607,7 +607,16 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
+		if name := a.ct.usbHolder(in.ID); in.Attach && name != "" {
+			return fmt.Errorf("the container %s has this device", name)
+		}
 		return a.vm.usb(in.ID, in.Attach)
+	case proto.CmdCTUSB:
+		var in proto.CTUSB
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.ownUSB(&in)
 	case proto.CmdUSBUse:
 		var in proto.USBUse
 		if err := json.Unmarshal(m.Data, &in); err != nil {

@@ -411,6 +411,9 @@ func (a *Agent) lend(in *proto.USBShare) (net.Conn, *proto.USBInfo, error) {
 		}
 		drives = a.vm.drives()
 	}
+	if name := a.ct.usbHolder(in.Port); name != "" {
+		return nil, nil, fmt.Errorf("the container %s on the client it is plugged into has it", name)
+	}
 	if l, _ := filepath.Glob(usbDir(in.Port) + "/*/host*/target*/*/block/*"); len(l) > 0 {
 		if err := errors.Join(a.jobs.busy(), a.san.busy()); err != nil {
 			return nil, nil, err
@@ -421,6 +424,9 @@ func (a *Agent) lend(in *proto.USBShare) (net.Conn, *proto.USBInfo, error) {
 
 // useUSB gives a device of another machine to the running VM.
 func (a *Agent) useUSB(ctx context.Context, in *proto.USBUse) error {
+	if in.CT != "" {
+		return a.useUSBInCT(in)
+	}
 	q, err := a.vm.conn()
 	if err != nil {
 		return err
@@ -462,6 +468,7 @@ func (a *Agent) useUSB(ctx context.Context, in *proto.USBUse) error {
 // endUSB ends every connection of this client's USB devices with other machines.
 func (a *Agent) endUSB() {
 	a.vm.returnUSB()
+	a.ct.returnUSB()
 	a.lent.prints.Range(func(k, _ any) bool { k.(net.Conn).Close(); return true })
 	a.lent.closeAll()
 }

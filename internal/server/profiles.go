@@ -329,7 +329,7 @@ func (s *State) putProfile(p *Profile) error {
 	if err := validateDisks(s, &Client{Inventory: &proto.Inventory{}}, v); err != nil {
 		return err
 	}
-	if err := validateUSB(v); err != nil {
+	if err := validateUSB(v.USB); err != nil {
 		return err
 	}
 	if v.NICs == nil {

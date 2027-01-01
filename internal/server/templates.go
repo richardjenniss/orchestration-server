@@ -141,19 +141,29 @@ func (s *Server) catalog(ctx context.Context, source string) ([]catalogEntry, er
 	if time.Since(c.at[source]) < catalogFresh {
 		return c.list[source], nil
 	}
-	var url string
+	var urls []string // the first that exists
 	var read func(io.Reader) ([]catalogEntry, error)
 	switch source {
 	case fromLXC:
-		url, read = lxcImages+"streams/v1/images.json", readLXCImages
+		urls, read = []string{lxcImages + "streams/v1/images.json"}, readLXCImages
 	case fromProxmox:
-		url, read = proxmoxImages+"aplinfo.dat", readProxmoxImages
+		// Each version of Proxmox has a list. The one without a number is from 2021.
+		for v := 12; v >= 9; v-- {
+			urls = append(urls, fmt.Sprintf("%saplinfo-pve-%d.dat", proxmoxImages, v))
+		}
+		read = readProxmoxImages
 	default:
 		return nil, errors.New("unknown source of templates")
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	r, err := fetch(ctx, url)
+	var r *http.Response
+	var err error
+	for _, u := range urls {
+		if r, err = fetch(ctx, u); !errors.Is(err, errNotThere) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +258,7 @@ func readProxmoxImages(r io.Reader) ([]catalogEntry, error) {
 		}
 		if cur["package"] != "" && cur["type"] == "lxc" && cur["section"] == "system" && (cur["architecture"] == "" || cur["architecture"] == "amd64") && safeURL(loc) && sha512RE.MatchString(cur["sha512sum"]) {
 			out = append(out, catalogEntry{ID: loc, Name: unsafeText.ReplaceAllString(cur["package"], "_"), About: strings.TrimSpace(unsafeText.ReplaceAllString(cur["headline"], "_") + " " + unsafeText.ReplaceAllString(cur["version"], "_")),
-				Apt: strings.HasPrefix(cur["os"], "debian") || strings.HasPrefix(cur["os"], "ubuntu"), url: loc, sum: cur["sha512sum"]})
+				Apt: strings.HasPrefix(cur["os"], "debian") || strings.HasPrefix(cur["os"], "ubuntu") || strings.HasPrefix(cur["os"], "devuan"), url: loc, sum: cur["sha512sum"]})
 		}
 		cur, last = map[string]string{}, ""
 	}

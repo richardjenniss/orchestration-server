@@ -10,6 +10,7 @@ import (
 const (
 	CmdUSBShare = "usb.share" // USBShare, answered with a USBInfo
 	CmdUSBUse   = "vm.usb.use"
+	CmdCTUSB    = "ct.usb"    // CTUSB
 	CmdPrint    = "usb.print" // USBPrint
 )
 
@@ -62,11 +63,24 @@ type USBInfo struct {
 	Speed int    `json:"speed"` // as the kernel numbers them
 }
 
-// USBUse gives such a device to the running VM.
+// USBUse gives such a device to the running VM, or to a container.
 type USBUse struct {
+	CT     string  `json:"ct,omitempty"` // the ID of the container
 	Link   string  `json:"link"`
 	Tunnel string  `json:"tunnel"`
 	Info   USBInfo `json:"info"`
+}
+
+// CTUSB has a running container use these of the client's own devices, and no others.
+type CTUSB struct {
+	ID      string    `json:"id"`
+	Devices []USBPort `json:"devices"`
+}
+
+// USBPort is a device in a port of the client.
+type USBPort struct {
+	Port string `json:"port"`
+	Kind string `json:"kind"` // has to be the one in that port
 }
 
 // USBPrint asks a client to open a tunnel whose frames go to a printer.
