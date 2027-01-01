@@ -26,6 +26,9 @@ func TestPrepareVirtIO(t *testing.T) {
 	}
 	hv := connectClient(t, s, ts.URL, false, false)
 	for _, ok := range []bool{false, true} {
+		until(t, "not connected, or still busy", func() bool {
+			return s.hub.get(100) != nil && s.win.get(100) != nil && s.store.Get().client(100).Windows.running() == nil
+		})
 		if c := post(); c != 200 {
 			t.Fatal(c)
 		}
