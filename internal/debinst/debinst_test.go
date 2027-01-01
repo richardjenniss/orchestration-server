@@ -140,12 +140,14 @@ func TestBootOrder(t *testing.T) {
 	}
 }
 
+// The text is from a real installation.
 func TestParseDisk(t *testing.T) {
-	d, err := parseDisk([]byte(`{"blockdevices":[{"name":"sda","type":"disk","size":9,"pttype":"gpt","ptuuid":"ABCD","children":[{"name":"sda1","type":"part","size":3,"parttype":"21686148-6449-6E6F-744E-656564454649","partuuid":"EF","children":[{"name":"vg0-root","type":"lvm"}]}]}]}`))
-	if err != nil || d.TableID != "abcd" || len(d.Partitions) != 1 || d.Partitions[0].ID != "ef" {
+	d, err := parseDisk("DEVNAME=/dev/sda\nPTUUID=2C27066b\nPTTYPE=dos\n\nDEVNAME=/dev/sda1\nTYPE=ext4\nPART_ENTRY_SCHEME=dos\nPART_ENTRY_UUID=2c27066b-01\nPART_ENTRY_TYPE=0x83\n\n"+
+		"DEVNAME=/dev/sda5\nTYPE=LVM2_member\nPART_ENTRY_UUID=2c27066b-05\nPART_ENTRY_TYPE=0x8e\n", map[string]uint64{"sda1": 5})
+	if err != nil || d.Table != "dos" || d.TableID != "2c27066b" || len(d.Partitions) != 2 || d.Partitions[0].ID != "2c27066b-01" || d.Partitions[0].SizeBytes != 5 || d.Partitions[1].FSType != "LVM2_member" {
 		t.Errorf("%+v %v", d, err)
 	}
-	if _, err := parseDisk([]byte(`{"blockdevices":[{"name":"sda"}]}`)); err == nil {
+	if _, err := parseDisk("DEVNAME=/dev/sda\n", nil); err == nil {
 		t.Error("an empty drive was accepted")
 	}
 }

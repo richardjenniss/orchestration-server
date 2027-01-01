@@ -58,7 +58,11 @@ func Installer(step string) error {
 		fmt.Println(d)
 		return nil
 	case "finish":
-		return finish(&c)
+		err := finish(&c)
+		if err != nil {
+			os.WriteFile(failedFile, []byte(err.Error()), 0o600)
+		}
+		return err
 	}
 	return fmt.Errorf("unknown step %q", step)
 }
@@ -126,11 +130,11 @@ var stages = map[string]stage{
 	"netcfg":         {"Setting up the network", 7, 8, 0},
 	"disk-detect":    {"Looking for the drive", 8, 9, 0},
 	"partman-base":   {"Partitioning the drive", 9, 12, 0},
-	"bootstrap-base": {"Installing the base system", 12, 40, 600},
+	"bootstrap-base": {"Installing the base system", 12, 40, 1450},
 	"apt-setup-udeb": {"Setting up the package manager", 40, 42, 0},
-	"pkgsel":         {"Installing packages", 42, 72, 900},
+	"pkgsel":         {"Installing packages", 42, 72, 1400},
 	"grub-installer": {"Installing the boot loader", 72, 76, 0},
-	"finish-install": {"Applying the CIS Level 1 settings", 76, 98, 400},
+	"finish-install": {"Applying the CIS Level 1 settings", 76, 98, 200},
 }
 
 var (
@@ -296,6 +300,7 @@ func finish(c *proto.LinuxSetup) error {
 	if err != nil {
 		return err
 	}
+	defer openTarget()()
 	if c.Agent != nil {
 		self, err := os.ReadFile("/proc/self/exe")
 		if err != nil {
@@ -313,6 +318,26 @@ func finish(c *proto.LinuxSetup) error {
 		return err
 	}
 	return insist(c, h, proto.LinuxReport{State: proto.InstallDone, Percent: 100, Disk: d}, 60)
+}
+
+// openTarget lets programs in the new system see the hardware.
+func openTarget() (undo func()) {
+	var done []string
+	for _, m := range [][2]string{{"sysfs", "/sys"}, {"efivarfs", "/sys/firmware/efi/efivars"}} {
+		if _, err := os.Stat(m[1]); err != nil {
+			continue // not a UEFI computer
+		}
+		if err := syscall.Mount(m[0], target+m[1], m[0], 0, ""); err == nil {
+			done = append(done, target+m[1])
+		} else if err != syscall.EBUSY { // it is there already
+			log.Printf("mount %s: %v", m[1], err)
+		}
+	}
+	return func() {
+		for _, p := range slices.Backward(done) {
+			syscall.Unmount(p, 0)
+		}
+	}
 }
 
 func inTarget(stdin string, args ...string) (string, error) {
@@ -374,41 +399,47 @@ func keepBootOrder() error {
 }
 
 // describeDisk tells the server what to start, without waiting for the
-// client's next hardware list.
+// client's next hardware list. It reads the drive itself, because lsblk in the
+// new system knows only what udev told it.
 func describeDisk(dev string) (*proto.Disk, error) {
-	out, err := inTarget("", "lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,FSTYPE,LABEL,PTTYPE,PTUUID,PARTTYPE,PARTUUID", dev)
-	if err != nil {
+	sys := filepath.Join("/sys/block", filepath.Base(dev))
+	paths := []string{dev}
+	sizes := map[string]uint64{}
+	parts, _ := filepath.Glob(filepath.Join(sys, filepath.Base(dev)+"*", "partition"))
+	for _, p := range parts {
+		n, _ := strconv.ParseUint(trimmed(filepath.Join(filepath.Dir(p), "size")), 10, 64)
+		name := filepath.Base(filepath.Dir(p))
+		paths = append(paths, "/dev/"+name)
+		sizes[name] = n * 512
+	}
+	// An error is normal when one of them has nothing that blkid knows.
+	out, err := inTarget("", append([]string{"blkid", "-p", "-o", "export"}, paths...)...)
+	d, bad := parseDisk(out, sizes)
+	if bad != nil && err != nil {
 		return nil, err
 	}
-	return parseDisk([]byte(out))
+	return d, bad
 }
 
-func parseDisk(b []byte) (*proto.Disk, error) {
-	type node struct {
-		Name     string `json:"name"`
-		Type     string `json:"type"`
-		Size     uint64 `json:"size"`
-		FSType   string `json:"fstype"`
-		Label    string `json:"label"`
-		PTType   string `json:"pttype"`
-		PTUUID   string `json:"ptuuid"`
-		PartType string `json:"parttype"`
-		PartUUID string `json:"partuuid"`
-		Children []node `json:"children"`
-	}
-	var l struct {
-		Blockdevices []node `json:"blockdevices"`
-	}
-	if err := json.Unmarshal(b, &l); err != nil || len(l.Blockdevices) != 1 || l.Blockdevices[0].PTUUID == "" {
-		return nil, errors.New("the new partitions can't be read")
-	}
-	n := l.Blockdevices[0]
-	d := &proto.Disk{Table: n.PTType, TableID: strings.ToLower(n.PTUUID), BIOSBoot: true, Partitions: []proto.Partition{}}
-	for _, p := range n.Children {
-		if p.Type == "part" {
-			d.Partitions = append(d.Partitions, proto.Partition{Name: p.Name, Path: "/dev/disk/by-partuuid/" + strings.ToLower(p.PartUUID), SizeBytes: p.Size, FSType: p.FSType, Label: p.Label,
-				Type: strings.ToLower(p.PartType), ID: strings.ToLower(p.PartUUID)})
+func parseDisk(out string, sizes map[string]uint64) (*proto.Disk, error) {
+	d := &proto.Disk{BIOSBoot: true, Partitions: []proto.Partition{}}
+	for _, block := range strings.Split(out, "\n\n") {
+		v := map[string]string{}
+		for _, l := range strings.Split(block, "\n") {
+			if k, x, ok := strings.Cut(l, "="); ok {
+				v[k] = x
+			}
 		}
+		name := filepath.Base(v["DEVNAME"])
+		if v["PTUUID"] != "" && v["PART_ENTRY_UUID"] == "" {
+			d.Table, d.TableID = v["PTTYPE"], strings.ToLower(v["PTUUID"])
+		} else if id := strings.ToLower(v["PART_ENTRY_UUID"]); id != "" {
+			d.Partitions = append(d.Partitions, proto.Partition{Name: name, Path: "/dev/disk/by-partuuid/" + id, SizeBytes: sizes[name], FSType: v["TYPE"], Label: v["LABEL"],
+				Type: strings.ToLower(v["PART_ENTRY_TYPE"]), ID: id})
+		}
+	}
+	if d.TableID == "" || len(d.Partitions) == 0 {
+		return nil, errors.New("the new partitions can't be read")
 	}
 	return d, nil
 }

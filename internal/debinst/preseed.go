@@ -177,7 +177,10 @@ exit 0
 `
 
 const lateSh = `#!/bin/sh
-sh /cdrom/cis/late.sh || exit $?
+if ! sh /cdrom/cis/late.sh; then
+	echo "the CIS hardening failed" >/orch/failed
+	exit 1
+fi
 /orch/` + proto.LinuxAgentFile + ` installer finish 2>>/var/log/orch.log
 `
 

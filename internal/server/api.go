@@ -589,6 +589,9 @@ func (s *Server) api() http.Handler {
 				if c.VM.ISO != nil && c.VM.ISO.Storage == id {
 					return fmt.Errorf("%s still uses an ISO from this storage", c.Name)
 				}
+				if c.Deploy.active() && c.Deploy.linux() && c.Deploy.Linux.ISO.Storage == id {
+					return fmt.Errorf("Linux is being installed on %s from this storage", c.Name)
+				}
 			}
 			for _, a := range st.Answers {
 				if a.Options.ISO.Storage == id {
