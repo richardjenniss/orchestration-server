@@ -32,7 +32,8 @@ type monitor struct {
 	shown   bool
 	drawn   string
 
-	sign *signIn // for a remote desktop, in place of the menu
+	sign    *signIn // for a remote desktop, in place of the menu
+	arrange func()  // after that has come or gone, for the containers
 }
 
 func (m *monitor) setText(s string) bool {
@@ -46,6 +47,13 @@ func (m *monitor) setText(s string) bool {
 	return true
 }
 
+// counting tells whether the menu still decides what starts.
+func (m *monitor) counting() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.shown && !m.until.IsZero()
+}
+
 func (m *monitor) setOnline(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -55,8 +63,17 @@ func (m *monitor) setOnline(on bool) {
 // setSign shows the page to sign in to a remote desktop, or with nil the menu again.
 func (m *monitor) setSign(s *signIn) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.sign, m.picked = s, ""
+	m.mu.Unlock()
+	if m.arrange != nil {
+		m.arrange()
+	}
+}
+
+func (m *monitor) signing() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sign != nil
 }
 
 // editSign changes the page while it is shown.

@@ -647,6 +647,42 @@ it replaces. The name of the client towards the storage (initiator, host NQN) co
 allows one initiator for each target. Exceptions replace single values for single clients. The disks themselves are
 made on the storage.
 
+## Linux containers
+
+A client that runs the hypervisor can run up to 30 containers (`Client.Containers`), several at a time and beside its VM. LXC runs
+them. `internal/server/containers.go` and `templates.go` are the server's part, `internal/agent/containers.go`, `ctinside.go` and
+`ctscreen.go` the client's. In the boot menu a container is `ct:<ID>`: the hypervisor starts, and with it this container. A container
+with the start box ticked starts at every start of the hypervisor.
+
+**Templates.** The server turns whatever it gets into a squashfs file in `containers/templates/` on a storage. Downloads come from
+the lists of linuxcontainers.org and Proxmox over HTTPS, and have to match the checksum in the list. The client mounts the file over the network,
+read-only, so that many containers share it.
+
+**Files of a container.** Its root is an overlay: the template below, and the container's disk above, which holds only the
+differences. The disk is a file on a storage, a file on the client, or block storage, as for a VM, and is opened through `qemu-nbd` with ext4
+on it. Without a disk, a tmpfs takes its place. The server reserves the disk in `Client.Uses` with the owner `ct:<ID>`.
+`orchestration.json` on the disk says which template it belongs to, because the differences make no sense with another one.
+
+**User IDs.** A container is unprivileged by default: its root is an ordinary user of the client without rights. Each has its own range of 65536 IDs,
+kept on its disk. Only the template is mounted with shifted IDs, as the kernel can't write to an overlay whose upper part is shifted. So
+the files on the disk have the shifted IDs, and a saved template gets the plain ones back. AppArmor and seccomp limit containers further.
+
+**Life.** Each container is a systemd unit `orch-ct-<ID>`, and its `qemu-nbd` another one. So both go on when the agent
+restarts, and the agent finds them again. Before the client restarts or turns off, the containers are shut down.
+
+**Inside.** Before a start the client writes the host name and, unless the system has its own settings, DHCP for `eth0`. After it, the agent
+runs `ctsetup.sh` in the container, which sets the passwords and installs the packages and the desktop. Programs of the agent enter the
+container with `lxc-attach`. Sockets in it are opened with `openat2`, so that a link in the container can't lead to a file of the client.
+
+**Terminal and desktop.** The browser's terminal (xterm.js) and noVNC reach the client through the same tunnel as the VM's console. The terminal
+is a shell of root in the container. The desktop is XFCE on TigerVNC's X server, which listens only on a socket in the container.
+
+**The client's monitor** shows the VM while one runs, unless somebody picked a container since. Otherwise it shows the container that started
+last: its desktop, or its text console on the eighth terminal of the client. The agent draws the desktop itself from VNC
+and passes the keyboard and mouse on, as it does for the VM.
+
+Not possible: the client's real graphics chip in a container, because the client's image has no drivers for graphics chips.
+
 ## ISO files
 
 USB drives are mounted read-only and shared over NFS. Some file systems, exFAT among them, can't be shared
@@ -715,6 +751,9 @@ the session loses every right but to look at them. The next key or click asks fo
 - While a VM has a disk on a storage of the server, its client can write to that whole storage. NFS recognizes the
   client only by its address. Keep files that matter to others, such as ISO files, on another one.
 - A VM with an adapter on the client network is on that network too.
+- Containers share the kernel of the client. A flaw in it can let a container out. A **privileged** container can take over the client, so leave
+  that off for anything you don't trust. Templates from elsewhere are programs of others: use sources that you trust.
+- Everybody who is signed in to the web interface is root in every container. The passwords of containers are saved as bcrypt hashes.
 - Shared printers take jobs from everyone on the client network, without a password and without encryption, as network
   printers do. Borrowed USB devices are encrypted on their way, but their data passes through the server in the clear.
 - A USB device that a VM gets from another client can attack that VM's client and the VM just like one that is plugged in there.

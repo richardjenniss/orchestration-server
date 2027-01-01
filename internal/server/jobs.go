@@ -245,6 +245,7 @@ func (s *Server) updateInventory(id int, inv *proto.Inventory) {
 		}
 		c.Inventory, c.InventoryAt = inv, time.Now()
 		st.followProfiles(c, true)
+		st.followCTProfiles(c)
 		return nil
 	})
 	if err != nil {

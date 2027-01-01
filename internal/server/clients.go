@@ -133,6 +133,7 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 		c.VM = defaultVM(c)
 	}
 	s.followProfiles(c, true)
+	s.followCTProfiles(c)
 	// A VM with an empty disk may start from the network too.
 	if reg.created && s.NewClients != "" && !shared && !s.isVM(c.UUID) {
 		if choice, err := s.addProfile(c, s.NewClients); err == nil {

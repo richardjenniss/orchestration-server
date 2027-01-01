@@ -2,14 +2,15 @@
 import { h, button, select, text } from './ui.js';
 import { clientDot, clientState, vmOf } from './client.js';
 import { bulkDialog } from './bulk.js';
+import { ctRunning, ctFront } from './containers.js';
 import { label, count, groupSelect, shownClients } from './groups.js';
 
 const EVERY = 3000, AFTER_ERROR = 10000, AT_ONCE = 6;
 const sizes = [['220', 'Small'], ['320', 'Medium'], ['480', 'Large'], ['800', 'Very large']];
 const turns = [['0', 'Pages change by hand'], ['10', 'Next page every 10 s'], ['30', 'Next page every 30 s'], ['60', 'Next page every minute']];
 const states = {
-  '': ['Every state', () => true], vm: ['VM running', c => c.screen === 'vm'], own: ['On their own system', c => !c.online && c.windows?.online],
-  idle: ['On, but without a VM', c => c.online && c.screen !== 'vm'], off: ['Off', c => !c.online && !c.windows?.online],
+  '': ['Every state', () => true], vm: ['VM running', c => c.screen === 'vm'], ct: ['Container running', c => ctRunning(c).length > 0], own: ['On their own system', c => !c.online && c.windows?.online],
+  idle: ['On, but without a VM or container', c => c.online && c.screen !== 'vm' && !ctRunning(c).length], off: ['Off', c => !c.online && !c.windows?.online],
 };
 // The choices stay in this browser, for a screen on the wall.
 const saved = () => { try { return JSON.parse(localStorage.getItem('screens')) || {}; } catch { return {}; } };
@@ -90,7 +91,7 @@ export const screensPage = {
     function fill(t, c) {
       t.screen = c.screen;
       if (!c.screen) { t.text = ''; if (!t.img.hidden) wipe(t); }
-      t.open.href = `#client/${c.id}/${c.screen === 'vm' ? 'console' : 'summary'}`;
+      t.open.href = `#client/${c.id}/${c.screen === 'vm' ? 'console' : c.screen === 'container' && ctFront(c) ? `containers/${ctFront(c)}/screen` : ctRunning(c).length ? 'containers' : 'summary'}`;
       t.open.setAttribute('aria-label', `${label(c)}, ${clientState(c)}`);
       swap(t.note, t.text ? h('b', {}, t.text) : c.screen ? 'Loading the picture...' : card(c));
       swap(t.cap, clientDot(c), h('span', {}, label(c)), vmOf(c)?.state === 'paused' ? h('span', { class: 'muted' }, 'paused') : null);

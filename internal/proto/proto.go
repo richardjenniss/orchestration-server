@@ -405,6 +405,8 @@ type Status struct {
 	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
 	SAN     *SANStatus     `json:"san,omitempty"`
 	RDP     *RDPStatus     `json:"rdp,omitempty"`
+
+	Containers []CTStatus `json:"containers,omitempty"`
 }
 
 // Kinds of jobs. A client does one at a time, and never while its VM runs.

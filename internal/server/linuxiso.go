@@ -107,7 +107,7 @@ func fetch(ctx context.Context, url string) (*http.Response, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("%s can't be reached. This server needs the internet for this, through the router under Network or a second adapter (%w)", siteName(req.URL.Host), err)
+		return nil, fmt.Errorf("the site %s can't be reached. This server needs the internet for this, through the router under Network or a second adapter (%w)", siteName(req.URL.Host), err)
 	}
 	if r.StatusCode != http.StatusOK {
 		r.Body.Close()
@@ -192,7 +192,7 @@ func (s *Server) startLinuxDownload(x *linuxSystem, storage string) error {
 
 func (s *Server) startDownload(f *linuxFetch, d linuxDownload, what string, get func(context.Context) (string, error)) error {
 	if s.store.Get().storage(d.Storage) == nil {
-		return errors.New("choose the storage for the ISO")
+		return errors.New("choose a storage of this server")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

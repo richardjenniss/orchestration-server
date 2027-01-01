@@ -1,6 +1,7 @@
 // The Backup tab of a client: copy a drive, and write a copy back.
 import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, form, confirmBox } from './ui.js';
 import { jobOf, vmBusy, result, lost, cancelButton } from './client.js';
+import { ctRunning } from './containers.js';
 import { osOf, winOnly, usersOf } from './winagent.js';
 
 const methods = {
@@ -180,7 +181,7 @@ function restoreForm(c, job, drives, refresh) {
   from.addEventListener('change', look); file.addEventListener('change', pick); drive.addEventListener('change', () => { fill(); if (!drive.value) driveHint.textContent = 'Everything on this drive is erased.'; });
   cmd.addEventListener('input', () => { if (!pickedDrive()) return; const p = paths(); tmpl = cmd.value.replaceAll(p.source, '{source}').replaceAll(p.target, '{target}'); });
   rest.append(about, field('Restore to', h('div', {}, drive, driveHint)), field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
-  const why = blocked(c, job, 'A restore needs the drive to itself.');
+  const why = blocked(c, job, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');
   const f = form([restartNote(c, 'restore'), field('Backup is on', win ? h('div', {}, from, h('div', { class: 'hint' }, 'To use a backup on a drive in this PC, restart it into the hypervisor first, in the boot menu.')) : from), field('Backup', file, 'Backups of other clients can be restored here too, for example to copy a prepared PC.'), rest, why ? h('p', { class: 'muted' }, why) : null], async () => {
     const b = picked(), d = pickedDrive();
     if (!b) throw new Error('choose a backup');
@@ -207,7 +208,7 @@ export const backup = {
         const inv = c.inventory, job = jobOf(c);
         swap(out, [c.backup, c.restore].filter(Boolean).sort((a, b) => busy(b) - busy(a) || new Date(b.at) - new Date(a.at)).map(j => jobPanel(c, j, refresh)));
         const drives = [...(inv?.disks || []).filter(d => !d.bootDrive), ...vmDrives(c)];
-        const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), !!job, winOnly(c), winOnly(c) && [c.boot.back, c.windows.status?.restartNeeded]]);
+        const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), ctRunning(c).length, !!job, winOnly(c), winOnly(c) && [c.boot.back, c.windows.status?.restartNeeded]]);
         [['Back up a local drive', saveForm], ['Restore a backup to a local drive', restoreForm]].forEach(([title, make], i) => {
           const box = boxes[i];
           if (key === shown[i] || (shown[i] && box.querySelector('form')?.dataset.dirty && !job)) return;

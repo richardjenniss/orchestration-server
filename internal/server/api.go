@@ -232,6 +232,7 @@ type clientView struct {
 	// VM is the one that runs, or else the usual one. All of them are in VMs.
 	VMID          string         `json:"vmId"`
 	VMs           []vmView       `json:"vms"`
+	Containers    []ctView       `json:"containers"`
 	Menu          LocalMenu      `json:"menu"`
 	Online        bool           `json:"online"`
 	Mode          string         `json:"mode"`
@@ -345,6 +346,8 @@ type stateView struct {
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
 	Desktops    []desktopView    `json:"desktops"`
+	Templates   templateView     `json:"templates"`
+	CTProfiles  []ctProfileView  `json:"ctProfiles"`
 	Pools       []poolView       `json:"pools"`
 	Images      []*RootImage     `json:"images"`
 	Copies      []*DiskCopy      `json:"copies"`
@@ -409,7 +412,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	s.applyMu.Lock()
@@ -427,7 +430,7 @@ func (s *Server) view() stateView {
 			HasNVRAM: len(*shown.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
-		cv.VMID, cv.VMs, cv.Menu = shown.ID, st.vmViews(c), c.Menu
+		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
@@ -605,6 +608,8 @@ func (s *Server) api() http.Handler {
 	s.diskRoutes(mux)
 	s.profileRoutes(mux)
 	s.desktopRoutes(mux)
+	s.templateRoutes(mux)
+	s.containerRoutes(mux)
 	s.printerRoutes(mux)
 	s.imageRoutes(mux)
 	s.poolRoutes(mux)
@@ -690,11 +695,14 @@ func (s *Server) api() http.Handler {
 			}
 			for _, c := range st.Clients {
 				if c.usesFile(id, "") {
-					return fmt.Errorf("a VM of %s still uses a file on this storage", c.Name)
+					return fmt.Errorf("a VM or container of %s still uses a file on this storage", c.Name)
 				}
 				if c.Deploy.active() && c.Deploy.linux() && c.Deploy.Linux.ISO.Storage == id {
 					return fmt.Errorf("Linux is being installed on %s from this storage", c.Name)
 				}
+			}
+			if t := st.templateOn(id, ""); t != "" {
+				return fmt.Errorf("the container template %q is on this storage", t)
 			}
 			for _, x := range st.Schedules {
 				if x.Storage == id {
@@ -1043,6 +1051,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkDesktops(); err != nil {
+		return err
+	}
+	if err := s.checkContainers(); err != nil {
 		return err
 	}
 	if err := s.checkPrinters(); err != nil {

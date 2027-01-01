@@ -314,8 +314,11 @@ func (s *Server) removeFile(id, p string) error {
 	}
 	for _, c := range st.Clients {
 		if c.usesFile(id, p) {
-			return fmt.Errorf("the VM of %s still uses this file", c.Name)
+			return fmt.Errorf("a VM or container of %s still uses this file", c.Name)
 		}
+	}
+	if t := st.templateOn(id, p); t != "" {
+		return fmt.Errorf("it belongs to the container template %q. Delete that instead", t)
 	}
 	for _, a := range st.Answers {
 		if a.Options.ISO.Storage == id && a.Options.ISO.Path == p {

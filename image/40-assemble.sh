@@ -17,7 +17,7 @@ rootfs() { # name binary
   ln -sfn ../run/systemd/resolve/stub-resolv.conf "$r/etc/resolv.conf"
   mkdir -p "$r/usr/local/bin"
   cp -r "$HERE/rootfs-$1/." "$r/"
-  for d in etc/systemd etc/chromium etc/fonts usr/local; do [ ! -d "$r/$d" ] || chown -R root:root "$r/$d"; done
+  for d in etc/systemd etc/sysctl.d etc/chromium etc/fonts usr/local; do [ ! -d "$r/$d" ] || chown -R root:root "$r/$d"; done
   install -m 755 "$A/$2" "$r/usr/local/bin/$2"
   echo "$VERSION" > "$r/etc/orchestration-version"
   if [ "$1" = server ]; then install -D -m 644 "$A/orch-agent.exe" "$r/usr/local/share/orchestration/orch-agent.exe"; fi
