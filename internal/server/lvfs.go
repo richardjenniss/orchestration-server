@@ -192,7 +192,7 @@ func (s *Server) loadLVFS(ctx context.Context) (map[string][]*lvfsComponent, err
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "fwupdtool", "refresh", "--force", "--assume-yes")
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "HOME=/root")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := cmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "already up to date") {
 		s := string(out)
 		if strings.Contains(s, "esolv") || strings.Contains(s, "onnect") || strings.Contains(s, "unreachable") || strings.Contains(s, "imed out") || strings.Contains(s, "download") {
 			return nil, errors.New("this server can't reach fwupd.org. It needs a way to the internet, see Network")

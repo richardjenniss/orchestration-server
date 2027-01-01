@@ -140,11 +140,9 @@ func (s *Server) freshclam(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	if err := exec.CommandContext(ctx, "chown", "-R", "clamav:", dir).Run(); err != nil {
-		return errors.New("the folder for the virus definitions can't be prepared")
-	}
+	// The folder is inside the one with the settings, which only root may open.
 	conf := filepath.Join(os.TempDir(), "orch-freshclam.conf")
-	if err := os.WriteFile(conf, []byte("DatabaseDirectory "+dir+"\nDatabaseOwner clamav\nDatabaseMirror "+clamHost+"\nDNSDatabaseInfo current.cvd.clamav.net\nConnectTimeout 30\nReceiveTimeout 0\nMaxAttempts 2\nTestDatabases no\nBytecode yes\n"), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte("DatabaseDirectory "+dir+"\nDatabaseOwner root\nDatabaseMirror "+clamHost+"\nDNSDatabaseInfo current.cvd.clamav.net\nConnectTimeout 30\nReceiveTimeout 0\nMaxAttempts 2\nTestDatabases no\nBytecode yes\n"), 0o644); err != nil {
 		return err
 	}
 	out, err := exec.CommandContext(ctx, "freshclam", "--config-file="+conf, "--stdout", "--foreground").CombinedOutput()
