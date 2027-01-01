@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -243,6 +244,22 @@ type clientView struct {
 
 	BitLockerKeys []BitLockerKeyView `json:"bitLockerKeys"`
 	Console       proto.Console      `json:"console"`
+	WindowsKey    *windowsKeyView    `json:"windowsKey"` // built into the PC
+}
+
+// windowsKeyView is what the web interface gets without asking for the key.
+type windowsKeyView struct {
+	Generic bool `json:"generic"`
+}
+
+// withoutKey is the inventory without the product key, and what may be shown of that.
+func withoutKey(inv *proto.Inventory) (*proto.Inventory, *windowsKeyView) {
+	if inv == nil || inv.WindowsKey == "" {
+		return inv, nil
+	}
+	x := *inv
+	x.WindowsKey = ""
+	return &x, &windowsKeyView{Generic: winread.Generic(inv.WindowsKey)}
 }
 
 type storageView struct {
@@ -343,9 +360,10 @@ func (s *Server) view() stateView {
 	s.applyMu.Unlock()
 	for _, c := range st.Clients {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
-			Orchestration: c.Orchestration, Inventory: c.Inventory, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
+			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
+		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Deploy != nil {
 			d := *c.Deploy
 			d.Token = ""
@@ -372,7 +390,7 @@ func (s *Server) view() stateView {
 		v.Storages = append(v.Storages, sv)
 	}
 	for _, a := range st.Answers {
-		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, Updated: a.Updated})
+		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, KeyMode: a.Options.KeyMode, Updated: a.Updated})
 	}
 	return v
 }
@@ -485,6 +503,18 @@ func (s *Server) api() http.Handler {
 		}
 	})
 	mux.HandleFunc("POST /api/clients/{id}/action", s.handleAction)
+	mux.HandleFunc("GET /api/clients/{id}/windows-key", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		if !found {
+			return
+		}
+		inv := s.store.Get().client(id).Inventory
+		if inv == nil || inv.WindowsKey == "" {
+			httpError(w, http.StatusNotFound, errors.New("this PC has no built-in product key"))
+			return
+		}
+		writeJSON(w, map[string]string{"key": inv.WindowsKey})
+	})
 	s.windowsRoutes(mux)
 	s.softwareRoutes(mux)
 	s.glpiRoutes(mux)

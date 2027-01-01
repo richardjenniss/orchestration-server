@@ -111,15 +111,6 @@ func (fb *framebuffer) put(x, y int, row []uint32, buf []byte) {
 	copy(fb.mem[y*fb.stride+x*fb.bytes:], buf) // reading this memory would be slow, so it is only written
 }
 
-// guestSize is the resolution that suits a monitor. Very fine ones get half of
-// it, because text would be tiny and drawing slow.
-func guestSize(w, h int) (int, int) {
-	for w > 2560 || h > 1600 {
-		w, h = w/2, h/2
-	}
-	return w &^ 7, h
-}
-
 // scaler fits the VM's picture into the monitor and keeps its proportions.
 type scaler struct {
 	sw, sh, dw, dh int // source and result

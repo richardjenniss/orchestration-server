@@ -5,6 +5,8 @@ import { isStorage } from './boot.js';
 import RFB from './novnc/core/rfb.js';
 import { keyboardPanel, loadKeyboards } from './keyboard.js';
 
+let actual = false; // show the screen without scaling, kept while the page is open
+
 const speeds = [['5', 'Slow, 5 characters per second'], ['25', 'Normal, 25 per second'], ['60', 'Fast, 60 per second']];
 
 async function pasteText(c, rfb) {
@@ -60,8 +62,19 @@ export const consoleTab = {
     const kbButton = live('Keyboard', () => { keys.hidden = !keys.hidden; kbButton.setAttribute('aria-pressed', String(!keys.hidden)); showKeys(); }, '', { 'aria-pressed': 'false' });
     const unlock = button('Type BitLocker key', async () => { try { await api('POST', `/clients/${id}/action`, { action: 'unlock' }); } catch (e) { toast(e.message, true); } refresh(); });
     unlock.hidden = true;
+    const box = h('div');
+    const info = () => {
+      const cv = connected && box.querySelector('canvas'), full = cv && parseFloat(cv.style.width) / cv.width;
+      // noVNC draws the whole picture into its canvas and scales that.
+      status.textContent = cv?.width > 1 && full ? `${cv.width} x ${cv.height}${Math.abs(full - 1) < 0.005 ? '' : `, shown at ${Math.round(full * 100)}%`}` : connected ? 'Connected' : '';
+    };
+    const sizeButton = button('Actual size', () => {
+      actual = !actual; sizeButton.setAttribute('aria-pressed', String(actual));
+      if (rfb) { rfb.scaleViewport = !actual; rfb.focus(); }
+      info();
+    }, '', { 'aria-pressed': String(actual), title: 'Shows the screen without scaling. Scroll to see the rest.' });
     const wrap = h('div', { class: 'conwrap' });
-    wrap.append(h('div', { class: 'conbar' }, live('Send Ctrl+Alt+Del', () => { rfb?.sendCtrlAltDel(); rfb?.focus(); }), kbButton, live('Paste text', () => pasteText(c, rfb)), live('USB devices', () => openUSB()), unlock,
+    wrap.append(h('div', { class: 'conbar' }, live('Send Ctrl+Alt+Del', () => { rfb?.sendCtrlAltDel(); rfb?.focus(); }), kbButton, live('Paste text', () => pasteText(c, rfb)), live('USB devices', () => openUSB()), unlock, sizeButton,
       button('Settings', () => settings(c, refresh)), button('Full screen', () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen?.())), h('span', { class: 'sp' }), status), typing, screen, keys);
     el.append(wrap);
     const show = t => { msg.textContent = t; if (!msg.isConnected) screen.replaceChildren(msg); };
@@ -84,12 +97,12 @@ export const consoleTab = {
     }
 
     function connect() {
-      const box = h('div');
+      box.replaceChildren();
       screen.replaceChildren(box);
       status.textContent = 'Connecting...';
       const mine = rfb = new RFB(box, `wss://${location.host}/api/clients/${id}/console`, { shared: true, wsProtocols: ['binary'] });
-      rfb.scaleViewport = true; rfb.background = '#1c1c1c';
-      rfb.addEventListener('connect', () => { connected = true; need.forEach(b => { b.disabled = false; }); status.textContent = 'Connected. Click the screen to type.'; mine.focus(); });
+      rfb.scaleViewport = !actual; rfb.background = '#1c1c1c';
+      rfb.addEventListener('connect', () => { connected = true; need.forEach(b => { b.disabled = false; }); info(); mine.focus(); });
       rfb.addEventListener('disconnect', () => {
         if (rfb !== mine) return;
         rfb = null; connected = false; need.forEach(b => { b.disabled = true; }); status.textContent = ''; wait = Date.now() + 1500;
@@ -110,7 +123,7 @@ export const consoleTab = {
         swap(typing, t ? h('div', { class: 'typing' }, h('div', { style: 'flex:1' }, meter(u?.state === 'typing' ? 'Typing the BitLocker recovery key' : 'Typing', `${t.done} of ${t.total} characters`, t.done / t.total)),
           button('Stop', async () => { try { await api('DELETE', `/clients/${id}/type`); } catch (e) { toast(e.message, true); } refresh(); }, 'danger', { 'data-k': 'stop-typing' }))
           : on && (u?.state === 'refused' || u?.state === 'failed') ? h('div', { class: 'typing fail' }, `BitLocker: ${sentence(u.error)}`) : null);
-        showKeys(); usbList?.();
+        showKeys(); usbList?.(); if (connected) info();
       },
     };
   },

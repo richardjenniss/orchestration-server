@@ -46,6 +46,23 @@ func TestProductKey(t *testing.T) {
 	if len(l) != 2 || l[0].Key != keyN || !l[1].Generic {
 		t.Errorf("%+v", l)
 	}
+	if l := rankKeys([]proto.ProductKey{{Key: keyN, Source: "firmware"}, {Key: keyOld, Source: "registry"}}); len(l) != 2 || l[0].Source != "firmware" {
+		t.Errorf("the key of the firmware is not first: %+v", l)
+	}
+}
+
+func TestFirmwareKey(t *testing.T) {
+	// An ACPI header of 36 bytes, then version 1, reserved, type 1, reserved, length 29, key.
+	msdm := append([]byte("MSDM\x55\x00\x00\x00\x03\xaaDELL  CBX3   "), make([]byte, 12)...)
+	msdm = append(msdm, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 29, 0, 0, 0)
+	p := filepath.Join(t.TempDir(), "MSDM")
+	write(t, append(msdm, keyN...), p)
+	if k := firmwareKey(p); k != keyN {
+		t.Errorf("got %q", k)
+	}
+	if k := firmwareKey(p + "x"); k != "" {
+		t.Errorf("made up %q", k)
+	}
 }
 
 func write(t *testing.T, b []byte, path ...string) {

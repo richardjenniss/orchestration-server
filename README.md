@@ -64,7 +64,7 @@ Software and updates come from the internet, so set a router under **Network** f
 | Addresses and names | Kea (DHCP) and BIND (DNS). Clients get names such as `client-100.orch.lan`. |
 | Boot files | One per client in the TFTP directory, `clients/uuid-….ipxe`, or `clients/mac-….ipxe` for machines without a usable UUID. |
 | New clients | Start the QEMU hypervisor and report their hardware. |
-| Hardware list | Everything Linux finds on a client. It updates when a device is plugged in or pulled, and with a button. |
+| Hardware list | Everything Linux finds on a client, and the Windows product key built into the PC, if it has one. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
 | Drive restore | A backup back to a drive of the same or another client, after you confirm the drive. |
@@ -77,14 +77,14 @@ Software and updates come from the internet, so set a router under **Network** f
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
 | Software | winget packages and package lists, installed silently on one or more PCs, with a result for each package. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
-| GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
+| GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
-| Console | On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
+| Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | USB devices | Hand a device that is plugged into the client to the running VM, and take it back. |
-| VM hardware | Cores, memory, BIOS or UEFI, whole local drives, an ISO, network adapters bridged to any of the client's adapters, including the one it booted from. |
+| VM hardware | Cores, memory, screen size from 640 x 480 to 1920 x 1080, BIOS or UEFI, whole local drives, an ISO, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |

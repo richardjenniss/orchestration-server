@@ -56,6 +56,8 @@ type vmManager struct {
 	screenDone chan struct{}      // closed when the last local screen has ended
 	hide       context.CancelFunc // ends the local screen
 	onLocal    string             // what is on the client's monitor
+
+	width, height int // of the VM's picture
 }
 
 // session is what belongs to one run of the VM, besides its hardware.
@@ -119,6 +121,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 	}
 	v.q, v.cfg, v.rates, v.input = q, cfg, map[string]*rate{}, input
 	v.unlock, v.armed = nil, time.Now().Add(unlockWindow)
+	v.width, v.height = 0, 0
 	v.st = proto.VMStatus{State: proto.VMRunning, Disks: []proto.DiskRate{}, Config: cfg}
 	v.mu.Unlock()
 	v.localScreen()
@@ -304,7 +307,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 	}
 	args := qemuArgs(&in.Config, iso, v.dir, hasKVM())
 	ses := session{Console: in.Console, Unlock: in.Unlock}
-	args = append(args, screenArgs(in.Console)...)
+	args = append(args, screenArgs(&in.Config)...)
 	if in.Install != nil {
 		args = append(args, installArgs(v.dir)...)
 	} else if !in.Console.NoSound {
@@ -484,6 +487,9 @@ func (v *vmManager) loop(ctx context.Context) {
 		case <-t.C:
 		}
 		v.poll()
+		if i%3 == 0 {
+			v.measure()
+		}
 		if i%15 == 0 {
 			v.saveNVRAM()
 		}
@@ -496,6 +502,7 @@ func (v *vmManager) status() proto.VMStatus {
 	st := v.st
 	st.LastError = v.lastError
 	if st.State != proto.VMStopped {
+		st.Width, st.Height = v.width, v.height
 		st.Unlock, st.Screen, st.Sound = v.unlock, v.onLocal, v.session.Sound
 		if v.typing != nil {
 			t := v.typing.Typing

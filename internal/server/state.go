@@ -321,6 +321,11 @@ func decodeState(b []byte) (*State, error) {
 		return nil, fmt.Errorf("saved data has version %d, this server understands %d", st.Version, stateVersion)
 	}
 	migrateBoot(&st)
+	for _, c := range st.Clients {
+		if c != nil && c.VM.UUID != "" && c.VM.Screen == "" { // saved before there was a choice
+			c.VM.Screen = proto.DefaultScreen
+		}
+	}
 	return &st, nil
 }
 

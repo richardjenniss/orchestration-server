@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
 func CollectInventory(bootMAC string) proto.Inventory {
@@ -18,7 +19,8 @@ func CollectInventory(bootMAC string) proto.Inventory {
 	inv := proto.Inventory{Vendor: dmi("sys_vendor"), Product: dmi("product_name"), Serial: dmi("product_serial"),
 		BIOS: strings.TrimSpace(dmi("bios_vendor") + " " + dmi("bios_version")), Firmware: "bios",
 		MemoryBytes: meminfo()["MemTotal"], Disks: disks(), NICs: physicalNICs(), GPUs: []string{},
-		Board: strings.TrimSpace(dmi("board_vendor") + " " + dmi("board_name")), Modules: memoryModules(), Devices: devices()}
+		Board: strings.TrimSpace(dmi("board_vendor") + " " + dmi("board_name")), Modules: memoryModules(), Devices: devices(),
+		WindowsKey: winread.FirmwareKey()}
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		inv.Firmware = "uefi"
 		inv.BootEntries = bootEntries()

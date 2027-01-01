@@ -74,6 +74,7 @@ type answerView struct {
 	Name    string        `json:"name"`
 	Edition string        `json:"edition"`
 	ISO     *proto.ISORef `json:"iso"`
+	KeyMode string        `json:"keyMode"`
 	Updated time.Time     `json:"updated"`
 }
 
