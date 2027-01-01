@@ -19,6 +19,8 @@ type CTConfig struct {
 	// a Kind the changes are in memory and gone when the container stops.
 	Disk VMDisk  `json:"disk"`
 	NICs []CTNIC `json:"nics"`
+	// USB devices of any client or the server, which it gets while it runs.
+	USB []USBRef `json:"usb,omitempty"`
 
 	AutoStart  bool `json:"autoStart"`
 	Privileged bool `json:"privileged"` // root in the container is root on the client
@@ -99,6 +101,7 @@ type CTStatus struct {
 	DiskSize  uint64    `json:"diskSize"`
 	DiskUsed  uint64    `json:"diskUsed"`
 	Address   string    `json:"address"`
+	USB       []USBPort `json:"usb,omitempty"` // the client's own devices that it has
 
 	Setup      string `json:"setup,omitempty"` // empty when there is nothing to install
 	SetupStep  string `json:"setupStep,omitempty"`

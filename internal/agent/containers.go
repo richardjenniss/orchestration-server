@@ -62,6 +62,11 @@ type container struct {
 	desktop bool
 	last    proto.CTStatus
 	rates   [3]rate
+
+	usbMu    sync.Mutex // one change of the devices at a time. Taken before ctManager.mu
+	own      []proto.USBPort
+	borrowed map[string]*borrowedCT // by link
+	linked   int                    // the first process that has the links to the devices
 }
 
 type ctManager struct {
@@ -120,7 +125,7 @@ func (m *ctManager) newContainer(in proto.StartCT) *container {
 	dir := filepath.Join(ctBase, in.ID)
 	d := newVMManager(dir, m.bootMAC, "")
 	d.identity, d.containers = m.vm.identity, true
-	return &container{in: in, dir: dir, disks: d, state: proto.CTStarting}
+	return &container{in: in, dir: dir, disks: d, state: proto.CTStarting, borrowed: map[string]*borrowedCT{}}
 }
 
 func (c *container) file(n string) string { return filepath.Join(c.dir, n) }
@@ -170,6 +175,7 @@ func (m *ctManager) recover() {
 		if fi, err := os.Stat(f); err == nil {
 			c.since = fi.ModTime()
 		}
+		c.own = c.savedUSB()
 		m.mu.Lock()
 		m.list[in.ID] = c
 		m.mu.Unlock()
@@ -217,6 +223,9 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 	if err := c.prepareRoot(fresh); err != nil {
 		return fmt.Errorf("the files of the container could not be prepared: %w", err)
 	}
+	if err := c.mountUSB(ctx); err != nil {
+		return err
+	}
 	conf, err := c.config(ctx, m.bootMAC)
 	if err != nil {
 		return err
@@ -228,17 +237,25 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 	if err := os.WriteFile(c.file("session.json"), b, 0o600); err != nil {
 		return err
 	}
-	logf := c.file("lxc.log")
-	os.Remove(logf)
-	// A unit of its own, so that it survives a restart of this agent.
-	err = run(ctx, "systemd-run", "--quiet", "--collect", "--unit="+c.unit(), "--description=Container "+in.Name, "--service-type=forking",
-		"-p", "PIDFile="+c.file("pid"), "-p", "Delegate=yes", "-p", "TasksMax=infinity", "-p", "LimitNOFILE=524288", "-p", "TimeoutStartSec=25", "-p", "KillMode=mixed", "--",
-		"lxc-start", "-P", ctLXC, "-n", in.ID, "-f", c.file("config"), "-d", "-p", c.file("pid"), "-o", logf, "-l", "WARN")
-	if err != nil {
-		return fmt.Errorf("the container did not start: %s", lxcError(readFile(logf), err))
+	if err := c.run(ctx); err != nil {
+		return err
 	}
 	c.look()
 	go m.prepare(c)
+	return nil
+}
+
+// run starts LXC. The files of the container are mounted already.
+func (c *container) run(ctx context.Context) error {
+	logf := c.file("lxc.log")
+	os.Remove(logf)
+	// A unit of its own, so that it survives a restart of this agent.
+	err := run(ctx, "systemd-run", "--quiet", "--collect", "--unit="+c.unit(), "--description=Container "+c.in.Name, "--service-type=forking",
+		"-p", "PIDFile="+c.file("pid"), "-p", "Delegate=yes", "-p", "TasksMax=infinity", "-p", "LimitNOFILE=524288", "-p", "TimeoutStartSec=25", "-p", "KillMode=mixed", "--",
+		"lxc-start", "-P", ctLXC, "-n", c.in.ID, "-f", c.file("config"), "-d", "-p", c.file("pid"), "-o", logf, "-l", "WARN")
+	if err != nil {
+		return fmt.Errorf("the container did not start: %s", lxcError(readFile(logf), err))
+	}
 	return nil
 }
 
@@ -448,7 +465,7 @@ func formatCT(ctx context.Context, dev string) error {
 func (c *container) cleanup() {
 	exec.Command("systemctl", "stop", c.unit()+".service").Run()
 	exec.Command("systemctl", "reset-failed", c.unit()+".service").Run()
-	for _, d := range []string{"root", "shifted", "lower", "rw"} {
+	for _, d := range []string{"root", "shifted", "lower", "rw", "usb"} {
 		dir := c.file(d)
 		for i := 0; isMounted(dir); i++ {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -475,7 +492,7 @@ func (c *container) cleanup() {
 		exec.Command("systemctl", "stop", c.unit()+"-disk.service").Run()
 	}
 	c.disks.closeDisks()
-	for _, n := range []string{"session.json", "pid", "device", "config"} {
+	for _, n := range []string{"session.json", "pid", "device", "config", "usb.json", "reboot", "hook"} {
 		os.Remove(c.file(n))
 	}
 }
@@ -504,6 +521,13 @@ func (c *container) config(ctx context.Context, bootMAC string) (string, error) 
 		}
 	}
 	add("lxc.signal.halt", c.haltSignal())
+	// Notes that the container restarts, see endedItself.
+	hook := "[ \"$LXC_TARGET\" != reboot ] || : > " + c.file("reboot") + "\n"
+	if err := os.WriteFile(c.file("hook"), []byte(hook), 0o600); err != nil {
+		return "", err
+	}
+	add("lxc.hook.post-stop", "/bin/sh "+c.file("hook"))
+	add("lxc.mount.entry", c.file("usb")+" dev/orch-usb none bind,create=dir 0 0")
 	if cfg.MemoryMB > 0 {
 		add("lxc.cgroup2.memory.max", fmt.Sprint(uint64(cfg.MemoryMB)<<20))
 	}
@@ -610,6 +634,7 @@ func (m *ctManager) ended(c *container) {
 		return
 	}
 	m.arrange()
+	m.dropUSB(c)
 	c.cleanup()
 	m.mu.Lock()
 	c.state = proto.CTStopped
@@ -619,6 +644,37 @@ func (m *ctManager) ended(c *container) {
 	m.mu.Unlock()
 	m.notify()
 	m.arrange()
+}
+
+// endedItself is for a container that was shut down or restarted from the inside.
+// LXC restarts a container on its own, but fails when its console was in use.
+// Then this does it. The files stay mounted, so even a container without a disk
+// keeps its changes, as with LXC's own restart.
+func (m *ctManager) endedItself(c *container) {
+	defer m.lock(c.in.ID)()
+	fi, err := os.Stat(c.file("reboot"))
+	m.mu.Lock()
+	again := err == nil && time.Since(fi.ModTime()) < 20*time.Second && m.list[c.in.ID] == c && c.state == proto.CTRunning
+	m.mu.Unlock()
+	if c.pid() != 0 { // this was called twice
+		return
+	}
+	if again {
+		os.Remove(c.file("reboot"))
+		exec.Command("systemctl", "stop", c.unit()+".service").Run()
+		exec.Command("systemctl", "reset-failed", c.unit()+".service").Run()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err = c.run(ctx); err == nil {
+			c.look()
+			go m.prepare(c)
+			return
+		}
+		m.mu.Lock()
+		c.err = err.Error()
+		m.mu.Unlock()
+	}
+	m.ended(c)
 }
 
 // stopAll shuts all containers down before the client restarts.
@@ -679,13 +735,11 @@ func (m *ctManager) loop(ctx context.Context) {
 		m.mu.Unlock()
 		for _, c := range l {
 			if c.pid() == 0 {
-				go func() { // it shut itself down
-					defer m.lock(c.in.ID)()
-					m.ended(c)
-				}()
+				go m.endedItself(c)
 				continue
 			}
 			m.measure(c, i%3 == 0)
+			m.syncUSB(c)
 		}
 		m.arrange()
 	}
@@ -755,6 +809,7 @@ func (m *ctManager) status() []proto.CTStatus {
 			cfg := c.in.Config
 			cfg.Password = ""
 			s.ID, s.State, s.Config, s.UptimeSec, s.Address = id, c.state, &cfg, int64(time.Since(c.since).Seconds()), c.addr
+			s.USB = slices.Clone(c.own)
 			s.Setup, s.SetupStep, s.SetupError, s.Desktop, s.Front = c.setup, c.step, c.why, c.desktop, m.shown.id == id
 		}
 		out = append(out, s)
