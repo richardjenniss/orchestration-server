@@ -51,6 +51,7 @@ type Agent struct {
 	boot   Boot
 	runDir string
 	vm     *vmManager
+	ct     *ctManager
 	stats  *statReader
 	jobs   *jobManager
 	san    *sanManager
@@ -85,9 +86,11 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	a := &Agent{boot: b, runDir: runDir, picks: make(chan string), vm: vm, stats: newStatReader(),
 		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1),
 		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}
+	a.ct = newCTManager(vm, screen)
 	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
-		return vm.status().State == proto.VMStopped && a.jobs.busy() == nil
+		return vm.status().State == proto.VMStopped && a.jobs.busy() == nil && !a.ct.onScreen()
 	}}
+	a.ct.hold = a.mon.counting
 	return a, nil
 }
 
@@ -115,6 +118,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	go a.vm.loop(ctx)
 	go a.san.loop()
 	if a.boot.Mode == proto.ModeHypervisor {
+		a.ct.recover()
+		go a.ct.loop(ctx)
 		go a.mon.run(ctx)
 	}
 	go func() {
@@ -322,7 +327,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			if err != nil {
 				res.Err = err.Error()
 			}
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || strings.HasPrefix(m.Name, "ct.") {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -333,7 +338,16 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 }
 
 func (a *Agent) status() proto.Status {
-	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status()}
+	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Containers: a.ct.status()}
+}
+
+// ctAllowed refuses containers while a test or a restore needs the hardware for
+// itself. Backups and scans don't mind them.
+func (a *Agent) ctAllowed() error {
+	if s := a.jobs.status(); s != nil && a.jobs.busy() != nil && (s.Kind == proto.JobTest || s.Kind == proto.JobRestore || s.Kind == proto.JobFirmware) {
+		return a.jobs.busy()
+	}
+	return nil
 }
 
 // startJob starts a test or a backup, which need the hardware for themselves.
@@ -346,11 +360,14 @@ func (a *Agent) startJob(st proto.JobStatus, f func(context.Context, *job) error
 	if err := a.san.busy(); err != nil {
 		return err
 	}
+	if (st.Kind == proto.JobTest || st.Kind == proto.JobRestore || st.Kind == proto.JobFirmware) && a.ct.running() > 0 {
+		return errors.New("containers are running. Stop them first")
+	}
 	return a.jobs.start(st, f)
 }
 
 func (a *Agent) handle(ctx context.Context, m proto.Message) error {
-	if strings.HasPrefix(m.Name, "vm.") && a.boot.Mode != proto.ModeHypervisor {
+	if (strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "ct.")) && a.boot.Mode != proto.ModeHypervisor {
 		return errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client")
 	}
 	switch m.Name {
@@ -370,6 +387,39 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			}
 		}
 		return a.vm.start(&in)
+	case proto.CmdCTStart:
+		var in proto.StartCT
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		if err := a.ctAllowed(); err != nil {
+			return err
+		}
+		return a.ct.start(context.WithoutCancel(ctx), in)
+	case proto.CmdCTExport:
+		var in proto.CTExport
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.exportCT(ctx, &in)
+	case proto.CmdCTOpen:
+		var in proto.CTOpen
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.openCT(&in)
+	case proto.CmdCTStop, proto.CmdCTFront, proto.CmdCTSetup:
+		var in proto.CTAction
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		switch m.Name {
+		case proto.CmdCTFront:
+			return a.ct.choose(in.ID)
+		case proto.CmdCTSetup:
+			return a.ct.again(in.ID)
+		}
+		return a.ct.stop(in.ID, in.Kill)
 	case proto.CmdMenu:
 		var in proto.Menu
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -512,6 +562,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		verb := strings.TrimPrefix(m.Name, "host.")
 		go func() {
 			time.Sleep(500 * time.Millisecond) // let the answer out first
+			a.ct.stopAll()
 			exec.Command("systemctl", verb).Run()
 		}()
 		return nil

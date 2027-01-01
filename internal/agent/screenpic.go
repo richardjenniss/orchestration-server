@@ -23,6 +23,9 @@ func (a *Agent) screenPicture(data json.RawMessage) (json.RawMessage, error) {
 	}
 	q, err := a.vm.conn()
 	if err != nil {
+		if p, cerr := a.ct.picture(in.Width); cerr == nil {
+			return json.Marshal(p)
+		}
 		return nil, err
 	}
 	f := a.vm.file("tile.ppm")

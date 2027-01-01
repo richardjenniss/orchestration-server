@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -65,9 +66,10 @@ func (v *vmManager) measure() {
 // localScreen starts or ends the display on the client's monitor, whichever
 // is right now. An installation stays off it, so that nobody disturbs it.
 func (v *vmManager) localScreen() {
+	front := v.front == nil || v.front()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	want := v.q != nil && v.input != nil && !v.session.Console.NoScreen && v.tty != "" && (v.inst == nil || v.inst.State != proto.InstallRunning)
+	want := front && v.q != nil && v.input != nil && !v.session.Console.NoScreen && v.tty != "" && (v.inst == nil || v.inst.State != proto.InstallRunning)
 	if want == (v.screen != nil) {
 		return
 	}
@@ -77,7 +79,7 @@ func (v *vmManager) localScreen() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &localScreen{tty: v.tty, vnc: v.vncSocket(), redraw: make(chan struct{}, 1), send: func(ev []any) { v.sendInput(ev) }, state: func(st string) {
+	s := &localScreen{tty: v.tty, dial: func() (net.Conn, error) { return net.DialTimeout("unix", v.vncSocket(), 3*time.Second) }, redraw: make(chan struct{}, 1), send: func(ev []any) { v.sendInput(ev) }, state: func(st string) {
 		v.mu.Lock()
 		changed := v.onLocal != st
 		v.onLocal = st

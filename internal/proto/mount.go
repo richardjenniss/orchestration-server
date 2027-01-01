@@ -26,6 +26,12 @@ func MountDisks(ctx context.Context, s ISOSource, dir, mode string) (*exec.Cmd, 
 	return mountCommand(ctx, s, dir, mode, ",soft,timeo=50,retrans=2", ",soft,nobrl,echo_interval=10")
 }
 
+// MountContainers mounts a share for the disks of containers. Nothing can halt
+// those like a VM, so whatever they read or write waits until the share is back.
+func MountContainers(ctx context.Context, s ISOSource, dir, mode string) (*exec.Cmd, func(), error) {
+	return mountCommand(ctx, s, dir, mode, ",hard,timeo=50,retry=0", ",hard,nobrl,echo_interval=10")
+}
+
 func mountCommand(ctx context.Context, s ISOSource, dir, mode, nfsOptions, cifsOptions string) (*exec.Cmd, func(), error) {
 	nop := func() {}
 	switch s.Kind {

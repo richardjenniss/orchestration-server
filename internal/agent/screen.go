@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"log"
+	"net"
 	"os"
 	"runtime/debug"
 	"sync"
@@ -14,11 +15,15 @@ import (
 
 const fbPath = "/dev/fb0"
 
+// monitorFree lets one localScreen at a time have the monitor.
+var monitorFree = make(chan struct{}, 1)
+
 // localScreen shows the VM on the client's own monitor and lets people there
 // use it, while the web console shows the same.
 type localScreen struct {
 	tty   string
-	vnc   string
+	dial  func() (net.Conn, error) // to the VNC server with the picture
+	sized func(w, h int)           // gets the size of the picture, can be nil
 	send  func([]any)
 	state func(string) // tells what is on the monitor
 
@@ -66,6 +71,12 @@ func (s *localScreen) mode() (status, blank bool) {
 // run shows the VM until ctx ends.
 func (s *localScreen) run(ctx context.Context) {
 	defer guard("local screen")
+	select { // the one before has to give the monitor back first
+	case monitorFree <- struct{}{}:
+		defer func() { <-monitorFree }()
+	case <-ctx.Done():
+		return
+	}
 	fb, err := openFramebuffer(fbPath)
 	if err != nil {
 		log.Print("local screen: ", err)
@@ -106,7 +117,11 @@ func (s *localScreen) run(ctx context.Context) {
 }
 
 func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, in *localInput) error {
-	v, err := dialVNC(s.vnc)
+	c, err := s.dial()
+	if err != nil {
+		return err
+	}
+	v, err := newVNC(c)
 	if err != nil {
 		return err
 	}
@@ -125,6 +140,9 @@ func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, i
 			fb.clear()
 		}
 		in.size(w, h)
+		if s.sized != nil {
+			s.sized(w, h)
+		}
 	}
 	apply := func() {
 		mu.Lock()

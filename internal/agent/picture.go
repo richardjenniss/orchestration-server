@@ -188,6 +188,10 @@ func dialVNC(path string) (*vncClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newVNC(c)
+}
+
+func newVNC(c net.Conn) (*vncClient, error) {
 	v := &vncClient{c: c, r: bufio.NewReaderSize(c, 256<<10)}
 	c.SetDeadline(time.Now().Add(vncTimeout))
 	if err := v.hello(); err != nil {

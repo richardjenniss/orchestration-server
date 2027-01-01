@@ -47,8 +47,8 @@ func (d *diskDevice) Close() {
 func (v *vmManager) attachDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskSource, write bool, dir string) (*diskDevice, error) {
 	v.op.Lock()
 	defer v.op.Unlock()
-	if out, err := exec.Command("modprobe", "nbd", "nbds_max=2", "max_part=31").CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("the disk can't be opened: %s", strings.TrimSpace(string(out)))
+	if err := loadNBD(); err != nil {
+		return nil, err
 	}
 	detachNBD()
 	if q, err := v.conn(); err == nil {
@@ -68,6 +68,27 @@ func (v *vmManager) attachDisk(ctx context.Context, d proto.VMDisk, s *proto.Dis
 		done()
 		return nil, fmt.Errorf("%s: %w", s.Label, err)
 	}
+	size, err := connectNBD(ctx, nbdArgs(x, write))
+	if err != nil {
+		done()
+		return nil, fmt.Errorf("%s: %w", s.Label, err)
+	}
+	return &diskDevice{size: size, check: func() error { return nil }, close: done}, nil
+}
+
+// loadNBD makes the devices: the first is proto.VMDiskDevice, the others are for
+// containers. The number only counts when the module is loaded.
+func loadNBD() error {
+	if out, err := exec.Command("modprobe", "nbd", fmt.Sprintf("nbds_max=%d", maxNBD), "max_part=31").CombinedOutput(); err != nil {
+		return fmt.Errorf("the disk can't be opened: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+const maxNBD = 33
+
+// nbdArgs are qemu-nbd's arguments for a disk that openDisk returned.
+func nbdArgs(x *vmDisk, write bool) []string {
 	delete(x.node, "node-name")
 	x.node["read-only"] = !write
 	if f, ok := x.node["file"].(obj); ok {
@@ -82,12 +103,7 @@ func (v *vmManager) attachDisk(ctx context.Context, d proto.VMDisk, s *proto.Dis
 	if !write {
 		args = append(args, "--read-only")
 	}
-	size, err := connectNBD(ctx, append(args, "json:"+jsonArg(x.node)))
-	if err != nil {
-		done()
-		return nil, fmt.Errorf("%s: %w", s.Label, err)
-	}
-	return &diskDevice{size: size, check: func() error { return nil }, close: done}, nil
+	return append(args, "json:"+jsonArg(x.node))
 }
 
 func connectNBD(ctx context.Context, args []string) (uint64, error) {
