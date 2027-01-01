@@ -1,5 +1,6 @@
 // Storage: the page of the server, browsing files and uploading them.
 import { h, api, toast, bytes, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox, sentence } from './ui.js';
+import { connectionsPanel } from './connections.js';
 
 const usable = l => l.filter(t => t.live.online && t.use !== 'backups');
 const join = (folder, name) => folder ? `${folder}/${name}` : name;
@@ -245,7 +246,7 @@ function drivesPanel(s, drives, refresh) {
 const place = t => t.kind === 'usb' ? (t.live.viaServer ? 'Drive, relayed over HTTP' : 'Drive, shared over NFS') : `${kinds[t.kind]}${t.live.viaServer ? ' through this server' : ''}, ` + (t.kind === 'nfs' ? `${t.server}:${t.share}` : `\\\\${t.server}\\${t.share.replaceAll('/', '\\')}`);
 
 const draw = (s, drives, { refresh }) => [
-  panel('Storage for ISO files and backups', table(['Name', 'Used for', 'State', '#Free', '#ISOs', ''], s.storages.map(t => h('tr', {},
+  panel('Storage for files and backups', table(['Name', 'Used for', 'State', '#Free', '#ISOs', ''], s.storages.map(t => h('tr', {},
     h('td', {}, h('strong', {}, t.name), h('div', { class: 'muted' }, place(t))),
     h('td', {}, uses[t.use || '']), h('td', {}, h('span', { class: 'st fail' + (t.live.online ? ' ok' : '') }, h('span', { class: 'dot ' + (t.live.online ? 'run' : 'err') }), t.live.online ? 'Available' : t.live.error ? sentence(t.live.error) : 'Checking')),
     h('td', { class: 'num' }, t.live.online && t.live.total ? `${bytes(t.live.free)} of ${bytes(t.live.total)}` : ''), h('td', { class: 'num' }, t.live.isos.length),
@@ -254,6 +255,7 @@ const draw = (s, drives, { refresh }) => [
       try { await api('DELETE', '/storages/' + t.id); refresh(); } catch (e) { toast(e.message, true); }
     }, 'danger'))))), 'No storage yet. Plug a USB drive into the server, or add a NAS or Windows share.'),
     button('Look for new files', async () => { await api('POST', '/storages/rescan'); toast('Checking all storages'); }), button('Upload', async () => { if ((await uploadDialog(s.storages)).length) refresh(); }), button('Add storage', () => editStorage(null, refresh), 'primary')),
+  connectionsPanel(s, refresh),
   drivesPanel(s, drives, refresh),
   panel('ISO files', table(['File', 'Storage', '#Size'], s.storages.flatMap(t => t.live.isos.map(i => h('tr', {}, h('td', {}, i.path), h('td', {}, t.name), h('td', { class: 'num' }, bytes(i.size))))), 'No ISO files found.'))];
 

@@ -228,3 +228,9 @@ tr.sub td:first-child { padding-left: 34px; }
 .listbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; border-bottom: 1px solid var(--line-soft); } .listbar .sp { flex: 1; } select.filter { width: auto !important; max-width: 260px; }
 .panel > .listbar { padding: 8px 14px; }
 td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px; padding-right: 0; }
+.disks { margin-bottom: 10px; }
+.disk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.disk .what { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; } .disk select { width: auto; }
+.picks { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.actions.tight { margin: 0; justify-content: flex-start; align-items: center; }
+td.mono { overflow-wrap: anywhere; }

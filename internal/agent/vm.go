@@ -31,7 +31,9 @@ const (
 type vmManager struct {
 	dir     string
 	bootMAC string
-	changed chan struct{} // wakes the status sender
+	// identity tells this client apart from others at an NFS server.
+	identity string
+	changed  chan struct{} // wakes the status sender
 
 	op sync.Mutex // one start or stop at a time
 
@@ -41,6 +43,7 @@ type vmManager struct {
 	kvm       bool
 	st        proto.VMStatus
 	lastError string
+	diskDown  bool   // the VM is halted because a disk did not answer
 	nvram     []byte // last copy the server has
 	nvramNew  []byte // waiting to be sent
 	rates     map[string]*rate
@@ -65,6 +68,8 @@ type session struct {
 	Console proto.Console        `json:"console"`
 	Unlock  []proto.BitLockerKey `json:"unlock"`
 	Sound   string               `json:"sound"`
+	Labels  map[string]string    `json:"labels"` // names of the disks that are not whole drives, by ID
+	Remote  bool                 `json:"remote"`
 }
 
 func newVMManager(dir, bootMAC, tty string) *vmManager {
@@ -175,10 +180,7 @@ func (v *vmManager) cleanup() {
 	ctx := context.Background()
 	exec.Command("systemctl", "stop", vmUnit+".service").Run()
 	cleanNet(ctx)
-	iso := v.file("iso")
-	if exec.Command("mountpoint", "-q", iso).Run() == nil {
-		exec.Command("umount", "-l", iso).Run()
-	}
+	v.closeDisks()
 	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm"} {
 		os.Remove(v.file(n))
 	}
@@ -259,11 +261,6 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		}
 	}()
 
-	for _, d := range in.Config.Disks {
-		if err := checkFree(d.Path); err != nil {
-			return err
-		}
-	}
 	if in.Install != nil {
 		if err := v.prepareInstall(in); err != nil {
 			return err
@@ -274,11 +271,13 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 			}
 		}()
 	}
-	var iso *isoDrive
-	if in.ISO != nil {
-		if iso, err = v.openISO(ctx, in.ISO); err != nil {
-			return err
-		}
+	list, sources := in.Config.Disks, in.Sources
+	if in.Install != nil {
+		list, sources = withAnswers(in, v.file("answer.iso"))
+	}
+	disks, err := v.openDisks(ctx, list, sources)
+	if err != nil {
+		return err
 	}
 	for i, n := range in.Config.NICs {
 		br, err := bridgeFor(ctx, n.Adapter, v.bootMAC)
@@ -305,12 +304,16 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		v.nvram, v.nvramNew = nv, nil
 		v.mu.Unlock()
 	}
-	args := qemuArgs(&in.Config, iso, v.dir, hasKVM())
-	ses := session{Console: in.Console, Unlock: in.Unlock}
+	args := qemuArgs(&in.Config, disks, v.dir, hasKVM())
+	ses := session{Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
+	for _, d := range disks {
+		if s := sources[d.ID]; s != nil {
+			ses.Labels[d.ID] = s.Label
+		}
+		ses.Remote = ses.Remote || d.remote
+	}
 	args = append(args, screenArgs(&in.Config)...)
-	if in.Install != nil {
-		args = append(args, installArgs(v.dir)...)
-	} else if !in.Console.NoSound {
+	if in.Install == nil && !in.Console.NoSound {
 		var a []string
 		a, ses.Sound = soundArgs(ctx)
 		args = append(args, a...)
@@ -367,36 +370,6 @@ func checkFree(path string) error {
 	return nil
 }
 
-type isoDrive struct{ path, url string }
-
-func (v *vmManager) openISO(ctx context.Context, src *proto.ISOSource) (*isoDrive, error) {
-	if src.Kind == "http" {
-		return &isoDrive{url: src.URL}, nil
-	}
-	dir := v.file("iso")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
-	cmd, done, err := proto.MountCommand(mctx, *src, dir, "ro", false)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if mctx.Err() != nil {
-			return nil, fmt.Errorf("the client can't reach %s. If it is outside the client network, turn on \"Relay through this server\" for the storage", src.Server)
-		}
-		return nil, fmt.Errorf("the client could not open the share on %s: %s", src.Server, strings.TrimSpace(string(out)))
-	}
-	p := filepath.Join(dir, src.Path)
-	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("the ISO %s is not on the share any more", src.Path)
-	}
-	return &isoDrive{path: p}, nil
-}
-
 func jsonArg(v any) string {
 	b, _ := json.Marshal(v) // JSON form, so commas and spaces in names are safe
 	return string(b)
@@ -404,7 +377,7 @@ func jsonArg(v any) string {
 
 type obj = map[string]any
 
-func qemuArgs(c *proto.VMConfig, iso *isoDrive, dir string, kvm bool) []string {
+func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool) []string {
 	f := func(n string) string { return filepath.Join(dir, n) }
 	accel, cpu := "tcg", "max"
 	if kvm {
@@ -430,36 +403,7 @@ func qemuArgs(c *proto.VMConfig, iso *isoDrive, dir string, kvm bool) []string {
 		a = append(a, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+ovmfCode,
 			"-drive", "if=pflash,format=raw,unit=1,file="+f("nvram.fd"))
 	}
-	diskBase, cdIndex := 1, 50
-	if c.Boot == "iso" {
-		diskBase, cdIndex = 10, 1
-	}
-	port := 0
-	for i, d := range c.Disks {
-		id := fmt.Sprintf("disk%d", i)
-		a = append(a, "-blockdev", jsonArg(obj{"driver": "raw", "node-name": id + "n", "discard": "unmap",
-			"cache": obj{"direct": true}, "file": obj{"driver": "host_device", "filename": d.Path, "cache": obj{"direct": true}, "discard": "unmap"}}))
-		dev := obj{"id": id, "drive": id + "n", "bootindex": diskBase + i}
-		switch d.Bus {
-		case "virtio":
-			dev["driver"] = "virtio-blk-pci"
-		case "nvme": // the only type that Windows Setup knows with 4096-byte sectors
-			dev["driver"], dev["serial"], dev["logical_block_size"], dev["physical_block_size"] = "nvme", id, 4096, 4096
-		default:
-			dev["driver"], dev["bus"] = "ide-hd", fmt.Sprintf("ide.%d", port)
-			port++
-		}
-		a = append(a, "-device", jsonArg(dev))
-	}
-	if iso != nil {
-		file := obj{"driver": "file", "filename": iso.path}
-		if iso.url != "" {
-			file = obj{"driver": "http", "url": iso.url, "readahead": 1 << 20, "timeout": 30}
-		}
-		file["read-only"] = true
-		a = append(a, "-blockdev", jsonArg(obj{"driver": "raw", "node-name": "cd0n", "read-only": true, "file": file}),
-			"-device", jsonArg(obj{"driver": "ide-cd", "id": "cd0", "drive": "cd0n", "bus": "ide.5", "bootindex": cdIndex}))
-	}
+	a = append(a, diskArgs(disks)...)
 	for i, n := range c.NICs {
 		id := fmt.Sprintf("net%d", i)
 		dev := obj{"driver": "e1000e", "id": id, "netdev": id + "h", "mac": n.MAC}
@@ -492,6 +436,9 @@ func (v *vmManager) loop(ctx context.Context) {
 		}
 		if i%15 == 0 {
 			v.saveNVRAM()
+		}
+		if i%5 == 0 {
+			v.resumeDisks()
 		}
 	}
 }
@@ -608,6 +555,7 @@ func (v *vmManager) poll() {
 	}
 
 	st.USB = v.usbAttached(q)
+	states := v.diskStates(q)
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -615,8 +563,9 @@ func (v *vmManager) poll() {
 		return
 	}
 	now := time.Now()
+	v.diskDown = qs.Status == "io-error"
 	add := func(id, name string, cd bool, size uint64) {
-		d := proto.DiskRate{Name: name, CDROM: cd, Size: size}
+		d := proto.DiskRate{ID: id, Name: name, CDROM: cd, Size: size}
 		for _, x := range blk {
 			if x.Qdev == id || strings.Contains(x.Qdev+"/", "/"+id+"/") {
 				d.ReadTot, d.WriteTot = x.Stats.Rd, x.Stats.Wr
@@ -625,11 +574,18 @@ func (v *vmManager) poll() {
 		d.ReadPS, d.WritePS = v.rate(id+"r", d.ReadTot, now), v.rate(id+"w", d.WriteTot, now)
 		st.Disks = append(st.Disks, d)
 	}
-	for i, d := range cfg.Disks {
-		add(fmt.Sprintf("disk%d", i), d.Path, false, deviceSize(d.Path))
-	}
-	if cfg.ISO != nil {
-		add("cd0", cfg.ISO.Path, true, 0)
+	for _, d := range cfg.Disks {
+		name := v.session.Labels[d.ID]
+		if d.Kind == proto.DiskDrive {
+			name = d.Path
+		}
+		add(d.ID, name, d.CDROM, states[d.ID].size)
+		switch states[d.ID].failed {
+		case "failed":
+			st.Detail = "no answer from " + name
+		case "nospace":
+			st.Detail = "no space left for " + name
+		}
 	}
 	for i := range cfg.NICs {
 		d := "/sys/class/net/" + tapName(i) + "/statistics/"
@@ -661,12 +617,4 @@ func procTimes(s string) (cpu, start uint64) {
 	}
 	n := func(i int) uint64 { x, _ := strconv.ParseUint(f[i], 10, 64); return x }
 	return n(11) + n(12), n(19)
-}
-
-func deviceSize(path string) uint64 {
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return 0
-	}
-	return counter("/sys/class/block/"+filepath.Base(real)+"/size") * 512
 }

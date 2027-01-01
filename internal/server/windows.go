@@ -358,9 +358,10 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 	if c.Inventory.Firmware == "uefi" {
 		fw = "uefi" // the drive must fit the firmware of the machine itself
 	}
-	return &proto.StartVM{ISO: src, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil},
+	iso := proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskFile, Storage: a.Options.ISO.Storage, File: a.Options.ISO.Path}
+	return &proto.StartVM{Sources: map[string]*proto.DiskSource{"cd0": {Label: a.Options.ISO.Path, Share: src, File: a.Options.ISO.Path, ReadOnly: true}}, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil},
 		Config: proto.VMConfig{UUID: c.VM.UUID, Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
-			Firmware: fw, Boot: "iso", Disks: []proto.VMDisk{{Path: c.Deploy.Disk, Bus: "sata"}}, ISO: a.Options.ISO, NICs: []proto.VMNIC{}}}, nil
+			Firmware: fw, Disks: []proto.VMDisk{iso, {ID: "disk0", Kind: proto.DiskDrive, Path: c.Deploy.Disk, Bus: "sata"}}, NICs: []proto.VMNIC{}}}, nil
 }
 
 // installReport handles what the client says about an installation.

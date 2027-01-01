@@ -242,6 +242,10 @@ type clientView struct {
 	SAN           *SAN             `json:"san"`
 	SANTargets    []sanTarget      `json:"sanTargets"`
 
+	StorageKey string            `json:"storageKey"`
+	DiskNames  map[string]string `json:"diskNames"` // of the VM, by the ID of the disk
+	Uses       []DiskUse         `json:"uses"`
+
 	BitLockerKeys []BitLockerKeyView `json:"bitLockerKeys"`
 	Console       proto.Console      `json:"console"`
 	WindowsKey    *windowsKeyView    `json:"windowsKey"` // built into the PC
@@ -304,6 +308,8 @@ type stateView struct {
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
 	Groups     []*Group         `json:"groups"`
+
+	Connections []connectionView `json:"connections"`
 }
 
 func memInfo() map[string]uint64 {
@@ -357,7 +363,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...)}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...), Connections: st.connectionViews()}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -369,6 +375,7 @@ func (s *Server) view() stateView {
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
 			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
+		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, &c.VM), append([]DiskUse{}, c.Uses...)
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
@@ -495,12 +502,14 @@ func (s *Server) api() http.Handler {
 		if s.save(w, func(st *State) error {
 			st.dropBitLockerKeys(id)
 			st.leaveGroups(id)
+			st.dropExceptions(id)
 			st.Clients = slices.DeleteFunc(st.Clients, func(c *Client) bool { return c.ID == id })
 			return nil
 		}) {
 			s.hub.forget(id)
 			s.win.forget(id)
 			s.closeShare(id)
+			s.syncVMShares()
 			s.events.add(id, "Client deleted", nil)
 			writeJSON(w, ok)
 		}
@@ -523,6 +532,8 @@ func (s *Server) api() http.Handler {
 	s.linuxRoutes(mux)
 	s.glpiRoutes(mux)
 	s.groupRoutes(mux)
+	s.connectionRoutes(mux)
+	s.diskRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
@@ -549,7 +560,9 @@ func (s *Server) api() http.Handler {
 			httpError(w, http.StatusBadRequest, err)
 			return
 		}
-		if s.shareOpen(in.ID) {
+		if s.shareOpen(in.ID) || in.ID != "" && slices.ContainsFunc(s.store.Get().Clients, func(c *Client) bool {
+			return slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.Storage == in.ID })
+		}) {
 			httpError(w, http.StatusConflict, errWriting)
 			return
 		}
@@ -594,8 +607,8 @@ func (s *Server) api() http.Handler {
 		}
 		if s.save(w, func(st *State) error {
 			for _, c := range st.Clients {
-				if c.VM.ISO != nil && c.VM.ISO.Storage == id {
-					return fmt.Errorf("%s still uses an ISO from this storage", c.Name)
+				if c.usesFile(id, "") {
+					return fmt.Errorf("a VM of %s still uses a file on this storage", c.Name)
 				}
 				if c.Deploy.active() && c.Deploy.linux() && c.Deploy.Linux.ISO.Storage == id {
 					return fmt.Errorf("Linux is being installed on %s from this storage", c.Name)
@@ -707,7 +720,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			what = append(what, "DNS changed")
 		}
 		if in.VM != nil {
-			if err := validateVM(c, in.VM); err != nil {
+			if err := validateVM(st, c, in.VM); err != nil {
 				return err
 			}
 			for _, x := range st.Clients {
@@ -815,6 +828,11 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 			in.WinKey = st.WinKey
 		}
 		restoreWindows(in)
+		for _, c := range in.Clients { // what runs now, not what ran at the time of the backup
+			if c.Uses = nil; st.client(c.ID) != nil {
+				c.Uses = st.client(c.ID).Uses
+			}
+		}
 		forgetWaiting(in, "the server's settings were restored from a backup in the meantime")
 		nics := serverNICs()
 		has := func(mac string) bool {
@@ -896,6 +914,9 @@ func checkBackup(s *State) error {
 		if err := s.Mail.validate(); err != nil {
 			return err
 		}
+	}
+	if err := s.checkConnections(); err != nil {
+		return err
 	}
 	if err := s.checkGroups(); err != nil {
 		return err
