@@ -1,15 +1,17 @@
 # The web interface on the server's own screen. The console dialog starts it.
 [Unit]
 Description=Web interface on this screen
-After=orchd.service systemd-user-sessions.service
+After=orchd.service
+# It opens the screen and the keyboard for the browser, which is not root, and
+# switches back to the text menu with Ctrl+Alt+F1.
+Wants=seatd.service
 
 [Service]
 User=orchgui
-PAMName=login
 ExecStartPre=+/usr/local/sbin/orch-gui-prepare
-ExecStartPre=+/usr/bin/chvt 2
+ExecStartPre=+/usr/bin/busybox chvt 2
 ExecStart=/usr/local/bin/orch-gui
-ExecStopPost=+/usr/bin/chvt 1
+ExecStopPost=+/usr/bin/busybox chvt 1
 RuntimeDirectory=orch-gui
 RuntimeDirectoryMode=0700
 TTYPath=/dev/tty2
@@ -19,8 +21,6 @@ TTYVTDisallocate=yes
 StandardInput=tty-fail
 StandardOutput=journal
 StandardError=journal
-UtmpIdentifier=tty2
-UtmpMode=user
 TimeoutStopSec=5
 # If memory runs out, the browser goes first and the server stays.
 OOMScoreAdjust=900

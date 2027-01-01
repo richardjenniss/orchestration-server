@@ -119,7 +119,8 @@ by the Center for Internet Security, and are no proof of compliance.
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
-| Saved data | On the server's boot USB, with download and restore under **Administration**. |
+| Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
+| Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
 
 A paused VM's memory is not saved to disk. See
 [docs/DESIGN.md](docs/DESIGN.md) for how the parts fit together and its security limits.
@@ -158,8 +159,29 @@ that flag where it can, but copying the file can set it again.
 In Hyper-V, choose a Generation 2 virtual machine for a drive that starts with UEFI, and Generation 1 for one that
 starts with BIOS. The web interface shows the right one next to the backup.
 
+## Installing the server on a local drive
+
+The server can move from its USB drive to a drive inside the machine. Choose **Install on a local drive** in the start
+menu or in the menu on the server's screen, and confirm the drive. **Everything on it is erased.** It needs at least
+18 GB, and the rest can become storage for ISO files and backups. The settings move along. Take the USB drive out
+afterwards and keep it: the same menu entry can **repair** the installed server later, and its settings and storage stay.
+
+## The server's own screen
+
+**Open the web interface on this screen** in the menu shows the web interface full screen, so you can work at the server
+itself. **Text menu** at the top, or Ctrl+Alt+F1, goes back. It signs out after 10 minutes without use. Files can't be
+saved or chosen there. Under **Administration** you can have it open at each start.
+
 ## Updating the server
 
-Download a backup under **Administration**, then write the new ISO to the same USB drive. The server normally
+Download a backup under **Administration** first.
+
+**Installed on a local drive:** open **Administration**, press **Look for a new version** and download it, or upload the
+new `orchestration-server.iso`. The new version starts when you restart the server. If it doesn't start properly, the
+server goes back to the version before by itself, with the settings from before the update. You can also go back with a button.
+
+**On a USB drive:** write the new ISO to the same USB drive. The server normally
 finds its settings again. If it asks the first questions instead, restore the backup in the web interface.
 Coming from version 1.0, always restore the backup, because the drive's layout has changed.
+
+Restart the clients afterwards, so that they get the new version too.

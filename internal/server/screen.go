@@ -86,12 +86,16 @@ func firstTime(mark string) bool {
 	return os.WriteFile(mark, nil, 0o644) == nil
 }
 
-// openGUI shows the browser and returns when it is closed.
+// openGUI shows the browser and returns when it is closed, which Ctrl+Alt+F1
+// does too: that switches to this dialog's own console.
 func openGUI() {
 	os.WriteFile(guiStarted, nil, 0o644)
 	began := time.Now()
 	err := exec.Command("systemctl", "start", guiUnit).Run()
 	for err == nil && exec.Command("systemctl", "is-active", "--quiet", guiUnit).Run() == nil {
+		if sysfs("/sys/class/tty/tty0/active") == "tty1" {
+			exec.Command("systemctl", "stop", guiUnit).Run()
+		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	if err != nil || time.Since(began) < 8*time.Second {

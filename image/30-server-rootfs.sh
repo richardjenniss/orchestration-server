@@ -4,7 +4,7 @@
 # are left out, because the browser draws without them.
 . "$(dirname "$0")/common.sh"
 mmrootfs "$WORK/server-base" \
-  "$BASE,$FIRMWARE,linux-image-amd64,kea-dhcp4-server,bind9,bind9-utils,tftpd-hpa,nfs-kernel-server,whiptail,e2fsprogs,dosfstools,ntfs-3g,openssl,samba,systemd-zram-generator,systemd-timesyncd,shim-signed,grub-efi-amd64-signed,grub-pc-bin,grub2-common,efibootmgr,cage,chromium,libpam-systemd,fonts-open-sans,fonts-dejavu-mono" \
+  "$BASE,$FIRMWARE,linux-image-amd64,kea-dhcp4-server,bind9,bind9-utils,tftpd-hpa,nfs-kernel-server,whiptail,e2fsprogs,dosfstools,ntfs-3g,openssl,samba,systemd-zram-generator,systemd-timesyncd,shim-signed,grub-efi-amd64-signed,grub-pc-bin,grub2-common,efibootmgr,cage,chromium,seatd,fonts-open-sans,fonts-dejavu-mono" \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libLLVM*' \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libgallium*' \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libz3*'

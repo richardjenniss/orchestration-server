@@ -1,6 +1,12 @@
 {
-  "URLBlocklist": ["*"],
-  "URLAllowlist": ["https://127.0.0.1", "blob:https://127.0.0.1/*", "data:*"],
+  "URLBlocklist": [
+    "*"
+  ],
+  "URLAllowlist": [
+    "https://127.0.0.1",
+    "blob:https://127.0.0.1/*",
+    "data:*"
+  ],
   "DownloadRestrictions": 3,
   "AllowFileSelectionDialogs": false,
   "PrintingEnabled": false,
@@ -17,6 +23,13 @@
   "NetworkPredictionOptions": 2,
   "ComponentUpdatesEnabled": false,
   "BackgroundModeEnabled": false,
-  "ExtensionInstallBlocklist": ["*"],
-  "DefaultPopupsSetting": 2
+  "ExtensionInstallBlocklist": [
+    "*"
+  ],
+  "DefaultPopupsSetting": 2,
+  "AutomaticFullscreenAllowedForUrls": [
+    "https://127.0.0.1"
+  ],
+  "NewTabPageLocation": "https://127.0.0.1/",
+  "HomepageLocation": "https://127.0.0.1/"
 }

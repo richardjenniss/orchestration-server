@@ -13,4 +13,4 @@ chroot "$r" systemctl --quiet disable kea-dhcp4-server named 2>/dev/null || true
 chroot "$r" systemctl --quiet mask systemd-networkd-wait-online.service getty@tty1.service nfs-blkmap.service nmbd.service named-resolvconf.service
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-setup orchd orch-console orch-fallback.timer tftpd-hpa nfs-server
 # For the browser on the server's own screen.
-chroot "$r" useradd --system --no-create-home --home-dir /run/orch-gui --shell /usr/sbin/nologin orchgui
+chroot "$r" useradd --system --no-create-home --home-dir /run/orch-gui --shell /usr/sbin/nologin --groups video orchgui

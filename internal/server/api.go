@@ -670,6 +670,10 @@ func (s *Server) api() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		if t := s.install.get(); t.State == "running" {
+			httpError(w, http.StatusConflict, fmt.Errorf("the server is working on this: %s. Wait until it is done, or cancel it", t.What))
+			return
+		}
 		s.events.add(0, "Server "+a, nil)
 		writeJSON(w, ok)
 		go func() { time.Sleep(500 * time.Millisecond); s.sys.run("systemctl", a) }()

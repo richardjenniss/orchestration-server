@@ -5,6 +5,17 @@ import { h, api, toast, button } from './ui.js';
 const IDLE = 10 * 60e3, STAY = ['#screens', '#network-map']; // pages that stay, view only
 let on = false, timer = 0, locked = false, signIn = null;
 
+// Shortcuts of the browser, which has no windows, tabs, printers or tools here.
+// It hands over those for windows and tabs only to a page in full screen.
+const MINE = /^(Key[NTWPSOHJUDE]|Tab|PageUp|PageDown|F4)$/;
+function keys(e) {
+  if (['F1', 'F3', 'F6', 'F7', 'F11', 'F12'].includes(e.code) || (e.ctrlKey || e.metaKey) && MINE.test(e.code) || e.altKey && ['F4', 'Home', 'KeyF', 'KeyE', 'KeyD'].includes(e.code)) e.preventDefault();
+}
+function full() {
+  if (document.fullscreenElement) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => navigator.keyboard?.lock()).catch(() => { /* the shortcuts only lead to blocked pages */ });
+}
+
 const quiet = async path => { try { await api('POST', path); } catch { /* signed out already */ } };
 
 async function idle() {
@@ -34,6 +45,9 @@ export function startKiosk(info, start) {
   document.documentElement.classList.add('kiosk');
   for (const t of ['pointerdown', 'pointermove', 'keydown', 'wheel']) addEventListener(t, active, { capture: true, passive: false });
   addEventListener('click', click, true);
+  addEventListener('keydown', keys, true);
+  document.addEventListener('fullscreenchange', full);
+  full();
   timer = setTimeout(idle, IDLE);
-  document.body.append(h('div', { class: 'kioskbar' }, button('Text menu', () => quiet('/server/close-screen'), '', { title: 'Close the web interface on this screen (Ctrl+Alt+F1 switches to the menu too)' })));
+  document.body.append(h('div', { class: 'kioskbar' }, button('Text menu', () => quiet('/server/close-screen'), '', { title: 'Close the web interface on this screen (Ctrl+Alt+F1 does that too)' })));
 }
