@@ -57,6 +57,7 @@ type Server struct {
 	auth    *sessions
 	shares  smbShares
 	win     winHub
+	host    *hostMonitor
 
 	applyKick chan struct{}
 	applyMu   sync.Mutex
@@ -112,6 +113,7 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.win.m = map[int]*winConn{}
+	s.host = newHostMonitor(sys)
 	return s, err
 }
 
@@ -239,6 +241,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.ctx = ctx
 	s.changed()
 	go s.applyLoop()
+	go s.host.run(ctx)
 	go s.storage.Run(ctx, s.store.Get)
 	s.watchWaiting()
 	go s.watchLinux()

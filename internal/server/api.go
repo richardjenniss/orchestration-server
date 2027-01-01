@@ -285,6 +285,13 @@ type hostView struct {
 	SaveFree uint64      `json:"saveFree"`
 	NoSave   bool        `json:"noSave"` // there is no save area, so a restart forgets everything
 	Time     time.Time   `json:"time"`
+
+	Status      proto.HostStatus `json:"status"`
+	Drive       *SystemDrive     `json:"drive"` // that it runs from
+	Services    []ServiceState   `json:"services"`
+	Inventory   *proto.Inventory `json:"inventory"`
+	InventoryAt time.Time        `json:"inventoryAt"`
+	Notices     []Notice         `json:"notices"`
 }
 
 type stateView struct {
@@ -347,6 +354,8 @@ func (s *Server) hostInfo() hostView {
 	fmt.Sscan(sysfs("/proc/loadavg"), &h.Load)
 	h.SaveSize, h.SaveFree = diskSpace(s.cfg.DataDir)
 	h.NoSave = sysfs("/run/orch-save") == "none" // written by orch-setup
+	s.host.fill(&h)
+	h.Notices = s.notices(s.store.Get())
 	return h
 }
 
@@ -609,6 +618,7 @@ func (s *Server) api() http.Handler {
 	})
 	s.fileRoutes(mux)
 	s.driveRoutes(mux)
+	s.hostRoutes(mux)
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
 	// ---- backup and power ----

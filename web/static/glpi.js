@@ -84,33 +84,35 @@ function settingsPanel(g, latest, refresh) {
 
 // ---- preview of clients ----
 
+const titleOf = c => c.title || `${c.id} (${c.name})`, apiOf = c => c.api || '/clients/' + c.id;
 const details = (title, body) => h('details', {}, h('summary', {}, title), body);
 const rows = l => l.map(r => h('tr', {}, r.map(x => h('td', {}, x))));
 const winName = w => [w.product, w.release].filter(Boolean).join(' ') + (w.hostname ? ` (${w.hostname})` : '');
 
-function recordView(r, w) {
+function recordView(r, w, hardwareOnly) {
   const x = r.hardware, sum = x.memory.reduce((n, m) => n + m.mib, 0);
   const parts = [...x.cpus.map(p => ['Processor', p.name, `${p.cores} cores, ${p.threads} threads`, '']), ...x.memory.map(m => ['Memory', [m.vendor, m.part].filter(Boolean).join(' ') || m.type, `${mib(m.mib)} ${m.type}${m.mts ? `, ${m.mts} MT/s` : ''}`, m.serial]),
     ...x.disks.map(d => ['Drive', d.model, `${mib(d.mib)} ${d.bus} ${d.kind}`, d.serial]), x.board.model && ['Mainboard', x.board.model, x.board.vendor, x.board.serial], x.bios.version && ['Firmware', x.bios.version, `${x.bios.vendor} ${x.bios.date}`, ''],
     ...[['Graphics', x.gpus], ['Sound', x.sound], ['Network card', x.netCards], ['Controller', x.controllers]].flatMap(([k, l]) => l.map(c => [k, c.name, c.vendor, c.mac || '']))].filter(Boolean);
   return [
     list([['Machine', `${x.manufacturer} ${x.model}`.trim() || 'Unknown'], ['Serial number', x.serial || 'None'], ['Processor', x.cpus.map(p => p.name).join(', ')], ['Memory', sum ? mib(sum) : 'Unknown'],
-      ['Drives', x.disks.map(d => h('div', {}, `${d.model}, ${mib(d.mib)}`))], ['Windows', w ? winName(w) : r.drivesRead ? 'None found' : 'Not read'], w && ['Software', plural(w.software.length, 'program')]]),
+      ['Drives', x.disks.map(d => h('div', {}, `${d.model}, ${mib(d.mib)}`))], !hardwareOnly && ['Windows', w ? winName(w) : r.drivesRead ? 'None found' : 'Not read'], w && ['Software', plural(w.software.length, 'program')]]),
     details('All hardware', table(['Kind', 'Name', 'Details', 'Serial number'], rows(parts), 'Nothing found')),
     x.ports.length ? details('Network ports', table(['Name', 'MAC address', 'Addresses'], rows(x.ports.map(p => [p.name, p.mac, p.ips.join(', ')])))) : null,
     r.volumes.length ? details('Volumes', table(['Partition', 'Use', 'Label', 'File system', 'Size', 'Free'], rows(r.volumes.map(v => [v.path, v.role, v.label, v.fsType, mib(v.mib), v.freeMib ? mib(v.freeMib) : ''])))) : null,
     w?.software.length ? details('Software', table(['Name', 'Version', 'Publisher'], rows(w.software.map(s => [s.name, s.version, s.publisher])))) : null];
 }
 
-// clientCard reads one client and shows what would be sent.
+// clientCard reads one machine and shows what would be sent. c.api is where it
+// is found, for a client by its number.
 function clientCard(c, changed) {
-  const body = h('div'), el = panel(`${c.id} (${c.name})`, h('div', { class: 'in' }, body));
+  const body = h('div'), el = panel(titleOf(c), h('div', { class: 'in' }, body));
   const card = { el, state: 'reading', send: null };
   const set = state => { card.state = state; changed(); };
   const read = async key => {
     set('reading');
-    body.replaceChildren(h('p', { class: 'muted' }, 'Reading the hardware and Windows. This takes up to a few minutes on slow drives...'));
-    try { ready(await api('POST', `/clients/${c.id}/record`, { key: key || '' })); }
+    body.replaceChildren(h('p', { class: 'muted' }, c.hardwareOnly ? 'Reading the hardware...' : 'Reading the hardware and Windows. This takes up to a few minutes on slow drives...'));
+    try { ready(await api('POST', `${apiOf(c)}/record`, { key: key || '' })); }
     catch (e) { body.replaceChildren(h('p', { class: 'err' }, sentence(e.message)), button('Try again', () => read(key))); set('failed'); }
   };
   const ready = ({ id, record: r, match }) => {
@@ -124,7 +126,7 @@ function clientCard(c, changed) {
       const w = pick(), keys = w?.keys || [];
       name.value = w?.hostname || match?.name || c.name;
       key.replaceChildren(...keys.map(k => h('option', { value: k.key }, `${k.key}, ${k.source}${k.generic ? ' (generic key of this edition)' : ''}`)), h('option', { value: '' }, 'None'));
-      info.replaceChildren(...recordView(r, w).filter(Boolean));
+      info.replaceChildren(...recordView(r, w, c.hardwareOnly).filter(Boolean));
       sync();
     };
     const sync = () => {
@@ -144,7 +146,7 @@ function clientCard(c, changed) {
       field('What to do', what), nameRow, winRow, keyRow, pruneRow, info));
     bl.setAttribute('aria-label', 'BitLocker recovery key');
     fill();
-    card.send = () => api('POST', `/clients/${c.id}/glpi`, { record: id, name: name.value, windows: Number(win.value), key: pick() ? key.value : '', old: match?.id || 0, prune: !!match && prune.input.checked });
+    card.send = () => api('POST', `${apiOf(c)}/glpi`, { record: id, name: name.value, windows: Number(win.value), key: pick() ? key.value : '', old: match?.id || 0, prune: !!match && prune.input.checked });
     card.failed = e => { body.prepend(h('p', { class: 'err' }, sentence(e.message))); };
   };
   read();
@@ -173,10 +175,13 @@ export function sendClients(clients, state, refresh) {
     go.textContent = n > 1 ? `Send ${n} computers to GLPI` : 'Send to GLPI';
   };
   const box = h('div');
-  const d = wide(modal(clients.length > 1 ? 'Send clients to GLPI' : `Send ${clients[0].id} (${clients[0].name}) to GLPI`, [box, h('div', { class: 'actions' }, button('Cancel', () => d.close()), go)]));
+  const d = wide(modal(clients.length > 1 ? 'Send clients to GLPI' : `Send ${titleOf(clients[0])} to GLPI`, [box, h('div', { class: 'actions' }, button('Cancel', () => d.close()), go)]));
   cards = clients.map(c => clientCard(c, changed));
   box.replaceChildren(...cards.map(c => c.el));
 }
+
+// sendServer does the same for this server's own machine.
+export const sendServer = (state, refresh) => sendClients([{ api: '/server', title: 'this server', name: 'orchestration-server', hardwareOnly: true }], state, refresh);
 
 // ---- network devices ----
 

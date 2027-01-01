@@ -1,33 +1,16 @@
 // The views of the server itself: summary, clients, storage, network, backup.
-import { h, api, toast, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { h, api, toast, bytes, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
 import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
+import { hostSummary, hostHardware } from './host.js';
 import { clientDot, clientState, deleteClient } from './client.js';
 
 const live = draw => ({
   open(el, ctx) { return { update: s => ctx.swap(el, draw(s, ctx)) }; },
 });
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
-
-const problem = s => s.applyError ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The network services have a problem: ' + s.applyError)) : null;
-
-const summary = live(s => {
-  const x = s.host, run = s.clients.filter(c => c.status && c.status.vm.state === 'running').length;
-  return [problem(s), x.noSave ? h('div', { class: 'note warn', role: 'alert' }, h('span', {}, 'This server started from a medium it can\'t write to, so it forgets all settings at a restart. Write the ISO file to a USB drive to keep them.')) : null, h('div', { class: 'cols' },
-    panel('Status', h('div', { class: 'in' },
-      meter('Memory', `${bytes(x.memUsed)} of ${bytes(x.memTotal)}`, x.memUsed / x.memTotal),
-      meter('Processor load', `${x.load.toFixed(2)} on ${x.threads} threads`, x.load / x.threads),
-      x.noSave ? null : meter('Save area on the boot USB', `${bytes(x.saveSize - x.saveFree)} of ${bytes(x.saveSize)}`, (x.saveSize - x.saveFree) / x.saveSize))),
-    panel('Overview', h('div', { class: 'in' }, list([
-      ['Clients', `${s.clients.length} known, ${s.clients.filter(c => c.online || c.windows?.online).length} connected`], ['Virtual machines', `${run} running`],
-      ['Storage', `${s.storages.filter(t => t.live.online).length} of ${s.storages.length} available`], ['Running for', duration(x.uptime)],
-      ['Web interface', 'https://' + s.serverIp]]))),
-    panel('Machine', h('div', { class: 'in' }, list([
-      ['Model', `${x.vendor} ${x.product}`.trim() || 'Unknown'], ['Processor', x.cpu], ['Kernel', x.kernel], ['Version', x.version],
-      ['Network adapters', x.nics.map(n => h('div', {}, nicText(n)))]]))))];
-});
 
 const clients = live((s, { refresh }) => [panel('Clients', table(['Client', 'State', 'Boots', 'Address', 'Machine', '#Processors', '#Memory', ''], s.clients.map(c =>
   h('tr', { class: 'go', onclick: () => { location.hash = `client/${c.id}/summary`; } },
@@ -136,6 +119,6 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'admin', name: 'Administration', ...admin },
 ];
