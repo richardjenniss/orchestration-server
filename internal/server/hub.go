@@ -51,6 +51,13 @@ type agentConn struct {
 	status  *proto.Status
 }
 
+// gone tells that the client is not connected any more.
+func (a *agentConn) gone() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed
+}
+
 type hub struct {
 	mu      sync.Mutex
 	conns   map[int]*agentConn
@@ -520,11 +527,11 @@ func (d *doneConn) Close() error {
 }
 
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
-	s.openTunnel(w, r, proto.CmdVNCOpen, func(tunnel string) any { return proto.VNCOpen{Tunnel: tunnel} })
+	s.browserTunnel(w, r, proto.CmdVNCOpen, func(tunnel string) any { return proto.VNCOpen{Tunnel: tunnel} })
 }
 
-// openTunnel connects a web browser with what the client opens for this command.
-func (s *Server) openTunnel(w http.ResponseWriter, r *http.Request, cmd string, data func(tunnel string) any) {
+// browserTunnel connects a web browser with what the client opens for this command.
+func (s *Server) browserTunnel(w http.ResponseWriter, r *http.Request, cmd string, data func(tunnel string) any) {
 	id, ok := s.pathClient(w, r)
 	if !ok {
 		return
@@ -534,32 +541,11 @@ func (s *Server) openTunnel(w http.ResponseWriter, r *http.Request, cmd string, 
 		httpError(w, http.StatusConflict, errOffline)
 		return
 	}
-	tid := randomHex(16)
-	ch := make(chan net.Conn, 1)
-	s.hub.mu.Lock()
-	s.hub.tunnels[tid] = ch
-	s.hub.mu.Unlock()
-	defer func() {
-		s.hub.mu.Lock()
-		delete(s.hub.tunnels, tid)
-		s.hub.mu.Unlock()
-		select {
-		case c := <-ch: // arrived after we gave up
-			c.Close()
-		default:
-		}
-	}()
 	cctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := conn.call(cctx, cmd, data(tid)); err != nil {
+	agent, _, err := s.openTunnel(cctx, conn, cmd, data)
+	if err != nil {
 		httpError(w, http.StatusConflict, err)
-		return
-	}
-	var agent net.Conn
-	select {
-	case agent = <-ch:
-	case <-cctx.Done():
-		httpError(w, http.StatusGatewayTimeout, errors.New("the client did not open the console in time"))
 		return
 	}
 	defer agent.Close()

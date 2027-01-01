@@ -1,6 +1,7 @@
 // The form for the hardware of a VM, the VMs of a client, and the VM profiles that many clients share.
 import { h, api, toast, bytes, button, panel, list, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { diskEditor, diskText, diskKind } from './disks.js';
+import { usbEditor } from './usb.js';
 import { targetPicker, label, count } from './groups.js';
 
 // The same list is in internal/proto.
@@ -19,7 +20,7 @@ export function screenSlider(value) {
 const nicModels = [['e1000e', 'Intel e1000e'], ['virtio', 'VirtIO (faster, needs driver)']];
 
 // vmFields are the fields for one VM configuration v. o has: adapters, the choices for a
-// network adapter; disks, from diskEditor; auto and mac, whether those can be set here; and hints.
+// network adapter; disks, from diskEditor; usb, from usbEditor; auto and mac, whether those can be set here; and hints.
 export function vmFields(v, o) {
   const cores = number(v.cores, { min: 1, max: o.maxCores || 512 }), mem = number(v.memoryMb, { min: 128, max: o.maxMemory || 4194304, step: 1 });
   const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]), size = screenSlider(v.screen);
@@ -37,9 +38,9 @@ export function vmFields(v, o) {
     els: [
       panel('System', h('div', { class: 'in' }, field('Processor cores', cores, o.coresHint), field('Memory (MB)', mem, o.memoryHint), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
       panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
-      o.disks.el, o.identity,
+      o.disks.el, o.identity, o.usb.el,
       panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => { nicRow({ adapter: o.adapters[0][0], model: 'e1000e', mac: '' }); o.mark(); })))],
-    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, screen: size.value, disks: o.disks.get(), nics: [...nics.children].map(r => r.read()) }),
+    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: [...nics.children].map(r => r.read()) }),
   };
 }
 
@@ -91,8 +92,9 @@ export function editProfile(state, p, refresh, lead) {
   const v = structuredClone(p?.config || fresh), name = text(p?.name, { required: true, maxlength: 40, placeholder: 'Classroom PC' });
   const slug = () => (name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'vm');
   const mark = () => {};
-  const disks = diskEditor(null, state, mark, refresh, { config: v, fileName: n => `vm/${slug()}-{id}-disk${n}.qcow2` });
-  const f = vmFields(v, { adapters, disks, mark, coresHint: 'A client with fewer threads gets as many as it has.', memoryHint: 'A client with less memory gets as much as it can give.' });
+  const usb = usbEditor(null, state, mark, { config: v });
+  const disks = diskEditor(null, state, mark, refresh, { config: v, usb, fileName: n => `vm/${slug()}-{id}-disk${n}.qcow2` });
+  const f = vmFields(v, { adapters, disks, usb, mark, coresHint: 'A client with fewer threads gets as many as it has.', memoryHint: 'A client with less memory gets as much as it can give.' });
   const shared = () => f.get().disks.filter(d => !d.cdrom && d.kind === 'file' && !d.file.includes('{'));
   const d = modal(p?.id ? 'Edit VM profile' : 'New VM profile', form([lead ? h('p', { class: 'lead' }, lead) : null, field('Name', name), ...f.els], async () => {
     const l = shared();
@@ -145,10 +147,10 @@ export const profilesPage = {
 };
 
 // profileNote stands in for the form of a VM that comes from a profile.
-export function profileNote(state, c, v, refresh) {
+export function profileNote(state, c, v, refresh, usb) {
   const disks = diskEditor(c, state, () => {}, refresh, { id: v.id, config: v.config, fixed: true });
   const p = state().profiles.find(x => x.id === v.id);
   return [h('div', { class: 'note' }, h('span', {}, 'This VM comes from a VM profile on the server, so its hardware is changed there, for all clients that have it.'), p ? button('Edit VM profile', () => editProfile(state, p, refresh), 'primary') : null),
     panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], ['Screen size', nice(v.config.screen)],
-      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac))) : 'None']]))), disks.el];
+      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac))) : 'None']]))), disks.el, usb.el];
 }

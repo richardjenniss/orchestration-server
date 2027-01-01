@@ -22,7 +22,7 @@ fi
 
 want=$PACKAGES
 if [ -n "$DESKTOP" ]; then
-  want="$want tigervnc-standalone-server x11-xkb-utils x11-xserver-utils dbus-x11 dbus-user-session libpam-systemd xfce4-session xfce4-panel xfce4-settings xfce4-terminal xfwm4 xfdesktop4 thunar adwaita-icon-theme fonts-dejavu-core"
+  want="$want tigervnc-standalone-server x11-xkb-utils x11-xserver-utils dbus-x11 dbus-user-session libpam-systemd xfce4-session xfce4-panel xfce4-settings xfce4-terminal xfwm4 xfdesktop4 xfce4-appfinder thunar adwaita-icon-theme fonts-dejavu-core"
 fi
 if [ -n "$(echo $want)" ]; then
   command -v apt-get >/dev/null || fail "a desktop or extra packages need a template with Debian or Ubuntu"

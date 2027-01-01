@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,6 +67,8 @@ type vmManager struct {
 	onLocal    string             // what is on the client's monitor
 
 	width, height int // of the VM's picture
+
+	borrowed map[string]net.Conn // USB devices of other machines in the VM, by link
 }
 
 // session is what belongs to one run of the VM, besides its hardware.
@@ -80,7 +83,7 @@ type session struct {
 
 func newVMManager(dir, bootMAC, tty string) *vmManager {
 	return &vmManager{dir: dir, bootMAC: bootMAC, tty: tty, changed: make(chan struct{}, 1),
-		st: proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}, rates: map[string]*rate{}}
+		st: proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}, rates: map[string]*rate{}, borrowed: map[string]net.Conn{}}
 }
 
 func (v *vmManager) file(n string) string { return filepath.Join(v.dir, n) }
@@ -146,6 +149,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 	v.st = proto.VMStatus{State: proto.VMRunning, Disks: []proto.DiskRate{}, Config: cfg}
 	v.mu.Unlock()
 	v.localScreen()
+	v.dropStaleUSB(q)
 	go v.watchUnlock(q)
 	go func() {
 		<-q.done
@@ -171,6 +175,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		v.mu.Unlock()
 		v.localScreen()
 		if mine {
+			v.returnUSB()
 			v.saveNVRAM()
 			v.cleanup()
 			v.endInstall()

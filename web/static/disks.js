@@ -128,7 +128,7 @@ export function addDrive(s, c, used, fileName, ct) {
 
 // diskEditor is the list of drives of a VM in a form. get returns it, mark is called after each change.
 // vm has the id and config of the VM, and can have a fileName for new disks. With fixed, only discs can be changed.
-// Without a client c, it is for a VM profile.
+// Without a client c, it is for a VM profile. usb of vm is its usbEditor.
 export function diskEditor(c, state, mark, refresh, vm) {
   const had = vm.config.disks, fileName = vm.fileName || (n => `vm/${c.name}-disk${n}.qcow2`);
   let disks = structuredClone(had);
@@ -157,7 +157,8 @@ export function diskEditor(c, state, mark, refresh, vm) {
   const add = button('Add', () => {
     const d = modal('Add hardware', [h('div', { class: 'picks' },
       button('Hard disk', async () => { d.close(); const x = await addDrive(state(), c, [...disks, ...(c?.vms || []).flatMap(v => v.config.disks.filter(x => x.kind !== 'drive'))], fileName); if (x) change(() => disks.push(x)); }, '', { title: 'A drive, a file or block storage' }),
-      button('CD/DVD drive', async () => { d.close(); const x = await discDialog(state(), c, 'Insert a disc into the new drive'); change(() => disks.push({ cdrom: true, ...x })); })),
+      button('CD/DVD drive', async () => { d.close(); const x = await discDialog(state(), c, 'Insert a disc into the new drive'); change(() => disks.push({ cdrom: true, ...x })); }),
+      vm.usb ? button('USB device', () => { d.close(); vm.usb.add(); }, '', { title: 'Plugged into this client, another client or the server' }) : null),
     h('div', { class: 'actions' }, button('Cancel', () => d.close()))]);
   });
   return {

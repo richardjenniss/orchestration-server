@@ -329,6 +329,9 @@ func (s *State) putProfile(p *Profile) error {
 	if err := validateDisks(s, &Client{Inventory: &proto.Inventory{}}, v); err != nil {
 		return err
 	}
+	if err := validateUSB(v); err != nil {
+		return err
+	}
 	if v.NICs == nil {
 		v.NICs = []proto.VMNIC{}
 	}
@@ -523,7 +526,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 				b := cfg.UUID
 				cfg = p.Config
 				cfg.UUID, cfg.AutoStart = b, false
-				cfg.Disks, cfg.NICs = slices.Clone(cfg.Disks), slices.Clone(cfg.NICs)
+				cfg.Disks, cfg.NICs, cfg.USB = slices.Clone(cfg.Disks), slices.Clone(cfg.NICs), slices.Clone(cfg.USB)
 				for i := range cfg.NICs {
 					cfg.NICs[i].MAC = newMAC()
 				}

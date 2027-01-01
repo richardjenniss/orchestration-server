@@ -699,7 +699,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 	})
 	for _, kind := range []string{proto.CTShell, proto.CTScreen} {
 		mux.HandleFunc("GET /api/clients/{id}/containers/{ct}/"+kind, func(w http.ResponseWriter, r *http.Request) {
-			s.openTunnel(w, r, proto.CmdCTOpen, func(tunnel string) any {
+			s.browserTunnel(w, r, proto.CmdCTOpen, func(tunnel string) any {
 				return proto.CTOpen{ID: r.PathValue("ct"), Kind: kind, Tunnel: tunnel}
 			})
 		})
