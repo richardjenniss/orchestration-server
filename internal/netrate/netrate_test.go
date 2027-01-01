@@ -35,7 +35,8 @@ func TestRead(t *testing.T) {
 	put("testnic0/statistics/rx_bytes", "101000")
 	put("testnic0/statistics/tx_bytes", "10") // the counter started again
 	l = r.Read()
-	if l[0].RxPS < 9900 || l[0].RxPS > 10100 || l[0].TxPS != 0 {
-		t.Fatalf("%+v", l)
+	slowest := 100000 / time.Since(s.at).Seconds() // a busy machine needs a while for the lines above
+	if l[0].RxPS < slowest-1 || l[0].RxPS > 10001 || l[0].TxPS != 0 {
+		t.Fatalf("at least %.0f: %+v", slowest, l)
 	}
 }
