@@ -67,6 +67,8 @@ func (m *jobManager) busy() error {
 			return errors.New("a backup is running on this client. Wait for it or cancel it first")
 		case proto.JobRestore:
 			return errors.New("a drive is being restored on this client. Wait for it or cancel it first")
+		case proto.JobFirmware:
+			return errors.New("firmware is being installed on this client. Don't turn it off")
 		case proto.JobScan:
 			return errors.New("a virus scan is running on this client. Wait for it or cancel it first")
 		}

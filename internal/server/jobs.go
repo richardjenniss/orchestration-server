@@ -40,6 +40,8 @@ func (c *Client) job(kind string) **JobRecord {
 		return &c.Restore
 	case proto.JobScan:
 		return &c.Scan
+	case proto.JobFirmware:
+		return &c.FirmwareJob
 	}
 	return &c.Test
 }
@@ -87,7 +89,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 	if c == nil {
 		return
 	}
-	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan} {
+	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan, proto.JobFirmware} {
 		r := *c.job(kind)
 		if r == nil || r.State != proto.JobRunning {
 			continue
@@ -126,6 +128,9 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			continue // the next status message tries again
 		}
 		s.logJob(id, &end)
+		if kind == proto.JobFirmware && end.State == proto.JobPassed {
+			s.checkAgain(id, true)
+		}
 		if end.Storage != "" {
 			s.shares.adopt(s.storage, id, end.Storage, kind == proto.JobBackup)
 			go s.closeShare(id)
@@ -141,6 +146,8 @@ func (s *Server) logJob(id int, r *JobRecord) {
 	switch r.Kind {
 	case proto.JobScan:
 		what = "Virus scan"
+	case proto.JobFirmware:
+		what = "Install firmware " + r.File + " for " + r.Drive
 	case proto.JobBackup:
 		what = "Backup of " + r.Drive
 	case proto.JobRestore:

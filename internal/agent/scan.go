@@ -13,7 +13,6 @@ import (
 	"io/fs"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -861,26 +860,9 @@ func clamReply(s string) (virus string, err error) {
 
 // fetchDefinitions loads what ClamAV knows from the server.
 func (a *Agent) fetchDefinitions(ctx context.Context, dir string) error {
-	get := func(p string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, "GET", "https://"+a.boot.Server+p, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+a.boot.Token)
-		r, err := a.http.Do(req)
-		if err != nil {
-			return nil, errors.New("the virus definitions could not be loaded from the server")
-		}
-		if r.StatusCode != http.StatusOK {
-			b, _ := io.ReadAll(io.LimitReader(r.Body, 300))
-			r.Body.Close()
-			return nil, fmt.Errorf("the virus definitions could not be loaded: %s", strings.TrimSpace(string(b)))
-		}
-		return r, nil
-	}
-	r, err := get("/agent/clamav")
+	r, err := a.get(ctx, "/agent/clamav")
 	if err != nil {
-		return err
+		return fmt.Errorf("the virus definitions could not be loaded: %w", err)
 	}
 	var l []string
 	err = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&l)
@@ -892,9 +874,9 @@ func (a *Agent) fetchDefinitions(ctx context.Context, dir string) error {
 		if n != filepath.Base(n) {
 			return errors.New("bad file name")
 		}
-		r, err := get("/agent/clamav/" + n)
+		r, err := a.get(ctx, "/agent/clamav/"+n)
 		if err != nil {
-			return err
+			return fmt.Errorf("the virus definitions could not be loaded: %w", err)
 		}
 		f, err := os.Create(filepath.Join(dir, n))
 		if err == nil {

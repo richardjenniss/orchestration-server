@@ -75,13 +75,16 @@ type Server struct {
 
 	glpi glpiState
 
-	visits holds
-	sched  scheduler
-	clam   definitions
-	bulk   bulkState
-	waits  bulkWaits
-	shots  shots
-	net    netMap
+	visits   holds
+	sched    scheduler
+	clam     definitions
+	lvfs     lvfs
+	checking holds // machines that are being checked
+	healthMu sync.Mutex
+	bulk     bulkState
+	waits    bulkWaits
+	shots    shots
+	net      netMap
 
 	driveMu sync.Mutex // one change to the server's drives at a time
 
@@ -254,6 +257,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.holdClients()
 	go s.runSchedules()
 	go s.keepDefinitions()
+	go s.watchHealth()
 	go s.watchNetwork()
 
 	os.Remove(s.cfg.Socket)
@@ -301,6 +305,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /agent", s.handleAgent)
 	mux.HandleFunc("GET /agent/tunnel", s.handleTunnel)
 	mux.HandleFunc("GET /agent/clamav", s.serveDefinitions)
+	mux.HandleFunc("GET /agent/firmware/{sha}", s.serveFirmware)
 	mux.HandleFunc("GET /agent/clamav/{name}", s.serveDefinitions)
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)

@@ -272,6 +272,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.startFailed(cl.ID)
 	}
 	go s.keepAlive(ctx, cancel, ws)
+	if !reg.mustBoot {
+		go s.healthOnConnect(cl, &hello)
+	}
 	if reg.mustBoot {
 		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
 	} else if cl.Deploy.active() {

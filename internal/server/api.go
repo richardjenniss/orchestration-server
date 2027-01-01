@@ -235,6 +235,7 @@ type clientView struct {
 	Test          *JobRecord       `json:"test"`
 	Backup        *JobRecord       `json:"backup"`
 	Restore       *JobRecord       `json:"restore"`
+	Health        *healthView      `json:"health"`
 	Scan          *JobRecord       `json:"scan"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
@@ -308,6 +309,8 @@ type stateView struct {
 	Schedules  []scheduleView   `json:"schedules"`
 	Runs       []*Run           `json:"runs"`
 	Findings   []*FoundFile     `json:"findings"`
+	Health     *healthView      `json:"health"` // of this server
+	LVFS       lvfsView         `json:"lvfs"`
 	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
 	Bulk       []*bulkRun       `json:"bulk"`
@@ -391,8 +394,15 @@ func (s *Server) view() stateView {
 				cv.Test, cv.Backup, cv.Restore, cv.Scan = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job), c.Scan.live(cv.Status.Job)
 			}
 		}
+		cv.Health = s.healthView(c.Health, c.ID)
+		cv.Health.Job = c.FirmwareJob
+		if cv.Status != nil {
+			cv.Health.Job = c.FirmwareJob.live(cv.Status.Job)
+		}
 		v.Clients = append(v.Clients, cv)
 	}
+	v.Health, v.LVFS = s.healthView(st.HostHealth, 0), s.lvfs.view()
+	v.Health.Job = st.HostFirmware
 	for _, x := range st.Storages {
 		sv := storageView{Storage: *x, HasPassword: x.Password != "", Live: s.storage.Live(x.ID)}
 		sv.Password = ""
@@ -541,6 +551,7 @@ func (s *Server) api() http.Handler {
 	s.mailRoutes(mux)
 	s.scheduleRoutes(mux)
 	s.scanRoutes(mux)
+	s.healthRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
