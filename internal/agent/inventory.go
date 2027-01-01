@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -158,7 +159,8 @@ func parseBlock(b []byte) []lsblkDev {
 }
 
 func disks() []proto.Disk {
-	l := listDisks(blockDevices(), stablePaths())
+	// Block storage that a VM uses over the network is not a drive of this client.
+	l := listDisks(slices.DeleteFunc(blockDevices(), func(d lsblkDev) bool { return fromNetwork(d.Name) }), stablePaths())
 	for i := range l {
 		sys, _ := filepath.EvalSymlinks("/sys/class/block/" + l[i].Name)
 		l[i].BIOSBoot, l[i].BIOSDrive = biosBoot("/dev/"+l[i].Name, sys)

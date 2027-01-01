@@ -372,6 +372,44 @@ The boot adapter becomes a port of the bridge `br0`, which carries the client's 
 adapter that shares it. Every other adapter gets a bridge of its own when a VM uses it, and the hypervisor
 takes no address there.
 
+## Drives of the VM
+
+A VM has a list of hard disks and CD/DVD drives (`proto.VMDisk`), in its boot order. Each has an ID that never
+changes, and QEMU's block node is called after it. A disk is one of these:
+
+| Kind | How the client opens it |
+|---|---|
+| Whole drive of the client | The device itself |
+| File on a storage | NFS or SMB. Directly from a NAS when the clients reach it, otherwise from the server |
+| File on a drive of the client | The client mounts that file system |
+| iSCSI | QEMU's own initiator |
+| NVMe over TCP | The kernel's initiator, because QEMU has none |
+| Ceph RBD | QEMU's own client |
+
+`internal/server/vmdisks.go` checks the list, opens the disks for a start and keeps the reservations.
+`internal/agent/vmdisks.go` mounts, connects and turns them into options for QEMU.
+
+- **One VM for each disk.** The server reserves a disk for the client that starts a VM with it, in `Client.Uses`, and
+  releases it when the client reports that the VM ended or that it has just booted. A client that disappears keeps its
+  disks, because its VM may still run. The administrator can release them on its page. Storage that other
+  servers use too isn't protected by this.
+- **Writing to a storage.** The share stays read-only for everybody else. Only the clients with a running VM that has a
+  disk there may write, and only for that time.
+- **When storage is away**, requests fail after about 30 seconds, and QEMU halts the VM instead of passing the error to its
+  system. The agent lets it go on every 10 seconds until that works. This also covers a restart of the server.
+- **Discs** can be changed and ejected while the VM runs. Other changes wait for its next start.
+- A name with a placeholder, such as `vm/{id}.qcow2`, is a file that the server makes at the first start. It makes it only
+  once. If it is missing later, the start fails instead of continuing with an empty disk.
+
+### Connections to a NAS or SAN
+
+A connection is saved once on the server, with placeholders in the names of the target, the image and the client
+(`internal/server/connections.go`). `{id}` is the UUID of the client, or its MAC address when the UUID is missing or shared with
+another client. It is saved when the client is first seen, and can be changed, so that a new PC takes over the disks of the one
+it replaces. The name of the client towards the storage (initiator, host NQN) contains `{id}` by default, because much storage
+allows one initiator for each target. Exceptions replace single values for single clients. The disks themselves are
+made on the storage.
+
 ## ISO files
 
 USB drives are mounted read-only and shared over NFS. Some file systems, exFAT among them, can't be shared
@@ -434,6 +472,11 @@ the session loses every right but to look at them. The next key or click asks fo
 - Everything rests on the client network being isolated. TFTP and the boot images are not encrypted, so
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
+- iSCSI, NVMe, Ceph, NFS and SMB traffic of VM drives is not encrypted either. Passwords of connections are stored readable
+  in the save area and in backups without a password, and a client gets the one of its disk when its VM starts. The web
+  interface never shows them.
+- While a VM has a disk on a storage of the server, its client can write to that whole storage. NFS recognizes the
+  client only by its address. Keep files that matter to others, such as ISO files, on another one.
 - A VM with an adapter on the client network is on that network too.
 - An administrator can run any command as root on a client, through the backup and restore commands.
 - An administrator can also run anything on a PC with the Windows agent. The saved keys in the state and in backups let

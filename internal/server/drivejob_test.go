@@ -32,7 +32,7 @@ func connectClient(t *testing.T, s *Server, url string, once, fallback bool) *fa
 	if err := wsjson.Read(ctx, ws, &m); err != nil || m.Err != "" {
 		t.Fatal(err, m.Err)
 	}
-	until(t, "not connected", func() bool { return s.hub.get(100) != nil })
+	until(t, "not connected", func() bool { return s.hub.get(100) != nil }) // the welcome comes a moment earlier
 	return &fakePC{t: t, ws: ws}
 }
 

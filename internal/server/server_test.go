@@ -22,7 +22,7 @@ const (
 )
 
 func hello(uuid, mode string, macs ...string) *proto.Hello {
-	h := &proto.Hello{UUID: uuid, MAC: macs[0], Mode: mode, Inventory: proto.Inventory{Threads: 8, MemoryBytes: 16 << 30,
+	h := &proto.Hello{UUID: uuid, MAC: macs[0], Mode: mode, Version: Version, Inventory: proto.Inventory{Threads: 8, MemoryBytes: 16 << 30,
 		Disks: []proto.Disk{{Name: "sda", Path: "/dev/disk/by-id/ata-X", SizeBytes: 1 << 40}, {Name: "sdb", Path: "/dev/disk/by-id/usb-Y", BootDrive: true}}}}
 	for _, m := range macs {
 		h.Inventory.NICs = append(h.Inventory.NICs, proto.NIC{Name: "eth", MAC: m})
@@ -67,7 +67,7 @@ func TestRegisterAndBootFiles(t *testing.T) {
 			t.Errorf("boot file lacks %q:\n%s", w, body)
 		}
 	}
-	if len(c.VM.Disks) != 0 {
+	if len(c.VM.Disks) != 1 || !c.VM.Disks[0].Empty() {
 		t.Error("a new VM must not get local drives by itself")
 	}
 }
@@ -134,25 +134,34 @@ func TestSyncBootFilesRemovesStale(t *testing.T) {
 func TestValidateVM(t *testing.T) {
 	s := newState()
 	reg(t, s, hello(uuidA, proto.ModeInventory, macA, macA2), "")
+	s.Storages = []*Storage{{ID: "s1", Name: "one", Kind: "nfs"}}
 	c := s.client(100)
 	try := func(f func(*proto.VMConfig)) error {
 		b, _ := json.Marshal(c.VM)
 		var v proto.VMConfig
 		json.Unmarshal(b, &v)
 		f(&v)
-		return validateVM(c, &v)
+		return validateVM(s, c, &v)
 	}
 	if err := try(func(*proto.VMConfig) {}); err != nil {
 		t.Errorf("defaults rejected: %v", err)
 	}
 	good := map[string]func(*proto.VMConfig){
-		"disk":       func(v *proto.VMConfig) { v.Disks = []proto.VMDisk{{Path: "/dev/disk/by-id/ata-X", Bus: "sata"}} },
+		"disk": func(v *proto.VMConfig) {
+			v.Disks = []proto.VMDisk{{Kind: proto.DiskDrive, Path: "/dev/disk/by-id/ata-X", Bus: "sata"}}
+		},
 		"second nic": func(v *proto.VMConfig) { v.NICs = append(v.NICs, proto.VMNIC{Adapter: macA2, Model: "virtio"}) },
 	}
 	bad := map[string]func(*proto.VMConfig){
-		"unknown disk":  func(v *proto.VMConfig) { v.Disks = []proto.VMDisk{{Path: "/dev/sdz", Bus: "sata"}} },
-		"ipxe drive":    func(v *proto.VMConfig) { v.Disks = []proto.VMDisk{{Path: "/dev/disk/by-id/usb-Y", Bus: "sata"}} },
-		"traversal":     func(v *proto.VMConfig) { v.ISO = &proto.ISORef{Storage: "s1", Path: "../../etc/shadow"} },
+		"unknown disk": func(v *proto.VMConfig) {
+			v.Disks = []proto.VMDisk{{Kind: proto.DiskDrive, Path: "/dev/sdz", Bus: "sata"}}
+		},
+		"ipxe drive": func(v *proto.VMConfig) {
+			v.Disks = []proto.VMDisk{{Kind: proto.DiskDrive, Path: "/dev/disk/by-id/usb-Y", Bus: "sata"}}
+		},
+		"traversal": func(v *proto.VMConfig) {
+			v.Disks = []proto.VMDisk{{CDROM: true, Kind: proto.DiskFile, Storage: "s1", File: "../../etc/shadow"}}
+		},
 		"memory":        func(v *proto.VMConfig) { v.MemoryMB = 16384 },
 		"cores":         func(v *proto.VMConfig) { v.Cores = 9 },
 		"foreign nic":   func(v *proto.VMConfig) { v.NICs[0].Adapter = macB },

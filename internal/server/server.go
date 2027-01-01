@@ -79,10 +79,13 @@ type Server struct {
 
 	glpi glpiState
 
-	bulk  bulkState
-	waits bulkWaits
-	shots shots
-	net   netMap
+	startMu    sync.Mutex
+	startingVM map[int]int // VMs that are about to start, by client
+	vmShareMu  sync.Mutex
+	bulk       bulkState
+	waits      bulkWaits
+	shots      shots
+	net        netMap
 
 	driveMu sync.Mutex // one change to the server's drives at a time
 
@@ -106,8 +109,8 @@ func New(cfg Config) (*Server, error) {
 	}
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
-		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[int]shareUse{}},
-		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, mountISO: mountISO, waits: defaultBulkWaits}
+		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
+		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, mountISO: mountISO, waits: defaultBulkWaits}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
@@ -259,6 +262,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.applyLoop()
 	go s.host.run(ctx)
 	go s.storage.Run(ctx, s.store.Get)
+	go s.watchVMShares()
 	s.watchWaiting()
 	go s.watchLinux()
 	go s.watchStorages()
