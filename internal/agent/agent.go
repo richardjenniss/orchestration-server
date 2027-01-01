@@ -81,6 +81,7 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 		b.Token = readFile(filepath.Join(runDir, "token")) // a new client got it from the server
 	}
 	vm := newVMManager(runDir, b.MAC, screen)
+	vm.identity = strings.Trim(b.UUID+"-"+strings.ReplaceAll(b.MAC, ":", ""), "-")
 	return &Agent{boot: b, runDir: runDir, screen: screen, vm: vm, stats: newStatReader(),
 		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1),
 		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}, nil
@@ -284,6 +285,8 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				cancel()
 			} else if m.Name == proto.CmdBackups {
 				res.Data, err = a.listBackups(ctx, m.Data)
+			} else if m.Name == proto.CmdFiles || m.Name == proto.CmdDiskTest {
+				res.Data, err = a.diskQuestion(ctx, m)
 			} else if m.Name == proto.CmdScreen {
 				res.Data, err = a.screenPicture(m.Data)
 			} else {
@@ -450,6 +453,18 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.vm.setConsole(in)
+	case proto.CmdMedia:
+		var in proto.ChangeMedia
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.vm.media(ctx, &in)
+	case proto.CmdDiskMake:
+		var in proto.LocalFile
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.makeLocalDisk(ctx, &in)
 	case proto.CmdJobCancel:
 		return a.jobs.stop()
 	case proto.CmdSetDNS:

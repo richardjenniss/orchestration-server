@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -268,6 +270,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.events.add(cl.ID, "Client connected and waiting, inventory updated", nil)
 	}
 
+	if hello.FirstBoot { // whatever VM it had ended with the restart
+		s.releaseDisks(cl.ID)
+	}
 	if hello.Fallback && hello.FirstBoot {
 		s.startFailed(cl.ID)
 	}
@@ -300,6 +305,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				conn.status = &st
 				conn.mu.Unlock()
 				s.unlockReport(cl.ID, before, &st)
+				s.vmReport(cl.ID, &st)
 				s.hub.record(cl.ID, &st)
 				s.installReport(cl.ID, st.Install)
 				s.trackJob(cl.ID, st.Job)
@@ -373,24 +379,32 @@ func (s *Server) startVM(id int) error {
 	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
 		return fail(errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client"))
 	}
+	if a := s.hub.get(id); a != nil && a.version != Version {
+		return fail(fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version))
+	}
 	req := proto.StartVM{Config: c.VM, Console: c.Console, Unlock: st.unlockKeys(c)}
 	if c.VM.Firmware == "uefi" {
 		req.NVRAM = c.NVRAM
 	}
-	if c.VM.Boot == "iso" && c.VM.ISO == nil {
-		return fail(errors.New("the VM boots from an ISO, but no ISO is chosen. Choose one under Hardware"))
+	if !slices.ContainsFunc(c.VM.Disks, func(d proto.VMDisk) bool { return !d.Empty() }) {
+		return fail(errors.New("the VM has nothing to start from. Add a drive or insert a disc, under Hardware"))
 	}
-	if c.VM.Boot == "disk" && len(c.VM.Disks) == 0 {
-		return fail(errors.New("the VM boots from a local drive, but no drive is attached. Attach one under Hardware"))
+	if a := s.hub.get(id); a == nil {
+		return fail(errOffline)
+	} else if a.vmRuns() {
+		return fail(errors.New("the VM is already running"))
 	}
-	if c.VM.ISO != nil {
-		src, err := s.storage.isoSource(st, c.VM.ISO)
-		if err != nil {
-			return fail(err)
-		}
-		req.ISO = src
+	s.setStarting(id, true)
+	defer s.setStarting(id, false)
+	var err error
+	if req.Sources, err = s.openDisks(id, &c.VM); err != nil {
+		return fail(err)
 	}
-	return s.command(id, "Start VM", proto.CmdVMStart, req, 90*time.Second)
+	err = s.command(id, "Start VM", proto.CmdVMStart, req, 2*time.Minute)
+	if a := s.hub.get(id); err != nil && a != nil && !a.vmRuns() {
+		s.releaseDisks(id)
+	}
+	return err
 }
 
 // ---- console ----

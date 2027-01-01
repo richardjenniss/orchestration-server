@@ -46,7 +46,7 @@ func schedServer(t *testing.T) (s *Server, url, dir string, id string) {
 	s.store.Update(func(st *State) error {
 		reg(t, st, hello(uuidA, proto.ModeHypervisor, macA), "")
 		c := st.client(100)
-		c.VM.AutoStart, c.VM.Boot, c.VM.Disks = true, "disk", []proto.VMDisk{{Path: c.Inventory.Disks[0].Path}}
+		c.VM.AutoStart, c.VM.Disks = true, []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path}}
 		for i := range c.Inventory.Disks {
 			c.Inventory.Disks[i].Partitions = []proto.Partition{{Name: "p1", FSType: "ntfs", SizeBytes: 1 << 30}}
 		}

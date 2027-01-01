@@ -51,7 +51,9 @@ func (v *vmManager) usb(id string, attach bool) error {
 	var disks []string
 	if v.cfg != nil {
 		for _, d := range v.cfg.Disks {
-			disks = append(disks, d.Path)
+			if d.Path != "" {
+				disks = append(disks, d.Path)
+			}
 		}
 	}
 	v.mu.Unlock()

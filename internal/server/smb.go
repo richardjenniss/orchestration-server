@@ -26,7 +26,14 @@ const smbUser = "orchbackup" // made by the image build
 
 type smbShares struct {
 	mu   sync.Mutex
-	open map[int]shareUse // by client id
+	open map[shareKey]shareUse
+}
+
+// shareKey tells what a share is for: a backup or restore of a client, or with
+// a storage its VM, which can write to several.
+type shareKey struct {
+	client  int
+	storage string
 }
 
 type shareUse struct {
@@ -80,17 +87,17 @@ func (s *Server) openShare(client int, id string, write bool) (*proto.ISOSource,
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
 	before := s.shares.uses()
-	s.shares.open[client] = shareUse{id, write}
+	s.shares.open[shareKey{client: client}] = shareUse{id, write}
 	if err := s.applyShares(st, before); err != nil {
 		tried := s.shares.uses()
-		delete(s.shares.open, client)
+		delete(s.shares.open, shareKey{client: client})
 		s.applyShares(st, tried)
 		return nil, err
 	}
 	return &proto.ISOSource{Kind: "cifs", Server: st.Settings.IP(), Share: id, User: smbUser, Password: smbPassword(st.Secret)}, nil
 }
 
-var errWriting = errors.New("this storage is in use for an upload, a backup or a restore. Wait for it or cancel it first")
+var errWriting = errors.New("this storage is in use for an upload, a backup, a restore or a running VM. Wait for it or end it first")
 
 func (s *Server) shareOpen(id string) bool {
 	s.shares.mu.Lock()
@@ -100,7 +107,7 @@ func (s *Server) shareOpen(id string) bool {
 
 func (s *Server) reopenShare(client int, id string, write bool) {
 	s.shares.mu.Lock()
-	known := s.shares.open[client] == shareUse{id, write}
+	known := s.shares.open[shareKey{client: client}] == shareUse{id, write}
 	s.shares.mu.Unlock()
 	if !known {
 		if _, err := s.openShare(client, id, write); err != nil {
@@ -112,11 +119,11 @@ func (s *Server) reopenShare(client int, id string, write bool) {
 func (s *Server) closeShare(client int) {
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
-	if _, ok := s.shares.open[client]; !ok {
+	if _, ok := s.shares.open[shareKey{client: client}]; !ok {
 		return
 	}
 	before := s.shares.uses()
-	delete(s.shares.open, client)
+	delete(s.shares.open, shareKey{client: client})
 	if err := s.applyShares(s.store.Get(), before); err != nil {
 		s.events.add(0, "Close the backup storage", err)
 	}
@@ -127,11 +134,11 @@ func (s *Server) closeShare(client int) {
 func (x *smbShares) adopt(g *storageManager, client int, id string, write bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.open[client].id == "" {
+	if x.open[shareKey{client: client}].id == "" {
 		if write && !slices.Contains(x.uses().writable(), id) {
 			g.adopt(id)
 		}
-		x.open[client] = shareUse{id, write}
+		x.open[shareKey{client: client}] = shareUse{id, write}
 	}
 }
 

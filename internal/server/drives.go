@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
 // The drives in the server itself: list them, partition and format them for
@@ -484,15 +482,8 @@ func (s *Server) checkDrive(id string) error {
 		return errWriting
 	}
 	for _, c := range st.Clients {
-		a := s.hub.get(c.ID)
-		if a == nil || c.VM.ISO == nil || c.VM.ISO.Storage != id {
-			continue
-		}
-		a.mu.Lock()
-		on := a.status != nil && a.status.VM.State != proto.VMStopped
-		a.mu.Unlock()
-		if on {
-			return fmt.Errorf("the VM of %s uses an ISO from this drive. Shut it down first", c.Name)
+		if a := s.hub.get(c.ID); a != nil && a.vmRuns() && c.usesFile(id, "") {
+			return fmt.Errorf("the VM of %s uses a file on this drive. Shut it down first", c.Name)
 		}
 	}
 	dev, err := filepath.EvalSymlinks("/dev/disk/by-uuid/" + x.FSUUID)

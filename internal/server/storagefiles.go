@@ -305,7 +305,7 @@ func (s *Server) deleteFile(id, p string) error {
 		return errors.New("the storage is not available: " + l.Error)
 	}
 	for _, c := range st.Clients {
-		if c.VM.ISO != nil && c.VM.ISO.Storage == id && c.VM.ISO.Path == p {
+		if c.usesFile(id, p) {
 			return fmt.Errorf("the VM of %s still uses this file", c.Name)
 		}
 	}

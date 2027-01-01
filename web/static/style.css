@@ -230,6 +230,12 @@ tr.sub td:first-child { padding-left: 34px; }
 td .hint { color: var(--muted); font-size: 13px; } th.tick, td.tick { width: 1px; padding-right: 0; }
 .row[hidden] { display: none; }
 .ok { color: var(--good, inherit); }
+.disks { margin-bottom: 10px; }
+.disk { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.disk .what { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; } .disk select { width: auto; }
+.picks { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.actions.tight { margin: 0; justify-content: flex-start; align-items: center; }
+td.mono { overflow-wrap: anywhere; }
 
 .kioskbar { position: fixed; top: 8px; right: 110px; z-index: 5; }
 .kioskbar .btn { background: transparent; color: var(--head-text); border-color: #ffffff55; }

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -86,6 +85,7 @@ func findClient(s *State, uuid string, macs []string) (c *Client, shared bool) {
 func newClient(s *State, uuid string, macs []string, shared bool, now time.Time) *Client {
 	c := &Client{ID: s.NextID, UUID: uuid, MACs: macs, BootMAC: macs[0], ByMAC: !usableUUID(uuid) || shared, FirstSeen: now, Token: randomHex(16), Orchestration: OrchDefault}
 	c.Name = fmt.Sprintf("client-%d", c.ID)
+	c.setStorageKey()
 	s.NextID++
 	s.Clients = append(s.Clients, c)
 	if shared {
@@ -149,12 +149,12 @@ func defaultVM(c *Client) proto.VMConfig {
 	return proto.VMConfig{
 		UUID: newUUID(), Cores: max(1, inv.Threads), MemoryMB: maxVMMemory(inv) / 256 * 256,
 		// Local drives are never given to the VM until the administrator picks them.
-		Firmware: fw, Boot: "iso", Screen: proto.DefaultScreen, Disks: []proto.VMDisk{},
+		Firmware: fw, Screen: proto.DefaultScreen, Disks: []proto.VMDisk{{ID: "cd0", CDROM: true}},
 		NICs: []proto.VMNIC{{Adapter: c.BootMAC, Model: "e1000e", MAC: newMAC()}},
 	}
 }
 
-func validateVM(c *Client, v *proto.VMConfig) error {
+func validateVM(st *State, c *Client, v *proto.VMConfig) error {
 	inv := c.Inventory
 	if inv == nil {
 		return errors.New("this client has no hardware inventory yet")
@@ -169,9 +169,6 @@ func validateVM(c *Client, v *proto.VMConfig) error {
 	if v.Firmware != "bios" && v.Firmware != "uefi" {
 		return errors.New("firmware must be BIOS or UEFI")
 	}
-	if v.Boot != "disk" && v.Boot != "iso" {
-		return errors.New("choose whether to boot from a local drive or an ISO")
-	}
 	if v.Screen = cmp.Or(v.Screen, c.VM.Screen, proto.DefaultScreen); !slices.Contains(proto.ScreenSizes, v.Screen) {
 		return errors.New("unknown screen size")
 	}
@@ -181,29 +178,10 @@ func validateVM(c *Client, v *proto.VMConfig) error {
 	if v.NICs == nil {
 		v.NICs = []proto.VMNIC{}
 	}
-	if len(v.Disks) > 5 {
-		return errors.New("at most five drives are supported")
+	if err := validateDisks(st, c, v); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
-	for _, d := range v.Disks {
-		i := slices.IndexFunc(inv.Disks, func(x proto.Disk) bool { return x.Path == d.Path })
-		if i < 0 {
-			return fmt.Errorf("drive %s is not in this client's inventory", d.Path)
-		}
-		if inv.Disks[i].BootDrive {
-			return errors.New("the client's iPXE drive can't be given to the VM")
-		}
-		if d.Bus != "sata" && d.Bus != "virtio" {
-			return errors.New("unknown drive connection type")
-		}
-		if seen[d.Path] {
-			return errors.New("a drive is listed twice")
-		}
-		seen[d.Path] = true
-	}
-	if v.ISO != nil && (v.ISO.Storage == "" || !fs.ValidPath(v.ISO.Path) || v.ISO.Path == ".") {
-		return errors.New("the ISO path is not valid")
-	}
 	if len(v.NICs) > 8 {
 		return errors.New("at most eight network adapters are supported")
 	}

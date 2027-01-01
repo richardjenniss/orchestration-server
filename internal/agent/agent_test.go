@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -46,19 +47,43 @@ func TestProcTimes(t *testing.T) {
 }
 
 func TestQEMUArgs(t *testing.T) {
-	c := &proto.VMConfig{UUID: "u", Cores: 2, MemoryMB: 1024, Firmware: "uefi", Boot: "iso",
-		Disks: []proto.VMDisk{{Path: "/dev/disk/by-id/ata-a,b", Bus: "sata"}, {Path: "/dev/x", Bus: "virtio"}},
-		NICs:  []proto.VMNIC{{Model: "e1000e", MAC: "52:54:00:00:00:01"}}}
-	a := strings.Join(qemuArgs(c, &isoDrive{path: "/run/orch/iso/a, b.iso"}, "/run/orch", true), "\n")
-	for _, w := range []string{`"filename":"/dev/disk/by-id/ata-a,b"`, `"filename":"/run/orch/iso/a, b.iso"`, "accel=kvm", "OVMF_CODE_4M.fd",
-		`"bootindex":1,"bus":"ide.5"`, `"bootindex":10,"bus":"ide.0"`, "ifname=orchtap0"} {
+	c := &proto.VMConfig{UUID: "u", Cores: 2, MemoryMB: 1024, Firmware: "uefi",
+		NICs: []proto.VMNIC{{Model: "e1000e", MAC: "52:54:00:00:00:01"}}}
+	drive := func(id, path, bus string) vmDisk {
+		d := proto.VMDisk{ID: id, Kind: proto.DiskDrive, Path: path, Bus: bus}
+		return vmDisk{VMDisk: d, node: rawNode(d.Node(), hostDevice(path))}
+	}
+	cd := func(id, path string) vmDisk {
+		d := vmDisk{VMDisk: proto.VMDisk{ID: id, CDROM: true}}
+		if path != "" {
+			d.node = fileNode(d.Node(), "raw", path, true)
+		}
+		return d
+	}
+	disks := []vmDisk{cd("cd0", "/run/orch/mnt/a, b.iso"), drive("disk0", "/dev/disk/by-id/ata-a,b", "sata"), drive("disk1", "/dev/x", "virtio"), cd("cd1", "")}
+	a := strings.Join(qemuArgs(c, disks, "/run/orch", true), "\n")
+	for _, w := range []string{`"filename":"/dev/disk/by-id/ata-a,b"`, `"filename":"/run/orch/mnt/a, b.iso"`, "accel=kvm", "OVMF_CODE_4M.fd",
+		`"bootindex":1,"bus":"ide.5"`, `"bootindex":2,"bus":"ide.0"`, `{"bootindex":4,"bus":"ide.4","driver":"ide-cd","id":"cd1"}`, "ifname=orchtap0"} {
 		if !strings.Contains(a, w) {
 			t.Errorf("missing %s in\n%s", w, a)
 		}
 	}
-	c.Boot = "disk"
-	a = strings.Join(qemuArgs(c, nil, "/run/orch", false), "\n")
-	if !strings.Contains(a, `"bootindex":1,"bus":"ide.0"`) || !strings.Contains(a, "accel=tcg") || strings.Contains(a, "ide-cd") {
+	if strings.Contains(a, "sata2") {
+		t.Error("a second controller without need")
+	}
+	disks = nil
+	for i := range 5 {
+		disks = append(disks, drive(fmt.Sprint("disk", i), "/dev/x", "sata"), cd(fmt.Sprint("cd", i), ""))
+	}
+	a = strings.Join(qemuArgs(c, disks, "/run/orch", false), "\n")
+	for i := range 6 {
+		for _, c := range []string{"ide", "sata2"} {
+			if n := strings.Count(a, fmt.Sprintf(`"bus":"%s.%d"`, c, i)); n > 1 || n == 0 && c == "ide" {
+				t.Errorf("port %s.%d has %d drives", c, i, n)
+			}
+		}
+	}
+	if !strings.Contains(a, "accel=tcg") || !strings.Contains(a, "ich9-ahci") {
 		t.Error(a)
 	}
 }

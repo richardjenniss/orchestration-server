@@ -55,6 +55,11 @@ const (
 	CmdTypeCancel    = "vm.type.cancel" // stop typing
 	CmdUSB           = "vm.usb"         // hand a USB device to the VM or take it back
 	CmdConsole       = "console.set"    // new console settings
+
+	CmdMedia    = "vm.media"  // change or eject the disc in a CD/DVD drive
+	CmdDiskTest = "disk.test" // open a disk for a moment. Answers with a DiskInfo
+	CmdDiskMake = "disk.make" // make a disk file on the client's own drive
+	CmdFiles    = "disk.list" // answers with the files in a folder of the client's own drive
 )
 
 // Message is the envelope for everything on the control connection.
@@ -213,13 +218,15 @@ type VMConfig struct {
 	Cores     int      `json:"cores"`
 	MemoryMB  int      `json:"memoryMb"`
 	Firmware  string   `json:"firmware"` // "bios" or "uefi"
-	Boot      string   `json:"boot"`     // "disk" or "iso": what the VM tries first
-	Disks     []VMDisk `json:"disks"`
-	ISO       *ISORef  `json:"iso"`
+	Disks     []VMDisk `json:"disks"`    // in the order in which the VM tries to start from them
 	NICs      []VMNIC  `json:"nics"`
 	LocalTime bool     `json:"localTime"` // clock in local time, as Windows expects
 	AutoStart bool     `json:"autoStart"`
 	Screen    string   `json:"screen"` // one of ScreenSizes
+
+	// Only in settings from before CD/DVD drives were part of Disks, see Migrate.
+	OldBoot string  `json:"boot,omitempty"`
+	OldISO  *ISORef `json:"iso,omitempty"`
 }
 
 // ScreenSizes are what the VM's screen can be set to.
@@ -236,11 +243,6 @@ func (c *VMConfig) ScreenSize() (w, h int) {
 	}
 	fmt.Sscanf(s, "%dx%d", &w, &h)
 	return w, h
-}
-
-type VMDisk struct {
-	Path string `json:"path"`
-	Bus  string `json:"bus"` // "sata" or "virtio". Only for installations: "nvme"
 }
 
 type ISORef struct {
@@ -268,9 +270,10 @@ type ISOSource struct {
 }
 
 type StartVM struct {
-	Config VMConfig   `json:"config"`
-	ISO    *ISOSource `json:"iso,omitempty"`
-	NVRAM  []byte     `json:"nvram,omitempty"`
+	Config VMConfig `json:"config"`
+	// Sources say how to open the disks that are not whole local drives, by VMDisk.ID.
+	Sources map[string]*DiskSource `json:"sources,omitempty"`
+	NVRAM   []byte                 `json:"nvram,omitempty"`
 	// Install makes this a temporary VM that installs an operating system on
 	// the client's own drive. It ends when the installer wants to restart.
 	Install *Install `json:"install,omitempty"`
@@ -535,7 +538,8 @@ type Unlock struct {
 }
 
 type DiskRate struct {
-	Name     string  `json:"name"` // device path or ISO name
+	ID       string  `json:"id"`   // VMDisk.ID
+	Name     string  `json:"name"` // device path, or DiskSource.Label
 	CDROM    bool    `json:"cdrom"`
 	Size     uint64  `json:"size"`
 	ReadPS   float64 `json:"readPs"`
