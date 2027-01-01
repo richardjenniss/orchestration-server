@@ -75,6 +75,9 @@ type Server struct {
 
 	glpi glpiState
 
+	bulk  bulkState
+	waits bulkWaits
+
 	driveMu sync.Mutex // one change to the server's drives at a time
 
 	certMu sync.Mutex
@@ -90,7 +93,7 @@ func New(cfg Config) (*Server, error) {
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
 		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[int]shareUse{}},
-		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, mountISO: mountISO}
+		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, mountISO: mountISO, waits: defaultBulkWaits}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
