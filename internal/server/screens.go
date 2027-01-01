@@ -61,6 +61,7 @@ func (s *State) agentScreens(id int) bool {
 const (
 	screenVM    = "vm"
 	screenAgent = "agent"
+	screenCT    = "container" // the desktop of one
 )
 
 // screenKind is empty for a client without a picture.
@@ -68,6 +69,9 @@ func (s *Server) screenKind(st *State, id int) string {
 	if a := s.hub.get(id); a != nil {
 		if x := a.vmState(); x == proto.VMRunning || x == proto.VMPaused {
 			return screenVM
+		}
+		if a.ctDesktop() != "" {
+			return screenCT
 		}
 		return ""
 	}

@@ -270,8 +270,8 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.events.add(cl.ID, "Client connected and waiting, inventory updated", nil)
 	}
 
-	if hello.FirstBoot { // whatever VM it had ended with the restart
-		s.releaseDisks(cl.ID)
+	if hello.FirstBoot { // whatever VM and containers it had ended with the restart
+		s.releaseAll(cl.ID)
 	}
 	if hello.Fallback && hello.FirstBoot {
 		s.startFailed(cl.ID)
@@ -295,6 +295,12 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		count = fresh && !hello.Once && cl.Menu.On && bootsVM(choice)
 		if r := cl.vmOf(choice); r != nil && fresh && !count && r.Config.AutoStart {
 			go s.startVMByID(cl.ID, r.ID)
+		}
+		if fresh {
+			if count {
+				choice = "" // the menu decides that
+			}
+			go s.startContainers(cl, choice)
 		}
 	} else if mode == proto.ModeStorage {
 		go s.applySAN(cl.ID) // changes nothing when it exports them already
@@ -487,6 +493,11 @@ func (d *doneConn) Close() error {
 }
 
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
+	s.openTunnel(w, r, proto.CmdVNCOpen, func(tunnel string) any { return proto.VNCOpen{Tunnel: tunnel} })
+}
+
+// openTunnel connects a web browser with what the client opens for this command.
+func (s *Server) openTunnel(w http.ResponseWriter, r *http.Request, cmd string, data func(tunnel string) any) {
 	id, ok := s.pathClient(w, r)
 	if !ok {
 		return
@@ -513,7 +524,7 @@ func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	}()
 	cctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := conn.call(cctx, proto.CmdVNCOpen, proto.VNCOpen{Tunnel: tid}); err != nil {
+	if err := conn.call(cctx, cmd, data(tid)); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}

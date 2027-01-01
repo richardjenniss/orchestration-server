@@ -133,6 +133,7 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 		c.VM = defaultVM(c)
 	}
 	s.followProfiles(c, true)
+	s.followCTProfiles(c)
 	return reg, nil
 }
 

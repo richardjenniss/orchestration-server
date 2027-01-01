@@ -76,7 +76,11 @@ type Server struct {
 	linuxRuns linuxProgress
 	linuxGet  linuxFetch
 	virtioGet linuxFetch
-	mountISO  func(iso, dir string) error
+
+	templateGet linuxFetch // a download, or a container that is being saved
+	catalogs    templateCatalog
+	exports     sync.Map // of containers, by the key in the client's address
+	mountISO    func(iso, dir string) error
 
 	glpi glpiState
 
@@ -87,7 +91,8 @@ type Server struct {
 	checking   holds // machines that are being checked
 	healthMu   sync.Mutex
 	startMu    sync.Mutex
-	startingVM map[int]int // VMs that are about to start, by client
+	startingVM map[int]int    // VMs that are about to start, by client
+	startingCT map[string]int // the same for containers, by client and ID
 	vmShareMu  sync.Mutex
 	bulk       bulkState
 	waits      bulkWaits
@@ -117,7 +122,7 @@ func New(cfg Config) (*Server, error) {
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
 		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
-		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, mountISO: mountISO, waits: defaultBulkWaits}
+		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, startingCT: map[string]int{}, mountISO: mountISO, waits: defaultBulkWaits}
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
@@ -325,6 +330,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /agent", s.handleAgent)
 	mux.HandleFunc("GET /agent/tunnel", s.handleTunnel)
 	mux.HandleFunc("GET /agent/drivers", s.handleInstallDrivers)
+	mux.HandleFunc("PUT /agent/template/{key}", s.handleTemplateFiles)
 	mux.HandleFunc("GET /agent/clamav", s.serveDefinitions)
 	mux.HandleFunc("GET /agent/firmware/{sha}", s.serveFirmware)
 	mux.HandleFunc("GET /agent/clamav/{name}", s.serveDefinitions)

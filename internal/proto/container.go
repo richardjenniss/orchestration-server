@@ -113,3 +113,15 @@ const (
 	TermData = 0
 	TermSize = 1 // columns and rows, two bytes each
 )
+
+// RunsCT tells whether a container runs, starts or stops now.
+func (s *Status) RunsCT(id string) bool {
+	if s != nil {
+		for _, c := range s.Containers {
+			if c.ID == id && c.State != CTStopped {
+				return true
+			}
+		}
+	}
+	return false
+}

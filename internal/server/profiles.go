@@ -123,23 +123,31 @@ func (a *agentConn) vmID() (string, bool) {
 	return a.status.VM.VMID, true
 }
 
+// bootsVM tells that a choice starts the hypervisor, for a VM or a container.
 func bootsVM(choice string) bool {
-	return choice == OrchHypervisor || strings.HasPrefix(choice, choiceVM)
+	return choice == OrchHypervisor || strings.HasPrefix(choice, choiceVM) || strings.HasPrefix(choice, choiceCT)
 }
 
+// vmNICs are the network adapters of all VMs and containers.
 func (c *Client) vmNICs() []proto.VMNIC {
 	var l []proto.VMNIC
 	for _, r := range c.vms() {
 		l = append(l, r.Config.NICs...)
 	}
-	return l
+	return append(l, c.ctNICs()...)
 }
 
+// macFree checks an address for a VM, or for a container when vm is its boot choice.
 func (s *State) macFree(client int, vm, mac string) error {
 	for _, x := range s.Clients {
 		for _, r := range x.vms() {
 			if (x.ID != client || r.ID != vm) && slices.ContainsFunc(r.Config.NICs, func(n proto.VMNIC) bool { return n.MAC == mac }) {
 				return fmt.Errorf("MAC address %s is already used by the VM %s on %s", mac, r.Name, x.Name)
+			}
+		}
+		for _, r := range x.Containers {
+			if (x.ID != client || choiceCT+r.ID != vm) && slices.ContainsFunc(r.Config.NICs, func(n proto.CTNIC) bool { return n.MAC == mac }) {
+				return fmt.Errorf("MAC address %s is already used by the container %s on %s", mac, r.Name, x.Name)
 			}
 		}
 	}
@@ -756,11 +764,17 @@ func (s *State) menuFor(c *Client) proto.Menu {
 			m.Entries = append(m.Entries, proto.MenuEntry{ID: r.choice(), Name: r.Name, Hint: hint})
 		}
 	}
+	for _, x := range c.Containers {
+		m.Entries = append(m.Entries, proto.MenuEntry{ID: choiceCT + x.ID, Name: x.Name, Hint: "Linux container"})
+	}
 	if own, err := c.mainLocal(); err == nil {
 		m.Entries = append(m.Entries, proto.MenuEntry{ID: own, Name: c.choiceName(own), Hint: "restarts this computer, without a VM"})
 	}
 	m.Entries = append(m.Entries, proto.MenuEntry{ID: menuRestart, Name: "Restart this computer"}, proto.MenuEntry{ID: menuPowerOff, Name: "Turn this computer off"})
 	m.Default = c.usualVM().choice()
+	if c.ctOf(c.Orchestration) != nil {
+		m.Default = c.Orchestration
+	}
 	return m
 }
 
@@ -799,9 +813,16 @@ func (s *Server) menuPicked(id int, entry string) {
 		return
 	}
 	var err error
-	switch r := c.vmOf(entry); {
+	switch r, x := c.vmOf(entry), c.ctOf(entry); {
 	case r != nil:
 		err = s.startVMByID(id, r.ID)
+	case x != nil && s.runsCT(id, x.ID):
+		s.command(id, "Show container "+x.Name+" on the client's monitor", proto.CmdCTFront, proto.CTAction{ID: x.ID}, 20*time.Second)
+		s.sendMenu(id, false, x.Name+" is running.")
+	case x != nil:
+		if err = s.startContainer(id, x.ID); err == nil {
+			s.sendMenu(id, false, x.Name+" is running.")
+		}
 	case entry == menuRestart:
 		err = s.command(id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
 	case entry == menuPowerOff:

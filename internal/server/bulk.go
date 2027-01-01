@@ -25,6 +25,8 @@ const (
 	bulkVMStart    = "vm-start"
 	bulkVMShutdown = "vm-shutdown"
 	bulkVMStop     = "vm-stop" // like pulling the plug
+	bulkCTStart    = "ct-start"
+	bulkCTStop     = "ct-stop"
 )
 
 // choiceLocal stands for each client's own system, wherever that is.
@@ -33,7 +35,7 @@ const choiceLocal = "local"
 type bulkRequest struct {
 	Targets
 	Action  string `json:"action"`
-	Choice  string `json:"choice"`  // boot only: a choice of the boot menu, or choiceLocal
+	Choice  string `json:"choice"`  // boot: a choice of the boot menu, or choiceLocal. Containers: choiceCT and a profile
 	Every   bool   `json:"every"`   // boot only: for every start, not just the next one
 	StartVM bool   `json:"startVm"` // boot only: turn on "start the VM when the client starts"
 	Restart bool   `json:"restart"` // boot only: restart the clients now
@@ -51,6 +53,11 @@ func (r *bulkRequest) validate(st *State) error {
 	}
 	switch r.Action {
 	case bulkBoot, bulkRestart, bulkPowerOff, bulkWake, bulkVMStart, bulkVMShutdown, bulkVMStop:
+		return nil
+	case bulkCTStart, bulkCTStop:
+		if st.ctProfile(strings.TrimPrefix(r.Choice, choiceCT)) == nil {
+			return errors.New("choose a container profile")
+		}
 		return nil
 	}
 	return errors.New("unknown command")
@@ -165,10 +172,15 @@ func (s *State) bulkChoice(c *Client, r *bulkRequest) error {
 			return err
 		}
 	}
+	if id, ok := strings.CutPrefix(choice, choiceCT); ok {
+		if err := s.addCTProfile(c, id); err != nil {
+			return err
+		}
+	}
 	if err := c.checkChoice(choice); err != nil {
 		return err
 	}
-	if r.StartVM {
+	if r.StartVM && !strings.HasPrefix(choice, choiceCT) {
 		r := c.vmOf(choice)
 		if r == nil {
 			r = c.usualVM()
@@ -191,6 +203,9 @@ func (r *bulkRequest) title(st *State) string {
 			if p := st.profile(strings.TrimPrefix(r.Choice, choiceVM)); p != nil {
 				what = "the VM profile " + p.Name
 			}
+			if p := st.ctProfile(strings.TrimPrefix(r.Choice, choiceCT)); p != nil {
+				what = "the container profile " + p.Name
+			}
 		}
 		when := "the next start"
 		if r.Every {
@@ -210,6 +225,15 @@ func (r *bulkRequest) title(st *State) string {
 		return "Start VM"
 	case bulkVMShutdown:
 		return "Shut down VM"
+	case bulkCTStart, bulkCTStop:
+		name := ""
+		if p := st.ctProfile(strings.TrimPrefix(r.Choice, choiceCT)); p != nil {
+			name = " " + p.Name
+		}
+		if r.Action == bulkCTStart {
+			return "Start container" + name
+		}
+		return "Stop container" + name
 	}
 	return "Stop VM"
 }
@@ -254,6 +278,7 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 			y := *v
 			x.MoreVMs = append(x.MoreVMs, &y)
 		}
+		x.Containers = slices.Clone(c.Containers)
 		if err := st.bulkChoice(&x, r); err != nil {
 			return "", err
 		}
@@ -319,6 +344,27 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 			return "Its VM runs already", nil
 		}
 		return "Starts its VM", nil
+	case bulkCTStart, bulkCTStop:
+		if err := hypervisor(); err != nil {
+			return "", err
+		}
+		id := strings.TrimPrefix(r.Choice, choiceCT)
+		switch runs := a.ctRuns(id); {
+		case r.Action == bulkCTStart && runs:
+			return "The container runs already", nil
+		case r.Action == bulkCTStop && !runs:
+			return "The container does not run", nil
+		case r.Action == bulkCTStop:
+			return "Stops the container", nil
+		case c.container(id) == nil:
+			x := *c
+			x.Containers = slices.Clone(c.Containers)
+			if err := st.addCTProfile(&x, id); err != nil {
+				return "", err
+			}
+			return "Gets the container and starts it", nil
+		}
+		return "Starts the container", nil
 	case bulkVMShutdown, bulkVMStop:
 		if err := hypervisor(); err != nil {
 			return "", err
@@ -533,6 +579,41 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 			return err
 		}
 		step("VM started")
+		return nil
+	case bulkCTStart, bulkCTStop:
+		if err := needVM(); err != nil {
+			return err
+		}
+		ct := strings.TrimPrefix(r.Choice, choiceCT)
+		if runs := a.ctRuns(ct); runs == (r.Action == bulkCTStart) {
+			step(map[bool]string{true: "It was running already", false: "It was stopped already"}[runs])
+			return nil
+		}
+		if r.Action == bulkCTStop {
+			step("Stopping the container")
+			if err := s.stopContainer(id, ct, false); err != nil {
+				return err
+			}
+			step("Container stopped")
+			return nil
+		}
+		if c.container(ct) == nil {
+			if err := s.store.Update(func(st *State) error {
+				if c := st.client(id); c != nil {
+					return st.addCTProfile(c, ct)
+				}
+				return errors.New("it was deleted")
+			}); err != nil {
+				return err
+			}
+			s.changed()
+			s.menuChanged(id)
+		}
+		step("Starting the container")
+		if err := s.startContainer(id, ct); err != nil {
+			return err
+		}
+		step("Container started")
 		return nil
 	case bulkVMShutdown, bulkVMStop:
 		if err := needVM(); err != nil {

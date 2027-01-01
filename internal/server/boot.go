@@ -21,7 +21,8 @@ import (
 //	efi:<partition>:<file>       one entry of the UEFI boot list
 //	usb                          the USB drive that is plugged in
 //
-// or vm:<ID>, which starts the hypervisor for one of several VMs (profiles.go).
+// or vm:<ID>, which starts the hypervisor for one of several VMs (profiles.go),
+// or ct:<ID>, which does so for a container (containers.go).
 const (
 	choiceUSB   = "usb"
 	choiceDrive = "drive:"
@@ -173,6 +174,13 @@ func (c *Client) choiceName(choice string) string {
 		if e := c.bootEntry(choice); e != nil {
 			name += " " + e.Name
 		}
+	case strings.HasPrefix(choice, choiceCT):
+		name = "Linux container"
+		if x := c.ctOf(choice); x != nil {
+			name += " " + x.Name
+		} else {
+			name += ", missing"
+		}
 	case bootsVM(choice):
 		name = orchNames[OrchHypervisor]
 		if r := c.vmOf(choice); r == nil {
@@ -211,6 +219,10 @@ func (c *Client) checkChoice(choice string) error {
 	}
 	switch {
 	case choice == choiceUSB:
+	case strings.HasPrefix(choice, choiceCT):
+		if c.ctOf(choice) == nil {
+			return errors.New("that container does not exist any more")
+		}
 	case bootsVM(choice):
 		if c.vmOf(choice) == nil {
 			return errors.New("that VM does not exist any more")
@@ -264,6 +276,13 @@ func (c *Client) bootChoices() []bootChoice {
 			}
 			l = append(l, bootChoice{r.choice(), "QEMU hypervisor", r.Name, hint})
 		}
+	}
+	for _, x := range c.Containers {
+		hint := "Starts this container. Others that start with the client start too."
+		if x.Profile {
+			hint = "From a container profile."
+		}
+		l = append(l, bootChoice{choiceCT + x.ID, "Linux containers", x.Name, hint})
 	}
 	l = append(l, []bootChoice{
 		{OrchStorage, "Orchestrations", "iSCSI storage (SAN)", "Exports this client's drives to other computers. No VM can run meanwhile."},
