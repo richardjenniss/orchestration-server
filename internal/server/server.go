@@ -48,20 +48,21 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	ctx     context.Context
-	store   *Store
-	hub     *hub
-	sys     *System
-	storage *storageManager
-	events  *eventLog
-	auth    *sessions
-	shares  smbShares
-	win     winHub
-	host    *hostMonitor
-	install *progress // an installation or an update of the server itself
-	relMu   sync.Mutex
-	latest  *release
+	cfg         Config
+	ctx         context.Context
+	store       *Store
+	hub         *hub
+	sys         *System
+	storage     *storageManager
+	events      *eventLog
+	auth        *sessions
+	shares      smbShares
+	win         winHub
+	host        *hostMonitor
+	puttingBack sync.Map  // versions of root images, see startPutBack
+	install     *progress // an installation or an update of the server itself
+	relMu       sync.Mutex
+	latest      *release
 
 	applyKick chan struct{}
 	applyMu   sync.Mutex
@@ -95,9 +96,11 @@ type Server struct {
 	shots      shots
 	net        netMap
 
-	poolMu  sync.Mutex
-	pools   map[string]poolLive
-	exports kernelExports
+	usb      *usbManager
+	printers printerManager
+	poolMu   sync.Mutex
+	pools    map[string]poolLive
+	exports  kernelExports
 
 	driveMu sync.Mutex // one change to the server's drives at a time
 
@@ -152,6 +155,7 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.win.m = map[int]*winConn{}
+	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
 	s.host, s.install = newHostMonitor(sys), &progress{}
 	return s, err
 }
@@ -230,6 +234,7 @@ func (s *Server) changed() {
 	if err != nil && was != errText(err) {
 		s.events.add(0, "Write boot files", err)
 	}
+	s.usb.look()
 	select {
 	case s.applyKick <- struct{}{}:
 	default:
@@ -294,6 +299,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.keepDefinitions()
 	go s.watchHealth()
 	go s.watchNetwork()
+	go s.watchUSB()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

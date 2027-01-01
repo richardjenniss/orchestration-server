@@ -70,10 +70,10 @@ func usbDevices(dir string) []proto.Device {
 	for _, e := range ents {
 		d := filepath.Join(dir, e.Name())
 		vid, pid := readFile(d+"/idVendor"), readFile(d+"/idProduct")
-		if vid == "" || strings.HasPrefix(e.Name(), "usb") { // an interface, or the root hub of a controller
+		if vid == "" || strings.HasPrefix(e.Name(), "usb") || borrowed(d) { // an interface, the root hub of a controller, or not ours
 			continue
 		}
-		x := proto.Device{Bus: "usb", ID: e.Name(), Class: usbClasses[readFile(d+"/bDeviceClass")],
+		x := proto.Device{Bus: "usb", ID: e.Name(), Kind: vid + ":" + pid, Serial: strings.ToValidUTF8(readFile(d+"/serial"), "?"), Class: usbClasses[readFile(d+"/bDeviceClass")],
 			Name: withMaker(readFile(d+"/manufacturer"), readFile(d+"/product"))}
 		if readFile(d+"/product") == "" {
 			if n := names[vid+":"+pid]; n != "" {

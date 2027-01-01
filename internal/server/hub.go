@@ -54,6 +54,13 @@ type agentConn struct {
 	home   []byte // the remote desktop that it was told to show, see sendDesktops
 }
 
+// gone tells that the client is not connected any more.
+func (a *agentConn) gone() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed
+}
+
 type hub struct {
 	mu      sync.Mutex
 	conns   map[int]*agentConn

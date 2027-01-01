@@ -98,6 +98,16 @@ PC first. They leave out Secure Boot, BitLocker, TPM and what would stop the age
 sign-in rules (passwords of 14 characters, lockout, screen lock) are a command of their own. They are not made or checked
 by the Center for Internet Security, and are no proof of compliance.
 
+### Sharing USB devices and printers
+
+To use a USB device of one client in the VM of another, open the other client, then **Hardware**, **Add**, **USB device**,
+and choose it from the list. In a VM profile it works the same way. The VM starts without the device if it is missing, and
+gets it as soon as it is plugged in. **USB and printers** on the server shows every device and who uses it. The client with the
+device has to run our Linux, and so does the one with the VM. Webcams and sound devices usually don't work over the network.
+
+To share a printer, press **Share** beside it under **USB and printers**. **How to print** shows the address and the commands for
+Windows and Linux. The computers need the printer maker's driver. Everyone on the client network can print.
+
 ## What it does
 
 | Part | How |
@@ -113,7 +123,7 @@ by the Center for Internet Security, and are no proof of compliance.
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive, or a disk of its VM that is a file or on a SAN, to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
 | Drive restore | A backup back to a drive of the same or another client, after you confirm the drive. |
-| Schedules | Backs up the drives and VM disks of chosen clients or groups, or this server's settings, every day, week or month. Turns clients on for it and off again, checks every backup, and keeps as many as you choose. |
+| Schedules | Backs up the drives and VM disks of chosen clients or groups, the root images, or this server's settings, every day, week or month. Turns clients on for it and off again, checks every backup, and keeps as many as you choose. |
 | Virus scan | ClamAV checks the drives of clients from our Linux, where a virus can't hide, or Microsoft Defender checks them in the running Windows. At once or regularly. Infected files are reported, or put into quarantine or deleted by themselves if you choose that. |
 | Health | The server and each client are checked for known flaws in the firmware and processor, weak BIOS settings, failing drives, memory errors and heat: **Good**, **Needs attention** or **Act now**. Firmware updates from fwupd.org are shown and installed only when you press **Install**. |
 | Boot menu | What a client starts, every time or only the next time: the hypervisor, one of its own drives, an entry of its UEFI firmware, a USB drive, or iSCSI storage. If its own system can't be started, the hypervisor starts instead. |
@@ -134,7 +144,8 @@ by the Center for Internet Security, and are no proof of compliance.
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
 | Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
-| USB devices | Hand a device that is plugged into the client to the running VM, and take it back. |
+| USB devices | Give a VM a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM at a time. |
+| Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
 | VM hardware | Cores, memory, screen size from 640 x 480 to 1920 x 1080, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | Several VMs | A client can have several VMs and runs one at a time. Each has its own line in the boot menu. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
@@ -219,6 +230,8 @@ The PC where you ran sysprep starts as a new Windows the next time. Keep a copy 
 
 - **New version:** change the original VM and make a root image again, under the same name. Copies stay on their version until
   you press **Start fresh**, which deletes what was changed on that client.
+- **Backup:** a schedule of the kind **Back up the root images** keeps a checked copy of each version on another drive or a NAS. If the
+  drive with the root images is lost, press **Put back** and choose where the root image goes.
 - **New clients:** under **Root images** you can choose a VM that every new client gets and starts by itself, to replace many PCs
   quickly. This is off at first. Drives of the clients themselves are never touched.
 - All copies depend on the server and its drive. Use a fast SSD, and 10 Gbit/s for many clients. Format a drive that holds the files

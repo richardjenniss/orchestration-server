@@ -29,7 +29,7 @@ function restoreCommand(b) {
 const quote = p => /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
 const hasWindows = d => d.partitions.some(p => p.fsType === 'ntfs' || p.fsType === 'BitLocker');
 // A disk of the VM that is a file or block storage stands in the lists like a drive.
-const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: 'vm-' + d.id, model: d.label, vm: true, sizeBytes: 0, partitions: [] }));
+const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: 'vm-' + d.id, model: d.label, vm: true, live: d.live, sizeBytes: 0, partitions: [] }));
 const sourceOf = d => d.vm ? '/dev/nbd0' : quote(d.path);
 const driveLabel = d => d.vm ? d.model : `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
 const targetLabel = t => t.name + (t.drive ? ' (plugged into the client)' : '');
@@ -116,7 +116,7 @@ function saveForm(c, job, drives, refresh) {
   cmd.addEventListener('input', () => { const p = paths(); tmpls[method.value] = cmd.value.replaceAll(p.target, '{target}').replaceAll(p.source, '{source}'); });
   const whyBox = h('p', { class: 'muted' }), win = winOnly(c);
   const allow = () => {
-    const vm = pickedDrive().vm && vmBusy(c), why = vm ? '' : blocked(c, job, 'A copy of a drive that is in use would be damaged.');
+    const vm = pickedDrive().live, why = vm ? '' : blocked(c, job, 'A copy of a drive that is in use would be damaged.');
     whyBox.textContent = why || (vm ? 'The VM keeps running. The copy shows the disk as it was when the backup began, as after a power cut.' : '');
     whyBox.hidden = !whyBox.textContent;
     f.querySelector('button[type=submit]').disabled = !!why || !!job;

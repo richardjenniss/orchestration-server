@@ -14,6 +14,7 @@ import { consoleTab } from './console.js';
 import { clientHealth } from './health.js';
 import { rdpOf, rdpBusy, rdpState, rdpNotes } from './rdp.js';
 import { diskEditor, diskKind, storageIdentity, reserved } from './disks.js';
+import { usbEditor } from './usb.js';
 import { makeImage, readyImages } from './images.js';
 import { vmFields, addVM, renameVM, deleteVM, profileFrom, editProfile, profileNote } from './vms.js';
 import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
@@ -88,7 +89,7 @@ export function clientBar(c, refresh) {
 const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode' };
 
 // hardwareOf leaves out what has no effect on a running VM.
-const hardwareOf = vm => JSON.stringify({ ...vm, autoStart: null });
+const hardwareOf = vm => JSON.stringify({ ...vm, autoStart: null, usb: null });
 
 function notes(c, refresh) {
   const vm = vmOf(c), out = [];
@@ -181,7 +182,7 @@ function foundHardware(c, refresh) {
   const inVM = d => c.vms.flatMap(v => v.config.disks).some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path))), nicInVM = n => c.vms.flatMap(v => v.config.nics).some(x => x.adapter === n.mac);
   return [
     h('div', { class: 'sechead' }, h('h2', { class: 'sec' }, 'Everything found on this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), refreshButton(c, refresh)),
-    h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. The VM can use the drives and wired network adapters. The rest is listed for information.'),
+    h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. The VM can use the drives, the wired network adapters and the USB devices. The rest is listed for information.'),
     h('div', { class: 'cols' }, machinePanel(i, [['UUID', h('span', { class: 'mono' }, c.uuid || 'None')]]), processorPanel(i, [['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.']])),
     panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, driveType(d)), h('td', { class: 'num' }, bytes(d.sizeBytes)),
       h('td', {}, partitionText(d)), h('td', {}, d.bootDrive ? 'iPXE start' : inVM(d) ? 'VM' : h('span', { class: 'muted' }, 'Nothing')))), 'No drives found.')),
@@ -193,7 +194,7 @@ function foundHardware(c, refresh) {
 
 const hardware = {
   open(el, { refresh, swap }) {
-    let shown = '', inv = null, state = null, client = null, vmId = null; // these are always the latest, also while the form is being edited
+    let shown = '', inv = null, state = null, client = null, vmId = null, usb = null; // these are always the latest, also while the form is being edited
     const box = h('div'), found = h('div'), inUse = h('div');
     el.append(box, found);
     const dirty = () => box.querySelector('form')?.dataset.dirty;
@@ -205,6 +206,7 @@ const hardware = {
         vmId ??= v.id; // one that was just added is in the next update
         inUse.textContent = vm?.width && live ? `In use now: ${vm.width} x ${vm.height}` : '';
         swap(found, inv ? foundHardware(c, refresh) : null);
+        usb?.draw();
         const key = JSON.stringify([v, c.vms.map(x => x.name), c.storageKey, live, s.storages.map(t => t.name), s.connections.map(x => x.name), readyImages(s).map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
         if (key === shown || (shown && dirty())) return;
         shown = key;
@@ -219,11 +221,12 @@ const hardware = {
           live && v.config.disks.some(d => !d.cdrom) ? button('Make root image', () => makeImage(state, c, c.vms.find(x => x.id === v.id) || v, refresh), '', { title: 'For copies of its disk on many clients' }) : null,
           v.id ? button(v.profile ? 'Take off this client' : 'Delete VM', () => deleteVM(c, v, refresh, show), 'danger') : null,
           h('span', { class: 'sp' }), button('Show everything found on this client', () => found.scrollIntoView({ behavior: 'smooth' })))];
-        if (v.profile) { box.replaceChildren(...head, ...profileNote(() => state, c, v, refresh)); return; }
+        if (v.profile) { usb = usbEditor(c, () => state, () => {}, { id: v.id, config: v.config, fixed: true }); box.replaceChildren(...head, ...profileNote(() => state, c, v, refresh, usb)); return; }
         const mark = () => { frm.dataset.dirty = 1; };
-        const disks = diskEditor(c, () => state, mark, refresh, { id: v.id, config: v.config });
+        usb = usbEditor(c, () => state, mark, { id: v.id, config: v.config });
+        const disks = diskEditor(c, () => state, mark, refresh, { id: v.id, config: v.config, usb });
         const f = vmFields(v.config, {
-          disks, mark, inUse, auto: true, mac: true, identity: storageIdentity(c, refresh), maxCores: inv.threads, maxMemory: c.maxMemoryMb,
+          disks, usb, mark, inUse, auto: true, mac: true, identity: storageIdentity(c, refresh), maxCores: inv.threads, maxMemory: c.maxMemoryMb,
           coresHint: `This client has ${inv.threads} threads.`, memoryHint: `Up to ${c.maxMemoryMb} MB. The rest is kept for the hypervisor, which runs from memory.`,
           adapters: inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`]),
         });

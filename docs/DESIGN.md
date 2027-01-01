@@ -178,6 +178,42 @@ generated from the X keyboard data with `gen.py`. The text may be a password, so
 QEMU opens the device directly (`usb-host`). The drive or network adapter that the client started from, drives in
 use and hubs are refused. The hand-over ends when the VM stops or the device is pulled out.
 
+Devices can also be part of a VM's or profile's settings (`VMConfig.USB`), and they can be plugged into another client
+or into the server. A device is recognized by its maker, product and serial number. Without a serial number, the port
+tells devices of the same kind apart. Every three seconds, and after each change, the server compares what running VMs
+should have with what is plugged in and connected (`syncUSB`), and connects or disconnects the rest. So the VM starts
+without a device that is missing, and gets it when it appears. The VM that asks first keeps the device until it stops.
+After a refusal the server waits 20 seconds before the next try. A client's own device that somebody takes back in the
+console stays out until the VM's next start.
+
+### From another machine
+
+This uses USB/IP of the Linux kernel, without its tools. The agent binds the device to `usbip-host` on one client and
+opens a port of `vhci-hcd` on the other. Each kernel gets one end of a local socket pair, and the agent carries the other
+end through a tunnel that it opened to the server, which joins both. So no client opens a port, the traffic is encrypted
+between each client and the server, and only machines with a client key take part. A device on the server itself skips
+the first tunnel. On the client with the VM the device then looks like a local one, and QEMU takes it with `usb-host`.
+Drives, adapters and devices that arrive this way are left out of that client's hardware list.
+
+When a tunnel ends, the lending client binds the device to its usual driver again. `usbip-host` gives up a device that
+is pulled out, and takes it again when it returns to the same port, so the agent watches the port and releases it.
+
+Each USB request makes the round trip through the server. That suits serial ports, scanners, printers, keys and drives.
+Webcams and sound need steady timing and are likely to fail. A PC that runs its own system can neither lend nor borrow.
+
+### Shared printers
+
+A shared printer is a USB printer on a client that runs our Linux, or on the server. Each gets a port between 9100 and
+9199 at the server's address on the client network, where it behaves like a network printer with "raw" or "JetDirect"
+printing. The address stays when the printer is plugged into another machine and chosen again. The server passes the
+data on unchanged to `/dev/usb/lp…` through a tunnel, so the computer that prints needs the maker's driver. There is no
+print queue on the server: one job prints at a time, and other computers wait in their own queue. If the printer is not
+there or the connection breaks, the server closes the connection, so that the computer tries again.
+A printer that takes nothing, such as without paper, holds its job until it does.
+
+Printers that need their firmware loaded by the driver at each start, and printers that only work with the maker's own
+USB software, can't be shared this way. Give those to a VM instead.
+
 ## Windows on a client's own drive
 
 The wizard's choices are saved as they are, and `internal/unattend` makes the `autounattend.xml` from them when
@@ -428,8 +464,8 @@ is reported instead of made up for, because a late start would shut down VMs whi
 `visit.go` borrows a client and gives it back. It turns the client on, or restarts it from its own system into the
 hypervisor once nobody is signed in, waits for other jobs, and shuts the VM down properly. It never forces
 anything. What it did is kept in `Visit`, and undone in the end: off again, back into its own system, or the VM started
-again. Disks of the VM that are files or on a SAN come first, while the VM runs, and it is shut down only if drives of the
-client follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
+again. Disks of the running VM that are files or on a SAN come first, and the VM is shut down only if drives of the
+client or disks of its other VMs follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
 
 A scheduled backup is read again before it counts. The client drops the file from its memory first, so that it
 comes from the storage. VHDX and dd files are compared with the drive, and the partition
@@ -563,6 +599,11 @@ network in the clear. The kernel offers a volume only once, so a client that rea
 When the pool is full, writes fail at once and the VMs halt, instead of losing data. The server reads the use every 15 seconds,
 writes an email, and refuses new copies from 90%.
 
+**Backups.** A schedule of the kind `images` copies each finished version once, because it never changes, and only checks that
+copy later (`imagebackup.go`). The server reads the image itself: with `qemu-img` into a VHDX file, and from Ceph as a compressed
+stream. **Put back** makes a lost volume again under its old name, so the copies that build on it work again. It refuses while the
+volume is there, and gives the new one its name only when it is complete.
+
 **Deploying to many.** The wizard saves a VM profile and runs the command "deploy" on the chosen clients. It works like the
 other commands for many clients. With "new clients", a computer that the server has never seen gets the profile when it signs up.
 
@@ -674,6 +715,9 @@ the session loses every right but to look at them. The next key or click asks fo
 - While a VM has a disk on a storage of the server, its client can write to that whole storage. NFS recognizes the
   client only by its address. Keep files that matter to others, such as ISO files, on another one.
 - A VM with an adapter on the client network is on that network too.
+- Shared printers take jobs from everyone on the client network, without a password and without encryption, as network
+  printers do. Borrowed USB devices are encrypted on their way, but their data passes through the server in the clear.
+- A USB device that a VM gets from another client can attack that VM's client and the VM just like one that is plugged in there.
 - A virus scan finds what its scanner knows. It can't prove that a PC is clean.
 - The firmware check finds known flaws, weak settings and changed versions. A firmware that was manipulated well can lie about itself.
 - The password of a scheduled settings backup is stored readable in the save area, because the server needs it at night.
