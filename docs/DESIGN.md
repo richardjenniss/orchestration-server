@@ -105,6 +105,18 @@ Windows refuses to attach a VHDX file with the sparse flag. The client therefore
 `nosparse`, and writes to NTFS drives with the kernel's own driver and `disable_sparse`, because ntfs-3g sets the
 flag on growing files.
 
+### Disks of the VM
+
+A disk of the VM that is a file or on a SAN (`vm:disk0` in a request) is attached as `/dev/nbd0` with `qemu-nbd` for the
+time of a backup or restore, so the same commands and methods work (`internal/agent/diskcopy.go`). While the VM is
+off, the server reserves the disk as for a start of the VM, so that nobody else writes to it.
+
+A backup also works while the VM runs. The agent asks QEMU to keep what the VM overwrites (`blockdev-backup` with
+`sync=none` into a temporary QCOW2 file beside the backup), and reads the state of that moment from QEMU over
+NBD. It is like the disk after a power cut: file systems with a journal recover, but what programs had only in memory is missing.
+If QEMU drops that job, because the VM ended or the target is full, newer data would show through, so the backup fails. A
+whole drive of the client still needs the VM to be off.
+
 ### From Windows and back
 
 A backup or restore for a PC that runs Windows is checked right away, saved with the client (`Waiting`), and the next
@@ -357,6 +369,58 @@ uses the built-in copy (`internal/netscan/library.json.gz`) when it can't be rea
 
 `TestLive` in `internal/glpi` sends a saved record to a real GLPI server; the file says how.
 
+## Schedules
+
+`schedule.go` decides when something runs. Each time makes a `Run` with one item per client, and then one per drive.
+It is saved at every step, so a run goes on after a restart of the server: a backup that is being written continues on
+the client, and the server finds it again by the ID of the job. A time that the server missed by more than ten minutes
+is reported instead of made up for, because a late start would shut down VMs while people work.
+
+`visit.go` borrows a client and gives it back. It turns the client on, or restarts it from its own system into the
+hypervisor once nobody is signed in, waits for other jobs, and shuts the VM down properly. It never forces
+anything. What it did is kept in `Visit`, and undone in the end: off again, back into its own system, or the VM started
+again. Disks of the VM that are files or on a SAN come first, while the VM runs, and it is shut down only if drives of the
+client follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
+
+A scheduled backup is read again before it counts. The client drops the file from its memory first, so that it
+comes from the storage. VHDX and dd files are compared with the drive, and the partition
+files of partclone are compared with the checksums that were made while they were written. Only then does the server delete the oldest
+backups that the same schedule made of that drive. The description of a backup holds the schedule, the client and the drive, so
+backups made by hand are never deleted.
+
+## Virus scans
+
+Every scan is a run as above, either of a schedule or of a `Plan` that is used once. Actions on findings are runs too, because the
+drives have to be free for them.
+
+With ClamAV, the agent (`scan.go`) loads the definitions from the server into memory and starts `clamd`, which runs as an
+unprivileged user. The agent mounts each partition read-only through a read-only loop device and hands `clamd` one open file after the
+other, so the scanner never sees a drive. BitLocker drives are opened with the saved recovery key. LVM, LUKS and RAID are not
+scanned, and neither are files over 200 MB. The result says so.
+
+Quarantine is a folder on the same volume. The file is moved there and every bit is flipped, so that it can't run and other scanners leave it
+alone. Before anything is done to a file, its checksum is compared with the one from the scan. `SystemFile` decides which files a system
+may need to start. Those are only removed when the administrator asks for it.
+
+With Microsoft Defender, the Windows agent runs a built-in PowerShell command, and the server reads the findings from its output.
+
+The server keeps the definitions in its save area (`clamav`, about 300 MB). `freshclam` updates them once a day while a scan is scheduled.
+They are signed by ClamAV, and `clamd` checks that.
+
+## Firmware and hardware check
+
+- The server checks itself at each start. A client tells its BIOS and mainboard when it connects, and the server asks for
+  a check only if it has no result for them. Drives (SMART), ECC errors and temperatures are read at each start and daily.
+  **Check again** checks everything. If a client is off, its next start does.
+- The firmware part comes from `fwupdtool security`, `get-devices` and `hwids`, and the processor's flaws from the kernel.
+  The machine reports facts, and the server judges them (`judge` in `internal/server/health.go`), so a new rule or a
+  new firmware update also counts for clients that are off.
+- The server loads the list of LVFS with `fwupdtool refresh` every day, which checks its signature, and compares it with the saved
+  versions. Updates that need a certain mainboard are only offered when the machine has it.
+- An update is installed only when somebody presses **Install**. The server loads the file, compares its checksum with the
+  signed list, and the client does the same. fwupd checks the file again before it writes it.
+- A BIOS version that changed without an installation from here is reported until the next **Check again**.
+
 ## Notifications and the clock
 
 `alert` in `internal/server/mail.go` is the only way to report a problem by email. A problem has a key and is mailed once,
@@ -478,6 +542,9 @@ the session loses every right but to look at them. The next key or click asks fo
 - While a VM has a disk on a storage of the server, its client can write to that whole storage. NFS recognizes the
   client only by its address. Keep files that matter to others, such as ISO files, on another one.
 - A VM with an adapter on the client network is on that network too.
+- A virus scan finds what its scanner knows. It can't prove that a PC is clean.
+- The firmware check finds known flaws, weak settings and changed versions. A firmware that was manipulated well can lie about itself.
+- The password of a scheduled settings backup is stored readable in the save area, because the server needs it at night.
 - An administrator can run any command as root on a client, through the backup and restore commands.
 - An administrator can also run anything on a PC with the Windows agent. The saved keys in the state and in backups let
   their holder connect as such a PC, and the enrollment key lets a machine register as one. The program for other PCs

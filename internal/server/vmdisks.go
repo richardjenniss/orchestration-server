@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -464,6 +465,9 @@ func (s *Server) isStarting(id int) bool {
 // vmReport releases the disks when a client says that no VM runs.
 func (s *Server) vmReport(id int, st *proto.Status) {
 	if st.VM.State == proto.VMStopped && !s.isStarting(id) {
+		if c := s.store.Get().client(id); c != nil && c.usesVMDisk() {
+			return
+		}
 		s.releaseDisks(id)
 	}
 }
@@ -805,6 +809,57 @@ func (a *agentConn) vmRuns() bool {
 	return a.status != nil && a.status.VM.State != proto.VMStopped
 }
 
+// vmConfig is what the VM was started with, or what it will be started with.
+func (s *Server) vmConfig(c *Client) *proto.VMConfig {
+	if a := s.hub.get(c.ID); a != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.status != nil && a.status.VM.State != proto.VMStopped && a.status.VM.Config != nil {
+			return a.status.VM.Config
+		}
+	}
+	return &c.VM
+}
+
+// hasDisk is false for a file with a placeholder in its name that was never made.
+func (c *Client) hasDisk(d *proto.VMDisk) bool {
+	if !strings.Contains(d.File, "{") {
+		return true
+	}
+	f, err := c.expand(d.File)
+	return err != nil || c.made(cmp.Or(d.Storage, d.Path), f)
+}
+
+// Backups name a disk of the VM like a drive, with this in front of its ID.
+const vmDiskPrefix = "vm:"
+
+// copyable lists the disks of a VM that are not a whole drive of the client.
+func copyable(cfg *proto.VMConfig) []proto.VMDisk {
+	var out []proto.VMDisk
+	for _, d := range cfg.Disks {
+		if !d.CDROM && d.Kind != proto.DiskDrive && d.Kind != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// vmDisk finds the disk that a request names, and how to call it. Without the
+// prefix it returns nil.
+func (s *Server) vmDisk(st *State, c *Client, drive string) (*proto.VMDisk, string, error) {
+	id, ok := strings.CutPrefix(drive, vmDiskPrefix)
+	if !ok {
+		return nil, "", nil
+	}
+	cfg := s.vmConfig(c)
+	for _, d := range copyable(cfg) {
+		if d.ID == id {
+			return &d, "VM disk " + id + ": " + st.diskLabels(c, cfg)[id], nil
+		}
+	}
+	return nil, "", errors.New("the VM has no such disk any more")
+}
+
 // diskLabels names the disks of a client's VM for the web interface.
 func (s *State) diskLabels(c *Client, cfg *proto.VMConfig) map[string]string {
 	out := map[string]string{}
@@ -852,4 +907,20 @@ func mountedRW(dir string) bool {
 		}
 	}
 	return false
+}
+
+type vmDiskView struct {
+	Path  string `json:"path"` // for a backup request
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
+	out := []vmDiskView{}
+	for _, d := range copyable(s.vmConfig(c)) {
+		if _, name, err := s.vmDisk(st, c, vmDiskPrefix+d.ID); err == nil {
+			out = append(out, vmDiskView{vmDiskPrefix + d.ID, d.ID, name})
+		}
+	}
+	return out
 }

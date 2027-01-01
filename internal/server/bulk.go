@@ -488,6 +488,9 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 	if c == nil {
 		return errors.New("it was deleted")
 	}
+	if s.held(id) {
+		return errHeld
+	}
 	a, win := s.hub.get(id), s.win.get(id)
 	needVM := func() error {
 		if a == nil {

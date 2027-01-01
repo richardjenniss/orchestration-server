@@ -1,0 +1,234 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// A disk of the VM that is a file or on block storage appears as a block device
+// for the time of a backup or restore, so that these work as with a real drive.
+//
+// While the VM runs, the device shows the disk as it was at one moment: QEMU
+// puts what the VM overwrites into a file on the target first (copy before
+// write), and offers the old state over NBD. The VM doesn't notice.
+
+const (
+	snapNode   = "orch-snap"
+	snapJob    = "orch-snap-job"
+	snapExport = "orch-snap-export"
+	snapFile   = ".orchestration-snapshot.qcow2"
+)
+
+// diskDevice is a VM's disk as a block device.
+type diskDevice struct {
+	size  uint64
+	check func() error // whether what was read until now belongs together
+	close func()
+}
+
+func (d *diskDevice) Close() {
+	if d != nil && d.close != nil {
+		d.close()
+		d.close = nil
+	}
+}
+
+// attachDisk makes proto.VMDiskDevice. dir can hold what the VM overwrites meanwhile.
+func (v *vmManager) attachDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskSource, write bool, dir string) (*diskDevice, error) {
+	v.op.Lock()
+	defer v.op.Unlock()
+	if out, err := exec.Command("modprobe", "nbd", "nbds_max=2", "max_part=31").CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("the disk can't be opened: %s", strings.TrimSpace(string(out)))
+	}
+	detachNBD()
+	if q, err := v.conn(); err == nil {
+		if write {
+			return nil, errors.New("the VM is running. Shut it down first")
+		}
+		return v.snapshot(ctx, q, d, dir)
+	}
+	if s == nil {
+		return nil, errors.New("the VM was just shut down. Try again")
+	}
+	src := *s
+	src.ReadOnly, src.Create = !write, 0
+	done := func() { detachNBD(); v.closeDisks() }
+	x, err := v.openDisk(ctx, d, &src)
+	if err != nil {
+		done()
+		return nil, fmt.Errorf("%s: %w", s.Label, err)
+	}
+	delete(x.node, "node-name")
+	x.node["read-only"] = !write
+	if f, ok := x.node["file"].(obj); ok {
+		f["read-only"] = !write
+	}
+	args := slices.Clone(x.args)
+	for i := range args {
+		if args[i] == "-object" {
+			args[i] = "--object"
+		}
+	}
+	if !write {
+		args = append(args, "--read-only")
+	}
+	size, err := connectNBD(ctx, append(args, "json:"+jsonArg(x.node)))
+	if err != nil {
+		done()
+		return nil, fmt.Errorf("%s: %w", s.Label, err)
+	}
+	return &diskDevice{size: size, check: func() error { return nil }, close: done}, nil
+}
+
+func connectNBD(ctx context.Context, args []string) (uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	// The daemon keeps its output open, so it can't be a pipe that is read to the end.
+	f, err := os.CreateTemp("", "nbd-")
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	defer os.Remove(f.Name())
+	cmd := exec.CommandContext(ctx, "qemu-nbd", append([]string{"--fork", "--connect=" + proto.VMDiskDevice}, args...)...)
+	cmd.Stdout, cmd.Stderr = f, f
+	if err := cmd.Run(); err != nil {
+		why := strings.TrimSpace(strings.ReplaceAll(readFile(f.Name()), "qemu-nbd: ", ""))
+		if why == "" {
+			why = err.Error()
+		}
+		return 0, fmt.Errorf("the disk can't be opened: %s", why)
+	}
+	for range 100 {
+		if n := counter("/sys/class/block/" + filepath.Base(proto.VMDiskDevice) + "/size"); n > 0 {
+			run(ctx, "udevadm", "settle")
+			return n * 512, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return 0, errors.New("the disk can't be opened")
+}
+
+func detachNBD() {
+	name := filepath.Base(proto.VMDiskDevice)
+	if _, err := os.Stat("/sys/class/block/" + name + "/pid"); err != nil {
+		return
+	}
+	exec.Command("qemu-nbd", "--disconnect", proto.VMDiskDevice).Run()
+	for range 50 {
+		if _, err := os.Stat("/sys/class/block/" + name + "/pid"); err != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// snapshot is attachDisk for a running VM.
+func (v *vmManager) snapshot(ctx context.Context, q *qmp, d proto.VMDisk, dir string) (*diskDevice, error) {
+	v.mu.Lock()
+	have := v.cfg.Disk(d.ID)
+	same := have != nil && !have.CDROM && have.SameDisc(d) && have.Connection == d.Connection
+	v.mu.Unlock()
+	if !same {
+		return nil, errors.New("the running VM does not use this disk. It gets it at its next start")
+	}
+	size := v.diskStates(q)[d.ID].size
+	if size == 0 {
+		return nil, errors.New("the VM did not tell the size of the disk")
+	}
+	file, sock := filepath.Join(dir, snapFile), v.file("snap.sock")
+	done := func() {
+		detachNBD()
+		dropSnapshot(q)
+		os.Remove(sock)
+		os.Remove(file)
+	}
+	done() // what an earlier one left
+	if err := run(ctx, "qemu-img", "create", "-q", "-f", "qcow2", file, fmt.Sprint(size)); err != nil {
+		return nil, err
+	}
+	for _, c := range []struct {
+		cmd  string
+		args obj
+	}{
+		{"blockdev-add", obj{"driver": "qcow2", "node-name": snapNode, "file": obj{"driver": "file", "filename": file}, "backing": d.Node()}},
+		{"blockdev-backup", obj{"job-id": snapJob, "device": d.Node(), "target": snapNode, "sync": "none"}},
+		{"nbd-server-start", obj{"addr": obj{"type": "unix", "data": obj{"path": sock}}}},
+		{"block-export-add", obj{"id": snapExport, "type": "nbd", "node-name": snapNode, "name": "snap"}},
+	} {
+		if _, err := q.call(c.cmd, c.args); err != nil {
+			done()
+			return nil, fmt.Errorf("the state of the disk could not be held: %w", err)
+		}
+	}
+	n, err := connectNBD(ctx, []string{"--read-only", "--format=raw", "nbd+unix:///snap?socket=" + sock})
+	if err != nil {
+		done()
+		return nil, err
+	}
+	return &diskDevice{size: n, close: done, check: func() error {
+		// Without the job, newer data would show through.
+		if !hasBlockJob(q, snapJob) {
+			return errors.New("the VM ended, or wrote more meanwhile than the target has space for, so the copy is not complete")
+		}
+		return nil
+	}}, nil
+}
+
+func hasBlockJob(q *qmp, id string) bool {
+	var l []struct {
+		Device string `json:"device"`
+	}
+	b, err := q.call("query-block-jobs", nil)
+	if err != nil || json.Unmarshal(b, &l) != nil {
+		return false
+	}
+	for _, j := range l {
+		if j.Device == id {
+			return true
+		}
+	}
+	return false
+}
+
+func dropSnapshot(q *qmp) {
+	q.call("block-export-del", obj{"id": snapExport, "mode": "hard"})
+	q.call("nbd-server-stop", nil)
+	if _, err := q.call("block-job-cancel", obj{"device": snapJob, "force": true}); err == nil {
+		for range 100 {
+			if !hasBlockJob(q, snapJob) {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	for range 20 { // the export goes away in the background
+		if _, err := q.call("blockdev-del", obj{"node-name": snapNode}); err == nil || strings.Contains(err.Error(), "ind node") || strings.Contains(err.Error(), "not running") {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// startDiskJob starts a backup of a VM's disk, for which the VM can go on.
+func (a *Agent) startDiskJob(st proto.JobStatus, f func(context.Context, *job) error) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	if err := a.san.busy(); err != nil {
+		return err
+	}
+	if a.vm.installStatus() != nil && a.vm.installStatus().State == proto.InstallRunning {
+		return errors.New("Windows is being installed on this client")
+	}
+	return a.jobs.start(st, f)
+}

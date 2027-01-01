@@ -38,8 +38,11 @@ type Info struct {
 	Client      string    `json:"client,omitempty"`
 	Drive       string    `json:"drive,omitempty"`
 	Made        time.Time `json:"made"`
-	DriveBytes  uint64    `json:"driveBytes"`  // 0 when unknown
-	SectorBytes int       `json:"sectorBytes"` // 0 when unknown
+	Source      string    `json:"source,omitempty"`   // the drive's stable path on the client
+	ClientID    int       `json:"clientId,omitempty"` // scheduled backups only
+	Schedule    string    `json:"schedule,omitempty"` // the schedule that made it, and may delete it
+	DriveBytes  uint64    `json:"driveBytes"`         // 0 when unknown
+	SectorBytes int       `json:"sectorBytes"`        // 0 when unknown
 	Layout
 	Parts []Part `json:"parts,omitempty"` // partclone only
 }
@@ -67,6 +70,7 @@ type Part struct {
 	How    string `json:"how"`
 	File   string `json:"file,omitempty"`
 	Stream uint64 `json:"stream,omitempty"` // length of the uncompressed file
+	Sum    string `json:"sum,omitempty"`    // and its SHA-256
 	Note   string `json:"note,omitempty"`
 }
 

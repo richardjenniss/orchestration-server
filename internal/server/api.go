@@ -239,6 +239,9 @@ type clientView struct {
 	Test          *JobRecord       `json:"test"`
 	Backup        *JobRecord       `json:"backup"`
 	Restore       *JobRecord       `json:"restore"`
+	Health        *healthView      `json:"health"`
+	VMDisks       []vmDiskView     `json:"vmDisks"` // that can be backed up, besides the drives
+	Scan          *JobRecord       `json:"scan"`
 	BackupPlan    *BackupPlan      `json:"backupPlan"`
 	BackupTargets []BackupTarget   `json:"backupTargets"`
 	Windows       *winView         `json:"windows"`
@@ -321,6 +324,12 @@ type stateView struct {
 	Linux      linuxView        `json:"linux"`
 	Mail       *mailView        `json:"mail"`
 	TimeZone   string           `json:"timeZone"`
+	Schedules  []scheduleView   `json:"schedules"`
+	Runs       []*Run           `json:"runs"`
+	Findings   []*FoundFile     `json:"findings"`
+	Health     *healthView      `json:"health"` // of this server
+	LVFS       lvfsView         `json:"lvfs"`
+	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
 
 	Connections []connectionView `json:"connections"`
@@ -381,7 +390,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Groups: append([]*Group{}, st.Groups...), Connections: st.connectionViews(), Bulk: s.bulk.view()}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -406,11 +415,19 @@ func (s *Server) view() stateView {
 			cv.Status = a.status
 			a.mu.Unlock()
 			if cv.Status != nil {
-				cv.Test, cv.Backup, cv.Restore = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job)
+				cv.Test, cv.Backup, cv.Restore, cv.Scan = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job), c.Scan.live(cv.Status.Job)
 			}
+		}
+		cv.VMDisks = s.vmDiskViews(st, c)
+		cv.Health = s.healthView(c.Health, c.ID)
+		cv.Health.Job = c.FirmwareJob
+		if cv.Status != nil {
+			cv.Health.Job = c.FirmwareJob.live(cv.Status.Job)
 		}
 		v.Clients = append(v.Clients, cv)
 	}
+	v.Health, v.LVFS = s.healthView(st.HostHealth, 0), s.lvfs.view()
+	v.Health.Job = st.HostFirmware
 	for _, x := range st.Storages {
 		sv := storageView{Storage: *x, HasPassword: x.Password != "", Live: s.storage.Live(x.ID)}
 		sv.Password = ""
@@ -562,6 +579,9 @@ func (s *Server) api() http.Handler {
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
 	s.mailRoutes(mux)
+	s.scheduleRoutes(mux)
+	s.scanRoutes(mux)
+	s.healthRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {
@@ -634,6 +654,11 @@ func (s *Server) api() http.Handler {
 				}
 				if c.Deploy.active() && c.Deploy.linux() && c.Deploy.Linux.ISO.Storage == id {
 					return fmt.Errorf("Linux is being installed on %s from this storage", c.Name)
+				}
+			}
+			for _, x := range st.Schedules {
+				if x.Storage == id {
+					return fmt.Errorf("the schedule %q still uses this storage", x.Name)
 				}
 			}
 			for _, a := range st.Answers {
@@ -813,7 +838,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"unlock":   {"Type BitLocker key", proto.CmdUnlock},
 	}
 	var err error
-	if in.Action == "start" {
+	if in.Action == "start" && s.held(id) {
+		err = errHeld
+	} else if in.Action == "start" {
 		err = s.startVM(id)
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
 		err = s.windowsPower(id, in.Action == "reboot", in.Force)
@@ -887,6 +914,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 				c.Deploy.fail(errors.New("the server's settings were restored from a backup in the meantime"))
 			}
 		}
+		in.forgetRuns()
 		in.keepBitLockerKeys(st)
 		*st = *in
 		return nil
@@ -952,6 +980,9 @@ func checkBackup(s *State) error {
 		if err := s.Mail.validate(); err != nil {
 			return err
 		}
+	}
+	if err := s.checkSchedules(); err != nil {
+		return err
 	}
 	if err := s.checkConnections(); err != nil {
 		return err

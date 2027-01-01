@@ -10,10 +10,11 @@ import { backup } from './backup.js';
 import { bitLockerPanel } from './bitlocker.js';
 import { windowsKeyPanel } from './windowskey.js';
 import { consoleTab } from './console.js';
+import { clientHealth } from './health.js';
 import { diskEditor, diskKind, storageIdentity, reserved } from './disks.js';
 import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
 
-export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running') || waiting(c);
+export const jobOf = c => [c.test, c.backup, c.restore, c.scan, c.health.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 
 export function clientState(c) {
@@ -22,7 +23,7 @@ export function clientState(c) {
   if (w) return w;
   if (!c.online) return 'Offline';
   const job = jobOf(c);
-  if (job) return `${{ test: 'Testing hardware', backup: 'Backing up', restore: 'Restoring a drive' }[job.kind]}, ${Math.floor(job.percent)}%`;
+  if (job) return `${{ test: 'Testing hardware', backup: 'Backing up', restore: 'Restoring a drive', scan: 'Scanning for viruses', firmware: 'Installing firmware' }[job.kind]}, ${Math.floor(job.percent)}%`;
   if (c.mode !== 'hypervisor') return c.needsReboot ? 'Restart needed' : 'Waiting for an orchestration';
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
@@ -91,8 +92,8 @@ function notes(c, refresh) {
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
     button('Restart client', vm && vm.state !== 'stopped' ? askAct(c, 'reboot', refresh, 'Restart the client', 'The VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
-  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.` }[job.kind], ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
-    button('Show', () => { location.hash = `client/${c.id}/${job.kind === 'test' ? 'tests' : 'backup'}`; })));
+  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', firmware: 'Firmware is being installed. Don\'t turn the client off.' }[job.kind], ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
+    button('Show', () => { location.hash = job.kind === 'scan' ? 'server/virus' : `client/${c.id}/${{ test: 'tests', firmware: 'health' }[job.kind] || 'backup'}`; })));
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
   if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset, Stop and Console are off.'), button('Show targets', () => { location.hash = `client/${c.id}/san`; })));
   if (vm?.lastError) out.push(h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(vm.lastError))));
@@ -334,6 +335,6 @@ const summaryTab = {
 };
 
 export const clientTabs = [
-  { id: 'summary', name: 'Summary', ...summaryTab }, { id: 'linux', name: 'Linux', ...clientLinux }, { id: 'boot', name: 'Boot menu', ...bootMenu }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware },
+  { id: 'summary', name: 'Summary', ...summaryTab }, { id: 'linux', name: 'Linux', ...clientLinux }, { id: 'boot', name: 'Boot menu', ...bootMenu }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware }, { id: 'health', name: 'Health', ...clientHealth },
   { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'windows', name: 'Windows', ...clientWindows }, { id: 'san', name: 'iSCSI', ...sanTab }, { id: 'settings', name: 'Settings', ...settings },
 ];
