@@ -462,6 +462,8 @@ type NetRate struct {
 	// fastest one that the adapter can do. 0 means unknown.
 	SpeedMb int `json:"speedMb,omitempty"`
 	MaxMb   int `json:"maxMb,omitempty"`
+	// Main marks the adapter that leads to the orchestration server.
+	Main bool `json:"main,omitempty"`
 }
 
 // VM states.

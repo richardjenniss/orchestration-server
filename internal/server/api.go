@@ -527,6 +527,7 @@ func (s *Server) api() http.Handler {
 	s.groupRoutes(mux)
 	s.bulkRoutes(mux)
 	s.screenRoutes(mux)
+	s.networkRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)

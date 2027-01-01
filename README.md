@@ -93,6 +93,8 @@ by the Center for Internet Security, and are no proof of compliance.
 | New clients | Start the QEMU hypervisor and report their hardware. |
 | Groups | Named sets of clients, such as a classroom, made under **Clients**. A client can be in several. Wherever you choose clients, one click chooses a group. |
 | Many clients at once | Tick clients or a group under **Clients** and press **Command**: choose what they boot, such as each client's own system, for the next or every start. Or restart, shut down, turn on, start or stop the VMs. You see a summary first, then a result per client with **Retry failed**. |
+| Screens | All clients' VM screens in one window, renewed every few seconds. Filter by group, state or name, click a picture for the full console, or tick pictures and send a command. Full screen spreads them over pages that can change by themselves. PCs that run Windows directly only show their state, unless you allow pictures in a group's settings. Whoever sits at such a PC then sees a notice while you look. |
+| Network map | The switch, with a line and the Mbps to each client and to this server. Lines turn amber from 70% and red from 90%, which you can change. The clients report their own traffic, so this works with every switch. Add a switch or router over SNMP to see its ports, errors, other devices and, once you choose the port to your router, the internet traffic. |
 | Hardware list | Everything Linux finds on a client, and the Windows product key built into the PC, if it has one. It updates when a device is plugged in or pulled, and with a button. |
 | Hardware tests | Processor, memory, drives, network adapters and logged errors, each with passed or failed. Quick or thorough. Nothing is written to the drives. |
 | Drive backup | A client's drive to a USB drive, NAS or Windows share, with qemu-img (a VHDX file), partclone or dd. The command can be edited. |
@@ -124,6 +126,15 @@ by the Center for Internet Security, and are no proof of compliance.
 
 A paused VM's memory is not saved to disk. See
 [docs/DESIGN.md](docs/DESIGN.md) for how the parts fit together and its security limits.
+
+## Adding a switch to the network map
+
+Open **Network map**, press **Add switch** and enter the switch's address and how to sign in to it over SNMP. Reading is
+enough, nothing is ever changed on it. On a MikroTik, SNMP is off at first. Turn it on under **IP > SNMP**, and limit the
+community to this server's address. Then click the switch on the map and choose the **Port to the internet**.
+
+Some switches leave out what their chip moves by itself. The map compares the switch's numbers with those of the clients,
+and tells you when that happens. To try it, copy a large file between two clients while the map is open.
 
 ## Backing up and restoring drives
 

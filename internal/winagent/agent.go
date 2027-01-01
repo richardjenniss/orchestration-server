@@ -172,6 +172,7 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 	}
 	log.Printf("connected to %s as client %d (%s)", addr, w.ClientID, w.Name)
 
+	main := adapterTo(addr)
 	update := make(chan error, 1)
 	if w.SHA256 != "" && w.SHA256 != hello.SHA256 && a.exe != "" {
 		go func() {
@@ -191,6 +192,9 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 		for {
 			st := a.m.status()
 			st.Job = a.jobs.status()
+			for i := range st.NICs {
+				st.NICs[i].Main = main != "" && st.NICs[i].MAC == main
+			}
 			b, _ := json.Marshal(st)
 			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 			err := wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -253,6 +257,29 @@ func (a *Agent) sendScreen(ctx context.Context, ws *websocket.Conn, m *proto.Mes
 		res.Err = err.Error()
 	}
 	wsjson.Write(ctx, ws, res)
+}
+
+// adapterTo finds the address of the network adapter that leads to the server.
+func adapterTo(addr string) string {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(addr, "443")
+	}
+	c, err := net.Dial("udp", addr) // sends nothing
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	me, _ := c.LocalAddr().(*net.UDPAddr)
+	l, _ := net.Interfaces()
+	for _, i := range l {
+		as, _ := i.Addrs()
+		for _, a := range as {
+			if n, ok := a.(*net.IPNet); ok && me != nil && n.IP.Equal(me.IP) {
+				return i.HardwareAddr.String()
+			}
+		}
+	}
+	return ""
 }
 
 func remoteHost(addr string) string {

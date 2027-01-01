@@ -2,9 +2,10 @@ import { h, api, toast, sentence, button, form } from './ui.js';
 import { serverTabs } from './server.js';
 import { clientTabs, clientBar, clientDot } from './client.js';
 import { screensPage } from './screens.js';
+import { networkPage } from './network.js';
 
 // Pages over all clients, without tabs.
-const pages = { screens: screensPage };
+const pages = { screens: screensPage, 'network-map': networkPage };
 
 const app = document.getElementById('app');
 let state = null, view = null, shell = null, timer = 0;
