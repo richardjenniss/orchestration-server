@@ -38,7 +38,7 @@ export function updatePanel(s, refresh) {
     try { const n = await api('POST', '/server/update-check'); toast(n.newer ? `${n.version} is available` : `${s.host.version} is up to date`); } catch (y) { toast(y.message, true); }
     b.disabled = false; refresh();
   }, '', { disabled: busy, ...k('look') });
-  const facts = list([['This version', s.host.version], ['Runs from', x.installed ? 'The local drive' : 'A USB drive or disc'], x.previous && ['Version before', x.previous],
+  const facts = list([['This version', s.host.version], ['Runs from', x.installed ? 'The local drive' : 'A USB drive or disc'], x.previous && !x.trying && ['Version before', x.previous],
     r && ['Newest release', h('span', {}, `${r.version}${r.newer ? ', newer than this one' : ''} `, button('Show description', () => notesDialog(r), '', k('notes')))]]);
   if (!x.installed) {
     return panel('Version', h('div', { class: 'in' }, facts, h('p', { class: 'muted', style: 'margin-bottom:0' }, 'To update, write the new ISO file to the USB drive. The settings stay. If you install the server on a local drive, you can update it here. To install it, choose "Install on a local drive" in the menu on the server\'s own screen.')), look);
@@ -51,9 +51,9 @@ export function updatePanel(s, refresh) {
     h('div', { class: 'actions' }, r?.newer && !busy ? button(`Download ${r.version} (${bytes(r.size)})`, post('update-download', refresh), 'primary', k('get')) : null,
       button('Upload an ISO file', () => uploadISO(refresh), '', { disabled: busy || x.trying, ...k('upload') }),
       busy ? button('Cancel', post('update-cancel', refresh), '', k('cancel')) : null,
-      x.previous && !busy && !x.pending ? button(`Go back to ${x.previous}`, async () => {
+      x.previous && !busy && !x.pending && !x.trying ? button(`Go back to ${x.previous}`, async () => {
         if (await confirmBox('Go back to the version before', `The next start uses ${x.previous}. Settings that only ${s.host.version} knows can get lost, so download a backup first.`, 'Go back')) post('update-back', refresh, 'Restart the server to go back')();
-      }, '', { disabled: x.trying, ...k('back') }) : null)), look);
+      }, '', k('back')) : null)), look);
 }
 
 export function screenPanel(s, refresh) {

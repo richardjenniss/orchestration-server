@@ -17,8 +17,8 @@ const (
 	guiStarted = "/run/orch-gui-started"
 )
 
-// fromServer tells whether a request comes from that browser.
-func fromServer(r *http.Request) bool {
+// onServer tells whether a request comes from that browser.
+func onServer(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	return err == nil && net.ParseIP(host).IsLoopback()
 }
@@ -40,7 +40,7 @@ func viewOnly(r *http.Request) bool {
 	return false
 }
 
-func (s *Server) screenRoutes(mux *http.ServeMux) {
+func (s *Server) guiRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
 	mux.HandleFunc("POST /api/session/view-only", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie(sessionCookie); err == nil {
@@ -65,7 +65,7 @@ func (s *Server) screenRoutes(mux *http.ServeMux) {
 // closeScreen goes back to the text menu. It needs no password, because
 // whoever is at the server can get there with Ctrl+Alt+F1 too.
 func (s *Server) closeScreen(w http.ResponseWriter, r *http.Request) {
-	if !fromServer(r) {
+	if !onServer(r) {
 		http.NotFound(w, r)
 		return
 	}

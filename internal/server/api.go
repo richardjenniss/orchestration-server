@@ -54,7 +54,7 @@ const (
 type sessions struct {
 	mu    sync.Mutex
 	m     map[string]time.Time
-	view  map[string]bool // those that may only look, see screen.go
+	view  map[string]bool // those that may only look, see ownscreen.go
 	fails int
 	until time.Time
 }
@@ -441,7 +441,7 @@ func (s *Server) api() http.Handler {
 	ok := map[string]bool{"ok": true}
 
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != "", "onServer": fromServer(r)})
+		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != "", "onServer": onServer(r)})
 	})
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/server/close-screen", s.closeScreen)
@@ -544,7 +544,6 @@ func (s *Server) api() http.Handler {
 	s.glpiRoutes(mux)
 	s.groupRoutes(mux)
 	s.bulkRoutes(mux)
-	s.screenRoutes(mux)
 	s.networkRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
@@ -642,6 +641,7 @@ func (s *Server) api() http.Handler {
 	s.hostRoutes(mux)
 	s.installRoutes(mux)
 	s.updateRoutes(mux)
+	s.guiRoutes(mux)
 	s.screenRoutes(mux)
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
