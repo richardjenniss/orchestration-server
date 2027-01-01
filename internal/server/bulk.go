@@ -33,7 +33,7 @@ const choiceLocal = "local"
 type bulkRequest struct {
 	Targets
 	Action  string `json:"action"`
-	Choice  string `json:"choice"`  // boot only: a choice of the boot menu, or choiceLocal
+	Choice  string `json:"choice"`  // for boot a choice of the boot menu or choiceLocal, for vm-start a VM profile or "" for the usual VM
 	Every   bool   `json:"every"`   // boot only: for every start, not just the next one
 	StartVM bool   `json:"startVm"` // boot only: turn on "start the VM when the client starts"
 	Restart bool   `json:"restart"` // boot only: restart the clients now
@@ -49,6 +49,9 @@ func (r *bulkRequest) validate(st *State) error {
 	if r.Gap < 0 || r.Gap > 600 {
 		return errors.New("the time between two clients must be between 0 and 600 seconds")
 	}
+	if r.Action == bulkVMStart && r.Choice != "" && st.profile(strings.TrimPrefix(r.Choice, choiceVM)) == nil {
+		return errors.New("that VM profile does not exist any more")
+	}
 	switch r.Action {
 	case bulkBoot, bulkRestart, bulkPowerOff, bulkWake, bulkVMStart, bulkVMShutdown, bulkVMStop:
 		return nil
@@ -57,9 +60,9 @@ func (r *bulkRequest) validate(st *State) error {
 }
 
 // bulkWaits are the limits for what a client may take.
-type bulkWaits struct{ shutdown, start, off, fallback, poll time.Duration }
+type bulkWaits struct{ shutdown, start, off, fallback, vm, poll time.Duration }
 
-var defaultBulkWaits = bulkWaits{shutdown: 3 * time.Minute, start: 15 * time.Minute, off: 10 * time.Minute, fallback: 90 * time.Second, poll: time.Second}
+var defaultBulkWaits = bulkWaits{shutdown: 3 * time.Minute, start: 15 * time.Minute, off: 10 * time.Minute, fallback: 90 * time.Second, vm: 150 * time.Second, poll: time.Second}
 
 // bulkRun is one command and what became of it on each client.
 type bulkRun struct {
@@ -207,6 +210,9 @@ func (r *bulkRequest) title(st *State) string {
 	case bulkWake:
 		return "Turn on"
 	case bulkVMStart:
+		if p := st.profile(strings.TrimPrefix(r.Choice, choiceVM)); p != nil {
+			return "Start the VM profile " + p.Name
+		}
 		return "Start VM"
 	case bulkVMShutdown:
 		return "Shut down VM"
@@ -315,10 +321,25 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 		if err := hypervisor(); err != nil {
 			return "", err
 		}
+		if err := a.occupied(); err != nil {
+			return "", err
+		}
+		what := "Starts its VM"
+		if id, ok := strings.CutPrefix(r.Choice, choiceVM); ok {
+			x := *c // what is added here goes nowhere
+			x.MoreVMs = slices.Clone(c.MoreVMs)
+			if _, err := st.addProfile(&x, id); err != nil {
+				return "", err
+			}
+			what = "Starts " + x.vm(id).Name
+			if now, runs := a.vmID(); runs && now != id {
+				return what + ", the VM that runs now shuts down first", nil
+			}
+		}
 		if vm {
 			return "Its VM runs already", nil
 		}
-		return "Starts its VM", nil
+		return what, nil
 	case bulkVMShutdown, bulkVMStop:
 		if err := hypervisor(); err != nil {
 			return "", err
@@ -524,12 +545,38 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 		if err := needVM(); err != nil {
 			return err
 		}
-		if x := a.vmState(); x == proto.VMRunning || x == proto.VMPaused {
+		vm := c.usualVM().ID
+		now, runs := a.vmID()
+		if p, ok := strings.CutPrefix(r.Choice, choiceVM); ok {
+			if c.vm(p) == nil {
+				err := s.store.Update(func(st *State) error {
+					c := st.client(id)
+					if c == nil {
+						return errors.New("it was deleted")
+					}
+					_, err := st.addProfile(c, p)
+					return err
+				})
+				if err != nil {
+					return err
+				}
+				s.changed()
+				s.menuChanged(id)
+			}
+			vm = p
+			if runs && now != vm {
+				if err := s.vmDown(ctx, id, r.Force, step); err != nil {
+					return err
+				}
+				runs = false
+			}
+		}
+		if runs {
 			step("It was running already")
 			return nil
 		}
 		step("Starting the VM")
-		if err := s.startVM(id); err != nil {
+		if err := s.startVMByID(id, vm); err != nil {
 			return err
 		}
 		step("VM started")
@@ -597,7 +644,37 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 	} else {
 		return errors.New("it is not connected")
 	}
-	return s.awaitStart(ctx, id, began, want, a == nil && win == nil, step)
+	if err := s.awaitStart(ctx, id, began, want, a == nil && win == nil, step); err != nil {
+		return err
+	}
+	if vm := c.vmOf(want); r.Action == bulkBoot && r.StartVM && vm != nil {
+		return s.awaitVM(ctx, c, vm, step)
+	}
+	return nil
+}
+
+// awaitVM waits for the VM that the client starts by itself after its start.
+func (s *Server) awaitVM(ctx context.Context, c *Client, vm *vmRef, step func(string)) error {
+	step("Starting the VM " + vm.Name)
+	limit := s.waits.vm
+	if c.Menu.On {
+		limit += time.Duration(c.Menu.Seconds) * time.Second // it counts down first
+	}
+	ok, err := s.until(ctx, limit, func() bool {
+		a := s.hub.get(c.ID)
+		if a == nil {
+			return false
+		}
+		id, runs := a.vmID()
+		return runs && id == vm.ID
+	})
+	if err == nil && !ok {
+		err = fmt.Errorf("it runs the QEMU hypervisor, but the VM %s did not start. The task list below says why", vm.Name)
+	}
+	if err == nil {
+		step("Runs the VM " + vm.Name)
+	}
+	return err
 }
 
 // leave makes a client restart or turn off.

@@ -18,7 +18,7 @@ func (p *fakePC) vm(state string) {
 
 func bulkServer(t *testing.T) (*Server, string) {
 	s, ts := testServer(t)
-	s.waits = bulkWaits{shutdown: 200 * time.Millisecond, start: 3 * time.Second, off: 3 * time.Second, fallback: 50 * time.Millisecond, poll: 10 * time.Millisecond}
+	s.waits = bulkWaits{shutdown: 200 * time.Millisecond, start: 3 * time.Second, off: 3 * time.Second, fallback: 50 * time.Millisecond, vm: 200 * time.Millisecond, poll: 10 * time.Millisecond}
 	s.store.Update(func(st *State) error { reg(t, st, hello(uuidA, proto.ModeHypervisor, macA), ""); return nil })
 	return s, ts.URL
 }

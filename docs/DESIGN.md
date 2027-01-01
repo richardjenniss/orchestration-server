@@ -356,7 +356,10 @@ client goes its own way, a few seconds after the one before it, and gets its own
   administrator allowed to stop it. Installations, tests, backups, restores and iSCSI connections are never interrupted.
 - People who are signed in to a PC with an agent get the usual minute.
 - "Done" means that the client was seen again: it connected, or it asked this server for the start of its own system and did not
-  come back as the hypervisor within 90 seconds. Without a sign of life for 15 minutes it counts as failed.
+  come back as the hypervisor within 90 seconds. Without a sign of life for 15 minutes it counts as failed. When the command
+  also starts a VM, "done" means that this VM runs.
+- **Start VM** starts the usual VM of each client, or that of a VM profile. That needs no restart and leaves the boot choice
+  alone. Clients without the profile get it, and another VM that runs shuts down first.
 - "Its own system" is the client's main local drive. That is set in its boot menu, or found: what it starts anyway, what was
   installed from here, or the only drive with a system.
 - The list of commands is kept in memory. A restart of the server ends a command between two clients.
