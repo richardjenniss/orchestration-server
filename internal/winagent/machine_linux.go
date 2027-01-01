@@ -29,6 +29,8 @@ type linuxPC struct {
 	dir string
 	net *netrate.Reader
 
+	sourcesAt time.Time // when apt read its sources. Only the running job uses it
+
 	mu         sync.Mutex
 	idle, busy uint64 // of the last measurement
 }
@@ -98,7 +100,7 @@ func (l *linuxPC) status() proto.WinStatus {
 	st.MemUsed = st.MemTotal - min(st.MemTotal, mem["MemAvailable"])
 	st.NICs = l.net.Read()
 	_, err := os.Stat("/run/reboot-required")
-	st.RestartNeeded = err == nil
+	st.RestartNeeded = err == nil || newKernel("/boot", readTrim("/proc/sys/kernel/osrelease"), time.Now().Add(-time.Duration(st.UptimeSec)*time.Second))
 	return st
 }
 
@@ -145,12 +147,20 @@ func loggedIn(proc string) []string {
 	return out
 }
 
+const powerUnit = "orch-power" // the timer for a planned restart
+
 func (l *linuxPC) power(restart bool, delay time.Duration, why string) error {
 	kind, verb := "--poweroff", "poweroff"
 	if restart {
 		kind, verb = "--reboot", "reboot"
 	}
-	exec.Command("shutdown", "-c").Run() // one that was planned earlier gives way
+	// One that was planned earlier gives way.
+	exec.Command("systemctl", "stop", powerUnit+".timer").Run()
+	_, err := os.Stat("/run/dbus/system_bus_socket")
+	bus := err == nil
+	if bus {
+		exec.Command("shutdown", "-c").Run()
+	}
 	if delay < time.Minute {
 		// The answer reaches the server first.
 		time.AfterFunc(delay, func() {
@@ -160,14 +170,19 @@ func (l *linuxPC) power(restart bool, delay time.Duration, why string) error {
 		})
 		return nil
 	}
-	out, err := exec.Command("shutdown", kind, "+"+strconv.Itoa(int(delay.Minutes())), why).CombinedOutput()
+	cmd := exec.Command("shutdown", kind, "+"+strconv.Itoa(int(delay.Minutes())), why) // also tells the people who are signed in
+	if !bus {
+		// On a small Linux without D-Bus, shutdown does not wait at all.
+		cmd = exec.Command("systemd-run", "--quiet", "--unit="+powerUnit, "--on-active="+strconv.Itoa(int(delay.Seconds())), "--timer-property=AccuracySec=1s", "systemctl", verb)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-// The server asks Linux only for commands, so the rest of machine has no use here.
+// The rest of machine is for Windows. Packages and updates are in apt_linux.go.
 func (l *linuxPC) build() int { return 0 }
 func (l *linuxPC) runLine(context.Context, func(string), string, string) (int, error) {
 	return 0, errors.New("this agent can't install files")

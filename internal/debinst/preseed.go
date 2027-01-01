@@ -1,10 +1,12 @@
 package debinst
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -19,6 +21,8 @@ type Options struct {
 	Hostname     string
 	Domain       string
 	DNS          []string // as DHCP hands them out
+	Address      string   // fixed, such as 10.77.0.20/24. Empty for DHCP
+	Gateway      string   // with a fixed address, optional
 	User         string
 	PasswordHash string // for /etc/shadow
 	GrubPassword string // the installer's own script needs it readable
@@ -111,6 +115,14 @@ func (o *Options) check() error {
 	if len(o.DNS) == 0 {
 		return errors.New("the address of a name server is missing")
 	}
+	if o.Address != "" {
+		if p, err := netip.ParsePrefix(o.Address); err != nil || !p.Addr().Is4() {
+			return errors.New("the fixed address is not valid")
+		}
+		if _, err := netip.ParseAddr(o.Gateway); o.Gateway != "" && err != nil {
+			return errors.New("the address of the router is not valid")
+		}
+	}
 	return nil
 }
 
@@ -146,6 +158,14 @@ func preseed(disc string, o *Options) (string, error) {
 		{"cdrom-detect/hybrid", "boolean", "true"},
 		{"preseed/early_command", "string", "sh /orch/early.sh"},
 		{"preseed/late_command", "string", "sh /orch/late.sh"},
+	}
+	if o.Address != "" {
+		p := netip.MustParsePrefix(o.Address)
+		ours = append(ours, answer{"netcfg/disable_autoconfig", "boolean", "true"},
+			answer{"netcfg/get_ipaddress", "string", p.Addr().String()},
+			answer{"netcfg/get_netmask", "string", net.IP(net.CIDRMask(p.Bits(), 32)).String()},
+			answer{"netcfg/get_gateway", "string", cmp.Or(o.Gateway, "none")},
+			answer{"netcfg/confirm_static", "boolean", "true"})
 	}
 	var b strings.Builder
 	// An answer can go over several lines, each but the last ending in \.

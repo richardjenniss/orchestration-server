@@ -4,6 +4,8 @@ import { chart } from './chart.js';
 import { bootNotes } from './boot.js';
 import { pickFile } from './storage.js';
 import { groupButtons } from './groups.js';
+import { installsPanel } from './deploy.js';
+import { editShell, words } from './linux.js';
 
 export const osOf = c => c.windows?.linux ? 'Linux' : 'Windows';
 const page = c => `client/${c.id}/system`; // where its agent is shown
@@ -12,14 +14,14 @@ const go = to => () => { location.hash = to; };
 // winOnly: the machine itself runs Windows, or Linux with our agent, and not in the client's VM.
 export const winOnly = c => !c.online && !!c.windows?.online;
 const openJob = c => c.windows?.jobs.find(j => j.state === 'running');
-const doing = { software: 'Installing software', updates: 'Windows updates', command: 'Running a command' };
+const doing = { software: 'Installing software', updates: 'Installing updates', command: 'Running a command' };
 export const usersOf = c => c.windows?.status?.users || [];
 
 export function windowsState(c) {
   if (!winOnly(c)) return null;
   if (c.deploy?.stage === 'starting' || c.windows.status?.setup) return `${osOf(c)} is finishing its setup`;
   const j = openJob(c);
-  if (!j && c.deploy?.stage === 'finishing') return 'Windows gets its updates and software';
+  if (!j && c.deploy?.stage === 'finishing') return `${osOf(c)} gets its updates and software`;
   return j ? doing[j.kind] : `${osOf(c)} running`;
 }
 
@@ -38,8 +40,8 @@ export const windowsBar = (c, refresh) => [
 
 // ---- dialogs ----
 
-const offlineNote = s => s.settings.router ? null
-  : h('div', { class: 'note warn' }, h('span', {}, 'No router is set, so the clients have no internet. winget packages and Windows updates are downloaded from the internet. Files from a storage work without it.'), button('Set a router', e => { e.target.closest('dialog')?.close(); location.hash = 'server/network'; }));
+const offlineNote = (s, linux) => s.settings.router ? null
+  : h('div', { class: 'note warn' }, h('span', {}, linux ? 'No router is set, so the clients have no internet. Packages and updates are downloaded from it, unless the PCs use a package source on this network.' : 'No router is set, so the clients have no internet. winget packages and Windows updates are downloaded from the internet. Files from a storage work without it.'), button('Set a router', e => { e.target.closest('dialog')?.close(); location.hash = 'server/network'; }));
 
 const withAgent = (s, linux) => s.clients.filter(c => c.windows && !!c.windows.linux === !!linux);
 
@@ -79,16 +81,16 @@ export function installDialog(s, chosen, refresh, preset = {}) {
     'Install', [button('Cancel', () => d.close())])]);
 }
 
-export function updatesDialog(s, chosen, refresh) {
-  const pick = clientPicker(s, chosen);
+export function updatesDialog(s, chosen, refresh, linux = false) {
+  const pick = clientPicker(s, chosen, linux);
   const optional = check('Optional updates', false), drivers = check('Drivers', false);
   const restart = select('auto', [['auto', 'Restart if nobody is signed in, otherwise wait for me'], ['always', 'Restart, with one minute\'s warning'], ['at', 'Restart at this time'], ['wait', 'Don\'t restart, wait for me']]);
   const at = h('input', { type: 'time', value: '03:00', 'aria-label': 'Time', style: 'max-width:140px;margin-top:6px' });
   const sync = () => { at.style.display = restart.value === 'at' ? '' : 'none'; };
   restart.addEventListener('change', sync); sync();
-  const body = checkOnly => ({ clients: pick.ids(), kind: 'updates', updates: { checkOnly, optional: optional.input.checked, drivers: drivers.input.checked, restart: restart.value, at: at.value } });
+  const body = checkOnly => ({ linux, clients: pick.ids(), kind: 'updates', updates: { checkOnly, optional: optional.input.checked, drivers: drivers.input.checked, restart: restart.value, at: at.value } });
   const only = button('Only look', async () => { try { await send(body(true), d, refresh); } catch (e) { toast(e.message, true); } });
-  const d = modal('Windows updates', [offlineNote(s), form([field('Also install', h('div', {}, optional, drivers)),
+  const d = modal(linux ? 'Updates' : 'Windows updates', [offlineNote(s, linux), form([linux ? h('p', { style: 'margin-top:0' }, 'Installs all updates of the packages on the PC, with apt. Nothing is removed.') : field('Also install', h('div', {}, optional, drivers)),
     field('If a restart is needed', h('div', {}, restart, at), 'The time is by the PC\'s own clock. After a restart by itself, the PC looks for more updates until there are none.'), field('On', pick.box)],
   () => send(body(false), d, refresh), 'Install updates', [button('Cancel', () => d.close()), only])]);
 }
@@ -141,13 +143,33 @@ export function commandDialog(s, chosen, refresh, preset) {
     'Run', [button('Cancel', () => d.close()), keep]));
 }
 
-// Commands for Linux are typed each time. The saved ones are PowerShell.
-export function shellDialog(s, chosen, refresh) {
+// packagesDialog installs Debian packages. list is one to start with.
+export function packagesDialog(s, chosen, refresh, list) {
+  const pick = clientPicker(s, chosen, true), lists = s.linux.software.lists;
+  const what = select(list || '', [...lists.map(l => [l.id, `Package list ${l.name}`]), ['', 'These packages']]), names = h('div', { class: 'hint' });
+  if (!list) what.value = '';
+  const typed = h('textarea', { rows: 3, class: 'mono', spellcheck: 'false', placeholder: 'htop vim' }), row = field('Packages', typed, 'Names of packages for apt, with spaces between them. Saved lists are under Linux, Software.');
+  const sync = () => { row.style.display = what.value ? 'none' : ''; typed.required = !what.value; names.textContent = lists.find(l => l.id === what.value)?.packages.join(' ') || ''; };
+  what.addEventListener('change', sync); sync();
+  const d = modal('Install packages', [offlineNote(s, true), form([lists.length ? field('Install', h('div', {}, what, names)) : null, row, field('On', pick.box)],
+    () => send({ linux: true, clients: pick.ids(), kind: 'software', list: what.value, packages: what.value ? [] : words(typed.value) }, d, refresh), 'Install', [button('Cancel', () => d.close())])]);
+}
+
+// shellDialog runs a command on Linux. preset is a saved one to start with.
+export function shellDialog(s, chosen, refresh, preset) {
+  const saved = s.linux.software.commands, which = select(preset?.id || '', [['', 'New command'], ...saved.map(c => [c.id, c.name])]);
   const pick = clientPicker(s, chosen, true), minutes = number(60, { min: 1, max: 1440 });
   const script = h('textarea', { rows: 8, spellcheck: 'false', required: true, class: 'mono', placeholder: 'systemctl --failed' });
-  const d = modal('Run a command', form([field('Shell script', script, 'Runs in bash as root, so it can change everything on the computer. It can\'t ask questions.'),
+  const load = () => { script.value = saved.find(c => c.id === which.value)?.script || ''; };
+  which.addEventListener('change', load); load();
+  const keep = button('Save command', () => {
+    if (!script.value.trim()) return toast('the command is empty', true);
+    const cur = saved.find(c => c.id === which.value);
+    editShell(s, cur ? { ...cur, script: script.value } : { name: '', script: script.value }, refresh);
+  });
+  const d = modal('Run a command', form([saved.length ? field('Command', which) : null, field('Shell script', script, 'Runs in bash as root, so it can change everything on the computer. It can\'t ask questions.'),
     field('Time limit (minutes)', minutes, 'The command is stopped after this time.'), field('On', pick.box)],
-  () => send({ linux: true, clients: pick.ids(), kind: 'command', script: script.value, minutes: Number(minutes.value) }, d, refresh), 'Run', [button('Cancel', () => d.close())]));
+  () => send({ linux: true, clients: pick.ids(), kind: 'command', script: script.value, minutes: Number(minutes.value), name: saved.find(c => c.id === which.value && c.script === script.value)?.name || '' }, d, refresh), 'Run', [button('Cancel', () => d.close()), keep]));
 }
 
 // ---- the server's pages ----
@@ -248,13 +270,22 @@ function editCommand(c, refresh) {
   }, 'Save', [button('Cancel', () => d.close())]));
 }
 
-async function agentDialog() {
+export async function setupDialog(linux) {
   let info;
-  try { info = await api('GET', '/windows/agent'); } catch (e) { return toast(e.message, true); }
+  try { info = await api('GET', linux ? '/linux/agent' : '/windows/agent'); } catch (e) { return toast(e.message, true); }
   const cmd = h('pre', { class: 'out', tabindex: 0 }, info.command);
   const copy = button('Copy command', async () => {
     try { await navigator.clipboard.writeText(info.command); toast('Copied'); } catch { getSelection().selectAllChildren(cmd); toast('Press Ctrl+C to copy the marked text'); }
   }, 'primary');
+  if (linux) {
+    const d = modal('Set up the agent on a Linux PC', [
+      h('p', { style: 'margin-top:0' }, 'Linux that this server installs already has the agent. For another PC or VM on the client network, sign in to it with an account that may use ', h('b', {}, 'sudo'), ' and run this:'), cmd,
+      h('div', { class: 'actions', style: 'justify-content:flex-start' }, copy),
+      h('p', {}, 'It needs a 64-bit Linux for Intel or AMD with systemd. Updates and packages from here need one with apt, such as Debian or Ubuntu. Commands work on all of them.'),
+      h('p', { class: 'muted' }, 'The PC then appears in the list of clients. The agent lets this server run anything on that PC. To remove it there, run ', h('span', { class: 'mono' }, 'sudo orch-linux-agent uninstall'), '.'),
+      h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+    return;
+  }
   const d = modal('Set up the agent on a Windows PC', [
     h('p', { style: 'margin-top:0' }, 'Windows that this server installs already has the agent. For another PC on the client network, open ', h('b', {}, 'PowerShell as administrator'), ' on it and run this:'), cmd,
     h('div', { class: 'actions', style: 'justify-content:flex-start' }, copy),
@@ -275,12 +306,12 @@ export const windowsPCsPage = {
       update(s) {
         last = s;
         const pcs = withAgent(s), any = !pcs.length;
-        swap(el, pcs.length ? offlineNote(s) : null,
+        swap(el, pcs.length ? offlineNote(s) : null, installsPanel(s, false, refresh),
           panel('Windows PCs', table(['Client', 'Windows', 'Signed in', 'Last job', ''], pcs.map(c => h('tr', {},
             h('td', {}, h('a', { href: `#client/${c.id}/system` }, `${c.id} (${c.name})`)), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (c.windows.online ? 'run' : '') }), c.windows.online ? c.windows.os : 'Offline')),
             h('td', {}, usersOf(c).join(', ')), h('td', {}, c.windows.jobs[0] ? [h('div', {}, c.windows.jobs[0].name), jobCell(c.windows.jobs[0])] : ''),
             row(button('Show', go(page(c)))))), 'No PC has the agent yet. Windows that this server installs gets it by itself.'),
-          button('Set up another PC', agentDialog), button('Windows updates', () => updatesDialog(last, [], refresh), '', { disabled: any }), button('Run command', () => commandDialog(last, [], refresh), '', { disabled: any }), button('Install software', () => installDialog(last, [], refresh), 'primary', { disabled: any })));
+          button('Set up another PC', () => setupDialog(false)), button('Windows updates', () => updatesDialog(last, [], refresh), '', { disabled: any }), button('Run command', () => commandDialog(last, [], refresh), '', { disabled: any }), button('Install software', () => installDialog(last, [], refresh), 'primary', { disabled: any })));
       },
     };
   },
@@ -342,7 +373,7 @@ function jobDialog(c, id, refresh) {
       box.replaceChildren(...[h('h3', {}, r.name), h('p', {}, jobCell({ state: s.state, step: s.step, error: s.error, afterStart: r.afterStart })),
         s.state === 'running' && items.length && !r.job.settings ? meter(r.job.kind === 'updates' ? 'Updates' : 'Packages', `${done} of ${items.length}`, done / items.length) : null,
         s.restart ? h('p', {}, { started: 'The PC restarted to finish.', needed: 'The PC still needs a restart to finish.', scheduled: `The PC restarts at ${r.job.updates?.at}.` }[s.restart]) : null,
-        r.job.kind === 'updates' && s.state === 'passed' && !items.length ? h('p', {}, 'No updates were found. Windows is up to date.') : null,
+        r.job.kind === 'updates' && s.state === 'passed' && !items.length ? h('p', {}, `No updates were found. ${osOf(c)} is up to date.`) : null,
         r.job.settings && items.length ? settingsList(items, r.job.checkOnly) : items.length ? h('ul', { class: 'items' }, items.map(i => {
           const out = i.output ? h('details', { open: openOut.has(i.id) }, h('summary', {}, 'Output'), h('pre', { class: 'out' }, i.output)) : null;
           out?.addEventListener('toggle', () => { out.open ? openOut.add(i.id) : openOut.delete(i.id); });
@@ -372,7 +403,7 @@ export function agentPanels(s, c, refresh) {
   const os = osOf(c);
   return [st?.restartNeeded && w.online ? h('div', { class: 'note warn' }, h('span', {}, `${os} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary', { 'data-k': 'win-note' })) : null,
     panel(`${os} ${w.online && c.online ? 'in the VM' : 'on this PC'}`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`]])),
-      w.linux ? b('Run command', shellDialog, 'primary') : [b('Windows updates', updatesDialog), b('Run command', commandDialog), b('Install software', installDialog, 'primary')]),
+      w.linux ? [b('Updates', (x, ids, r) => updatesDialog(x, ids, r, true)), b('Run command', shellDialog), b('Install packages', packagesDialog, 'primary')] : [b('Windows updates', updatesDialog), b('Run command', commandDialog), b('Install software', installDialog, 'primary')]),
     panel('Jobs', table(['Job', 'Result', 'Requested', ''], w.jobs.map(j => h('tr', {}, h('td', {}, j.name), h('td', {}, jobCell(j)), h('td', { class: 'num' }, when(j.created)),
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];
 }

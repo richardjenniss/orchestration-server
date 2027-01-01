@@ -363,6 +363,11 @@ func (s *Server) leaseRoutes(mux *http.ServeMux) {
 			if slices.ContainsFunc(st.Reservations, func(x *Reservation) bool { return x.Address == in.Address && x.MAC != mac }) {
 				return errors.New("this address is kept for another machine")
 			}
+			for _, x := range st.Clients {
+				if x.hasFixed(in.Address) && !slices.Contains(x.MACs, mac) {
+					return fmt.Errorf("Linux on %s has this fixed address", x.Name)
+				}
+			}
 			if x := st.reservation(mac); x != nil {
 				x.Address = in.Address
 				return nil

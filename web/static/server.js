@@ -2,7 +2,7 @@
 import { h, api, toast, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage, windowsServerPage } from './windows.js';
 import { softwarePage, windowsPCsPage } from './winagent.js';
-import { linuxPCsPage, linuxSystemPage } from './linux.js';
+import { linuxPCsPage, linuxSystemPage, linuxSoftwarePage } from './linux.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { profilesPage } from './vms.js';
@@ -160,6 +160,7 @@ export const serverMenu = () => [
       { id: 'images', name: 'Root images', ...imagesPage }] },
     { id: 'linux-pcs', name: 'Linux', ...linuxPCsPage, kids: [
       { id: 'debian', name: 'Debian 13 CIS L1', ...linuxSystemPage },
+      { id: 'linux-software', name: 'Software', ...linuxSoftwarePage },
       { id: 'containers', name: 'LXC containers', ...containersPage }] }] },
   { id: 'vms', name: 'VMs and remote desktops', kids: [
     { id: 'profiles', name: 'VM profiles', ...profilesPage },

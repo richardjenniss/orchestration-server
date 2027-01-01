@@ -278,6 +278,8 @@ func (c counter) Write(b []byte) (int, error) { c(len(b)); return len(b), nil }
 type linuxView struct {
 	Systems  []linuxSystem  `json:"systems"`
 	Download *linuxDownload `json:"download"`
+	Profiles []LinuxProfile `json:"profiles"`
+	Software LinuxSoftware  `json:"software"`
 }
 
 func (s *Server) linuxISORoutes(mux *http.ServeMux) {

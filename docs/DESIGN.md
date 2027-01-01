@@ -35,6 +35,11 @@ the usual ones of Windows and the large Linux distributions, then `BOOTX64.EFI`.
 If nothing starts, the boot file continues to the hypervisor and the web interface says so. That can't work when
 a BIOS drive has boot code that starts and then hangs.
 
+**Deployments** in the boot menu are no choices that are saved. They show the form that installs Windows or Linux. While the
+system is copied, the boot file leads to the installation and the choice can't be changed. When the system is on the drive,
+the server makes that drive the choice by itself (`installReport`, `linuxDone`), so that the installation goes on after each
+restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` follow this from the request to the end.
+
 ## iSCSI storage
 
 The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the
@@ -274,6 +279,28 @@ Limits:
 - The script replaces Setup's own pages, so Microsoft's hardware requirements (TPM, processor) are not checked.
 - While Windows runs, the server has no console for that client.
 
+### Canceling an installation
+
+`internal/server/cancel.go` cancels an installation of Windows or Linux. The web interface sends the stage that the
+administrator saw, and the server refuses when it has moved on, because the question named the consequences of that stage.
+
+| Stage | What happens |
+|---|---|
+| Waiting, or paused for drivers | Nothing was erased. The boot choice and the record of the old system stay. |
+| Copying | Windows: the temporary VM is stopped. Linux: the installer is told with the answer to its next report, every five seconds, and restarts the client. The client starts the hypervisor if its choice was a drive. |
+| Finishing its setup on the PC | The server stops waiting and the client starts the hypervisor next time. A running Windows Setup can't be reached, so it may need a restart by hand. A Windows in a VM is stopped. |
+| Updates and software | The running job is finished, because an interrupted update can damage the system. The jobs behind it are dropped, and the drive stays the boot choice. |
+
+A client that was not connected at that moment is stopped when it reports the canceled Setup (`stopCanceled`). Reports that
+come in late change nothing. The passwords for the installation are dropped, so a repetition asks for them again, unless they
+are in an answer file or a profile.
+
+### Drafts of answer files
+
+An unfinished wizard stays in the browser while other pages are open, and in the list beside the finished ones. **Save as
+draft** stores it on the server without checking it. A draft can't be installed or downloaded, and a storage or package that it
+names can be removed. A finished answer file never turns into a draft.
+
 ### Drivers
 
 Setup runs in a VM, so a driver is not loaded there. It is added to the new Windows with DISM, before its first start on
@@ -338,9 +365,21 @@ Debian installer. The list `linuxSystems` has one entry today. Others based on t
 - At the end it reports the new partition table, and the drive becomes the client's choice for every start. On UEFI,
   the entry that the client started from goes first and Debian's own goes last, so that the client still asks the server.
 - USB drives are refused, because the hardening turns USB storage off.
+- A **profile** (`linuxprofiles.go`) holds the answers that many clients share: administrator, passwords, network, packages and
+  agent. Name, drive and, if the profile wants one, the fixed address are asked for each client. An installation copies the
+  answers, so later changes to the profile don't reach it. The web interface never gets the passwords of a profile back.
+- A fixed address must be in the client network, outside of the range for DHCP, and not in use by another client we know.
+- Updates and packages are jobs for the agent after the first start, as with Windows.
 
 The Linux agent is the Windows agent's code with another `machine` (`machine_linux.go`), as the service
 `orch-linux-agent`. It runs as root. Commands run in bash.
+
+- **Updates and packages** (`apt_linux.go`) use `apt-get`, so they need Debian or a system based on it. Updates are `upgrade
+  --with-new-pkgs`: new kernels come along and nothing is removed. Changed configuration files stay. Canceling stops a
+  download, but never an installation that runs. One package source that does not answer is no error as long as another does.
+- A restart counts as needed when Debian says so, or when a kernel was installed after the start that is not the running one.
+- **Existing PCs** run a command from the web interface. It loads the agent with the server's address and enrollment key over
+  HTTP, compares its checksum, and starts it with `install`. The PC needs systemd and an x86-64 processor.
 
 ## The Windows agent
 
@@ -890,7 +929,8 @@ what an entry can have.
   that ends the setup removes the file from the new computer.
 - The answers for a Linux installation go to the client without encryption: the administrator's password as a hash, and
   the boot loader password readable, because the installer's own script needs it that way. They are served only under a
-  random address while the installation runs, and removed from the server's save area when it ends.
+  random address while the installation runs, and removed from the server's save area when it ends. A saved profile keeps both
+  in the save area and in backups: the first as a hash, the second readable.
 - An administrator can run anything as root on a computer with the Linux agent. When the agent updates itself, the
   hardening's file check (AIDE) reports the changed program.
 - BitLocker recovery keys are stored readable in the save area, because the server uses them without anyone there.

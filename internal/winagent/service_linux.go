@@ -50,6 +50,10 @@ func Main() {
 	switch what {
 	case "run":
 		err = serve()
+	case "install":
+		if err = install(); err == nil {
+			fmt.Println("The Orchestration Agent was set up. This computer now appears in the list of clients.")
+		}
 	case "uninstall":
 		if err = uninstall(); err == nil {
 			fmt.Println("The Orchestration Agent was removed.")
@@ -57,7 +61,7 @@ func Main() {
 	case "version":
 		fmt.Println(Version)
 	default:
-		fmt.Fprintf(os.Stderr, "Orchestration Agent %s\n\n  %s uninstall   remove it from this computer\n", Version, proto.LinuxAgentFile)
+		fmt.Fprintf(os.Stderr, "Orchestration Agent %s\n\n  %[2]s install     set it up, with a program from your server\n  %[2]s uninstall   remove it from this computer\n", Version, proto.LinuxAgentFile)
 		os.Exit(2)
 	}
 	if err != nil {
@@ -110,6 +114,40 @@ func InstallInto(root string, program []byte, c *proto.WinAgentConfig) error {
 	err := errors.Join(os.Chmod(in(linuxProgram), 0o750), os.Chmod(in(linuxUnit), 0o644), os.Chmod(in(linuxDir), 0o700))
 	os.Remove(in(linuxWants))
 	return errors.Join(err, os.Symlink(linuxUnit, in(linuxWants)))
+}
+
+// install sets the agent up on a Linux that runs. The server has added its
+// address to this program.
+func install() error {
+	if os.Geteuid() != 0 {
+		return errors.New("run this as root, with sudo")
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return errors.New("this Linux does not use systemd, which starts the agent")
+	}
+	self, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		return err
+	}
+	program, c, err := splitConfig(self)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		return errors.New("this program does not know your server. Use the command that the server shows under Linux")
+	}
+	unit := proto.LinuxAgentFile + ".service"
+	exec.Command("systemctl", "stop", unit).Run() // an earlier one
+	os.Remove(linuxProgram)
+	if err := InstallInto("/", program, c); err != nil {
+		return err
+	}
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "--quiet", unit}, {"restart", unit}} {
+		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+	}
+	return nil
 }
 
 func uninstall() error {
