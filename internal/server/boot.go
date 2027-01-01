@@ -108,7 +108,7 @@ var linuxFS = map[string]bool{"ext2": true, "ext3": true, "ext4": true, "btrfs":
 
 // systemOn guesses what is installed on a drive.
 func (c *Client) systemOn(d *proto.Disk) string {
-	if x := c.Deploy; x != nil && x.Disk == d.Path && (x.Stage == DeployStarting || x.Stage == DeployReady) {
+	if x := c.Deploy; x.installed() && x.Disk == d.Path {
 		return x.Edition
 	}
 	var out []string
@@ -368,7 +368,7 @@ func (c *Client) localTries(choice string) (efi, bios []localTry) {
 		}
 	}
 	// Windows that this server installed, also when the inventory is from before.
-	if x := c.Deploy; x != nil && x.Disk == path && (x.Stage == DeployStarting || x.Stage == DeployReady) {
+	if x := c.Deploy; x.installed() && x.Disk == path {
 		if partUUIDRE.MatchString(x.ESP) {
 			add(x.ESP, windowsLoader)
 		} else if len(efi) == 0 {

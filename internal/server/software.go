@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -24,7 +25,7 @@ type Software struct {
 type PackageList struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
-	Packages []string `json:"packages"` // winget IDs, in the order of installation
+	Packages []string `json:"packages"` // IDs, in the order of installation
 }
 
 type SavedCommand struct {
@@ -38,6 +39,7 @@ var (
 	wgVersion  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+ -]{0,63}$`)
 	clockRE    = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 	listIDRE   = regexp.MustCompile(`^l[0-9a-f]{8}$`)
+	filePkgRE  = regexp.MustCompile(`^f[0-9a-f]{8}$`)
 	commandRE  = regexp.MustCompile(`^c[0-9a-f]{8}$`)
 	maxScript  = 100_000
 	maxMinutes = 24 * 60
@@ -66,6 +68,11 @@ func (s *Software) packages(ids []string) []proto.WinPackage {
 	return out
 }
 
+// updateFiles are the packages with these IDs that are updates for Windows.
+func (s *Software) updateFiles(ids []string) []proto.WinPackage {
+	return slices.DeleteFunc(s.packages(ids), func(p proto.WinPackage) bool { return !p.IsUpdate() })
+}
+
 func title(what, n string) (string, error) {
 	n = strings.TrimSpace(n)
 	if n == "" || len(n) > 80 || strings.ContainsFunc(n, func(r rune) bool { return r < ' ' }) {
@@ -84,7 +91,11 @@ func (s *Software) validate() error {
 	for i := range s.Packages {
 		p := &s.Packages[i]
 		p.ID, p.Version = strings.TrimSpace(p.ID), strings.TrimSpace(p.Version)
-		if len(p.ID) > 128 || !wingetRE.MatchString(p.ID) {
+		if len(p.Files) > 0 {
+			if err := checkFiles(p); err != nil {
+				return err
+			}
+		} else if p.Files, p.Args = nil, ""; len(p.ID) > 128 || !wingetRE.MatchString(p.ID) {
 			return fmt.Errorf("%q is not a winget ID. An ID looks like 7zip.7zip", p.ID)
 		}
 		if p.Version != "" && !wgVersion.MatchString(p.Version) {
@@ -148,6 +159,50 @@ func (s *Software) validate() error {
 	return nil
 }
 
+// checkFiles checks a package that consists of files on a storage.
+func checkFiles(p *proto.WinPackage) error {
+	if p.ID == "" {
+		p.ID = "f" + randomHex(4)
+	}
+	if !filePkgRE.MatchString(p.ID) {
+		return errors.New("a package from files has an ID that this server makes")
+	}
+	if strings.TrimSpace(p.Name) == "" {
+		p.Name = p.Files[0].Name()
+	}
+	p.Version, p.Args = "", strings.TrimSpace(p.Args)
+	if len(p.Files) > 20 {
+		return errors.New("a package can have up to 20 files")
+	}
+	if len(p.Args) > 2000 || strings.ContainsFunc(p.Args, func(r rune) bool { return r < ' ' }) {
+		return errors.New("the options must be one line of up to 2000 characters")
+	}
+	first, names := proto.FileKind(p.Files[0].Path), map[string]bool{}
+	if first == "" {
+		return errors.New("only .msu, .cab, .msi and .exe files can be installed")
+	}
+	for _, f := range p.Files {
+		if f.Storage == "" {
+			return errors.New("choose the files again")
+		}
+		if err := checkFilePath(f.Path); err != nil {
+			return fmt.Errorf("%s can't be used: %w", f.Name(), err)
+		}
+		if n := strings.ToLower(f.Name()); names[n] {
+			return fmt.Errorf("two files of this package are named %s", f.Name())
+		} else {
+			names[n] = true
+		}
+		if first == proto.FileUpdate && proto.FileKind(f.Path) != first {
+			return errors.New("a package with updates can only have .msu and .cab files")
+		}
+	}
+	if first == proto.FileUpdate {
+		p.Args = ""
+	}
+	return nil
+}
+
 func checkScript(s string) error {
 	if strings.TrimSpace(s) == "" {
 		return errors.New("the command is empty")
@@ -176,6 +231,8 @@ type winRequest struct {
 	Script   string                  `json:"script"`
 	Name     string                  `json:"name"` // command: what to call it
 	Minutes  int                     `json:"minutes"`
+	Builtin  string                  `json:"builtin"` // command: one that comes with the server
+	Check    bool                    `json:"check"`   // only check, change nothing
 }
 
 // job checks a request from the web interface.
@@ -195,6 +252,7 @@ func (r *winRequest) job(sw *Software) (string, proto.WinJob, error) {
 		if len(j.Packages) == 0 || len(j.Packages) != len(ids) {
 			return "", j, errors.New("choose at least one package")
 		}
+		j.Restart = proto.RestartAuto
 		if name == "" {
 			if name = "Install " + j.Packages[0].Name; len(j.Packages) > 1 {
 				name = fmt.Sprintf("Install %d packages", len(j.Packages))
@@ -223,6 +281,17 @@ func (r *winRequest) job(sw *Software) (string, proto.WinJob, error) {
 		}
 		return "Windows updates", j, nil
 	case proto.WinCommand:
+		if r.Builtin != "" {
+			b := builtin(r.Builtin)
+			if b == nil {
+				return "", j, errors.New("no such command")
+			}
+			j.Builtin, j.Settings, j.Minutes, j.CheckOnly = b.ID, true, 60, r.Check && b.Check
+			if j.CheckOnly {
+				return "Check: " + b.Name, j, nil
+			}
+			return "Command: " + b.Name, j, nil
+		}
 		if err := checkScript(r.Script); err != nil {
 			return "", j, err
 		}
@@ -274,10 +343,18 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 				if id := a.Options.Software; id != "" && in.list(id) == nil {
 					return fmt.Errorf("the answer file %q installs this package list", a.Name)
 				}
+				if l := a.Options.UpdateFiles; len(in.updateFiles(l)) != len(l) {
+					return fmt.Errorf("the answer file %q installs this update", a.Name)
+				}
 			}
 			for _, c := range st.Clients {
-				if d := c.Deploy; d != nil && (d.active() || d.Stage == DeployStarting) && d.Software != "" && in.list(d.Software) == nil {
-					return fmt.Errorf("%s is about to install this package list", c.Name)
+				if d := c.Deploy; d != nil && (d.active() || d.Stage == DeployStarting) {
+					if d.Software != "" && in.list(d.Software) == nil {
+						return fmt.Errorf("%s is about to install this package list", c.Name)
+					}
+					if len(in.updateFiles(d.UpdateFiles)) != len(d.UpdateFiles) {
+						return fmt.Errorf("%s is about to install this update", c.Name)
+					}
 				}
 			}
 			st.Software = &in
@@ -285,6 +362,15 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 		}) {
 			writeJSON(w, in.view())
 		}
+	})
+	mux.HandleFunc("GET /api/windows/builtin/{id}", func(w http.ResponseWriter, r *http.Request) {
+		text := builtinScript(r.PathValue("id"), r.FormValue("check") != "")
+		if text == "" {
+			httpError(w, http.StatusNotFound, errors.New("no such command"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, text)
 	})
 	mux.HandleFunc("POST /api/windows/jobs", func(w http.ResponseWriter, r *http.Request) {
 		var in winRequest
@@ -332,6 +418,9 @@ func restoreWindows(in *State) {
 	for _, c := range in.Clients {
 		if c.Windows == nil {
 			continue
+		}
+		if d := c.Deploy; d != nil && d.Stage == DeployFinishing {
+			d.stage(DeployReady)
 		}
 		for _, r := range c.Windows.Jobs {
 			if r.open() {
