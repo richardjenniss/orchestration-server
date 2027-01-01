@@ -210,6 +210,9 @@ If a computer outside the client network can't be reached, set the router under 
 turn on the simple picture in the client's **Boot menu**. Copy and paste works inside the remote desktop, but not between it and the client, which
 has no programs of its own.
 
+Printing needs a driver on the Windows computer. Windows has one for PostScript printers, which is used if you enter no other. Windows
+Server offers the microphone only with the role Remote Desktop Session Host, not to an administrator's ordinary connection.
+
 ## One Windows for many clients
 
 1. Install Windows in the VM of one client, with everything that all clients need. Install the Windows agent in it too, from
