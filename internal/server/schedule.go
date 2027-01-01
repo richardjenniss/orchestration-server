@@ -692,7 +692,8 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 				}
 				if x.VMDisks && i.Job == "" {
 					var err error
-					if strings.HasPrefix(i.Drive, vmDiskPrefix) {
+					a := s.hub.get(client)
+					if vm, _, ok := splitVMDisk(i.Drive); ok && a != nil && !a.runsOther(vm) {
 						err = s.awaitIdle(ctx, client, visitOptions{note: note})
 					} else {
 						err = s.freeDrives(ctx, client, &v, saveVisit, visitOptions{signed: time.Duration(x.SignedHours) * time.Hour, note: note})
@@ -727,6 +728,9 @@ func (s *Server) listDrives(run string, client int, x *Schedule) error {
 		var l []*RunItem
 		if x.VMDisks { // first, because the VM may be shut down for the drives
 			for _, d := range s.vmDiskViews(st, c) {
+				if !d.Made { // nothing to lose yet
+					continue
+				}
 				l = append(l, &RunItem{Client: client, ClientName: c.Name, Drive: d.Path, Name: d.Label, State: proto.JobWaiting})
 			}
 		}
@@ -735,7 +739,7 @@ func (s *Server) listDrives(run string, client int, x *Schedule) error {
 		}
 		if len(l) == 0 {
 			if x.Drives == DrivesNone {
-				return errors.New("the VM of this client has no disks of its own, only drives of the client or none")
+				return errors.New("the VMs of this client have no disks of their own, or were never started")
 			}
 			return errors.New("no drive with data was found on the client")
 		}

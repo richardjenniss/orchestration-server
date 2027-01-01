@@ -379,8 +379,8 @@ is reported instead of made up for, because a late start would shut down VMs whi
 `visit.go` borrows a client and gives it back. It turns the client on, or restarts it from its own system into the
 hypervisor once nobody is signed in, waits for other jobs, and shuts the VM down properly. It never forces
 anything. What it did is kept in `Visit`, and undone in the end: off again, back into its own system, or the VM started
-again. Disks of the VM that are files or on a SAN come first, while the VM runs, and it is shut down only if drives of the
-client follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
+again. Disks of the running VM that are files or on a SAN come first, and the VM is shut down only if drives of the
+client or disks of its other VMs follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
 
 A scheduled backup is read again before it counts. The client drops the file from its memory first, so that it
 comes from the storage. VHDX and dd files are compared with the drive, and the partition

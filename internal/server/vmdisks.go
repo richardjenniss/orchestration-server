@@ -962,15 +962,29 @@ type vmDiskView struct {
 	Path  string `json:"path"` // for a backup request
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	Live  bool   `json:"live"` // its VM can go on during a backup
+	Made  bool   `json:"made"` // false for a file that the first start of the VM makes
 }
 
+// vmDiskViews lists the disks of all VMs of a client. The VM that runs comes
+// first, because the others need it to be off.
 func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 	out := []vmDiskView{}
-	vm, cfg := s.vmNow(c)
-	for _, d := range copyable(cfg) {
-		path := vmDiskPath(vm, d.ID)
-		if _, name, err := s.vmDisk(st, c, path); err == nil {
-			out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name})
+	now, cfg := s.vmNow(c)
+	a := s.hub.get(c.ID)
+	runs := a != nil && a.vmRuns()
+	add := func(vm string, cfg *proto.VMConfig) {
+		for _, d := range copyable(cfg) {
+			path := vmDiskPath(vm, d.ID)
+			if _, name, err := s.vmDisk(st, c, path); err == nil {
+				out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name, runs && vm == now, c.hasDisk(&d)})
+			}
+		}
+	}
+	add(now, cfg)
+	for _, r := range c.vms() {
+		if r.ID != now {
+			add(r.ID, r.Config)
 		}
 	}
 	return out
