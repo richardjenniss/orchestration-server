@@ -53,8 +53,10 @@ type WinStatus struct {
 	Users         []string      `json:"users"` // who is signed in
 	RestartNeeded bool          `json:"restartNeeded"`
 	Setup         bool          `json:"setup"`         // Windows is still setting itself up
+	VirtIO        bool          `json:"virtio"`        // it can start from a VirtIO drive
 	Job           *WinJobStatus `json:"job,omitempty"` // the running job, or the last one
 	NICs          []NetRate     `json:"nics,omitempty"`
+	Domain        string        `json:"domain,omitempty"` // the Windows domain that it is a member of
 }
 
 type WinDrive struct {
@@ -78,7 +80,14 @@ type WinJob struct {
 	// Settings means that the command reports single settings, as lines such
 	// as "[changed] Name | detail". They become the job's items.
 	Settings bool `json:"settings,omitempty"`
-	// Restart is what to do when packages from files need a restart.
+	// Secrets are for the environment of the script, as ORCH_SECRETS. The agent
+	// never writes them to the drive.
+	Secrets string `json:"secrets,omitempty"`
+	// VirtIO means that the script needs the server's VirtIO drivers. They are
+	// in the folder that ORCH_DRIVERS names.
+	VirtIO bool `json:"virtio,omitempty"`
+	// Restart is what to do when packages from files need a restart, or when a
+	// script ends with the exit code 3010, which says the same.
 	Restart string `json:"restart,omitempty"`
 }
 

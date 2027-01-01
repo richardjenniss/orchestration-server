@@ -524,6 +524,7 @@ func neutralTar(w io.Writer, r io.Reader, first int) error {
 			b[3] = 2 // the version without that name
 			h.PAXRecords[capXattr] = string(b)
 		}
+		h.Xattrs = nil // the same again, and it would win
 		h.Format = tar.FormatPAX
 		if err := out.WriteHeader(h); err != nil {
 			return err

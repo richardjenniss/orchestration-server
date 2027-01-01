@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/unzip"
 )
 
 // Packages that are files on one of the server's storages.
@@ -55,6 +56,48 @@ func (a *Agent) openFile(ctx context.Context, f proto.WinFile, from int64) (io.R
 		err = fmt.Errorf("the server answered %s: %s", res.Status, strings.TrimSpace(string(b)))
 	}
 	return nil, 0, err
+}
+
+// virtioDrivers asks the server for the VirtIO drivers for this Windows.
+func (a *Agent) virtioDrivers(ctx context.Context, dir string) error {
+	server := "0"
+	if strings.Contains(a.m.hello().OS, "Server") {
+		server = "1"
+	}
+	var err error
+	for _, addr := range a.addresses() {
+		var req *http.Request
+		if req, err = http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("https://%s/winagent/virtio?build=%d&server=%s", addr, a.m.build(), server), nil); err != nil {
+			return err
+		}
+		req.Header = a.header()
+		var res *http.Response
+		if res, err = a.http.Do(req); err == nil {
+			err = saveZip(res, dir)
+			res.Body.Close()
+			return err
+		}
+	}
+	return err
+}
+
+func saveZip(res *http.Response, dir string) error {
+	const room = 300 << 20
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 500))
+		return errors.New(strings.TrimSpace(string(b)))
+	}
+	file := filepath.Join(dir, "drivers.zip")
+	f, err := os.Create(file)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file)
+	_, err = io.Copy(f, io.LimitReader(res.Body, room))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return unzip.File(file, dir, room)
 }
 
 var (
@@ -134,7 +177,7 @@ func (r *jobRunner) download(ctx context.Context, f proto.WinFile, to string, pr
 
 // Exit codes of Windows' own installers.
 const (
-	okRestart      = 3010 // ERROR_SUCCESS_REBOOT_REQUIRED
+	okRestart      = restartCode // ERROR_SUCCESS_REBOOT_REQUIRED
 	restartStarted = 1641
 	otherInstall   = 1618
 	otherVersion   = 1638

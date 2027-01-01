@@ -120,7 +120,7 @@ func (w *windowsPC) cpu() float64 {
 
 func (w *windowsPC) status() proto.WinStatus {
 	st := proto.WinStatus{UptimeSec: int64(windows.DurationSinceBoot().Seconds()), Threads: runtime.NumCPU(), CPUPercent: w.cpu(),
-		Drives: []proto.WinDrive{}, Users: signedIn(), NICs: w.nics(), RestartNeeded: restartPending()}
+		Drives: []proto.WinDrive{}, Users: signedIn(), NICs: w.nics(), RestartNeeded: restartPending(), VirtIO: virtioReady(), Domain: domain()}
 	var m struct {
 		length, load                                                    uint32
 		total, avail, pageTotal, pageAvail, virtTotal, virtAvail, extra uint64
@@ -180,6 +180,34 @@ func signedIn() []string {
 		t.Close()
 	}
 	return out
+}
+
+// virtioReady says whether Windows can start from a VirtIO drive of our VMs.
+// It has to load the driver at its start, and to have used such a drive before.
+func virtioReady() bool {
+	const key = `SYSTEM\CurrentControlSet\Services\viostor`
+	start := func(path, name string) (uint64, error) {
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, path, registry.QUERY_VALUE)
+		if err != nil {
+			return 0, err
+		}
+		defer k.Close()
+		n, _, err := k.GetIntegerValue(name)
+		return n, err
+	}
+	if n, err := start(key, "Start"); err != nil || n != 0 {
+		return false
+	}
+	if n, err := start(key+`\StartOverride`, "0"); err == nil && n != 0 { // Windows turns off drivers that it did not need for a while
+		return false
+	}
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Enum\PCI`, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	l, _ := k.ReadSubKeyNames(-1)
+	return slices.ContainsFunc(l, func(s string) bool { return strings.HasPrefix(strings.ToUpper(s), "VEN_1AF4&DEV_1001&") })
 }
 
 func restartPending() bool {
@@ -350,4 +378,23 @@ func startIn(job windows.Handle, pid int) error {
 		return err
 	}
 	return errors.New("the program could not be started")
+}
+
+// domain is the name of the Windows domain that this PC is a member of.
+func domain() string {
+	var short *uint16
+	var kind uint32
+	if windows.NetGetJoinInformation(nil, &short, &kind) != nil {
+		return ""
+	}
+	windows.NetApiBufferFree((*byte)(unsafe.Pointer(short)))
+	if kind != windows.NetSetupDomainName {
+		return ""
+	}
+	b := make([]uint16, 256)
+	n := uint32(len(b))
+	if windows.GetComputerNameEx(windows.ComputerNameDnsDomain, &b[0], &n) != nil {
+		return ""
+	}
+	return strings.ToLower(windows.UTF16ToString(b))
 }

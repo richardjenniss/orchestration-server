@@ -242,7 +242,7 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 	return nil
 }
 
-var lxcLineRE = regexp.MustCompile(`^\S+ \S+ ERROR\s+\S+ - \S+:\d+ - (.*)$`)
+var lxcLineRE = regexp.MustCompile(`^\S+ \S+ \S+ ERROR\s+\S+ - \S+:\d+ - (.*)$`)
 
 // lxcError picks the first error from LXC's log, which is the cause of the others.
 func lxcError(text string, err error) string {

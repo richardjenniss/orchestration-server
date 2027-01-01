@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/unzip"
 )
 
 // An installation runs Windows Setup in a temporary VM that gets one of the
@@ -29,6 +30,7 @@ type installation struct {
 	proto.InstallStatus
 	Disk     string `json:"disk"`
 	Firmware string `json:"firmware"`
+	VMD      string `json:"vmd,omitempty"` // the Intel controller that the drive is behind
 }
 
 func (v *vmManager) installStatus() *proto.InstallStatus {
@@ -47,7 +49,7 @@ func (v *vmManager) setInstall(i *installation) {
 	v.mu.Unlock()
 	if i == nil {
 		os.Remove(v.file("install.json"))
-		os.Remove(v.file("answer.iso"))
+		v.removeAnswers()
 		return
 	}
 	b, _ := json.Marshal(i)
@@ -92,6 +94,131 @@ func (a *Agent) fetchWinAgent() error {
 	return errors.Join(err, f.Close())
 }
 
+func (v *vmManager) removeAnswers() {
+	for _, n := range []string{"answer.iso", "answer2.iso", "answer", "drivers"} {
+		os.RemoveAll(v.file(n)) // they hold passwords, and take up memory
+	}
+}
+
+// fetchDrivers gets the drivers for an installation from the server and
+// unpacks them. They go on the CD with the answer file.
+func (a *Agent) fetchDrivers(query string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	fail := func(err error) error { return fmt.Errorf("the drivers could not be loaded from the server: %w", err) }
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+a.boot.Server+"/agent/drivers?"+query, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.boot.Token)
+	r, err := a.http.Do(req)
+	if err != nil {
+		return fail(err)
+	}
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 500))
+		return errors.New(strings.TrimSpace(string(b)))
+	}
+	file := a.vm.file("drivers.zip")
+	defer os.Remove(file)
+	f, err := os.Create(file)
+	if err != nil {
+		return err
+	}
+	// Everything is in memory here: the zip file, what is in it, and the CD.
+	room := int64(meminfo()["MemAvailable"]) / 4
+	n, err := io.Copy(f, io.LimitReader(r.Body, room+1))
+	if err = errors.Join(err, f.Close()); err != nil {
+		return fail(err)
+	}
+	if n > room {
+		return errDriverRoom
+	}
+	dir := a.vm.file("drivers")
+	os.RemoveAll(dir)
+	if err := unzip.File(file, dir, room); err != nil {
+		os.RemoveAll(dir)
+		if errors.Is(err, unzip.ErrRoom) {
+			return errDriverRoom
+		}
+		return fail(err)
+	}
+	return nil
+}
+
+var errDriverRoom = errors.New("the chosen drivers are too large for this client's memory. Choose fewer")
+
+// makeAnswers writes the CD with the answer file and what goes with it.
+func (v *vmManager) makeAnswers(name string) error {
+	if err := run(context.Background(), "genisoimage", "-quiet", "-J", "-joliet-long", "-r", "-V", "ANSWERS", "-o", v.file(name), v.file("answer")); err != nil {
+		return err
+	}
+	return os.Chmod(v.file(name), 0o600)
+}
+
+// continueInstall ends the pause before the drive is erased. Setup waits for a
+// file on the CD, which also has the drivers that were chosen meanwhile.
+func (v *vmManager) continueInstall(in *proto.InstallContinue) error {
+	v.op.Lock()
+	defer v.op.Unlock()
+	v.mu.Lock()
+	i := v.inst
+	v.mu.Unlock()
+	if i == nil || i.ID != in.ID || i.State != proto.InstallRunning {
+		return errors.New("this installation is not running any more")
+	}
+	dir := v.file("answer")
+	if _, err := os.Stat(dir); err != nil {
+		return errors.New("this installation is not paused")
+	}
+	if i.VMD != "" && !slices.Contains(in.VMD, i.VMD) {
+		return vmdError(i.VMD)
+	}
+	q, err := v.conn()
+	if err != nil {
+		return err
+	}
+	if in.Drivers {
+		to := filepath.Join(dir, proto.DriverDir, "more")
+		os.RemoveAll(to)
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return err
+		}
+		if err := os.Rename(v.file("drivers"), to); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, proto.ContinueFile), []byte("go\r\n"), 0o600); err != nil {
+		return err
+	}
+	if err := v.makeAnswers("answer2.iso"); err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		name string
+		args obj
+	}{
+		{"blockdev-open-tray", obj{"id": answersID, "force": true}},
+		{"blockdev-remove-medium", obj{"id": answersID}},
+		{"blockdev-add", fileNode(answersID+"m", "raw", v.file("answer2.iso"), true)},
+		{"blockdev-insert-medium", obj{"id": answersID, "node-name": answersID + "m"}},
+		{"blockdev-close-tray", obj{"id": answersID}},
+	} {
+		if _, err := q.call(c.name, c.args); err != nil {
+			return fmt.Errorf("the CD could not be changed: %w", err)
+		}
+	}
+	q.call("blockdev-del", obj{"node-name": answersID + "n"})
+	os.RemoveAll(dir)
+	os.Remove(v.file("answer.iso"))
+	return nil
+}
+
+func vmdError(id string) error {
+	return fmt.Errorf("this drive is behind Intel VMD (also called RST or RAID mode, device 8086:%s), and the chosen drivers don't include one for it. Add Intel's RST or VMD driver, or turn VMD off in the BIOS setup of the client and restart it", id)
+}
+
 func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 	i := slices.IndexFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.Kind == proto.DiskDrive })
 	if i < 0 || !slices.ContainsFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.CDROM && !d.Empty() }) {
@@ -104,8 +231,9 @@ func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 	}
 	name := filepath.Base(real)
 	sys, _ := filepath.EvalSymlinks("/sys/class/block/" + name)
-	if behindVMD(sys) {
-		return errors.New("this drive is behind Intel VMD (also called RST or RAID mode), for which Windows has no driver of its own. Turn VMD off in the BIOS setup of the client and restart it")
+	vmd := behindVMD(sys)
+	if vmd != "" && !in.Install.Pause && !slices.Contains(in.Install.VMD, vmd) {
+		return vmdError(vmd)
 	}
 	if n := counter(sys + "/size"); n*512 < 32<<30 {
 		return errors.New("Windows needs a drive of at least 32 GB")
@@ -118,7 +246,9 @@ func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir) // it holds passwords
+	if !in.Install.Pause {
+		defer os.RemoveAll(dir) // it holds passwords
+	}
 	if err := os.WriteFile(filepath.Join(dir, "autounattend.xml"), in.Install.Answer, 0o600); err != nil {
 		return err
 	}
@@ -127,11 +257,15 @@ func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 			return err
 		}
 	}
-	if err := run(context.Background(), "genisoimage", "-quiet", "-J", "-r", "-V", "ANSWERS", "-o", v.file("answer.iso"), dir); err != nil {
+	if in.Install.Drivers {
+		if err := os.Rename(v.file("drivers"), filepath.Join(dir, proto.DriverDir)); err != nil {
+			return err
+		}
+	}
+	if err := v.makeAnswers("answer.iso"); err != nil {
 		return err
 	}
-	os.Chmod(v.file("answer.iso"), 0o600)
-	n := &installation{Disk: d.Path, Firmware: in.Config.Firmware}
+	n := &installation{Disk: d.Path, Firmware: in.Config.Firmware, VMD: vmd}
 	n.ID, n.State = in.Install.ID, proto.InstallRunning
 	if n.Firmware == "bios" {
 		n.BIOSDrive = biosDrive(real, sys)
@@ -140,13 +274,15 @@ func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 	return nil
 }
 
-func behindVMD(sys string) bool {
+// behindVMD returns the PCI device ID of the Intel VMD controller that a drive
+// is connected to, or nothing.
+func behindVMD(sys string) string {
 	for p := sys; len(p) > len("/sys/devices"); p = filepath.Dir(p) {
 		if l, err := os.Readlink(p + "/driver"); err == nil && filepath.Base(l) == "vmd" {
-			return true
+			return strings.TrimPrefix(readFile(p+"/device"), "0x")
 		}
 	}
-	return false
+	return ""
 }
 
 // biosDrive finds the number that the BIOS gave a drive when the client
@@ -232,9 +368,9 @@ func (v *vmManager) endInstall() {
 	if i == nil || i.State != proto.InstallRunning {
 		return
 	}
-	os.Remove(v.file("answer.iso"))
+	v.removeAnswers()
 	next := *i
-	esp, err := checkInstalled(i, v.file("target"))
+	esp, err := checkInstalled(&next, v.file("target"))
 	if err != nil {
 		next.State, next.Error = proto.InstallFailed, err.Error()
 	} else {
@@ -302,13 +438,29 @@ func checkInstalled(i *installation, dir string) (string, error) {
 			log.Print("install: ", err)
 			continue
 		}
-		found = readFile(filepath.Join(dir, proto.InstallMarker)) == i.ID
+		if found = readFile(filepath.Join(dir, proto.InstallMarker)) == i.ID; found {
+			i.DriversAdded, i.DriversFailed = driverLog(readFile(filepath.Join(dir, proto.DriverLog)))
+		}
 		run(ctx, "umount", dir)
 	}
 	if !found || i.Firmware == "uefi" && esp == "" {
 		return "", errors.New("Windows Setup ended before Windows was copied to the drive")
 	}
 	return esp, nil
+}
+
+var driverRE = regexp.MustCompile(`(?m)^Installing \d+ of \d+ - (.*\.inf): (.*)`)
+
+// driverLog reads what DISM said about each driver.
+func driverLog(text string) (added int, failed []string) {
+	for _, m := range driverRE.FindAllStringSubmatch(text, -1) {
+		if strings.Contains(m[2], "successfully") {
+			added++
+		} else {
+			failed = append(failed, m[1][strings.LastIndexByte(m[1], '\\')+1:])
+		}
+	}
+	return added, failed
 }
 
 var (
