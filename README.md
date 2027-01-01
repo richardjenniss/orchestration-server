@@ -53,8 +53,9 @@ The client then starts Windows from its own drive each time, until you choose so
 That copy asks which drive to erase.
 
 To add machines to GLPI, open **GLPI** on the server and enter its address and an account. In GLPI, the REST API
-has to be on, with "Enable login with credentials" (both under **Setup > General > API**). Then tick the clients
-and press **Preview and send**. Stop a client's VM first, or only the hardware is sent. A GLPI outside the client
+has to be on, with "Enable login with credentials" (both under **Setup > General > API**). Then tick the clients, VMs and
+containers and press **Preview and send**. Windows is read from a drive while the VM is off, or by our agent in a running VM,
+otherwise only the hardware is sent. A GLPI outside the client
 network is reached through the router or second adapter under **Network**.
 
 The server hands out network addresses, so only connect it to a network that has no other DHCP server.
@@ -140,7 +141,7 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | Software | winget packages, files from a storage (`.msu`, `.cab`, `.msi`, `.exe`) and package lists, installed silently on one or more PCs, with a result for each package. |
 | Hardening | Ready-made commands that check, apply and undo up to 270 Windows settings along the lines of CIS Level 1. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
-| GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
+| GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. VMs and Linux containers become computers of their own and are listed at their client. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
 | Notifications | Email about failed scheduled backups, virus findings, failing drives, firmware problems, full storages, overloaded network links, and the internet or DNS being down. You choose which, under **Notifications**. The server needs a way to your mail server. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |

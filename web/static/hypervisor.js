@@ -5,6 +5,7 @@ import { vmOf, runningVM, runningVMs, startVM, notes, lastHour, nameOfVM } from 
 import { virtioKnown, virtioWarning } from './drivers.js';
 import { consoleTab, consoleSettings } from './console.js';
 import { ctRunning, ctNames } from './containers.js';
+import { sendClients, vmMachine } from './glpi.js';
 import { diskEditor, discDialog, localParts, diskKind, diskText, storageIdentity } from './disks.js';
 import { usbEditor } from './usb.js';
 import { makeImage, readyImages, cloneFields } from './images.js';
@@ -226,7 +227,8 @@ export const vmSummary = vmPage({
             : meter('Memory held on the client', `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
         list([['State', vmState(c, v)], vm && ['Running for', duration(vm.uptimeSec)], ['Hardware', hardwareText(cfg)], ['Boots from', first ? v.diskNames[first.id] : 'Nothing, it has no disk'],
           vm?.guestInfo && ['Swap in the VM', `${bytes(vm.swapIn)} read, ${bytes(vm.swapOut)} written`], vm && ['Network', `${speed(vm.netRxPs)} received, ${speed(vm.netTxPs)} sent`],
-          vm?.width && ['Screen size', `${vm.width} x ${vm.height}`], vm && ['Client\'s monitor', c.console.noScreen ? 'Turned off' : monitor[vm.screen] || 'Not in use'], vm && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])))),
+          vm?.width && ['Screen size', `${vm.width} x ${vm.height}`], vm && ['Client\'s monitor', c.console.noScreen ? 'Turned off' : monitor[vm.screen] || 'Not in use'], vm && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
+          button('Send to GLPI', () => sendClients([vmMachine(c, v)], s, refresh), '', { disabled: !c.online, 'data-k': 'vm-glpi' }))),
         vm?.disks.length ? panel('Drives', table(['Drive', 'Type', '#Size', '#Reading', '#Writing', '#Read in total', '#Written in total'], vm.disks.map(d => h('tr', {},
           h('td', {}, names[d.name] || d.name || 'Empty', d.id === cfg.disks.find(x => x.kind)?.id ? h('span', { class: 'muted' }, ' (starts first)') : null), h('td', {}, diskKind(cfg.disks.find(x => x.id === d.id) || d)),
           [d.size ? bytes(d.size) : '', speed(d.readPs), speed(d.writePs), bytes(d.readTotal), bytes(d.writeTotal)].map(x => h('td', { class: 'num' }, x)))), '')) : null);

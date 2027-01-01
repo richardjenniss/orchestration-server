@@ -293,9 +293,9 @@ func (s *Server) hostRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
-		s.answerRecord(w, r, serverRecord, rec)
+		s.answerRecord(w, r, machineKey{client: serverRecord}, rec, nil, "")
 	})
-	mux.HandleFunc("POST /api/server/glpi", func(w http.ResponseWriter, r *http.Request) { s.sendRecord(w, r, serverRecord) })
+	mux.HandleFunc("POST /api/server/glpi", func(w http.ResponseWriter, r *http.Request) { s.sendRecord(w, r, machineKey{client: serverRecord}) })
 }
 
 // serverRecord stands for the server itself where a record belongs to a client.

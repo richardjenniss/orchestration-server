@@ -1,6 +1,7 @@
 // Everything about GLPI: the settings, sending clients and network devices, and patch panel templates.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
-import { runningVMs } from './client.js';
+import { runningVMs, runningVM } from './client.js';
+import { ctRunning } from './containers.js';
 
 const KEEP = '(unchanged)'; // stands for a saved application token
 const secret = (saved, attrs = {}) => h('input', { type: 'password', autocomplete: 'new-password', placeholder: saved ? 'Unchanged' : '', ...attrs });
@@ -85,19 +86,24 @@ function settingsPanel(g, latest, refresh) {
 
 // ---- preview of clients ----
 
-const titleOf = c => c.title || `${c.id} (${c.name})`, apiOf = c => c.api || '/clients/' + c.id;
+// A VM or container is sent like a client. query tells it apart from its client.
+export const vmMachine = (c, v) => ({ key: `${c.id}/vm/${v.id}`, api: '/clients/' + c.id, query: '?vm=' + encodeURIComponent(v.id), title: `${v.name} on ${c.name}`, guest: 'VM', kind: 'Virtual machine' });
+export const ctMachine = (c, x) => ({ key: `${c.id}/ct/${x.id}`, api: '/clients/' + c.id, query: '?ct=' + encodeURIComponent(x.id), title: `${x.name} on ${c.name}`, guest: 'container', kind: 'Linux container' });
+const titleOf = c => c.title || `${c.id} (${c.name})`, apiOf = (c, what) => `${c.api || '/clients/' + c.id}/${what}${c.query || ''}`;
 const details = (title, body) => h('details', {}, h('summary', {}, title), body);
 const rows = l => l.map(r => h('tr', {}, r.map(x => h('td', {}, x))));
 const winName = w => [w.product, w.release].filter(Boolean).join(' ') + (w.hostname ? ` (${w.hostname})` : '');
 
-function recordView(r, w, hardwareOnly) {
-  const x = r.hardware, sum = x.memory.reduce((n, m) => n + m.mib, 0);
-  const parts = [...x.cpus.map(p => ['Processor', p.name, `${p.cores} cores, ${p.threads} threads`, '']), ...x.memory.map(m => ['Memory', [m.vendor, m.part].filter(Boolean).join(' ') || m.type, `${mib(m.mib)} ${m.type}${m.mts ? `, ${m.mts} MT/s` : ''}`, m.serial]),
-    ...x.disks.map(d => ['Drive', d.model, `${mib(d.mib)} ${d.bus} ${d.kind}`, d.serial]), x.board.model && ['Mainboard', x.board.model, x.board.vendor, x.board.serial], x.bios.version && ['Firmware', x.bios.version, `${x.bios.vendor} ${x.bios.date}`, ''],
+function recordView(r, w, c) {
+  const size = d => d.mib ? mib(d.mib) : 'size unknown';
+  const x = r.hardware, system = w?.linux || c.guest === 'container' ? 'Linux' : c.guest && !w ? 'System' : 'Windows', drive = d => [d.bus, d.kind].filter(Boolean).join(' ');
+  const sum = x.memory.reduce((n, m) => n + m.mib, 0);
+  const parts = [...x.cpus.map(p => ['Processor', p.name, c.guest ? plural(p.cores, 'core') : `${p.cores} cores, ${p.threads} threads`, '']), ...x.memory.map(m => ['Memory', [m.vendor, m.part].filter(Boolean).join(' ') || m.type, `${mib(m.mib)} ${m.type}${m.mts ? `, ${m.mts} MT/s` : ''}`, m.serial]),
+    ...x.disks.map(d => ['Drive', d.model, [size(d), drive(d), d.place].filter(Boolean).join(', '), d.serial]), x.board.model && ['Mainboard', x.board.model, x.board.vendor, x.board.serial], x.bios.version && ['Firmware', x.bios.version, `${x.bios.vendor} ${x.bios.date}`, ''],
     ...[['Graphics', x.gpus], ['Sound', x.sound], ['Network card', x.netCards], ['Controller', x.controllers]].flatMap(([k, l]) => l.map(c => [k, c.name, c.vendor, c.mac || '']))].filter(Boolean);
   return [
-    list([['Machine', `${x.manufacturer} ${x.model}`.trim() || 'Unknown'], ['Serial number', x.serial || 'None'], ['Processor', x.cpus.map(p => p.name).join(', ')], ['Memory', sum ? mib(sum) : 'Unknown'],
-      ['Drives', x.disks.map(d => h('div', {}, `${d.model}, ${mib(d.mib)}`))], !hardwareOnly && ['Windows', w ? winName(w) : r.drivesRead ? 'None found' : 'Not read'], w && ['Software', plural(w.software.length, 'program')]]),
+    list([['Machine', `${x.manufacturer} ${x.model}`.trim() || 'Unknown'], c.guest ? ['Type', c.kind] : ['Serial number', x.serial || 'None'], c.guest && ['UUID', h('span', { class: 'mono' }, x.uuid)], ['Processor', x.cpus.map(p => p.name).join(', ')], ['Memory', sum ? mib(sum) : c.guest ? 'No limit' : 'Unknown'],
+      ['Drives', x.disks.length ? x.disks.map(d => h('div', {}, d.place?.endsWith(size(d)) ? d.place : `${d.place || d.model}, ${size(d)}`)) : 'None'], !c.hardwareOnly && [system, w ? winName(w) : r.drivesRead ? 'None found' : 'Not read'], w && ['Software', plural(w.software.length, w.linux ? 'package' : 'program')]]),
     details('All hardware', table(['Kind', 'Name', 'Details', 'Serial number'], rows(parts), 'Nothing found')),
     x.ports.length ? details('Network ports', table(['Name', 'MAC address', 'Addresses'], rows(x.ports.map(p => [p.name, p.mac, p.ips.join(', ')])))) : null,
     r.volumes.length ? details('Volumes', table(['Partition', 'Use', 'Label', 'File system', 'Size', 'Free'], rows(r.volumes.map(v => [v.path, v.role, v.label, v.fsType, mib(v.mib), v.freeMib ? mib(v.freeMib) : ''])))) : null,
@@ -112,22 +118,22 @@ function clientCard(c, changed) {
   const set = state => { card.state = state; changed(); };
   const read = async key => {
     set('reading');
-    body.replaceChildren(h('p', { class: 'muted' }, c.hardwareOnly ? 'Reading the hardware...' : 'Reading the hardware and Windows. This takes up to a few minutes on slow drives...'));
-    try { ready(await api('POST', `${apiOf(c)}/record`, { key: key || '' })); }
+    body.replaceChildren(h('p', { class: 'muted' }, c.hardwareOnly ? 'Reading the hardware...' : c.guest ? `Reading the ${c.guest}. Looking into its disks takes up to a few minutes on slow drives...` : 'Reading the hardware and Windows. This takes up to a few minutes on slow drives...'));
+    try { ready(await api('POST', apiOf(c, 'record'), { key: key || '' })); }
     catch (e) { body.replaceChildren(h('p', { class: 'err' }, sentence(e.message)), button('Try again', () => read(key))); set('failed'); }
   };
-  const ready = ({ id, record: r, match }) => {
+  const ready = ({ id, record: r, match, host, name: usual }) => {
     const locked = r.volumes.filter(v => v.locked && !v.suspended), info = h('div');
     const what = select(match ? 'update' : 'add', match ? [['update', 'Update this computer in GLPI'], ['skip', 'Skip it']] : [['add', 'Add it to GLPI'], ['skip', 'Skip it']]);
-    const win = select('0', [...r.windows.map((w, i) => [i, `${winName(w)} on ${w.volume}`]), ['-1', 'None, send the hardware only']]);
+    const win = select('0', [...r.windows.map((w, i) => [i, w.volume ? `${winName(w)} on ${w.volume}` : winName(w)]), ['-1', 'None, send the hardware only']]);
     const name = text(''), key = h('select'), prune = check('Also remove parts, volumes and software from GLPI that the computer no longer has', false);
     const keyRow = field('Product key', key), pick = () => r.windows[Number(win.value)];
-    const winRow = field('Windows', win), nameRow = field('Name', name), pruneRow = field('Old entries', prune);
+    const winRow = field(r.windows.some(w => w.linux) ? 'Linux' : 'Windows', win), nameRow = field('Name', name), pruneRow = field('Old entries', prune);
     const fill = () => {
       const w = pick(), keys = w?.keys || [];
-      name.value = w?.hostname || match?.name || c.name;
+      name.value = w?.hostname || match?.name || usual || c.name;
       key.replaceChildren(...keys.map(k => h('option', { value: k.key }, `${k.key}, ${k.source}${k.generic ? ' (generic key of this edition)' : ''}`)), h('option', { value: '' }, 'None'));
-      info.replaceChildren(...recordView(r, w, c.hardwareOnly).filter(Boolean));
+      info.replaceChildren(...recordView(r, w, c).filter(Boolean));
       sync();
     };
     const sync = () => {
@@ -140,14 +146,16 @@ function clientCard(c, changed) {
     const bl = text('', { class: 'mono', placeholder: '48 digits' });
     body.replaceChildren(h('form', { onsubmit: e => e.preventDefault() },
       match ? h('div', { class: 'note' }, h('span', {}, 'GLPI already has this computer, found by its ', match.by, ': ', link(match.url, match.name || 'without a name'))) : null,
+      c.guest ? h('p', { class: 'hint', style: 'margin-top:0' }, host ? ['It is also listed in the tab "Virtualization" of its client in GLPI, ', link(host.url, host.name || 'without a name'), '.']
+        : c.along ? 'Its client is sent along, and lists this in its tab "Virtualization" in GLPI.' : 'Its client is not in GLPI yet. Send that one too, and this is listed in its tab "Virtualization".') : null,
       r.notes.map(n => h('div', { class: 'note warn' }, h('span', {}, n))),
-      locked.length ? h('div', { class: 'note warn' }, h('span', {}, `${locked.map(v => v.path).join(' and ')} ${locked.length > 1 ? 'are' : 'is'} locked with BitLocker, so Windows was not read from there. The recovery key only unlocks the drive for reading. It is not saved and not sent to GLPI. To use it every time, save it on the client's Hardware page.`,
+      locked.length ? h('div', { class: 'note warn' }, h('span', {}, `${locked.map(v => v.path).join(' and ')} ${locked.length > 1 ? 'are' : 'is'} locked with BitLocker, so Windows was not read from there. The recovery key only unlocks the drive for reading. It is not saved and not sent to GLPI. ${c.guest ? '' : 'To use it every time, save it on the client\'s Hardware page.'}`,
         locked.some(v => v.keyIds?.length) ? h('div', {}, 'Key ID: ', h('span', { class: 'mono' }, locked.flatMap(v => v.keyIds || []).join(', ').toUpperCase())) : null,
         h('div', { class: 'line', style: 'margin:8px 0 0' }, bl, button('Unlock and read again', () => { if (bl.value.trim()) read(bl.value.trim()); })))) : null,
       field('What to do', what), nameRow, winRow, keyRow, pruneRow, info));
     bl.setAttribute('aria-label', 'BitLocker recovery key');
     fill();
-    card.send = () => api('POST', `${apiOf(c)}/glpi`, { record: id, name: name.value, windows: Number(win.value), key: pick() ? key.value : '', old: match?.id || 0, prune: !!match && prune.input.checked });
+    card.send = () => api('POST', apiOf(c, 'glpi'), { record: id, name: name.value, windows: Number(win.value), key: pick() ? key.value : '', old: match?.id || 0, prune: !!match && prune.input.checked });
     card.failed = e => { body.prepend(h('p', { class: 'err' }, sentence(e.message))); };
   };
   read();
@@ -176,8 +184,8 @@ export function sendClients(clients, state, refresh) {
     go.textContent = n > 1 ? `Send ${n} computers to GLPI` : 'Send to GLPI';
   };
   const box = h('div');
-  const d = wide(modal(clients.length > 1 ? 'Send clients to GLPI' : `Send ${titleOf(clients[0])} to GLPI`, [box, h('div', { class: 'actions' }, button('Cancel', () => d.close()), go)]));
-  cards = clients.map(c => clientCard(c, changed));
+  const d = wide(modal(clients.length > 1 ? `Send ${plural(clients.length, 'machine')} to GLPI` : `Send ${titleOf(clients[0])} to GLPI`, [box, h('div', { class: 'actions' }, button('Cancel', () => d.close()), go)]));
+  cards = clients.map(c => clientCard({ ...c, along: !!c.guest && clients.some(x => !x.guest && apiOf(x, '') === `${c.api}/`) }, changed));
   box.replaceChildren(...cards.map(c => c.el));
 }
 
@@ -294,17 +302,23 @@ export const glpiPage = {
       update(s) {
         const g = s.glpi, set = !!g.settings;
         now = s;
-        const online = s.clients.filter(c => c.online);
-        for (const id of [...picked]) if (!online.some(c => c.id === id)) picked.delete(id);
-        const chosen = () => now.clients.filter(c => picked.has(c.id));
+        // A client comes before its VMs and containers, so that GLPI can connect them.
+        const machines = x => x.clients.filter(c => c.online).flatMap(c => [{ ...c, key: String(c.id) }, ...c.vms.map(v => vmMachine(c, v)), ...c.containers.map(y => ctMachine(c, y))]);
+        const online = machines(s), chosen = () => machines(now).filter(x => picked.has(x.key));
+        for (const k of [...picked]) if (!online.some(x => x.key === k)) picked.delete(k);
         const send = button('Preview and send', () => { sendClients(chosen(), now, refresh); picked.clear(); redraw(); }, 'primary', { disabled: !set || !picked.size, 'data-k': 'glpi-send' });
-        const redraw = () => { send.disabled = !set || !picked.size; all.checked = online.length > 0 && picked.size === online.length; for (const b of el.querySelectorAll('input[data-c]')) b.checked = picked.has(Number(b.dataset.c)); };
-        const all = h('input', { type: 'checkbox', 'data-k': 'glpi-all', checked: online.length > 0 && picked.size === online.length, disabled: !online.length, onchange: () => { for (const c of online) all.checked ? picked.add(c.id) : picked.delete(c.id); redraw(); } });
+        const redraw = () => { send.disabled = !set || !picked.size; all.checked = online.length > 0 && picked.size === online.length; for (const b of el.querySelectorAll('input[data-c]')) b.checked = picked.has(b.dataset.c); };
+        const all = h('input', { type: 'checkbox', 'data-k': 'glpi-all', checked: online.length > 0 && picked.size === online.length, disabled: !online.length, onchange: () => { for (const x of online) all.checked ? picked.add(x.key) : picked.delete(x.key); redraw(); } });
+        const row = (c, key, label, name, machine, serial, state) => h('tr', {},
+          h('td', { style: 'width:1%' }, h('input', { type: 'checkbox', 'data-c': key, 'aria-label': `Choose ${label}`, checked: picked.has(key), disabled: !c.online, onchange: e => { e.target.checked ? picked.add(key) : picked.delete(key); redraw(); } })),
+          h('td', {}, name), h('td', {}, machine), h('td', { class: 'mono' }, serial), h('td', {}, state));
+        const guest = (c, m, name, to, on) => row(c, m.key, m.title, h('a', { href: '#' + to, style: 'padding-left:22px' }, name), m.kind, '', !c.online ? 'Client offline' : on ? 'Running' : 'Stopped');
         swap(el, settingsPanel(g.settings, settings, refresh), tasksPanel(g.tasks),
-          panel('Clients', table(['', 'Client', 'Machine', 'Serial number', 'State'], s.clients.map(c => h('tr', {},
-            h('td', { style: 'width:1%' }, h('input', { type: 'checkbox', 'data-c': c.id, 'aria-label': `Choose ${c.name}`, checked: picked.has(c.id), disabled: !c.online, onchange: e => { e.target.checked ? picked.add(c.id) : picked.delete(c.id); redraw(); } })),
-            h('td', {}, `${c.id} (${c.name})`), h('td', {}, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : ''), h('td', { class: 'mono' }, c.inventory?.serial || ''),
-            h('td', {}, !c.online ? 'Offline' : c.mode === 'storage' ? 'iSCSI storage, only the hardware can be read' : runningVMs(c).length ? 'VM running, only the hardware can be read' : 'Ready'))), 'No clients yet.'),
+          panel('Clients, VMs and containers', table(['', 'Name', 'Machine', 'Serial number', 'State'], s.clients.flatMap(c => [
+            row(c, String(c.id), c.name, `${c.id} (${c.name})`, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : '', c.inventory?.serial || '',
+              !c.online ? 'Offline' : c.mode === 'storage' ? 'iSCSI storage, only the hardware can be read' : runningVMs(c).length ? 'VM running, only the hardware can be read' : 'Ready'),
+            ...c.vms.map(v => guest(c, vmMachine(c, v), v.name, `client/${c.id}/vm/${v.id || 'first'}/summary`, runningVM(c, v.id))),
+            ...c.containers.map(x => guest(c, ctMachine(c, x), x.name, `client/${c.id}/containers`, ctRunning(c).some(y => y.id === x.id)))]), 'No clients yet.'),
           h('label', { class: 'check', style: 'padding:0' }, all, h('span', {}, 'All')), send),
           panel('Network devices', table(['Address', 'Name', 'Model', 'Last scan', 'Last sent', ''], g.devices.map(x => h('tr', {}, h('td', { class: 'mono' }, x.address), h('td', {}, x.name), h('td', {}, x.model), h('td', {}, x.scanAt ? when(x.scanAt) : 'Never'), h('td', {}, x.sentAt ? when(x.sentAt) : 'Never'),
             h('td', {}, h('div', { class: 'actions tight' }, button('Scan', () => scanDevice({ ...device(x.id) }, !!settings(), refresh), 'primary'), button('Edit', () => editDevice(device(x.id), !!settings(), refresh)), button('Remove', async () => {

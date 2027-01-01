@@ -38,6 +38,8 @@ type machine interface {
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
 	tempDir() string
 	screen(ctx context.Context, width int) (*proto.ScreenPicture, error)
+	// record describes the system and its programs for an asset record.
+	record(ctx context.Context) (proto.Windows, []string, error)
 }
 
 type Agent struct {
@@ -230,6 +232,10 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 			go a.sendScreen(ctx, ws, &m, res) // takes a moment, and may not hold up the rest
 			continue
 		}
+		if m.Name == proto.CmdSystemRecord {
+			go a.sendRecord(ctx, ws, res)
+			continue
+		}
 		if err := a.command(&m); err != nil {
 			res.Err = err.Error()
 		}
@@ -257,6 +263,39 @@ func (a *Agent) sendScreen(ctx context.Context, ws *websocket.Conn, m *proto.Mes
 		res.Err = err.Error()
 	}
 	wsjson.Write(ctx, ws, res)
+}
+
+func (a *Agent) sendRecord(ctx context.Context, ws *websocket.Conn, res proto.Message) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	w, notes, err := a.m.record(ctx)
+	if err == nil {
+		res.Data, err = json.Marshal(proto.Record{Hardware: proto.Hardware{Ports: ports()}, Windows: []proto.Windows{w}, Notes: notes})
+	}
+	if err != nil {
+		res.Err = err.Error()
+	}
+	wsjson.Write(ctx, ws, res)
+}
+
+// ports lists the network adapters that are on, with their addresses.
+func ports() []proto.HWPort {
+	out := []proto.HWPort{}
+	l, _ := net.Interfaces()
+	for _, i := range l {
+		if i.Flags&net.FlagLoopback != 0 || i.Flags&net.FlagUp == 0 || len(i.HardwareAddr) != 6 {
+			continue
+		}
+		p := proto.HWPort{Name: i.Name, MAC: i.HardwareAddr.String(), IPs: []string{}}
+		as, _ := i.Addrs()
+		for _, x := range as {
+			if n, ok := x.(*net.IPNet); ok && n.IP.IsGlobalUnicast() {
+				p.IPs = append(p.IPs, n.IP.String())
+			}
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // adapterTo finds the address of the network adapter that leads to the server.

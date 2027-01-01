@@ -6,6 +6,14 @@ import "time"
 // The answer is a Record.
 const CmdRecord = "record.read"
 
+// Commands for what runs on a client. Each is answered with a Record too, in
+// which Hardware has only what the one who answers can see.
+const (
+	CmdVMRecord     = "record.vm"      // ReadVMRecord
+	CmdCTRecord     = "record.ct"      // ReadCTRecord
+	CmdSystemRecord = "windows.record" // to the agent in a Windows or Linux, about that system
+)
+
 // RecordTimeout is how long a client may take for it.
 const RecordTimeout = 4 * time.Minute
 
@@ -15,12 +23,29 @@ type ReadRecord struct {
 	Keys []string `json:"keys,omitempty"`
 }
 
+// ReadVMRecord asks for the Windows on the disks of a VM that is off. They are
+// only read. In the answer, Hardware.Disks has their sizes, named by VMDisk.ID.
+type ReadVMRecord struct {
+	VM      string                 `json:"vm"`
+	Disks   []VMDisk               `json:"disks"`
+	Sources map[string]*DiskSource `json:"sources"`
+	Keys    []string               `json:"keys,omitempty"` // like ReadRecord.Keys
+}
+
+// ReadCTRecord asks for the Linux in a container. Start opens the files of one
+// that does not run and is ignored for one that does.
+type ReadCTRecord struct {
+	Start StartCT `json:"start"`
+	// New means that the container has no files of its own now, so its template is read.
+	New bool `json:"new,omitempty"`
+}
+
 // Record describes a machine in more detail than its Inventory, together with
 // the Windows installations on its drives.
 type Record struct {
 	Hardware Hardware    `json:"hardware"`
 	Volumes  []WinVolume `json:"volumes"`
-	Windows  []Windows   `json:"windows"`
+	Windows  []Windows   `json:"windows"` // or a Linux, in a VM or container
 	// DrivesRead is false when the drives were not looked at, because a VM uses them.
 	DrivesRead bool     `json:"drivesRead"`
 	Notes      []string `json:"notes"` // what could not be read, and why
@@ -33,6 +58,7 @@ type Hardware struct {
 	UUID         string        `json:"uuid"`
 	Chassis      string        `json:"chassis"`
 	AssetTag     string        `json:"assetTag"`
+	Virtual      bool          `json:"virtual,omitempty"` // a VM or a container
 	BIOS         HWFirmware    `json:"bios"`
 	Board        HWBoard       `json:"board"`
 	CPUs         []HWProcessor `json:"cpus"`
@@ -84,6 +110,9 @@ type HWDisk struct {
 	MiB    int    `json:"mib"`
 	Bus    string `json:"bus"`  // SATA
 	Kind   string `json:"kind"` // HDD or SSD
+	// Only of a VM or container: its place there, such as disk0, and where the data is.
+	Slot  string `json:"slot,omitempty"`
+	Place string `json:"place,omitempty"`
 }
 
 type HWCard struct {
@@ -116,7 +145,10 @@ type WinVolume struct {
 	Suspended bool `json:"suspended,omitempty"`
 }
 
+// Windows is an installed system. That can also be a Linux, which has no
+// edition, product ID, owner or keys.
 type Windows struct {
+	Linux     bool         `json:"linux,omitempty"`
 	Volume    string       `json:"volume"` // path of its WinVolume
 	Hostname  string       `json:"hostname"`
 	Product   string       `json:"product"`

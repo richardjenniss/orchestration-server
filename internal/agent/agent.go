@@ -345,6 +345,10 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			var err error
 			if m.Name == proto.CmdRecord {
 				res.Data, err = a.readRecord(ctx, m.Data)
+			} else if m.Name == proto.CmdVMRecord {
+				res.Data, err = a.readVMRecord(ctx, m.Data)
+			} else if m.Name == proto.CmdCTRecord {
+				res.Data, err = a.readCTRecord(ctx, m.Data)
 			} else if m.Name == proto.CmdScanAct {
 				res.Data, err = a.actOnFinding(ctx, m.Data)
 			} else if m.Name == proto.CmdHealth {

@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
 var (
@@ -44,6 +45,10 @@ type windowsPC struct {
 }
 
 func (w *windowsPC) tempDir() string { return w.dir }
+
+func (w *windowsPC) record(context.Context) (proto.Windows, []string, error) {
+	return winread.ReadLive()
+}
 
 func firmwareUUID() string {
 	const rsmb = 'R'<<24 | 'S'<<16 | 'M'<<8 | 'B'
