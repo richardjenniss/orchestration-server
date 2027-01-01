@@ -31,6 +31,9 @@ type monitor struct {
 	pickEnd time.Time // when to stop waiting for it
 	shown   bool
 	drawn   string
+
+	sign    *signIn // for a remote desktop, in place of the menu
+	arrange func()  // after that has come or gone, for the containers
 }
 
 func (m *monitor) setText(s string) bool {
@@ -55,6 +58,32 @@ func (m *monitor) setOnline(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.online = on
+}
+
+// setSign shows the page to sign in to a remote desktop, or with nil the menu again.
+func (m *monitor) setSign(s *signIn) {
+	m.mu.Lock()
+	m.sign, m.picked = s, ""
+	m.mu.Unlock()
+	if m.arrange != nil {
+		m.arrange()
+	}
+}
+
+func (m *monitor) signing() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sign != nil
+}
+
+// editSign changes the page while it is shown.
+func (m *monitor) editSign(f func(*signIn)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sign != nil {
+		f(m.sign)
+		m.draw(time.Now())
+	}
 }
 
 func (m *monitor) setMenu(n proto.Menu, now time.Time) {
@@ -94,6 +123,12 @@ func (m *monitor) keys(b string, now time.Time) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := len(m.menu.Entries)
+	if m.sign != nil {
+		if m.shown {
+			m.sign.keys(b)
+		}
+		return ""
+	}
 	if !m.shown || m.picked != "" || n == 0 || b == "" {
 		return ""
 	}
@@ -138,6 +173,14 @@ func (m *monitor) tick(now time.Time, idle bool) string {
 	if m.picked != "" && now.After(m.pickEnd) {
 		m.picked = ""
 	}
+	if m.sign != nil {
+		if m.shown = idle; idle {
+			m.until = time.Time{}
+			m.sign.tick(now)
+		}
+		m.draw(now)
+		return ""
+	}
 	m.shown = idle && m.online && len(m.menu.Entries) > 0
 	if m.shown && !m.until.IsZero() && !now.Before(m.until) {
 		for i, e := range m.menu.Entries {
@@ -154,8 +197,16 @@ func (m *monitor) tick(now time.Time, idle bool) string {
 
 func (m *monitor) render(now time.Time) string {
 	var b strings.Builder
-	b.WriteString("\n  Orchestration client\n  --------------------\n\n  " + strings.ReplaceAll(m.text, "\n", "\n  ") + "\n")
+	text := m.text
+	if m.shown && m.sign != nil { // what is said about VMs only confuses there
+		text, _, _ = strings.Cut(text, "\n")
+	}
+	b.WriteString("\n  Orchestration client\n  --------------------\n\n  " + strings.ReplaceAll(text, "\n", "\n  ") + "\n")
 	if !m.shown {
+		return b.String()
+	}
+	if m.sign != nil {
+		b.WriteString(m.sign.render(now))
 		return b.String()
 	}
 	if m.picked != "" {

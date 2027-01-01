@@ -784,6 +784,9 @@ func (s *State) menuFor(c *Client) proto.Menu {
 			m.Entries = append(m.Entries, proto.MenuEntry{ID: r.choice(), Name: r.Name, Hint: hint})
 		}
 	}
+	for _, d := range c.Desktops {
+		m.Entries = append(m.Entries, proto.MenuEntry{ID: choiceRDP + d.ID, Name: d.Name, Hint: "remote desktop"})
+	}
 	for _, x := range c.Containers {
 		m.Entries = append(m.Entries, proto.MenuEntry{ID: choiceCT + x.ID, Name: x.Name, Hint: "Linux container"})
 	}
@@ -792,7 +795,7 @@ func (s *State) menuFor(c *Client) proto.Menu {
 	}
 	m.Entries = append(m.Entries, proto.MenuEntry{ID: menuRestart, Name: "Restart this computer"}, proto.MenuEntry{ID: menuPowerOff, Name: "Turn this computer off"})
 	m.Default = c.usualVM().choice()
-	if c.ctOf(c.Orchestration) != nil {
+	if showsDesktop(c.Orchestration) || c.ctOf(c.Orchestration) != nil {
 		m.Default = c.Orchestration
 	}
 	return m
@@ -843,6 +846,8 @@ func (s *Server) menuPicked(id int, entry string) {
 	switch r, x := c.vmOf(entry), c.ctOf(entry); {
 	case r != nil:
 		err = s.startVMByID(id, r.ID)
+	case showsDesktop(entry):
+		err = s.startDesktop(id, entry)
 	case x != nil && s.runsCT(id, x.ID):
 		s.command(id, "Show container "+x.Name+" on the client's monitor", proto.CmdCTFront, proto.CTAction{ID: x.ID}, 20*time.Second)
 		s.sendMenu(id, false, x.Name+" is running.")

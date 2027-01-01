@@ -65,6 +65,9 @@ func (m *ctManager) onScreen() bool {
 }
 
 func (m *ctManager) choose(id string) error {
+	if id != frontVM && m.signing != nil && m.signing() {
+		return errors.New("a remote desktop has this client's monitor")
+	}
 	m.mu.Lock()
 	c := m.list[id]
 	switch {

@@ -12,6 +12,7 @@ import { bitLockerPanel } from './bitlocker.js';
 import { windowsKeyPanel } from './windowskey.js';
 import { consoleTab } from './console.js';
 import { clientHealth } from './health.js';
+import { rdpOf, rdpBusy, rdpState, rdpNotes } from './rdp.js';
 import { diskEditor, diskKind, storageIdentity, reserved } from './disks.js';
 import { containersTab, ctRunning, ctNames } from './containers.js';
 import { usbEditor } from './usb.js';
@@ -34,6 +35,7 @@ export function clientState(c) {
   if (c.mode !== 'hypervisor') return c.needsReboot ? 'Restart needed' : 'Waiting for an orchestration';
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
+  if (vm.state === 'stopped' && rdpOf(c)) return rdpState(c);
   const name = c.vms.length > 1 && vm.state !== 'stopped' ? nameOfVM(c, vm.vmId || '') : 'VM';
   const n = ctRunning(c).length, cts = `${n} container${n === 1 ? '' : 's'}`;
   if (n && vm.state === 'stopped') return `${cts} running`;
@@ -41,7 +43,7 @@ export function clientState(c) {
 }
 export function clientDot(c) {
   const s = vmOf(c)?.state;
-  return h('span', { class: 'dot ' + (s === 'running' || winOnly(c) || s === 'stopped' && ctRunning(c).length ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : ''), title: clientState(c) });
+  return h('span', { class: 'dot ' + (s === 'running' || winOnly(c) || rdpBusy(c) || s === 'stopped' && ctRunning(c).length ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : ''), title: clientState(c) });
 }
 
 async function act(c, action, refresh, force, vm) {
@@ -74,13 +76,13 @@ const toStart = new Map(); // the VM that was picked beside Start, by client
 
 export function clientBar(c, refresh) {
   const vm = vmOf(c), on = vm && vm.state !== 'stopped', paused = vm?.state === 'paused', job = jobOf(c);
-  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : null;
+  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : null;
   const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh), cls, { disabled: !enabled, title: why, 'data-k': 'act-' + action });
   const chosen = toStart.get(c.id), which = select(c.vms.some(v => v.id === chosen) ? chosen : c.vmId, c.vms.map(v => [v.id, v.name]), { 'aria-label': 'VM to start', 'data-k': 'which-vm', onchange: e => toStart.set(c.id, e.target.value) });
   const head = [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' })];
   if (winOnly(c)) return [...head, windowsBar(c, refresh)];
   return [...head, c.online ? null : wakeButton(c, refresh),
-    vm && !on && c.vms.length > 1 ? which : null, button('Start', () => act(c, 'start', refresh, false, which.value), 'primary', { disabled: !(vm && !on && !job), title: why, 'data-k': 'act-start' }), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
+    vm && !on && c.vms.length > 1 ? which : null, button('Start', () => act(c, 'start', refresh, false, which.value), 'primary', { disabled: !(vm && !on && !job && !rdpBusy(c)), title: why, 'data-k': 'act-start' }), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
     button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true), '', { disabled: !on, title: why }),
     button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true), 'danger', { disabled: !on, title: why }),
     button('Console', () => { location.hash = `client/${c.id}/console`; }, '', { disabled: !on, title: why })];
@@ -100,7 +102,7 @@ function notes(c, refresh) {
     if (c.deploy.linux) return [h('div', { class: 'note' }, h('span', {}, 'A Linux installation waits for this client to restart.'), button('Show installation', () => { location.hash = `client/${c.id}/linux`; }, 'primary'))];
     return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : c.deploy.paused ? 'Windows Setup is paused before it erases the drive. You can choose drivers now.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/windows`; }, 'primary'))];
   }
-  out.push(...bootNotes(c, refresh));
+  out.push(...rdpNotes(c, refresh), ...bootNotes(c, refresh));
   const res = reserved(c, refresh);
   if (res) out.push(res);
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),

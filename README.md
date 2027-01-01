@@ -150,7 +150,8 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | VM hardware | Cores, memory, screen size from 640 x 480 to 1920 x 1080, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | Several VMs | A client can have several VMs and runs one at a time. Each has its own line in the boot menu. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
-| Menu at the client | Whoever sits at a client chooses the VM or the client's own system. After a countdown the usual VM starts. Off by default, set per client under **Boot menu**. |
+| Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
+| Remote desktop | A client shows the desktop of a Windows computer on its own monitor, as a thin client, with sound, microphone, several monitors, USB drives and printers. Also through a Remote Desktop Gateway. The password is asked each time or saved. |
 | Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
 | Linux containers | Small Linux systems (LXC) on a client, several at the same time and also beside the VM. Each starts and stops on its own, with a terminal in the browser. Templates are downloaded from linuxcontainers.org or Proxmox, uploaded, or made from a container. |
 | Containers with a desktop | A light desktop (XFCE) in a container with Debian or Ubuntu: in the browser, on the **Screens** page and on the client's own monitor. |
@@ -198,6 +199,23 @@ drive in the server, format that drive with ext4.
 To start the VM right away on clients that already run the QEMU hypervisor, choose **Start VM** as the command and then the profile. Clients that don't have the profile yet get it.
 
 A change to the profile reaches all its clients, at the next start of the VM.
+
+## A client as a thin client
+
+1. Switch on Remote Desktop on the Windows computer, and allow the account there.
+2. Open **Server**, **Remote desktops** and press **Add remote desktop**. Enter its name or address, and choose the clients or groups.
+3. Choose it in the client's **Boot menu**, for every start or only the next one. Or turn on the menu on the client's own monitor there, so that the person can choose.
+
+The client asks for the password on its monitor, or connects by itself if you saved it. It loads the program from the
+server at the first connection after each start, about 140 MB. Signing out of Windows brings the sign-in form or the menu back.
+An administrator can end the connection on the client's page.
+
+If a computer outside the client network can't be reached, set the router under **Network**. If the monitor stays black,
+turn on the simple picture in the client's **Boot menu**. Copy and paste works inside the remote desktop, but not between it and the client, which
+has no programs of its own.
+
+Printing needs a driver on the Windows computer. Windows has one for PostScript printers, which is used if you enter no other. Windows
+Server lists no microphone in an administrator's ordinary connection. It probably needs the role Remote Desktop Session Host for that.
 
 ## Linux containers
 

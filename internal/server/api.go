@@ -256,6 +256,9 @@ type clientView struct {
 	SAN           *SAN           `json:"san"`
 	SANTargets    []sanTarget    `json:"sanTargets"`
 
+	Desktops []DesktopRef  `json:"desktops"`
+	Display  proto.Display `json:"display"`
+
 	StorageKey string            `json:"storageKey"`
 	DiskNames  map[string]string `json:"diskNames"` // of the VM, by the ID of the disk
 	Uses       []DiskUse         `json:"uses"`
@@ -342,6 +345,7 @@ type stateView struct {
 
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
+	Desktops    []desktopView    `json:"desktops"`
 	Templates   templateView     `json:"templates"`
 	CTProfiles  []ctProfileView  `json:"ctProfiles"`
 	Pools       []poolView       `json:"pools"`
@@ -408,7 +412,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	s.applyMu.Lock()
@@ -424,7 +428,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
 			HasNVRAM: len(*shown.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
@@ -603,6 +607,7 @@ func (s *Server) api() http.Handler {
 	s.connectionRoutes(mux)
 	s.diskRoutes(mux)
 	s.profileRoutes(mux)
+	s.desktopRoutes(mux)
 	s.templateRoutes(mux)
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
@@ -887,6 +892,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"refresh":  {"Refresh hardware", proto.CmdRefresh},
 		"cancel":   {"Cancel test, backup or restore", proto.CmdJobCancel},
 		"unlock":   {"Type BitLocker key", proto.CmdUnlock},
+		"rdp-end":  {"Disconnect remote desktop", proto.CmdRDPEnd},
 	}
 	var err error
 	if in.Action == "start" {
@@ -969,6 +975,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		}
 		in.forgetRuns()
 		in.keepBitLockerKeys(st)
+		in.keepDesktopPasswords(st)
 		*st = *in
 		return nil
 	}) {
@@ -1041,6 +1048,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkVMs(); err != nil {
+		return err
+	}
+	if err := s.checkDesktops(); err != nil {
 		return err
 	}
 	if err := s.checkContainers(); err != nil {

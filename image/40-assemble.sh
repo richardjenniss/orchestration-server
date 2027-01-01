@@ -42,6 +42,13 @@ rootfs client orch-agent & c=$!
 rootfs server orchd & s=$!
 wait $c; wait $s
 
+echo "== remote desktop"
+# Only what the client's own system doesn't have. The agent puts it over that.
+[ "$(ls "$WORK/client-rdp/usr/lib/modules")" = "$(ls "$WORK/client-base/usr/lib/modules")" ] || { echo "two different kernels"; exit 1; }
+rsync -a --no-times --checksum --mkpath --prune-empty-dirs --exclude='/share/doc/*/changelog*' \
+  --compare-dest="$WORK/client-base/usr/" "$WORK/client-rdp/usr/" "$A/remote-desktop/usr/"
+mksquashfs "$A/remote-desktop" "$A/client-boot/remote-desktop.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
+
 echo "== ISO image"
 # The folder name is unique, so that the kernel can't take another drive with
 # an older version for its own.

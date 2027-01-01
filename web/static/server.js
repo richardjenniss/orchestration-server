@@ -5,6 +5,7 @@ import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { profilesPage } from './vms.js';
+import { desktopsPage } from './rdp.js';
 import { containersPage } from './containers.js';
 import { usbPage } from './usb.js';
 import { imagesPage } from './images.js';
@@ -111,7 +112,7 @@ const admin = {
     };
     el.replaceChildren(version,
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
-        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys are left out.')], async () => {
+        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys and the passwords of remote desktops are left out.')], async () => {
           if (!seal.value) { h('a', { href: '/api/backup', download: '' }).click(); return; }
           const data = await api('POST', '/backup', { password: seal.value }), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
           h('a', { href: url, download: `orchestration-backup-${new Date().toISOString().slice(0, 10)}.json` }).click();
@@ -134,7 +135,7 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'profiles', name: 'VM profiles', ...profilesPage }, { id: 'containers', name: 'Containers', ...containersPage }, { id: 'images', name: 'Root images', ...imagesPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'usb', name: 'USB and printers', ...usbPage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'profiles', name: 'VM profiles', ...profilesPage }, { id: 'containers', name: 'Containers', ...containersPage }, { id: 'desktops', name: 'Remote desktops', ...desktopsPage }, { id: 'images', name: 'Root images', ...imagesPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'usb', name: 'USB and printers', ...usbPage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'health', name: 'Health', ...serverHealth }, { id: 'schedules', name: 'Schedules', ...schedulePage }, { id: 'virus', name: 'Virus scan', ...virusPage }, { id: 'mail', name: 'Notifications', ...mailPage },
   { id: 'admin', name: 'Administration', ...admin },
 ];

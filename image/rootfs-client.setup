@@ -12,3 +12,5 @@ chroot "$r" systemctl --quiet mask lxc.service lxc-net.service lxc-monitord.serv
 chroot "$r" systemctl --quiet disable udisks2.service 2>/dev/null || true # D-Bus still starts it for fwupd
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-net orch-agent lxcfs
 ln -sf orch-agent "$r/usr/local/bin/drive-image" # what the partclone commands call
+# FreeRDP runs as this user, see internal/agent/rdp.go.
+chroot "$r" useradd --system --no-create-home --shell /usr/sbin/nologin --groups audio orchrdp

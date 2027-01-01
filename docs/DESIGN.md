@@ -630,6 +630,27 @@ chosen one back, and the server does the rest. So new kinds of entries need no c
 - The agent shows the menu only while it is connected and no VM, test, backup or installation runs.
 - Whoever sits at the client can start its VMs and its own system, restart it and turn it off. They can't change any settings.
 
+### Remote desktops
+
+A client can show the desktop of another computer with FreeRDP. A connection is saved on the server with the clients and
+groups that may use it (`internal/server/rdp.go`). It is a boot choice, `rdp:<ID>`, of the QEMU hypervisor, and an entry of the menu above.
+
+- FreeRDP needs an X server and the drivers of graphics chips. They would take memory on every client, so they are in an image of
+  their own, `remote-desktop.squashfs`, made by `image/25-remote-desktop.sh`. The agent loads it from the server at the first use
+  and lays it over `/usr`, read-only. It contains only what the client image lacks, so both are always made together.
+- The agent draws the sign-in form on the text console. X starts only for a session and ends with it. FreeRDP runs as
+  a user of its own without rights, and gets its settings through a pipe, so no password is in the list of processes.
+- NVIDIA's firmware is not included, because it is large. Those chips use the simple picture of the firmware, on one monitor.
+  The setting for a simple picture does the same for other chips that make trouble.
+- The first certificate that a computer shows is saved with the connection on the server, for all clients. Another one
+  is refused until an administrator forgets the old one. FreeRDP 3.15 mixes up its messages for a new and a changed
+  certificate, so the agent compares with the list itself.
+- With a saved password a client connects by itself after its start, and tries again every 15 seconds while the computer can't
+  be reached. After a wrong password it waits, so that the account is not locked.
+- While a remote desktop is used, the server starts no VM on the client and restarts it only if the administrator insists.
+  Backups and virus scans may run.
+- The clipboard is not shared, because there is nothing beside the session to copy from or to.
+
 ### Connections to a NAS or SAN
 
 A connection is saved once on the server, with placeholders in the names of the target, the image and the client
@@ -776,6 +797,9 @@ the session loses every right but to look at them. The next key or click asks fo
   somebody presses **Show key** or sends the client to GLPI, and a settings backup contains it only when it has a password.
 - Anyone at the client can use the VM on its monitor and keyboard. Turn that off under **Monitor and sound** in the
   client's console if they shouldn't.
+- Saved passwords of remote desktops are stored readable in the save area, and a client gets the one it uses. A settings backup
+  contains them only when it has a password. Anyone at a client with a saved password is signed in at once.
+- The certificate of a remote desktop is trusted when it is first seen. Whoever pretends to be that computer at that moment is believed.
 - Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
   share directly receive its password.
 - The password of the mail account is stored readable in the save area and in backups without a password.

@@ -27,6 +27,7 @@ const (
 
 	MsgInventory = "inventory" // agent -> server, the hardware changed
 	MsgMenu      = "menu"      // agent -> server, somebody chose an entry (MenuPick)
+	MsgRDPCerts  = "rdp.certs" // agent -> server, certificates of remote computers that were seen first (map of RDP.Certs)
 )
 
 // Commands the server sends.
@@ -58,6 +59,9 @@ const (
 	CmdUSB           = "vm.usb"         // hand a USB device to the VM or take it back
 	CmdConsole       = "console.set"    // new console settings
 
+	CmdRDPHome         = "rdp.home"         // RDP that the client offers whenever nothing else runs, or null
+	CmdRDPStart        = "rdp.start"        // RDP that was chosen in the menu now
+	CmdRDPEnd          = "rdp.end"          // disconnect the remote desktop
 	CmdInstallContinue = "install.continue" // InstallContinue
 	CmdMenu            = "menu.show"        // Menu for the client's own monitor
 	CmdMedia           = "vm.media"         // change or eject the disc in a CD/DVD drive
@@ -400,6 +404,7 @@ type Status struct {
 	Install *InstallStatus `json:"install,omitempty"` // the last installation since the client started
 	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
 	SAN     *SANStatus     `json:"san,omitempty"`
+	RDP     *RDPStatus     `json:"rdp,omitempty"`
 
 	Containers []CTStatus `json:"containers,omitempty"`
 }

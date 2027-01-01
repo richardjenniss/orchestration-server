@@ -1,6 +1,7 @@
 // What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
 import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, number, select, check, form, modal, confirmBox } from './ui.js';
 import { winOnly, windowsPower } from './winagent.js';
+import { displayPanel, rdpBusy } from './rdp.js';
 import { ctRunning, ctNames } from './containers.js';
 
 export const bootsLocally = c => c.boot.local;
@@ -25,7 +26,8 @@ export const wakeButton = (c, refresh, cls = '') => button('Turn on', async () =
 
 async function restart(c, refresh) {
   if (winOnly(c)) return windowsPower(c, true, refresh);
-  const why = vmOn(c) ? 'The VM on this client is still running. Restarting is like pulling its power plug.'
+  const why = rdpBusy(c) ? 'Somebody uses a remote desktop on this client. It is disconnected, but programs on the other computer keep running.'
+    : vmOn(c) ? 'The VM on this client is still running. Restarting is like pulling its power plug.'
     : connected(c) ? 'Other computers still use this client\'s drives over iSCSI. They lose them, and data they have not written yet is lost.' : ctRunning(c).length ? `Containers are still running and will be shut down: ${ctNames(c)}.` : '';
   if (why && !await confirmBox('Restart the client', why, 'Restart client', true)) return;
   try { await api('POST', `/clients/${c.id}/action`, { action: 'reboot', force: !!why }); toast('The client restarts'); } catch (e) { toast(e.message, true); }
@@ -62,8 +64,8 @@ function mainDrive(c, refresh) {
 // localMenu is the setting for the menu that the client shows on its own monitor.
 function localMenu(c, refresh) {
   const on = check('Show a menu on the client\'s own monitor', c.menu.on), secs = number(c.menu.seconds || 15, { min: 3, max: 600, style: 'max-width:110px' });
-  const f = form([on, field('Countdown in seconds', secs, 'Then the usual VM starts, unless somebody at the client has pressed a key.'),
-    h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, a container, its own system, a restart or turning it off. The menu comes back when the VM has ended. With the menu on, the box for starting the VM by itself counts only for a start that was chosen once.')], async () => {
+  const f = form([on, field('Countdown in seconds', secs, 'Then the usual VM or remote desktop starts, unless somebody at the client has pressed a key.'),
+    h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, a container, a remote desktop, its own system, a restart or turning it off. The menu comes back when the VM or the remote desktop has ended. With the menu on, the box for starting the VM by itself counts only for a start that was chosen once.')], async () => {
     await api('PUT', `/clients/${c.id}/menu`, { on: on.input.checked, seconds: Number(secs.value) });
     delete f.dataset.dirty; toast('Menu saved'); refresh();
   }, 'Save');
@@ -73,14 +75,16 @@ function localMenu(c, refresh) {
 
 export const bootMenu = {
   open(el, { refresh, swap }) {
-    const top = h('div'), box = h('div'), local = h('div');
-    let shown = '', menuShown = '';
-    el.append(top, box, local);
+    const top = h('div'), box = h('div'), local = h('div'), display = h('div');
+    let shown = '', menuShown = '', displayShown = '';
+    el.append(top, box, local, display);
     return {
       update(s, c) {
         const b = c.boot;
         const mk = JSON.stringify(c.menu);
         if (c.inventory && mk !== menuShown && !(menuShown && local.querySelector('form')?.dataset.dirty)) { menuShown = mk; local.replaceChildren(localMenu(c, refresh)); }
+        const dk = c.desktops.length ? JSON.stringify(c.display) : '';
+        if (dk !== displayShown && !(dk && displayShown && display.querySelector('form')?.dataset.dirty)) { displayShown = dk; display.replaceChildren(...(dk ? [displayPanel(c, refresh)] : [])); }
         swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
           try { await api('DELETE', `/clients/${c.id}/boot/next`); } catch (e) { toast(e.message, true); }
           refresh();

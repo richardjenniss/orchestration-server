@@ -49,6 +49,9 @@ type agentConn struct {
 	pending map[string]chan proto.Message
 	closed  bool
 	status  *proto.Status
+
+	homeMu sync.Mutex
+	home   []byte // the remote desktop that it was told to show, see sendDesktops
 }
 
 // gone tells that the client is not connected any more.
@@ -237,6 +240,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	conn := &agentConn{ws: ws, mode: mode, ip: ip, version: hello.Version, kernel: hello.Kernel, once: hello.Once, fallback: hello.Fallback, since: time.Now(), pending: map[string]chan proto.Message{}}
+	if hello.FirstBoot {
+		conn.home = []byte("null")
+	}
 	s.hub.mu.Lock()
 	old := s.hub.conns[cl.ID]
 	s.hub.conns[cl.ID] = conn
@@ -299,9 +305,12 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			choice = cl.LastStart.Choice
 		}
 		fresh := hello.FirstBoot && !hello.Fallback
-		count = fresh && !hello.Once && cl.Menu.On && bootsVM(choice)
+		count = fresh && !hello.Once && cl.Menu.On && (bootsVM(choice) || showsDesktop(choice))
 		if r := cl.vmOf(choice); r != nil && fresh && !count && r.Config.AutoStart {
 			go s.startVMByID(cl.ID, r.ID)
+		}
+		if showsDesktop(choice) && fresh && cl.Menu.On && !count {
+			go s.startDesktop(cl.ID, choice)
 		}
 		if fresh {
 			if count {
@@ -314,6 +323,10 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if cl.Menu.On || !hello.FirstBoot { // otherwise it has none that could be out of date
 		go s.sendMenu(cl.ID, count, "")
+	}
+
+	if !reg.mustBoot {
+		go s.sendDesktop(cl.ID, conn)
 	}
 
 	for {
@@ -359,6 +372,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			var m proto.MenuPick
 			if json.Unmarshal(in.Data, &m) == nil {
 				go s.menuPicked(cl.ID, m.ID)
+			}
+		case proto.MsgRDPCerts:
+			var l map[string]string
+			if json.Unmarshal(in.Data, &l) == nil {
+				s.learnCerts(cl.ID, in.Name, l)
 			}
 		case proto.MsgResult:
 			conn.mu.Lock()

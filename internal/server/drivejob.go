@@ -89,6 +89,9 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	if err := s.busyWith(id, !live); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
 	}
+	if err := s.desktopBusy(id); err != nil && j.rec.Kind == proto.JobRestore {
+		return err
+	}
 	vm := ""
 	if a := s.hub.get(id); j.vmDisk != nil && a != nil {
 		// QEMU only knows the disks of the VM that it runs.
@@ -140,7 +143,7 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 // wayBack is what the PC would return to: what it was told to start last.
 func (c *Client) wayBack() string {
 	switch {
-	case c.Next != nil && !bootsVM(c.Next.Choice):
+	case c.Next != nil && bootMode(c.Next.Choice) != proto.ModeHypervisor:
 		return c.Next.Choice
 	case c.LastStart != nil && !c.LastStart.Failed && bootsLocally(c.LastStart.Choice):
 		return c.LastStart.Choice

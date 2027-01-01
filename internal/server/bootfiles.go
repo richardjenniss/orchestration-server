@@ -66,7 +66,7 @@ boot
 }
 
 func bootMode(orchestration string) string {
-	if bootsVM(orchestration) {
+	if bootsVM(orchestration) || showsDesktop(orchestration) {
 		return proto.ModeHypervisor
 	}
 	if orchestration == OrchStorage {
