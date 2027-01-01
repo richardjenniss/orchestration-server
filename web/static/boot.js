@@ -1,7 +1,7 @@
 // What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
 import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, number, select, check, form, modal, confirmBox } from './ui.js';
 import { winOnly, windowsPower } from './winagent.js';
-import { underWay, deployLine } from './deploy.js';
+import { deployLine } from './deploy.js';
 import { windowsInstall } from './windows.js';
 import { linuxInstall } from './linux.js';
 import { displayPanel, rdpBusy } from './rdp.js';
@@ -101,15 +101,15 @@ export const bootMenu = {
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
+        if (['waiting', 'installing'].includes(c.deploy?.stage)) return box.replaceChildren(h('div', { class: 'note' }, h('span', {}, 'An installation is under way, so the boot choice can\'t be changed now. Cancel the installation first if you want another one.')));
         const radio = (name, value, label, hint, on) => h('label', { class: 'check' }, h('input', { type: 'radio', name, value, checked: on }), h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
         const auto = Object.fromEntries(c.vms.map(v => [v.choice, check('Start the VM when this client starts', v.config.autoStart)]));
         const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return auto[x.id] ? h('div', { class: 'beside' }, r, auto[x.id]) : r; };
         const groups = [...new Set(b.choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
           b.choices.filter(x => x.group === g).map(row)));
         // Deployments install a system on a drive. They have a form of their own, below this one.
-        const busy = underWay(c) && ['waiting', 'installing'].includes(c.deploy.stage);
-        const at = b.choices.findLastIndex(x => x.group === 'Orchestrations'), deploys = h('fieldset', { class: 'choices' }, h('legend', {}, 'Deployments'), busy ? h('p', { class: 'muted', style: 'margin:0' }, 'An installation is under way. The choice changes by itself.')
-          : [radio('choice', 'deploy:windows', 'Windows', 'Installs Windows 10, 11 or Server on a drive of this client.'), radio('choice', 'deploy:linux', 'Linux', 'Installs Debian 13 CIS Level 1 on a drive of this client.')]);
+        const at = b.choices.findLastIndex(x => x.group === 'Orchestrations'), deploys = h('fieldset', { class: 'choices' }, h('legend', {}, 'Deployments'),
+          radio('choice', 'deploy:windows', 'Windows', 'Installs Windows 10, 11 or Server on a drive of this client.'), radio('choice', 'deploy:linux', 'Linux', 'Installs Debian 13 CIS Level 1 on a drive of this client.'));
         groups.splice([...new Set(b.choices.slice(0, at + 1).map(x => x.group))].indexOf('Orchestrations') + 1, 0, deploys);
         const hours = h('fieldset', { class: 'choices' }, h('legend', {}, 'When'), radio('when', 'every', 'Every start', '', true), radio('when', 'next', 'Next start only', 'The start after that is the usual one again.'));
         let now = false;

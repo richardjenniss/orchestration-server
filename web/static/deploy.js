@@ -43,9 +43,9 @@ async function cancelAll(l, refresh) {
   refresh();
 }
 
-async function cancelOne(c, refresh) {
-  if (!await confirmBox('Cancel the installation', h('div', {}, h('p', { style: 'margin-top:0' }, `${c.deploy.edition || c.deploy.name} on ${c.name}.`), h('p', {}, loss(c)), c.deploy.stage === 'installing' && !c.online && !c.deploy.linux ? h('p', {}, 'The client is not connected now. It is stopped as soon as it connects.') : null), 'Cancel installation', true)) return;
-  await cancelAll([c], refresh);
+function cancelOne(c, refresh) {
+  const m = modal('Cancel the installation', [h('div', {}, h('p', { style: 'margin-top:0' }, `${c.deploy.edition || c.deploy.name} on ${c.name}.`), h('p', {}, loss(c)), c.deploy.stage === 'installing' && !c.online && !c.deploy.linux ? h('p', {}, 'The client is not connected now. It is stopped as soon as it connects.') : null),
+  h('div', { class: 'actions' }, button('Keep installing', () => m.close()), button('Cancel installation', () => { m.close(); cancelAll([c], refresh); }, 'danger'))], { question: true });
 }
 
 function cancelSeveral(l, refresh) {
@@ -55,7 +55,7 @@ function cancelSeveral(l, refresh) {
     if (!some.length) throw new Error('choose at least one client');
     d.close();
     await cancelAll(some, refresh);
-  }, 'Cancel these installations', [button('Close', () => d.close())]));
+  }, 'Cancel these installations', [button('Keep installing', () => d.close())]));
 }
 
 // stagesPart is how far it is, or how it ended.

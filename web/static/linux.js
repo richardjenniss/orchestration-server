@@ -1,6 +1,7 @@
 // Linux: installing it on a client, and the ISOs it is installed from.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, select, check, form, modal, confirmBox } from './ui.js';
-import { agentPanels, shellDialog, usersOf, jobCell } from './winagent.js';
+import { agentPanels, shellDialog, updatesDialog, packagesDialog, setupDialog, jobCell, usersOf } from './winagent.js';
+import { stagesPart, notesPart, stepButtons, finishing, confirmErase, driveName, installsPanel } from './deploy.js';
 import { uploadButton } from './storage.js';
 
 const MIN_DRIVE = 20e9;
