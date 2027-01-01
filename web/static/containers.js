@@ -140,13 +140,14 @@ function card(s, c, x, refresh, latest) {
   const l = liveOf(c, x.id), on = active(l), run = l?.state === 'running', can = c.online && c.mode === 'hypervisor', key = k => ({ 'data-k': `${k}-${x.id}` });
   const open = kind => button(kind === 'shell' ? 'Terminal' : 'Desktop', () => { location.hash = `client/${c.id}/containers/${x.id}/${kind}`; }, '', { disabled: kind === 'shell' ? !run : !l?.desktop, ...key(kind) });
   const t = s.templates.list.find(y => y.id === x.config.template), now = f => () => { const y = latest().client.containers.find(z => z.id === x.id); if (y) f(latest().client, y); };
+  const limit = (l?.config || x.config).memoryMb;
   const setup = l?.setup === 'running' ? h('div', { class: 'note' }, h('span', { role: 'status' }, sentence(l.setupStep || 'Installing the desktop and packages') + ' This can take several minutes.'))
     : l?.setup === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The desktop or a package could not be installed: ' + sentence(l.setupError)), button('Try again', act(c, x.id, 'setup', refresh), '', key('setup'))) : null;
   return panel(h('span', { class: 'st' }, dot(l), x.name), h('div', { class: 'in' },
     l?.error ? h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(l.error))) : null, setup,
     on && l.config && hardwareOf(l.config) !== hardwareOf(x.config) ? h('div', { class: 'note warn' }, h('span', {}, 'The settings were changed after this container started. Stop it and start it again to use them.')) : null,
     on ? [meter('Processor', `${pct(l.cpuPercent)} of the client`, l.cpuPercent / 100),
-      meter('Memory', x.config.memoryMb ? `${bytes(l.memory)} of ${bytes(l.config.memoryMb * MB)}` : bytes(l.memory), l.memory / ((l.config.memoryMb || c.maxMemoryMb) * MB)),
+      meter('Memory', limit ? `${bytes(l.memory)} of ${bytes(limit * MB)}` : bytes(l.memory), l.memory / ((limit || c.maxMemoryMb) * MB)),
       l.diskSize ? meter(x.config.disk.kind ? 'Disk' : 'Changes in memory', `${bytes(l.diskUsed)} of ${bytes(l.diskSize)}`, l.diskUsed / l.diskSize) : null] : null,
     list([['State', (states[l?.state] || (c.online ? 'Stopped' : 'Unknown')) + (run ? `, for ${duration(l.uptimeSec)}` : '')],
       on && ['Address', l.address ? h('span', { class: 'mono' }, l.address) : 'None yet'], on && ['Network', `${speed(l.netRxPs)} received, ${speed(l.netTxPs)} sent`],

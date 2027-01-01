@@ -706,13 +706,7 @@ func (m *ctManager) measure(c *container, all bool) {
 			}
 		}
 	}
-	desktop := false
-	if c.in.Config.Desktop && init > 0 {
-		if x, err := dialInside(init, desktopSocket); err == nil {
-			x.Close()
-			desktop = true
-		}
-	}
+	desktop := c.in.Config.Desktop && init > 0 && listens(readFile(fmt.Sprintf("/proc/%d/net/unix", init)), "/"+desktopSocket)
 	var rx, tx uint64 // the other end of the cable, so it is the other way round
 	for i := range c.in.Config.NICs {
 		d := "/sys/class/net/" + c.veth(i) + "/statistics/"

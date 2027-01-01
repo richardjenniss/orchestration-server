@@ -56,7 +56,7 @@ cat > /usr/local/bin/orch-desktop <<'EOF'
 . /etc/orch-desktop.conf
 rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
 Xtigervnc :1 -geometry "$SIZE" -depth 24 -SecurityTypes None -rfbport -1 -rfbunixpath /run/orch-desktop/vnc -rfbunixmode 0600 \
-  -RawKeyboard=1 -AcceptSetDesktopSize=0 -nolisten tcp -desktop "$(hostname)" &
+  -RawKeyboard=1 -AcceptSetDesktopSize=0 -UseBlacklist=0 -nolisten tcp -desktop "$(hostname)" &
 x=$!
 export DISPLAY=:1 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE
 i=0

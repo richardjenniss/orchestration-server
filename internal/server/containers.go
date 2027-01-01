@@ -422,7 +422,11 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 		return nil, fmt.Errorf("storage %q with the template is not available: %s", store.Name, l.Error)
 	}
 	use := DiskUse{Key: "template|" + t.ID, Label: "template " + t.Name, Storage: t.Storage, File: t.File, VM: ctOwner(x.ID), Via: s.writeVia(store), ReadOnly: true}
-	src, err := s.openDisks(id, "", &proto.VMConfig{UUID: ctOwner(x.ID), Disks: []proto.VMDisk{x.Config.Disk}}, use)
+	var disks []proto.VMDisk
+	if x.Config.Disk.Kind != "" {
+		disks = append(disks, x.Config.Disk)
+	}
+	src, err := s.openDisks(id, "", &proto.VMConfig{UUID: ctOwner(x.ID), Disks: disks}, use)
 	if err != nil {
 		return nil, err
 	}

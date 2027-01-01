@@ -119,3 +119,12 @@ func TestLXCError(t *testing.T) {
 		t.Error(s)
 	}
 }
+
+func TestListens(t *testing.T) {
+	list := "Num       RefCount Protocol Flags    Type St Inode Path\n" +
+		"0000000000000000: 00000003 00000000 00000000 0001 03 19251 /run/orch-desktop/old\n" +
+		"0000000000000000: 00000002 00000000 00010000 0001 01 19252 /run/orch-desktop/vnc\n"
+	if !listens(list, "/run/orch-desktop/vnc") || listens(list, "/run/orch-desktop/old") || listens("", "/x") {
+		t.Error("wrong answer")
+	}
+}

@@ -286,6 +286,17 @@ func (l *lastLine) Write(b []byte) (int, error) {
 	}
 }
 
+// listens looks for a socket in the kernel's list (/proc/net/unix). Connecting
+// only to see whether it works would count as a failed sign-in there.
+func listens(list, name string) bool {
+	for _, l := range strings.Split(list, "\n") {
+		if f := strings.Fields(l); len(f) == 8 && f[3] == "00010000" && f[7] == name {
+			return true
+		}
+	}
+	return false
+}
+
 // dialInside connects to a socket in the files of a container.
 func dialInside(init int, name string) (net.Conn, error) {
 	if init <= 0 {
