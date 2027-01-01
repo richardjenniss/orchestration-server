@@ -204,22 +204,23 @@ export function askFor(o, c, { running = false } = {}) {
 
 // ---- a server that runs ----
 
+let titles = null; // the features by name, once the list is loaded
 export function serverPanel(s, c, refresh) {
   const w = c.windows;
   if (!w?.server) return null;
   const busy = w.setup;
+  if (!titles) loadCatalog().then(cat => { titles = new Map(cat.features.map(f => [f.name, f])); refresh(); }).catch(() => {});
   return panel('Roles and features', h('div', { class: 'in' },
-    h('p', {}, busy ? 'This server gets its roles now. See Jobs.' : w.features?.length ? [`${w.features.length} are installed: `, h('span', { class: 'muted' }, h('span', { 'data-names': '' }, names(w.features)))] : 'This server has not told which roles it has yet.')),
+    h('p', {}, busy ? 'This server gets its roles now. See Jobs.' : w.features?.length ? [`${w.features.length} are installed: `, h('span', { class: 'muted' }, names(w.features))] : 'This server has not told which roles it has yet.')),
   button('Read again', async () => { try { await api('POST', `/clients/${c.id}/windows/roles`, { options: { features: [] } }); toast('Requested'); } catch (e) { toast(e.message, true); } refresh(); }, '', { 'data-k': 'roles-read', disabled: busy }),
   button('Add or remove roles', () => rolesDialog(s, c, refresh), 'primary', { 'data-k': 'roles', disabled: busy || !w.features?.length }));
 }
-let titles = null;
 const names = l => titles ? l.filter(n => !titles.get(n)?.parent).map(n => titles.get(n)?.title || n).join(', ') : l.slice(0, 12).join(', ') + (l.length > 12 ? ' ...' : '');
 
 async function rolesDialog(s, c, refresh) {
   let cat;
   try { cat = await loadCatalog(); } catch (e) { return toast(e.message, true); }
-  titles = new Map(cat.features.map(f => [f.name, f]));
+  titles ||= new Map(cat.features.map(f => [f.name, f]));
   const o = { address: '', tools: true, features: [] }, remove = [], v = { search: '', open: new Set() }, have = c.windows.features, body = h('div'), err = h('p', { class: 'err', role: 'alert', hidden: true });
   let step = 0;
   const back = button('Back', () => { step--; draw(); }), next = h('button', { type: 'submit', class: 'btn primary' });
