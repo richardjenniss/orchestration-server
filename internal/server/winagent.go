@@ -746,7 +746,15 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 	}
 	if r.Deploy != "" && j.State == proto.JobFailed {
 		s.updateDeploy(id, r.Deploy, func(_ *Client, d *Deploy) error {
-			d.Notes = append(d.Notes, r.Name+": "+j.Error)
+			n := len(d.Notes)
+			for _, x := range j.Items {
+				if x.State == proto.JobFailed && x.Detail != "" {
+					d.Notes = append(d.Notes, x.Name+": "+x.Detail)
+				}
+			}
+			if len(d.Notes) == n {
+				d.Notes = append(d.Notes, r.Name+": "+j.Error)
+			}
 			return nil
 		})
 	}

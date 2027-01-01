@@ -207,7 +207,10 @@ function Show-Part($p, $v) {
       return "$v"
     }
     'audit' { return $logs[[int]$v -band 3] }
-    default { return (Show $v) }
+    default {
+      if ($p.value -eq 'Start' -and $p.key -like '*\Services\*' -and $v) { return @('with Windows', 'with Windows', 'automatic', 'on request', 'off')[[int]$v.data] }
+      return (Show $v)
+    }
   }
 }
 

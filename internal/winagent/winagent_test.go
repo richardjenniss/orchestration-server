@@ -370,7 +370,7 @@ func TestPackagesFromFiles(t *testing.T) {
 		t.Errorf("%+v %q", s, calls)
 	}
 	code["same"] = 1
-	if s = do(up); s.Items[0].Detail != "Already installed, or a newer one is" {
+	if s = do(up); !strings.HasPrefix(s.Items[0].Detail, "Nothing to install") {
 		t.Errorf("%+v", s)
 	}
 	// An earlier update that does not fit any more is no problem, the last one is.
@@ -388,7 +388,7 @@ func TestPackagesFromFiles(t *testing.T) {
 	}
 	f.version = 19045
 	code["a.msu"], code["b.msu"] = updateInstalled, updateInstalled
-	if s = do(up); s.State != "passed" || !strings.HasPrefix(calls[0], "wusa.exe a.msu /quiet") || !strings.HasPrefix(s.Items[0].Detail, "Already") {
+	if s = do(up); s.State != "passed" || !strings.HasPrefix(calls[0], "wusa.exe a.msu /quiet") || !strings.HasPrefix(s.Items[0].Detail, "Nothing") {
 		t.Errorf("%+v %q", s, calls)
 	}
 	s = do(proto.WinPackage{ID: "f2", Name: "S", Files: []proto.WinFile{{Path: "x/setup.exe"}, {Path: "x/options.ini"}}, Args: `/S /D=C:\A b`}, proto.WinPackage{ID: "f3", Name: "M", Files: []proto.WinFile{{Path: "x/y.msi"}}, Args: "A=1"},
@@ -418,5 +418,16 @@ func TestSettingsBecomeItems(t *testing.T) {
 	}
 	if got != "Guest account=passed:Was on, is off;Firewall=passed:;A=differs:Is 0, not 1;B=skipped:needs a TPM;C=failed:no;" || s.State != "failed" || !strings.Contains(s.Error, "1 of 5") || s.Output != "Windows 11 Pro\n" {
 		t.Errorf("%q %+v", got, s)
+	}
+}
+
+func TestUpdateNames(t *testing.T) {
+	for name, fits := range map[string]bool{"windows11.0-kb5143579-x64_16114f.msu": true, "windows11.0-kb5126052-arm64-ndp481_5678.msu": false, "windows10.0-kb5031539-x64_de23.msu": false, "Windows11.0-KB1-x86.msu": false, "update.cab": true, "kb5143579.msu": true} {
+		if nameFits(name, "amd64", 26200) != fits {
+			t.Error(name)
+		}
+	}
+	if !nameFits("windows10.0-kb5031539-x64.msu", "amd64", 19045) || nameFits("windows11.0-kb5031539-x64.msu", "amd64", 19045) {
+		t.Error("Windows 10")
 	}
 }

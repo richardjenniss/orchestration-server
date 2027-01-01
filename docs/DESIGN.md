@@ -209,7 +209,8 @@ for them over its usual connection's address and key, and the server hands out o
 runs now. A broken download goes on where it stopped. An `.msi` runs through `msiexec` for the whole PC, an `.exe` with the
 options from the administrator. Updates go through DISM, or `wusa` before Windows 11, which can't take an `.msu` there.
 All updates of one package are put into one folder and installed in their order, as newer ones can build on a checkpoint
-update. Windows says "done" for an update that it has already, so the agent compares the list of installed updates.
+update. Windows says "done" for an update that it has already or that is for another PC, so the agent looks at the name and
+compares the list of installed updates.
 
 **After an installation** the server puts up to three jobs in line: update files, Windows Update, software. Here it
 searches again after each round, up to eight times, and restarts without asking. What fails is noted on the client's page,

@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -165,6 +167,8 @@ var fileErrors = map[uint32]string{
 	0x8007000D:      "The file is damaged, or not an update",
 	13:              "The file is damaged, or not an update",
 	0x80070002:      "The file is damaged, or not an update",
+	11:              "The file is damaged, or not an update", // DISM says it this way
+	0x8007000B:      "The file is damaged, or not an update",
 	0x80070422:      "The Windows Update service is turned off on this PC",
 	1058:            "The Windows Update service is turned off on this PC",
 	0x800F082F:      "The PC must restart before this can be installed",
@@ -266,6 +270,13 @@ func (r *jobRunner) installUpdates(ctx context.Context, paths []string, line fun
 			name, args = "wusa.exe", []string{p, "/quiet", "/norestart"}
 		}
 		line(filepath.Base(p) + ":")
+		if !nameFits(filepath.Base(p), runtime.GOARCH, r.m.build()) {
+			line(errNotFitting.Error())
+			if i < len(paths)-1 {
+				continue
+			}
+			return "", restart, errNotFitting
+		}
 		n, err := r.m.run(ctx, nil, line, name, args...)
 		if err != nil || ctx.Err() != nil {
 			return "", restart, errors.Join(err, ctx.Err())
@@ -295,9 +306,29 @@ func (r *jobRunner) installUpdates(ctx context.Context, paths []string, line fun
 	case restart:
 		return "Installed. The PC must restart to finish", true, nil
 	case !changed || before != "" && before == r.packages(ctx):
-		return "Already installed, or a newer one is", false, nil
+		if kb := kbRE.FindString(filepath.Base(paths[len(paths)-1])); kb != "" && strings.Contains(strings.ToLower(before), strings.ToLower(kb)) {
+			return "Already installed", false, nil
+		}
+		return "Nothing to install. This update or a newer one is there already, or it is not for this version of Windows", false, nil
 	}
 	return "Installed", false, nil
+}
+
+var (
+	kbRE   = regexp.MustCompile(`(?i)kb[0-9]{6,}`)
+	archRE = regexp.MustCompile(`(?i)[-_](x64|x86|arm64)([-_.]|$)`)
+	verRE  = regexp.MustCompile(`(?i)^windows(10|11)\.0-`)
+)
+
+// nameFits looks at the name that Microsoft gives an update, as in
+// windows11.0-kb5143579-x64_1611.msu. Windows 11 says "done" for an update that
+// is for another processor.
+func nameFits(name, arch string, build int) bool {
+	if m := archRE.FindStringSubmatch(name); m != nil && !strings.EqualFold(m[1], map[string]string{"amd64": "x64", "386": "x86"}[arch]) && !strings.EqualFold(m[1], arch) {
+		return false
+	}
+	m := verRE.FindStringSubmatch(name)
+	return m == nil || build == 0 || (m[1] == "11") == (build >= 22000)
 }
 
 // packages is the list of what Windows itself consists of. DISM also reports

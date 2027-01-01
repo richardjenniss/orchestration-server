@@ -360,7 +360,7 @@ func TestInstallOrder(t *testing.T) {
 		s.updateWinJob(100, r.Job.ID, func(_ *WinPC, r *WinRecord) error { r.Status.State, r.Started = "running", time.Now(); return nil })
 		s.trackWinJob(100, nil, &st)
 	}
-	end(l[0], proto.WinJobStatus{State: "failed", Error: "does not fit"})
+	end(l[0], proto.WinJobStatus{State: "failed", Error: "1 package failed", Items: []proto.WinItem{{ID: "x", Name: "KB1", State: "failed", Detail: "does not fit"}}})
 	end(l[1], proto.WinJobStatus{State: "passed", Restart: proto.RestartStarted, Items: []proto.WinItem{{ID: "1", State: "passed"}}})
 	if l = jobs(); len(l) != 4 || l[2].Job.Updates == nil || !l[2].AfterStart || l[3].Job.Packages == nil {
 		t.Fatalf("%+v", l)
