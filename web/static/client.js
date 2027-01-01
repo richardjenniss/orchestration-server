@@ -10,6 +10,7 @@ import { backup } from './backup.js';
 import { bitLockerPanel } from './bitlocker.js';
 import { windowsKeyPanel } from './windowskey.js';
 import { consoleTab } from './console.js';
+import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
@@ -174,24 +175,18 @@ function screenSlider(value) {
 
 // foundHardware lists everything Linux sees on the client, usable by the VM or not.
 function foundHardware(c, refresh) {
-  const i = c.inventory, mods = i.modules || [], devs = i.devices || [];
+  const i = c.inventory;
   const inVM = d => c.vm.disks.some(x => x.path === d.path), nicInVM = n => c.vm.nics.some(x => x.adapter === n.mac);
-  const devTable = (bus, title, empty) => panel(title, table(['Kind', 'Name', 'Driver', 'Position'], devs.filter(d => d.bus === bus).map(d => h('tr', {},
-    h('td', {}, d.class || 'Other'), h('td', {}, d.name || 'Unknown'), h('td', {}, d.driver || h('span', { class: 'muted' }, 'None')), h('td', { class: 'mono' }, d.id))), empty));
   return [
     h('div', { class: 'sechead' }, h('h2', { class: 'sec' }, 'Everything found on this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), refreshButton(c, refresh)),
     h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. The VM can use the drives and wired network adapters. The rest is listed for information.'),
-    h('div', { class: 'cols' }, panel('Machine', h('div', { class: 'in' }, list([['Model', `${i.vendor} ${i.product}`.trim() || 'Unknown'], ['Mainboard', i.board || 'Unknown'], ['Serial number', i.serial || 'None'], ['UUID', h('span', { class: 'mono' }, c.uuid || 'None')], ['Firmware', `${i.firmware.toUpperCase()}, ${i.bios}`]]))),
-      panel('Processor and memory', h('div', { class: 'in' }, list([['Processor', i.cpu], ['Layout', `${i.sockets} socket${i.sockets > 1 ? 's' : ''}, ${i.cores} cores, ${i.threads} threads`], ['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.'], ['Memory', bytes(i.memoryBytes)], ['Graphics', i.gpus.length ? i.gpus.map(g => h('div', {}, g)) : 'None found']])))),
-    panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, d.transport === 'usb' ? 'USB drive' : `${(d.transport || '').toUpperCase()} ${d.rotational ? 'hard disk' : 'solid state'}`), h('td', { class: 'num' }, bytes(d.sizeBytes)),
-      h('td', {}, d.partitions.map(p => `${p.name}${p.fsType ? ' ' + p.fsType : ''}${p.label ? ` "${p.label}"` : ''}`).join(', ') || 'None'), h('td', {}, d.bootDrive ? 'iPXE start' : inVM(d) ? 'VM' : h('span', { class: 'muted' }, 'Nothing')))), 'No drives found.')),
+    h('div', { class: 'cols' }, machinePanel(i, [['UUID', h('span', { class: 'mono' }, c.uuid || 'None')]]), processorPanel(i, [['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.']])),
+    panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, driveType(d)), h('td', { class: 'num' }, bytes(d.sizeBytes)),
+      h('td', {}, partitionText(d)), h('td', {}, d.bootDrive ? 'iPXE start' : inVM(d) ? 'VM' : h('span', { class: 'muted' }, 'Nothing')))), 'No drives found.')),
     windowsKeyPanel(c), bitLockerPanel(c, refresh),
     panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used by'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.speedMb > 0 ? `${n.speedMb} Mb/s` : ''),
       h('td', {}, [n.boot || n.mac === c.bootMac ? 'Hypervisor' : '', nicInVM(n) ? 'VM' : ''].filter(Boolean).join(' and ') || h('span', { class: 'muted' }, 'Nothing')))), 'None')),
-    mods.length ? panel('Memory modules', table(['Slot', '#Size', 'Type', '#Speed', 'Maker', 'Part number'], mods.map(m => h('tr', {}, h('td', {}, m.slot), m.sizeBytes ? [h('td', { class: 'num' }, bytes(m.sizeBytes, 0)), h('td', {}, m.type), h('td', { class: 'num' }, m.speedMt ? `${m.speedMt} MT/s` : ''), h('td', {}, m.maker), h('td', { class: 'mono' }, m.part)] : h('td', { colspan: 5, class: 'muted' }, 'Empty'))), '')) : null,
-    devTable('usb', 'USB devices', 'No USB devices found.'),
-    devTable('pci', 'PCI devices', 'No PCI devices found.'),
-    devs.some(d => d.bus === 'other') ? devTable('other', 'Other', '') : null];
+    devicePanels(i)];
 }
 
 const hardware = {

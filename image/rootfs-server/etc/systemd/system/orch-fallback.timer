@@ -1,0 +1,10 @@
+[Unit]
+Description=Time for a new version to prove itself
+ConditionKernelCommandLine=orch.try
+
+[Timer]
+OnBootSec=10min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

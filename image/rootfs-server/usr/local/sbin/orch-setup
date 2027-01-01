@@ -1,8 +1,8 @@
 #!/bin/bash
-# Finds or makes the save area and mounts it. The system itself is a read-only
-# ISO, so the save area is in the unused space behind it on the boot drive. It
-# starts at a fixed place, which a newer ISO written to the same drive leaves
-# alone. /run/orch-save says where the settings are kept.
+# Finds or makes the save area and mounts it. An installed server has a
+# partition for it. Otherwise the system is a read-only ISO, so the save area is
+# in the unused space behind it on the boot drive. It starts at a fixed place,
+# which a newer ISO written to the same drive leaves alone. /run/orch-save says where the settings are kept.
 set -u
 DATA=/var/lib/orchestration
 OFFSET=2048 MIN=64 MAX=1024 # MB
@@ -15,6 +15,13 @@ ready() { # device: check and mount it
   [ "$rc" -lt 4 ] || e2fsck -y "$1"
   mkdir -p $DATA
   mount -o noatime,nosuid,nodev,noexec "$1" $DATA && [ -w $DATA ]
+}
+
+installed() { # the server is installed on a local drive
+  [ "$(lsblk -n -d -o LABEL "$sys")" = ORCH-LOCAL ] || return 1
+  local disk dev; disk=$(lsblk -n -d -o PKNAME "$sys")
+  dev=$(lsblk -n -r -o PATH,LABEL "/dev/$disk" | awk '$2 == "ORCH-SAVE" { print $1; exit }')
+  [ -n "$dev" ] && ready "$dev"
 }
 
 behind() { # the ISO was written to the drive byte by byte
@@ -58,7 +65,7 @@ elsewhere() { # a drive that was prepared for it, for example when the ISO is on
 }
 
 save=none
-if behind; then save=drive; elif beside; then save=file; elif elsewhere; then save=other; fi
+if installed; then save=installed; elif behind; then save=drive; elif beside; then save=file; elif elsewhere; then save=other; fi
 echo $save > /run/orch-save
 echo "save area: $save"
 

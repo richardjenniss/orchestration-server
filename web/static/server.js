@@ -1,34 +1,15 @@
 // The views of the server itself: summary, clients, storage, network, backup.
-import { h, api, toast, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { h, api, toast, button, panel, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage } from './windows.js';
 import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { mailPage } from './mail.js';
 import { clientsPage } from './clients.js';
+import { hostSummary, hostHardware } from './host.js';
+import { updatePanel, screenPanel } from './system.js';
 
-const live = draw => ({
-  open(el, ctx) { return { update: s => ctx.swap(el, draw(s, ctx)) }; },
-});
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
-
-const problem = s => s.applyError ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The network services have a problem: ' + s.applyError)) : null;
-
-const summary = live(s => {
-  const x = s.host, run = s.clients.filter(c => c.status && c.status.vm.state === 'running').length;
-  return [problem(s), x.noSave ? h('div', { class: 'note warn', role: 'alert' }, h('span', {}, 'This server started from a medium it can\'t write to, so it forgets all settings at a restart. Write the ISO file to a USB drive to keep them.')) : null, h('div', { class: 'cols' },
-    panel('Status', h('div', { class: 'in' },
-      meter('Memory', `${bytes(x.memUsed)} of ${bytes(x.memTotal)}`, x.memUsed / x.memTotal),
-      meter('Processor load', `${x.load.toFixed(2)} on ${x.threads} threads`, x.load / x.threads),
-      x.noSave ? null : meter('Save area on the boot USB', `${bytes(x.saveSize - x.saveFree)} of ${bytes(x.saveSize)}`, (x.saveSize - x.saveFree) / x.saveSize))),
-    panel('Overview', h('div', { class: 'in' }, list([
-      ['Clients', `${s.clients.length} known, ${s.clients.filter(c => c.online || c.windows?.online).length} connected`], ['Virtual machines', `${run} running`],
-      ['Storage', `${s.storages.filter(t => t.live.online).length} of ${s.storages.length} available`], ['Running for', duration(x.uptime)],
-      ['Web interface', 'https://' + s.serverIp]]))),
-    panel('Machine', h('div', { class: 'in' }, list([
-      ['Model', `${x.vendor} ${x.product}`.trim() || 'Unknown'], ['Processor', x.cpu], ['Kernel', x.kernel], ['Version', x.version],
-      ['Network adapters', x.nics.map(n => h('div', {}, nicText(n)))]]))))];
-});
 
 // ---- network ----
 
@@ -96,7 +77,8 @@ const network = {
 // ---- backup and administration ----
 
 const admin = {
-  open(el, { refresh }) {
+  open(el, { refresh, swap }) {
+    const version = h('div');
     const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Backup file' });
     const seal = h('input', { type: 'password', autocomplete: 'new-password' }), unseal = h('input', { type: 'password', autocomplete: 'off' });
     const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true }), a = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 }), b = h('input', { type: 'password', autocomplete: 'new-password', required: true });
@@ -104,7 +86,7 @@ const admin = {
       if (!await confirmBox(title, 'Virtual machines on the clients keep running, but you can\'t manage them until the server is back. A VM that uses an ISO from this server\'s USB drive waits for it.', label, true)) return;
       try { await api('POST', '/server/' + action); toast(label + ' requested'); } catch (e) { toast(e.message, true); }
     };
-    el.replaceChildren(
+    el.replaceChildren(version,
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
         form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys are left out.')], async () => {
           if (!seal.value) { h('a', { href: '/api/backup', download: '' }).click(); return; }
@@ -124,12 +106,12 @@ const admin = {
         toast('Password changed. Please sign in again'); refresh();
       }, 'Change password'))),
       panel('Power', h('div', { class: 'in actions', style: 'margin:0' }, button('Restart server', power('reboot', 'Restart the server', 'Restart server')), button('Shut down server', power('poweroff', 'Shut down the server', 'Shut down server'), 'danger'))));
-    return {};
+    return { update: s => swap(version, updatePanel(s, refresh), screenPanel(s, refresh)) };
   },
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'summary', name: 'Summary', ...hostSummary }, { id: 'hardware', name: 'Hardware', ...hostHardware }, { id: 'clients', name: 'Clients', ...clientsPage }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'mail', name: 'Notifications', ...mailPage },
   { id: 'admin', name: 'Administration', ...admin },
 ];
