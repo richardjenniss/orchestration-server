@@ -124,7 +124,7 @@ func (m *ctManager) arrange() {
 		}
 	}
 	m.mu.Unlock()
-	m.vm.localScreen()
+	m.vm.arrange()
 	if !same {
 		m.notify()
 	}

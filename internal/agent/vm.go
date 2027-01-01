@@ -21,29 +21,33 @@ import (
 )
 
 const (
-	vmUnit    = "orch-vm"
 	ovmfCode  = "/usr/share/OVMF/OVMF_CODE_4M.fd"
 	ovmfVars  = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 	clockTick = 100
 )
 
-// vmManager owns the client's one virtual machine. QEMU runs in its own
+// vmManager owns one virtual machine of the client. QEMU runs in its own
 // systemd unit, so it keeps running when the agent or the server restarts.
 type vmManager struct {
 	dir     string
+	vmID    string // which of the client's VMs this is, empty for the first
 	bootMAC string
 	// identity tells this client apart from others at an NFS server.
 	identity string
 	changed  chan struct{} // wakes the status sender
 
-	containers bool        // this one only opens the disk of a container
-	front      func() bool // whether the VM may be on the client's monitor, nil for always
+	containers  bool          // this one only opens the disk of a container
+	front       func() bool   // whether the VM may be on the client's monitor, nil for always
+	arrange     func()        // gives the monitor to the right VM after this one came or went
+	monitorSize func() string // of the client's monitor now, such as 1920x1080
 
-	op    sync.Mutex // one start or stop at a time
-	picMu sync.Mutex // one picture for the Screens page at a time
+	op      sync.Mutex // one start or stop at a time
+	looking sync.Mutex // one look at its state at a time
+	picMu   sync.Mutex // one picture for the Screens page at a time
 
 	mu        sync.Mutex
 	q         *qmp
+	since     time.Time // when this VM was started or found
 	cfg       *proto.VMConfig
 	kvm       bool
 	st        proto.VMStatus
@@ -51,7 +55,6 @@ type vmManager struct {
 	diskDown  bool   // the VM is halted because a disk did not answer
 	nvram     []byte // last copy the server has
 	nvramNew  []byte // waiting to be sent
-	vmID      string // which of the client's VMs runs or ran last
 	rates     map[string]*rate
 	inst      *installation // the running or last installation
 
@@ -89,6 +92,25 @@ func newVMManager(dir, bootMAC, tty string) *vmManager {
 func (v *vmManager) file(n string) string { return filepath.Join(v.dir, n) }
 func (v *vmManager) vncSocket() string    { return v.file("vnc.sock") }
 
+// unit is the systemd unit that QEMU runs in.
+func (v *vmManager) unit() string { return strings.TrimSuffix("orch-vm-"+v.vmID, "-") }
+
+// tap names the network device of an adapter. Linux allows 15 characters.
+func (v *vmManager) tap(i int) string {
+	if v.vmID == "" {
+		return fmt.Sprintf("orchtap%d", i)
+	}
+	return fmt.Sprintf("ot%sn%d", v.vmID, i)
+}
+
+func (v *vmManager) rearrange() {
+	if v.arrange != nil {
+		v.arrange()
+		return
+	}
+	v.localScreen()
+}
+
 func (v *vmManager) notify() {
 	select {
 	case v.changed <- struct{}{}:
@@ -110,7 +132,6 @@ func (v *vmManager) recover() {
 	v.loadInstall()
 	if b, err := os.ReadFile(v.file("session.json")); err == nil {
 		json.Unmarshal(b, &v.session)
-		v.vmID = v.session.VMID
 	}
 	err = v.attach(&cfg)
 	for i := 0; err != nil && v.pid() > 0 && i < 10; i++ { // QEMU can be waiting for a disk on the network
@@ -144,11 +165,14 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 	q.call("qom-set", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats-polling-interval", "value": 2})
 	v.mu.Lock()
 	v.q, v.cfg, v.rates, v.input = q, cfg, map[string]*rate{}, input
+	if fi, err := os.Stat(v.file("vm.json")); err == nil {
+		v.since = fi.ModTime()
+	}
 	v.unlock, v.armed = nil, time.Now().Add(unlockWindow)
 	v.width, v.height = 0, 0
 	v.st = proto.VMStatus{State: proto.VMRunning, Disks: []proto.DiskRate{}, Config: cfg}
 	v.mu.Unlock()
-	v.localScreen()
+	v.rearrange()
 	v.dropStaleUSB(q)
 	go v.watchUnlock(q)
 	go func() {
@@ -173,7 +197,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 			v.input, v.session = nil, session{}
 		}
 		v.mu.Unlock()
-		v.localScreen()
+		v.rearrange()
 		if mine {
 			v.returnUSB()
 			v.saveNVRAM()
@@ -200,8 +224,8 @@ func (v *vmManager) pid() int {
 
 func (v *vmManager) cleanup() {
 	ctx := context.Background()
-	exec.Command("systemctl", "stop", vmUnit+".service").Run()
-	cleanNet(ctx)
+	exec.Command("systemctl", "stop", v.unit()+".service").Run()
+	v.cleanNet(ctx)
 	v.closeDisks()
 	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
 		os.Remove(v.file(n))
@@ -248,7 +272,7 @@ func (v *vmManager) stop() error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if v.pid() > 0 {
-		exec.Command("systemctl", "kill", "-s", "KILL", vmUnit+".service").Run()
+		exec.Command("systemctl", "kill", "-s", "KILL", v.unit()+".service").Run()
 	}
 	<-q.done
 	// Wait until everything is cleaned up, so that a start right after works.
@@ -309,14 +333,8 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 			}
 		}
 	}
-	for i, n := range in.Config.NICs {
-		br, err := bridgeFor(ctx, n.Adapter, v.bootMAC)
-		if err != nil {
-			return err
-		}
-		if err := addTap(ctx, i, br); err != nil {
-			return err
-		}
+	if err := v.connectNet(ctx, in.Config.NICs); err != nil {
+		return err
 	}
 	if in.Config.Firmware == "uefi" {
 		nv := in.NVRAM
@@ -334,7 +352,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		v.nvram, v.nvramNew = nv, nil
 		v.mu.Unlock()
 	}
-	args := qemuArgs(&in.Config, disks, v.dir, hasKVM())
+	args := qemuArgs(&in.Config, disks, v.dir, hasKVM(), v.tap)
 	ses := session{VMID: in.VMID, Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
 	for _, d := range disks {
 		if s := sources[d.ID]; s != nil {
@@ -342,15 +360,12 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		}
 		ses.Remote = ses.Remote || d.remote
 	}
-	args = append(args, screenArgs(&in.Config)...)
+	args = append(args, v.screenArgs(in)...)
 	if in.Install == nil && !in.Console.NoSound {
 		var a []string
-		a, ses.Sound = soundArgs(ctx)
+		a, ses.Sound = soundArgs(ctx, in.Several)
 		args = append(args, a...)
 	}
-	v.mu.Lock()
-	v.vmID = in.VMID
-	v.mu.Unlock()
 	if err := v.setSession(ses); err != nil {
 		return err
 	}
@@ -369,7 +384,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 			break
 		}
 		// A first start over a slow network takes seconds until QEMU is loaded.
-		gone := i > 5 && v.pid() == 0 && exec.Command("systemctl", "is-active", "--quiet", vmUnit).Run() != nil
+		gone := i > 5 && v.pid() == 0 && exec.Command("systemctl", "is-active", "--quiet", v.unit()).Run() != nil
 		if gone || i > 100 {
 			if t := strings.TrimSpace(readFile(logf)); t != "" {
 				return fmt.Errorf("QEMU did not start: %s", startError(t, in.Sources))
@@ -386,7 +401,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 }
 
 func (v *vmManager) launch(ctx context.Context, logf string, args []string) error {
-	a := []string{"--quiet", "--collect", "--unit=" + vmUnit, "--description=Virtual machine",
+	a := []string{"--quiet", "--collect", "--unit=" + v.unit(), "--description=Virtual machine",
 		"-p", "StandardOutput=file:" + logf, "-p", "StandardError=file:" + logf,
 		"-p", "OOMScoreAdjust=-500", "-p", "LimitNOFILE=65536", "--", "qemu-system-x86_64"}
 	return run(ctx, "systemd-run", append(a, args...)...)
@@ -412,7 +427,7 @@ func jsonArg(v any) string {
 
 type obj = map[string]any
 
-func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool) []string {
+func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool, tap func(int) string) []string {
 	f := func(n string) string { return filepath.Join(dir, n) }
 	accel, cpu := "tcg", "max"
 	if kvm {
@@ -442,7 +457,7 @@ func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool) []string 
 	for i, n := range c.NICs {
 		id := fmt.Sprintf("net%d", i)
 		dev := obj{"driver": "e1000e", "id": id, "netdev": id + "h", "mac": n.MAC}
-		nd := "tap,id=" + id + "h,ifname=" + tapName(i) + ",script=no,downscript=no"
+		nd := "tap,id=" + id + "h,ifname=" + tap(i) + ",script=no,downscript=no"
 		if n.Model == "virtio" {
 			dev["driver"] = "virtio-net-pci"
 			if kvm {
@@ -456,7 +471,9 @@ func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool) []string 
 
 // ---- status ----
 
-func (v *vmManager) loop(ctx context.Context) {
+// loop looks after the VMs. Each has its turn on its own, because QEMU does
+// not answer while it waits for a disk on the network.
+func (s *vmSet) loop(ctx context.Context) {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	for i := 0; ; i++ {
@@ -465,16 +482,28 @@ func (v *vmManager) loop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		v.poll()
-		if i%3 == 0 {
-			v.measure()
+		for _, v := range s.running() {
+			if !v.looking.TryLock() {
+				continue
+			}
+			go func() {
+				defer v.looking.Unlock()
+				v.look(i)
+			}()
 		}
-		if i%15 == 0 {
-			v.saveNVRAM()
-		}
-		if i%5 == 0 {
-			v.resumeDisks()
-		}
+	}
+}
+
+func (v *vmManager) look(i int) {
+	v.poll()
+	if i%3 == 0 {
+		v.measure()
+	}
+	if i%15 == 0 {
+		v.saveNVRAM()
+	}
+	if i%5 == 0 {
+		v.resumeDisks()
 	}
 }
 
@@ -511,13 +540,13 @@ func (v *vmManager) saveNVRAM() {
 	}
 }
 
-// takeNVRAM returns UEFI variables for the server and the VM they belong to.
-func (v *vmManager) takeNVRAM() ([]byte, string) {
+// takeNVRAM returns UEFI variables for the server.
+func (v *vmManager) takeNVRAM() []byte {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	b := v.nvramNew
 	v.nvramNew = nil
-	return b, v.vmID
+	return b
 }
 
 func (v *vmManager) returnNVRAM() {
@@ -627,7 +656,7 @@ func (v *vmManager) poll() {
 		}
 	}
 	for i := range cfg.NICs {
-		d := "/sys/class/net/" + tapName(i) + "/statistics/"
+		d := "/sys/class/net/" + v.tap(i) + "/statistics/"
 		st.NetRxPS += v.rate(fmt.Sprintf("rx%d", i), counter(d+"tx_bytes"), now) // the VM receives what the tap sends
 		st.NetTxPS += v.rate(fmt.Sprintf("tx%d", i), counter(d+"rx_bytes"), now)
 	}

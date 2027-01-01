@@ -46,12 +46,18 @@ func pickSound(s, dir string) *soundOutput {
 }
 
 // soundArgs gives the VM a sound card that plays on the client.
-func soundArgs(ctx context.Context) ([]string, string) {
+// With several VMs, ALSA mixes what they play. Otherwise the VM has the sound
+// output for itself, which works with more devices.
+func soundArgs(ctx context.Context, several bool) ([]string, string) {
 	out := pickSound(readFile("/proc/asound/pcm"), "playback")
 	if out == nil {
 		return nil, ""
 	}
 	run(ctx, "alsactl", "init", fmt.Sprint(out.card)) // Linux starts with every output muted
-	return []string{"-audiodev", jsonArg(obj{"driver": "alsa", "id": "snd", "out": obj{"dev": fmt.Sprintf("plughw:%d,%d", out.card, out.device)}}),
+	dev := fmt.Sprintf("plughw:%d,%d", out.card, out.device)
+	if several {
+		dev = fmt.Sprintf("plug:'dmix:%d,%d'", out.card, out.device)
+	}
+	return []string{"-audiodev", jsonArg(obj{"driver": "alsa", "id": "snd", "out": obj{"dev": dev}}),
 		"-device", "ich9-intel-hda", "-device", "hda-output,audiodev=snd"}, out.name
 }

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,13 +78,13 @@ func (s *localScreen) run(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	}
-	fb, err := openFramebuffer(fbPath)
-	if err != nil {
+	if fb, err := openFramebuffer(fbPath); err != nil { // the text needs it too
 		log.Print("local screen: ", err)
 		s.state(proto.ScreenNone)
 		return
+	} else {
+		fb.close()
 	}
-	defer fb.close()
 	tty, err := os.OpenFile(s.tty, os.O_RDWR, 0)
 	if err != nil {
 		log.Print("local screen: ", err)
@@ -106,7 +107,7 @@ func (s *localScreen) run(ctx context.Context) {
 		}
 	}()
 	for ctx.Err() == nil {
-		if err := s.show(ctx, fb, tty, in); err != nil && ctx.Err() == nil {
+		if err := s.show(ctx, tty, in); err != nil && ctx.Err() == nil {
 			log.Print("local screen: ", err)
 		}
 		select {
@@ -116,7 +117,7 @@ func (s *localScreen) run(ctx context.Context) {
 	}
 }
 
-func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, in *localInput) error {
+func (s *localScreen) show(ctx context.Context, tty *os.File, in *localInput) error {
 	c, err := s.dial()
 	if err != nil {
 		return err
@@ -132,12 +133,36 @@ func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, i
 	var mu sync.Mutex // guards the picture and the monitor
 	var src []uint32
 	var sc scaler
-	row, buf := make([]uint32, max(fb.w, 1)), make([]byte, fb.w*4)
+	var fb *framebuffer // nil while the status screen is shown
+	var row []uint32
+	var buf []byte
+	drawn := make(chan struct{}, 1)
+	plugged := "" // the monitors when the picture was set up
 	visible := false
+	release := func() {
+		if fb != nil {
+			fb.close()
+			fb = nil
+		}
+	}
+	defer func() { mu.Lock(); defer mu.Unlock(); visible = false; release() }()
+	changed := func() {
+		select {
+		case drawn <- struct{}{}:
+		default:
+		}
+	}
+	scale := func() {
+		if fb != nil && sc.sw > 0 {
+			sc = newScaler(sc.sw, sc.sh, fb.w, fb.h)
+		}
+	}
 	size := func(w, h int) {
-		src, sc = make([]uint32, w*h), newScaler(w, h, fb.w, fb.h)
+		src, sc = make([]uint32, w*h), scaler{sw: w, sh: h}
+		scale()
 		if visible {
 			fb.clear()
+			changed()
 		}
 		in.size(w, h)
 		if s.sized != nil {
@@ -151,15 +176,33 @@ func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, i
 		visible = !status && !blank
 		in.setActive(visible)
 		if status {
+			release() // Linux shows its text again
 			ioctl(tty, kdSetMode, kdText)
 			s.state(proto.ScreenStatus)
 			return
 		}
 		ioctl(tty, kdSetMode, kdGraphics)
+		if fb == nil {
+			var err error
+			plugged = pluggedIn()
+			if fb, err = openKMS(); err != nil {
+				fb, err = openFramebuffer(fbPath)
+			}
+			if err != nil {
+				log.Print("local screen: ", err)
+				visible = false
+				in.setActive(false)
+				s.state(proto.ScreenNone)
+				return
+			}
+			row, buf = make([]uint32, max(fb.w, 1)), make([]byte, fb.w*4)
+			scale()
+		}
 		fb.clear()
 		if visible {
 			sc.draw(fb, src, 0, 0, sc.sw, sc.sh, row, buf)
 		}
+		changed()
 		s.state(proto.ScreenVM)
 	}
 	size(v.w, v.h)
@@ -168,13 +211,40 @@ func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, i
 	defer close(done)
 	go func() {
 		defer guard("local screen")
+		look := time.NewTicker(2 * time.Second)
+		defer look.Stop()
 		for {
 			select {
 			case <-done:
 				return
 			case <-s.redraw:
 				apply()
+			case <-look.C: // for another monitor
+				if status, _ := s.mode(); status || pluggedIn() == plugged {
+					continue
+				}
+				mu.Lock()
+				visible = false
+				release()
+				mu.Unlock()
+				apply()
 			}
+		}
+	}()
+	go func() {
+		defer guard("local screen")
+		for {
+			select {
+			case <-done:
+				return
+			case <-drawn:
+			}
+			time.Sleep(15 * time.Millisecond) // what comes together is shown together
+			mu.Lock()
+			if fb != nil {
+				fb.flush()
+			}
+			mu.Unlock()
 		}
 	}()
 	return v.loop(vncEvents{
@@ -190,8 +260,18 @@ func (s *localScreen) show(ctx context.Context, fb *framebuffer, tty *os.File, i
 			}
 			if visible {
 				sc.draw(fb, src, x, y, w, h, row, buf)
+				changed()
 			}
 		},
 		leds: in.setLEDs,
 	})
+}
+
+// pluggedIn changes when another monitor is connected.
+func pluggedIn() string {
+	var b strings.Builder
+	for _, m := range monitorsIn(drmDir, "") {
+		b.WriteString(m.Port + " " + m.Name + " " + m.Size() + "\n")
+	}
+	return b.String()
 }

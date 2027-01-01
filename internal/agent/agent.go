@@ -50,18 +50,22 @@ func ParseCmdline(s string) Boot {
 type Agent struct {
 	boot   Boot
 	runDir string
-	vm     *vmManager
+	vm     *vmManager // the first VM, and installations
+	vms    *vmSet
 	ct     *ctManager
 	stats  *statReader
 	jobs   *jobManager
 	san    *sanManager
 	lent   lentUSB
-	gate   sync.Mutex    // the VM and a job never start at the same moment
+	gate   sync.Mutex    // a VM and a job never start at the same moment
 	rescan chan struct{} // hardware was plugged in or pulled
 	http   *http.Client
 	mon    *monitor
 	picks  chan string // chosen in the menu, for the server
 	rdp    *rdpManager
+
+	graphicsOnce sync.Once
+	graphicsDone chan struct{} // closed when the drivers are loaded
 }
 
 func New(b Boot, runDir, screen string) (*Agent, error) {
@@ -86,17 +90,20 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	vm := newVMManager(runDir, b.MAC, screen)
 	vm.identity = strings.Trim(b.UUID+"-"+strings.ReplaceAll(b.MAC, ":", ""), "-")
 	a := &Agent{boot: b, runDir: runDir, picks: make(chan string), vm: vm, stats: newStatReader(),
-		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1),
+		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
 		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}
-	a.ct = newCTManager(vm, screen)
+	vm.monitorSize = func() string { a.awaitGraphics(); return monitorSize() }
+	a.vms = newVMSet(vm)
+	a.ct = newCTManager(a.vms, screen)
 	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
-		return vm.status().State == proto.VMStopped && a.jobs.busy() == nil && !a.ct.onScreen()
+		return len(a.vms.running()) == 0 && a.jobs.busy() == nil && !a.ct.onScreen()
 	}}
 	a.rdp = &rdpManager{dir: rdpDir, tty: screen, mon: a.mon, load: a.fetchRemoteDesktop, changed: vm.notify, certs: make(chan rdpCerts),
 		begin: func(f func()) error {
+			a.awaitGraphics()
 			a.gate.Lock()
 			defer a.gate.Unlock()
-			if _, err := vm.conn(); err == nil {
+			if a.vms.off() != nil {
 				return errors.New("a VM runs on this client")
 			}
 			if err := a.jobs.busy(); err != nil {
@@ -108,7 +115,7 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	// While the sign-in page of a remote desktop is there, or the remote desktop
 	// itself, containers run without the monitor. A VM comes first there too.
 	a.ct.signing = a.mon.signing
-	a.ct.hold = func() bool { return a.mon.counting() || a.mon.signing() && !vm.wantsScreen() }
+	a.ct.hold = func() bool { return a.mon.counting() || a.mon.signing() && !a.vms.wantsScreen() }
 	a.mon.arrange = a.ct.arrange
 	return a, nil
 }
@@ -133,9 +140,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	switchOnNICs(ctx)
 	allowWake(ctx)
 	exec.Command("modprobe", "edd").Run() // knows how the BIOS numbered the drives
-	a.vm.recover()
+	a.vms.recover()
 	TakeBackUSB()
-	go a.vm.loop(ctx)
+	go a.vms.loop(ctx)
 	go a.san.loop()
 	if a.boot.Mode == proto.ModeHypervisor {
 		a.ct.recover()
@@ -220,6 +227,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			log.Print("dns: ", err)
 		}
 	}
+	if a.boot.Mode == proto.ModeHypervisor {
+		a.prepareGraphics(w.Display.Simple)
+	}
 	what := "Hardware inventory sent. This client has no orchestration, so it waits."
 	if a.boot.Mode == proto.ModeStorage {
 		what = "iSCSI storage. The drives of this client are managed from the web interface."
@@ -295,10 +305,15 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			b, _ := json.Marshal(a.status())
 			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 			err := wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
-			if nv, vm := a.vm.takeNVRAM(); err == nil && nv != nil {
-				b, _ := json.Marshal(nv)
-				if err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgNVRAM, Name: vm, Data: b}); err != nil {
-					a.vm.returnNVRAM()
+			for _, v := range a.vms.all() {
+				if err != nil {
+					break
+				}
+				if nv := v.takeNVRAM(); nv != nil {
+					b, _ := json.Marshal(nv)
+					if err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgNVRAM, Name: v.vmID, Data: b}); err != nil {
+						v.returnNVRAM()
+					}
 				}
 			}
 			if err == nil {
@@ -366,7 +381,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 }
 
 func (a *Agent) status() proto.Status {
-	return proto.Status{Host: a.stats.host(), VM: a.vm.status(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
+	a.vms.fill(&st)
+	return st
 }
 
 // ctAllowed refuses containers while a test or a restore needs the hardware for
@@ -382,8 +399,8 @@ func (a *Agent) ctAllowed() error {
 func (a *Agent) startJob(st proto.JobStatus, f func(context.Context, *job) error) error {
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if _, err := a.vm.conn(); err == nil {
-		return errors.New("the VM is running. Shut it down first")
+	if err := a.vms.off(); err != nil {
+		return err
 	}
 	if err := a.san.busy(); err != nil {
 		return err
@@ -423,7 +440,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 				return err
 			}
 		}
-		return a.vm.start(&in)
+		return a.vms.start(&in)
 	case proto.CmdCTStart:
 		var in proto.StartCT
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -490,28 +507,50 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		return a.rdp.start(&in)
 	case proto.CmdRDPEnd:
 		return a.rdp.end()
-	case proto.CmdVMShutdown:
-		return a.vm.shutdown()
-	case proto.CmdVMStop:
-		return a.vm.stop()
-	case proto.CmdVMReset:
-		return a.vm.simple("system_reset")
-	case proto.CmdVMPause:
-		return a.vm.simple("stop")
-	case proto.CmdVMResume:
-		return a.vm.simple("cont")
+	case proto.CmdVMShutdown, proto.CmdVMStop, proto.CmdVMReset, proto.CmdVMPause, proto.CmdVMResume, proto.CmdUnlock, proto.CmdTypeCancel:
+		var in proto.VMAction
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		v, err := a.vms.get(in.VM)
+		if err != nil {
+			return err
+		}
+		switch m.Name {
+		case proto.CmdVMShutdown:
+			return v.shutdown()
+		case proto.CmdVMStop:
+			return v.stop()
+		case proto.CmdVMReset:
+			return v.simple("system_reset")
+		case proto.CmdVMPause:
+			return v.simple("stop")
+		case proto.CmdVMResume:
+			return v.simple("cont")
+		case proto.CmdUnlock:
+			return v.unlockNow()
+		}
+		return v.stopTyping()
 	case proto.CmdVMTestDrive:
 		var in proto.VMTestDrive
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.vm.testDrive(in.On)
+		v, err := a.vms.get(in.VM)
+		if err != nil {
+			return err
+		}
+		return v.testDrive(in.On)
 	case proto.CmdVNCOpen:
 		var in proto.VNCOpen
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.openVNC(in.Tunnel)
+		v, err := a.vms.get(in.VM)
+		if err != nil {
+			return err
+		}
+		return a.openVNC(v, in.Tunnel)
 	case proto.CmdRefresh:
 		rescan(ctx)
 		return nil
@@ -574,7 +613,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		start := a.startJob
-		if in.VMDisk != nil && in.VMDisk.Container != "" {
+		if in.VMDisk != nil { // other VMs can go on
 			start = a.startDiskJob
 		}
 		return start(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
@@ -594,18 +633,20 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := testBitLocker(ctx, in.Path, in.Key); err != nil {
 			return err
 		}
-		a.vm.learnKey(in.Path, in.Key) // the VM may be waiting for it right now
+		for _, v := range a.vms.running() { // one may be waiting for it right now
+			v.learnKey(in.Path, in.Key)
+		}
 		return nil
-	case proto.CmdUnlock:
-		return a.vm.unlockNow()
 	case proto.CmdType:
 		var in proto.TypeText
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.vm.typeText(&in)
-	case proto.CmdTypeCancel:
-		return a.vm.stopTyping()
+		v, err := a.vms.get(in.VM)
+		if err != nil {
+			return err
+		}
+		return v.typeText(&in)
 	case proto.CmdUSB:
 		var in proto.USBAction
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -614,7 +655,17 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if name := a.ct.usbHolder(in.ID); in.Attach && name != "" {
 			return fmt.Errorf("the container %s has this device", name)
 		}
-		return a.vm.usb(in.ID, in.Attach)
+		v, err := a.vms.get(in.VM)
+		if err != nil {
+			return err
+		}
+		if in.Attach && a.vms.hasUSB(in.ID) {
+			return errors.New("a VM has this device already")
+		}
+		if err := usbFree(usbDir(in.ID), nil, a.vms.drives()); err != nil && in.Attach {
+			return err
+		}
+		return v.usb(in.ID, in.Attach)
 	case proto.CmdCTUSB:
 		var in proto.CTUSB
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -638,13 +689,17 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.vm.setConsole(in)
+		return a.vms.setConsole(in)
 	case proto.CmdMedia:
 		var in proto.ChangeMedia
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.vm.media(ctx, &in)
+		v, err := a.vms.get(in.VM)
+		if err != nil {
+			return err
+		}
+		return v.media(ctx, &in)
 	case proto.CmdDiskMake:
 		var in proto.LocalFile
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -671,8 +726,8 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 	return fmt.Errorf("this client doesn't know the command %q. Restart it to load the current version", m.Name)
 }
 
-func (a *Agent) openVNC(tunnel string) error {
-	vnc, err := net.DialTimeout("unix", a.vm.vncSocket(), 3*time.Second)
+func (a *Agent) openVNC(v *vmManager, tunnel string) error {
+	vnc, err := net.DialTimeout("unix", v.vncSocket(), 3*time.Second)
 	if err != nil {
 		return errors.New("the VM is not running")
 	}

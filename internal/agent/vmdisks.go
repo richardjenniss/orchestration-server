@@ -532,7 +532,7 @@ func (v *vmManager) closeDisks() {
 
 // nvmeInUse tells that the VM or a container still has a disk of this target.
 func (v *vmManager) nvmeInUse(nqn string) bool {
-	for _, p := range []string{v.file("nvme-*"), "/run/orch/nvme-*", "/run/orch-ct/*/nvme-*"} {
+	for _, p := range []string{v.file("nvme-*"), "/run/orch/nvme-*", "/run/orch/vm-*/nvme-*", "/run/orch-ct/*/nvme-*"} {
 		l, _ := filepath.Glob(p)
 		if slices.ContainsFunc(l, func(f string) bool { return readFile(f) == nqn }) {
 			return true

@@ -402,14 +402,8 @@ func (a *Agent) shareUSB(data []byte) (json.RawMessage, error) {
 }
 
 func (a *Agent) lend(in *proto.USBShare) (net.Conn, *proto.USBInfo, error) {
-	var drives []string
-	if q, err := a.vm.conn(); err == nil {
-		for _, id := range a.vm.usbAttached(q) {
-			if id == in.Port {
-				return nil, nil, errors.New("the VM of the client it is plugged into has it")
-			}
-		}
-		drives = a.vm.drives()
+	if a.vms.hasUSB(in.Port) {
+		return nil, nil, errors.New("a VM of the client it is plugged into has it")
 	}
 	if name := a.ct.usbHolder(in.Port); name != "" {
 		return nil, nil, fmt.Errorf("the container %s on the client it is plugged into has it", name)
@@ -419,7 +413,7 @@ func (a *Agent) lend(in *proto.USBShare) (net.Conn, *proto.USBInfo, error) {
 			return nil, nil, err
 		}
 	}
-	return a.lent.Share(in.Port, in.Kind, []string{a.boot.MAC}, drives)
+	return a.lent.Share(in.Port, in.Kind, []string{a.boot.MAC}, a.vms.drives())
 }
 
 // useUSB gives a device of another machine to the running VM.
@@ -427,7 +421,11 @@ func (a *Agent) useUSB(ctx context.Context, in *proto.USBUse) error {
 	if in.CT != "" {
 		return a.useUSBInCT(in)
 	}
-	q, err := a.vm.conn()
+	v, err := a.vms.get(in.VM)
+	if err != nil {
+		return err
+	}
+	q, err := v.conn()
 	if err != nil {
 		return err
 	}
@@ -441,9 +439,9 @@ func (a *Agent) useUSB(ctx context.Context, in *proto.USBUse) error {
 		return err
 	}
 	name, ended := borrowedPrefix+in.Link, make(chan struct{})
-	a.vm.mu.Lock()
-	a.vm.borrowed[in.Link] = c
-	a.vm.mu.Unlock()
+	v.mu.Lock()
+	v.borrowed[in.Link] = c
+	v.mu.Unlock()
 	go func() {
 		proto.Pipe(c, t)
 		close(ended)
@@ -458,16 +456,18 @@ func (a *Agent) useUSB(ctx context.Context, in *proto.USBUse) error {
 	go func() {
 		<-ended
 		q.call("device_del", obj{"id": name}) // an error means that the VM is gone
-		a.vm.mu.Lock()
-		delete(a.vm.borrowed, in.Link)
-		a.vm.mu.Unlock()
+		v.mu.Lock()
+		delete(v.borrowed, in.Link)
+		v.mu.Unlock()
 	}()
 	return err
 }
 
 // endUSB ends every connection of this client's USB devices with other machines.
 func (a *Agent) endUSB() {
-	a.vm.returnUSB()
+	for _, v := range a.vms.all() {
+		v.returnUSB()
+	}
 	a.ct.returnUSB()
 	a.lent.prints.Range(func(k, _ any) bool { k.(net.Conn).Close(); return true })
 	a.lent.closeAll()

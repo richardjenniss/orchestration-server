@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -37,10 +38,18 @@ func (v *vmManager) setConsole(c proto.Console) error {
 
 // screenArgs gives the VM a monitor whose best size is the chosen one. The
 // system in the VM reads that when it starts and can still choose another.
-func screenArgs(c *proto.VMConfig) []string {
-	w, h := c.ScreenSize()
+func (v *vmManager) screenArgs(in *proto.StartVM) []string {
+	size := in.Monitor
+	if v.monitorSize != nil {
+		size = cmp.Or(v.monitorSize(), size)
+	}
+	w, h := proto.ScreenSize(in.Config.Screen, size)
+	mem := 64
+	for w*h*4 > mem<<20 {
+		mem *= 2
+	}
 	// The card only has widths that are a multiple of 8, so 1366 becomes 1360.
-	return []string{"-device", fmt.Sprintf("VGA,vgamem_mb=64,xres=%d,yres=%d", w&^7, h)}
+	return []string{"-device", fmt.Sprintf("VGA,vgamem_mb=%d,xres=%d,yres=%d", mem, w&^7, h)}
 }
 
 // measure finds out which size the VM's picture has now.

@@ -73,7 +73,7 @@ type ctManager struct {
 	bootMAC string
 	tty     string
 	notify  func()
-	vm      *vmManager
+	vm      *vmSet
 	hold    func() bool // the menu on the monitor still counts down, or a remote desktop has the monitor
 	signing func() bool // a remote desktop has it
 
@@ -93,8 +93,8 @@ type ctManager struct {
 
 const frontVM = "vm"
 
-func newCTManager(vm *vmManager, tty string) *ctManager {
-	m := &ctManager{vm: vm, bootMAC: vm.bootMAC, tty: tty, notify: vm.notify, list: map[string]*container{}, ops: map[string]*sync.Mutex{}}
+func newCTManager(vm *vmSet, tty string) *ctManager {
+	m := &ctManager{vm: vm, bootMAC: vm.first.bootMAC, tty: tty, notify: vm.first.notify, list: map[string]*container{}, ops: map[string]*sync.Mutex{}}
 	vm.front = func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -125,7 +125,7 @@ func (m *ctManager) get(id string) *container {
 func (m *ctManager) newContainer(in proto.StartCT) *container {
 	dir := filepath.Join(ctBase, in.ID)
 	d := newVMManager(dir, m.bootMAC, "")
-	d.identity, d.containers = m.vm.identity, true
+	d.identity, d.containers, d.monitorSize = m.vm.first.identity, true, m.vm.first.monitorSize
 	return &container{in: in, dir: dir, disks: d, state: proto.CTStarting, borrowed: map[string]*borrowedCT{}}
 }
 

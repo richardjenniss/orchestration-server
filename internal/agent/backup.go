@@ -294,8 +294,8 @@ func (a *Agent) listBackups(ctx context.Context, data []byte) (json.RawMessage, 
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if _, err := a.vm.conn(); err == nil {
-		return nil, errors.New("the VM is running. Shut it down first")
+	if err := a.vms.off(); err != nil {
+		return nil, err
 	}
 	if err := a.jobs.busy(); err != nil {
 		return nil, err

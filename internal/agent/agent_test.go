@@ -61,7 +61,7 @@ func TestQEMUArgs(t *testing.T) {
 		return d
 	}
 	disks := []vmDisk{cd("cd0", "/run/orch/mnt/a, b.iso"), drive("disk0", "/dev/disk/by-id/ata-a,b", "sata"), drive("disk1", "/dev/x", "virtio"), cd("cd1", "")}
-	a := strings.Join(qemuArgs(c, disks, "/run/orch", true), "\n")
+	a := strings.Join(qemuArgs(c, disks, "/run/orch", true, (&vmManager{}).tap), "\n")
 	for _, w := range []string{`"filename":"/dev/disk/by-id/ata-a,b"`, `"filename":"/run/orch/mnt/a, b.iso"`, "accel=kvm", "OVMF_CODE_4M.fd",
 		`"bootindex":1,"bus":"ide.5"`, `"bootindex":2,"bus":"ide.0"`, `{"bootindex":4,"bus":"ide.4","driver":"ide-cd","id":"cd1"}`, "ifname=orchtap0"} {
 		if !strings.Contains(a, w) {
@@ -75,7 +75,7 @@ func TestQEMUArgs(t *testing.T) {
 	for i := range 5 {
 		disks = append(disks, drive(fmt.Sprint("disk", i), "/dev/x", "sata"), cd(fmt.Sprint("cd", i), ""))
 	}
-	a = strings.Join(qemuArgs(c, disks, "/run/orch", false), "\n")
+	a = strings.Join(qemuArgs(c, disks, "/run/orch", false, (&vmManager{}).tap), "\n")
 	for i := range 6 {
 		for _, c := range []string{"ide", "sata2"} {
 			if n := strings.Count(a, fmt.Sprintf(`"bus":"%s.%d"`, c, i)); n > 1 || n == 0 && c == "ide" {

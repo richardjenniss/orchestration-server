@@ -13,13 +13,15 @@ import (
 	"unsafe"
 )
 
-// framebuffer is the client's own monitor. It uses the picture that the
-// firmware set up, which works with every graphics card.
+// framebuffer is the client's own monitor. It uses the driver of the graphics
+// chip (kms.go), or else the picture that the firmware set up, which works with
+// every chip.
 type framebuffer struct {
 	w, h, stride, bytes int
 	red, green, blue    channel
 	mem                 []byte
 	f                   *os.File
+	kms                 uint32 // its number when a graphics driver shows it, else 0
 }
 
 type channel struct{ shift, bits uint32 }
