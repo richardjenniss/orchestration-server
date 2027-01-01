@@ -48,6 +48,10 @@ type State struct {
 	GLPI       *GLPISettings `json:"glpi,omitempty"`
 	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
 
+	Mail     *MailSettings        `json:"mail,omitempty"`
+	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
+	TimeZone string               `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
+
 	Groups []*Group `json:"groups,omitempty"`
 }
 

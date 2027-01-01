@@ -314,6 +314,15 @@ uses the built-in copy (`internal/netscan/library.json.gz`) when it can't be rea
 
 `TestLive` in `internal/glpi` sends a saved record to a real GLPI server; the file says how.
 
+## Notifications and the clock
+
+`alert` in `internal/server/mail.go` is the only way to report a problem by email. A problem has a key and is mailed once,
+until `alertOver` says that it is gone. What was reported is saved, so a restart doesn't mail it again. A message that
+can't be delivered is tried four more times within about three hours.
+
+The server runs in UTC. Schedules and emails use the time zone that was chosen in the web interface. With a way to the
+internet the clock follows `systemd-timesyncd`. Without one, the web interface compares it with the browser's and can set it.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual
@@ -371,6 +380,7 @@ same drive normally leaves that area alone, and the server finds its settings ag
   client's console if they shouldn't.
 - Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
   share directly receive its password.
+- The password of the mail account is stored readable in the save area and in backups without a password.
 - The password of the GLPI account, its application token and the SNMP communities and passwords are stored
   readable in the save area and in backups without a password. Use a GLPI account that may only add and change
   assets, and SNMP access that may only read. The GLPI password is sent without encryption only after you agree to
