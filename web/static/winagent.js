@@ -2,6 +2,7 @@
 import { h, api, toast, sentence, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { bootNotes } from './boot.js';
+import { pickFile } from './storage.js';
 
 const go = to => () => { location.hash = to; };
 
@@ -15,6 +16,7 @@ export function windowsState(c) {
   if (!winOnly(c)) return null;
   if (c.deploy?.stage === 'starting' || c.windows.status?.setup) return 'Windows is finishing its setup';
   const j = openJob(c);
+  if (!j && c.deploy?.stage === 'finishing') return 'Windows gets its updates and software';
   return j ? doing[j.kind] : 'Windows running';
 }
 
@@ -34,7 +36,7 @@ export const windowsBar = (c, refresh) => [
 // ---- dialogs ----
 
 const offlineNote = s => s.settings.router ? null
-  : h('div', { class: 'note warn' }, h('span', {}, 'No router is set, so the clients have no internet. Software and Windows updates are downloaded from the internet.'), button('Set a router', e => { e.target.closest('dialog')?.close(); location.hash = 'server/network'; }));
+  : h('div', { class: 'note warn' }, h('span', {}, 'No router is set, so the clients have no internet. winget packages and Windows updates are downloaded from the internet. Files from a storage work without it.'), button('Set a router', e => { e.target.closest('dialog')?.close(); location.hash = 'server/network'; }));
 
 const withAgent = s => s.clients.filter(c => c.windows);
 
@@ -88,22 +90,52 @@ export function updatesDialog(s, chosen, refresh) {
   () => send(body(false), d, refresh), 'Install updates', [button('Cancel', () => d.close()), only])]);
 }
 
+async function showScript(b, checkOnly) {
+  let t;
+  try {
+    const res = await fetch(`/api/windows/builtin/${b.id}${checkOnly ? '?check=1' : ''}`);
+    if (!res.ok) throw new Error('the command could not be loaded');
+    t = await res.text();
+  } catch (e) { return toast(e.message, true); }
+  const d = modal(b.name, [h('pre', { class: 'out tall', style: 'margin-top:0', tabindex: 0 }, t), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+  d.classList.add('wide');
+}
+
+const hardenHelp = {
+  harden: ['Changes about 300 settings of Windows 10 or 11 along the lines of CIS Level 1 for a stand-alone PC. Each result is listed with its old value.',
+    'Left out: Secure Boot, BitLocker, TPM and Credential Guard, and what would stop this server\'s agent, winget or Windows Update. Passwords, lockout and the screen lock have their own command.',
+    'Afterwards, old file servers that don\'t sign their connections or need SMB 1 can\'t be reached, and a local account has no administrator rights over the network. Try it on one PC first.'],
+  'harden-signin': ['Passwords need 14 characters and change once a year, 5 wrong passwords lock an account for 15 minutes, and the screen locks after 15 minutes.',
+    'Passwords that exist stay valid until they are changed. Picture passwords and automatic sign-in are turned off.'],
+};
+
 export function commandDialog(s, chosen, refresh, preset) {
-  const pick = clientPicker(s, chosen), saved = s.software.commands;
-  const which = select(preset?.id || '', [['', 'New command'], ...saved.map(c => [c.id, c.name])]);
+  const pick = clientPicker(s, chosen), saved = s.software.commands, built = s.builtinCommands;
+  const which = select(preset?.id || '', [['', 'New command'], ...saved.map(c => [c.id, c.name]), ...built.map(b => [b.id, b.name])]);
+  const own = () => built.find(b => b.id === which.value);
   const script = h('textarea', { rows: 8, spellcheck: 'false', required: true, class: 'mono', placeholder: 'Get-Service | Where-Object Status -eq Running' });
-  const minutes = number(60, { min: 1, max: 1440 });
-  const load = () => { script.value = saved.find(c => c.id === which.value)?.script || ''; };
-  which.addEventListener('change', load); load();
+  const minutes = number(60, { min: 1, max: 1440 }), only = check('Only check, change nothing', false), about = h('div');
   const keep = button('Save command', async () => {
     if (!script.value.trim()) return toast('the command is empty', true);
     const cur = saved.find(c => c.id === which.value);
     editCommand(cur ? { ...cur, script: script.value } : { name: '', script: script.value }, refresh);
   });
-  const d = modal('Run a PowerShell command', form([saved.length ? field('Command', which) : null, field('PowerShell', script, 'Runs as the system account, so it can change everything on the PC. It can\'t show windows or ask questions.'),
-    field('Time limit (minutes)', minutes, 'The command is stopped after this time.'), field('On', pick.box)],
-  () => send({ clients: pick.ids(), kind: 'command', script: script.value, minutes: Number(minutes.value), name: saved.find(c => c.id === which.value && c.script === script.value)?.name || '' }, d, refresh),
-  'Run', [button('Cancel', () => d.close()), keep]));
+  const typed = [field('PowerShell', script, 'Runs as the system account, so it can change everything on the PC. It can\'t show windows or ask questions.'), field('Time limit (minutes)', minutes, 'The command is stopped after this time.')];
+  const fixed = field('What it does', about);
+  const load = () => {
+    const b = own();
+    script.value = saved.find(c => c.id === which.value)?.script || '';
+    for (const x of typed) x.style.display = b ? 'none' : '';
+    fixed.style.display = b ? '' : 'none'; keep.hidden = !!b; script.disabled = !!b;
+    if (b) about.replaceChildren(...(hardenHelp[b.id] || [b.note]).map(t => h('p', { style: 'margin-top:0' }, t)),
+      h('div', { class: 'hint' }, b.check ? 'The old values are kept on the PC for the undo command. Not made or checked by the Center for Internet Security, and no proof of compliance.' : 'Settings that somebody changed since then stay as they are.'),
+      ...(b.check ? [only] : []), button('Show the script', () => showScript(b, b.check && only.input.checked)));
+  };
+  which.addEventListener('change', load); load();
+  const d = modal('Run a PowerShell command', form([field('Command', which), ...typed, fixed, field('On', pick.box)],
+    () => send(own() ? { clients: pick.ids(), kind: 'command', builtin: which.value, check: !!own().check && only.input.checked }
+      : { clients: pick.ids(), kind: 'command', script: script.value, minutes: Number(minutes.value), name: saved.find(c => c.id === which.value && c.script === script.value)?.name || '' }, d, refresh),
+    'Run', [button('Cancel', () => d.close()), keep]));
 }
 
 // ---- the server's Software page ----
@@ -119,12 +151,58 @@ const remove = async (title, msg, change, refresh) => {
   try { await saveSoftware(change, refresh); } catch (e) { toast(e.message, true); }
 };
 
+const fileName = path => path.split('/').pop();
+const fileKind = path => path.toLowerCase().match(/\.(msu|cab|msi|exe)$/)?.[1] || '';
+export const isUpdate = p => !!p.files?.length && ['msu', 'cab'].includes(fileKind(p.files[0].path));
+const kindName = p => !p.files?.length ? 'winget' : isUpdate(p) ? 'Windows update file' : 'Installer file';
+
 function editPackage(p, refresh) {
-  const id = text(p?.id, { required: true, class: 'mono', placeholder: '7zip.7zip', maxlength: 128 }), name = text(p?.name, { placeholder: '7-Zip', maxlength: 80 }), version = text(p?.version, { placeholder: 'Newest' });
-  const d = modal(p ? 'Change package' : 'Add package', form([
-    field('winget ID', id, h('span', {}, 'Find it on any Windows PC with ', h('span', { class: 'mono' }, 'winget search name'), '.')), field('Name', name, 'Shown on this server. Leave it empty to use the ID.'), field('Version', version, 'Leave it empty for the newest one.')], async () => {
+  const isFile = !!p?.files?.length;
+  const type = select(isFile ? 'file' : 'winget', [['winget', 'winget, from the internet'], ['file', 'File from storage']], { disabled: !!p });
+  const id = text(isFile ? '' : p?.id, { required: true, class: 'mono', placeholder: '7zip.7zip', maxlength: 128 }), name = text(p?.name, { maxlength: 80 }), version = text(p?.version, { placeholder: 'Newest' });
+  const args = text(p?.args, { class: 'mono', maxlength: 2000 });
+  let files = structuredClone(p?.files || []);
+  const box = h('div'), argHint = h('span');
+  const storageName = f => last.storages.find(t => t.id === f.storage)?.name || 'a storage that was removed';
+  const add = async () => {
+    const some = files.length > 0;
+    const f = await pickFile(last.storages, { title: 'Choose a file', accept: some ? ['.msu', '.cab'] : ['.msu', '.cab', '.msi', '.exe'], storage: files.at(-1)?.storage,
+      note: some ? 'Updates for Windows: .msu or .cab' : 'Updates for Windows (.msu, .cab) and installers (.msi, .exe)' });
+    if (!f) return;
+    if (files.some(x => x.storage === f.storage && x.path === f.path)) return toast('this file is in the package already', true);
+    files.push({ storage: f.storage, path: f.path });
+    if (!name.value.trim()) name.value = (fileName(f.path).match(/kb\d{6,}/i)?.[0].toUpperCase() || fileName(f.path).replace(/\.[^.]+$/, '')).slice(0, 80);
+    draw();
+  };
+  const move = (i, by) => { [files[i], files[i + by]] = [files[i + by], files[i]]; draw(); };
+  const draw = () => {
+    const kind = files.length ? fileKind(files[0].path) : '', updates = ['msu', 'cab'].includes(kind);
+    box.replaceChildren(...[files.length ? h('ol', { class: 'files' }, files.map((f, i) => h('li', {}, h('div', { class: 'line' }, h('span', { class: 'grow' }, fileName(f.path), h('span', { class: 'muted' }, ` on ${storageName(f)}`)),
+      files.length > 1 ? [button('Up', () => move(i, -1), '', { disabled: i === 0, 'aria-label': `Move ${fileName(f.path)} up` }), button('Down', () => move(i, 1), '', { disabled: i === files.length - 1, 'aria-label': `Move ${fileName(f.path)} down` })] : null,
+      button('Remove', () => { files.splice(i, 1); draw(); }, '', { 'aria-label': `Remove ${fileName(f.path)}` }))))) : null,
+    !files.length || updates ? button(files.length ? 'Add another update' : 'Choose a file', add, files.length ? '' : 'primary') : null,
+    updates ? h('div', { class: 'hint' }, 'Some updates need older ones first. Put them all here, the oldest first. They are installed in this order, and the PC restarts once in the end.') : null].filter(Boolean));
+    argRow.style.display = type.value === 'file' && (kind === 'msi' || kind === 'exe') ? '' : 'none';
+    args.placeholder = kind === 'exe' ? '/S' : 'INSTALLDIR="C:\\App"';
+    argHint.textContent = kind === 'exe' ? 'What makes this installer run without windows and questions. It depends on the installer, often /S, /silent or /quiet. Without it the installation can hang.'
+      : 'Optional. The installer already runs silently, for all users and without a restart.';
+  };
+  const argRow = field('Options', args, argHint), fileRow = field('File', box);
+  const rows = { winget: [field('winget ID', id, h('span', {}, 'Find it on any Windows PC with ', h('span', { class: 'mono' }, 'winget search name'), '.')), field('Version', version, 'Leave it empty for the newest one.')], file: [fileRow] };
+  const sync = () => {
+    const file = type.value === 'file';
+    for (const x of rows.winget) x.style.display = file ? 'none' : '';
+    fileRow.style.display = file ? '' : 'none';
+    id.disabled = file;
+    name.placeholder = file ? 'KB5143579' : '7-Zip';
+    draw();
+  };
+  type.addEventListener('change', sync); sync();
+  const d = modal(p ? 'Change package' : 'Add package', form([field('Type', type, 'A file from a storage needs no internet on the PC, so a big update is downloaded only once.'), rows.winget[0], ...rows.file, argRow, field('Name', name, 'Shown on this server.'), rows.winget[1]], async () => {
+    const file = type.value === 'file';
+    if (file && !files.length) throw new Error('choose a file');
     await saveSoftware(s => {
-      const x = { id: id.value.trim(), name: name.value.trim(), version: version.value.trim() };
+      const x = file ? { id: p?.id || '', name: name.value.trim(), files, args: argRow.style.display ? '' : args.value.trim() } : { id: id.value.trim(), name: name.value.trim(), version: version.value.trim() };
       if (!p) { s.packages.push(x); return; }
       s.packages[s.packages.findIndex(y => y.id === p.id)] = x;
       for (const l of s.lists) l.packages = l.packages.map(y => y === p.id ? x.id : y);
@@ -190,17 +268,20 @@ export const softwarePage = {
             h('td', {}, usersOf(c).join(', ')), h('td', {}, c.windows.jobs[0] ? [h('div', {}, c.windows.jobs[0].name), jobCell(c.windows.jobs[0])] : ''),
             row(button('Show', go(`client/${c.id}/windows`))))), 'No PC has the agent yet. Windows that this server installs gets it by itself.'),
           button('Set up another PC', agentDialog), button('Windows updates', () => updatesDialog(last, [], refresh), '', { disabled: any }), button('Run command', () => commandDialog(last, [], refresh), '', { disabled: any }), button('Install software', () => installDialog(last, [], refresh), 'primary', { disabled: any })),
-          panel('Packages', table(['Name', 'winget ID', 'Version', ''], sw.packages.map(p => h('tr', {}, h('td', {}, p.name), h('td', { class: 'mono' }, p.id), h('td', {}, p.version || 'Newest'),
+          panel('Packages', table(['Name', 'Type', 'Package', ''], sw.packages.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, kindName(p)),
+            h('td', { class: 'mono' }, p.files?.length ? p.files.map(f => h('div', {}, fileName(f.path))) : p.id + (p.version ? ` ${p.version}` : '')),
             row(button('Install', () => installDialog(last, [], refresh, { package: p.id }), '', { disabled: any }), button('Edit', () => editPackage(p, refresh)), button('Remove', () => remove('Remove the package', `${p.name} is removed from this server and its package lists. PCs that have it keep it.`, x => {
               x.packages = x.packages.filter(y => y.id !== p.id);
               for (const l of x.lists) l.packages = l.packages.filter(y => y !== p.id);
               x.lists = x.lists.filter(l => l.packages.length);
-            }, refresh), 'danger')))), 'No packages yet. Add the winget packages that you use, such as 7zip.7zip.'), button('Add package', () => editPackage(null, refresh), 'primary')),
+            }, refresh), 'danger')))), 'No packages yet. Add winget packages such as 7zip.7zip, or files from a storage, such as a downloaded Windows update.'), button('Add package', () => editPackage(null, refresh), 'primary')),
           panel('Package lists', table(['Name', 'Packages', ''], sw.lists.map(l => h('tr', {}, h('td', {}, l.name), h('td', {}, l.packages.map(id => sw.packages.find(p => p.id === id)?.name || id).join(', ')),
             row(button('Install', () => installDialog(last, [], refresh, { list: l.id }), '', { disabled: any }), button('Edit', () => editList(l, refresh)), button('Remove', () => remove('Remove the package list', `"${l.name}" is removed. Its packages stay on this server.`, x => { x.lists = x.lists.filter(y => y.id !== l.id); }, refresh), 'danger')))),
           'No package lists yet. A list installs several packages at once, also at the end of a Windows installation.'), button('New package list', () => editList(null, refresh), 'primary', { disabled: !sw.packages.length })),
-          panel('Saved commands', table(['Name', 'PowerShell', ''], sw.commands.map(c => h('tr', {}, h('td', {}, c.name), h('td', { class: 'mono' }, c.script.trim().split('\n')[0].slice(0, 90)),
-            row(button('Run', () => commandDialog(last, [], refresh, c), '', { disabled: any }), button('Edit', () => editCommand(c, refresh)), button('Remove', () => remove('Remove the command', `"${c.name}" is removed from this server.`, x => { x.commands = x.commands.filter(y => y.id !== c.id); }, refresh), 'danger')))), 'No saved commands yet.'), button('New command', () => editCommand(null, refresh), 'primary')));
+          panel('Saved commands', table(['Name', 'PowerShell', ''], [...sw.commands.map(c => h('tr', {}, h('td', {}, c.name), h('td', { class: 'mono' }, c.script.trim().split('\n')[0].slice(0, 90)),
+            row(button('Run', () => commandDialog(last, [], refresh, c), '', { disabled: any }), button('Edit', () => editCommand(c, refresh)), button('Remove', () => remove('Remove the command', `"${c.name}" is removed from this server.`, x => { x.commands = x.commands.filter(y => y.id !== c.id); }, refresh), 'danger')))),
+            ...s.builtinCommands.map(b => h('tr', {}, h('td', {}, b.name), h('td', { class: 'muted' }, b.note),
+              row(button('Run', () => commandDialog(last, [], refresh, b), '', { disabled: any, 'data-k': 'run-' + b.id }), button('Show', () => showScript(b)))))]), button('New command', () => editCommand(null, refresh), 'primary')));
       },
     };
   },
@@ -208,7 +289,17 @@ export const softwarePage = {
 
 // ---- one PC ----
 
+const settingState = { passed: 'Right', failed: 'Failed', skipped: 'Left out', differs: 'Differs' };
 const itemState = { waiting: 'Waiting', running: 'Running', passed: 'Installed', failed: 'Failed', skipped: 'Not installed', canceled: 'Canceled' };
+
+// settingsList shows what a hardening command did, the important ones first.
+function settingsList(items, looked) {
+  const changed = i => i.state === 'passed' && !!i.detail;
+  const groups = [['Failed', items.filter(i => i.state === 'failed')], ['Differ from the list', items.filter(i => i.state === 'differs')], ['Changed', looked ? [] : items.filter(changed)],
+    ['Left out', items.filter(i => i.state === 'skipped')], ['Were right already', items.filter(i => i.state === 'passed' && (looked || !changed(i)))]].filter(g => g[1].length);
+  return groups.map(([name, l], n) => h('details', { class: 'settings', open: n === 0 || name === 'Failed' }, h('summary', {}, `${name}: ${l.length}`),
+    h('ul', { class: 'items' }, l.map(i => h('li', {}, h('div', {}, i.name), i.detail ? h('div', { class: 'muted' }, sentence(i.detail)) : null)))));
+}
 
 function jobDialog(c, id, refresh) {
   const box = h('div'), d = modal('Job', box);
@@ -224,17 +315,17 @@ function jobDialog(c, id, refresh) {
       shown = key;
       const items = s.items || [], done = items.filter(i => !['waiting', 'running'].includes(i.state)).length, looked = r.job.updates?.checkOnly;
       box.replaceChildren(...[h('h3', {}, r.name), h('p', {}, jobCell({ state: s.state, step: s.step, error: s.error, afterStart: r.afterStart })),
-        s.state === 'running' && items.length ? meter(r.job.kind === 'updates' ? 'Updates' : 'Packages', `${done} of ${items.length}`, done / items.length) : null,
+        s.state === 'running' && items.length && !r.job.settings ? meter(r.job.kind === 'updates' ? 'Updates' : 'Packages', `${done} of ${items.length}`, done / items.length) : null,
         s.restart ? h('p', {}, { started: 'The PC restarted to finish.', needed: 'The PC still needs a restart to finish.', scheduled: `The PC restarts at ${r.job.updates?.at}.` }[s.restart]) : null,
         r.job.kind === 'updates' && s.state === 'passed' && !items.length ? h('p', {}, 'No updates were found. Windows is up to date.') : null,
-        items.length ? h('ul', { class: 'items' }, items.map(i => {
+        r.job.settings && items.length ? settingsList(items, r.job.checkOnly) : items.length ? h('ul', { class: 'items' }, items.map(i => {
           const out = i.output ? h('details', { open: openOut.has(i.id) }, h('summary', {}, 'Output'), h('pre', { class: 'out' }, i.output)) : null;
           out?.addEventListener('toggle', () => { out.open ? openOut.add(i.id) : openOut.delete(i.id); });
           return h('li', {}, h('div', { class: 'line' }, h('b', { class: 'grow' }, i.name, i.bytes ? h('span', { class: 'muted' }, `, up to ${bytes(i.bytes)}`) : null), h('span', { class: 'st ' + (i.state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + jobDot(i) }), looked ? 'Available' : itemState[i.state])),
             i.detail && i.detail !== itemState[i.state] ? h('div', { class: 'muted' }, sentence(i.detail)) : null, out);
         })) : null,
-        r.job.script ? [h('div', { class: 'muted' }, 'Command'), h('pre', { class: 'out' }, r.job.script)] : null,
-        r.job.kind === 'command' && s.state !== 'waiting' ? [h('div', { class: 'muted', style: 'margin-top:12px' }, s.exitCode === undefined ? 'Output' : `Output, exit code ${s.exitCode}`), h('pre', { class: 'out tall' }, s.output || 'Nothing yet.')] : null,
+        r.job.script && !r.job.builtin ? [h('div', { class: 'muted' }, 'Command'), h('pre', { class: 'out' }, r.job.script)] : null,
+        r.job.kind === 'command' && s.state !== 'waiting' && (!r.job.settings || s.output) ? [h('div', { class: 'muted', style: 'margin-top:12px' }, s.exitCode === undefined ? 'Output' : `Output, exit code ${s.exitCode}`), h('pre', { class: 'out tall' }, s.output || 'Nothing yet.')] : null,
         h('p', { class: 'muted' }, `Requested ${when(r.created)}${s.state !== 'waiting' && s.state !== 'running' && s.seconds ? `, took ${duration(s.seconds)}` : ''}`),
         h('div', { class: 'actions' }, ['waiting', 'running'].includes(s.state) ? button('Cancel job', async () => {
           try { await api('DELETE', `/clients/${c.id}/windows/jobs/${id}`); toast('Cancel requested'); refresh(); } catch (e) { toast(e.message, true); }

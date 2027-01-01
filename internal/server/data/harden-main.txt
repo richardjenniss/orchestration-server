@@ -1,0 +1,360 @@
+# Accounts and access over the network
+sec|Guest account is off|EnableGuestAccount|0
+reg|Accounts without a password work only at the PC itself|HKLM\System\CurrentControlSet\Control\Lsa|LimitBlankPasswordUse|D|1
+reg|No full administrator rights for local accounts over the network|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|LocalAccountTokenFilterPolicy|D|0
+reg|No anonymous list of accounts|HKLM\System\CurrentControlSet\Control\Lsa|RestrictAnonymousSAM|D|1
+reg|No anonymous list of accounts and shares|HKLM\System\CurrentControlSet\Control\Lsa|RestrictAnonymous|D|1
+sec|No anonymous translation of account names|LSAAnonymousNameLookup|0
+reg|Network passwords are not stored|HKLM\System\CurrentControlSet\Control\Lsa|DisableDomainCreds|D|1
+reg|Everyone does not include anonymous users|HKLM\System\CurrentControlSet\Control\Lsa|EveryoneIncludesAnonymous|D|0
+reg|No named pipes for anonymous users|HKLM\SYSTEM\CurrentControlSet\Services\LanManServer\Parameters|NullSessionPipes|M
+reg|Registry paths reachable from the network|HKLM\SYSTEM\CurrentControlSet\Control\SecurePipeServers\Winreg\AllowedExactPaths|Machine|M|System\CurrentControlSet\Control\ProductOptions;System\CurrentControlSet\Control\Server Applications;Software\Microsoft\Windows NT\CurrentVersion
+reg|Registry paths and subpaths reachable from the network|HKLM\SYSTEM\CurrentControlSet\Control\SecurePipeServers\Winreg\AllowedPaths|Machine|M|System\CurrentControlSet\Control\Print\Printers;System\CurrentControlSet\Services\Eventlog;Software\Microsoft\OLAP Server;Software\Microsoft\Windows NT\CurrentVersion\Print;Software\Microsoft\Windows NT\CurrentVersion\Windows;System\CurrentControlSet\Control\ContentIndex;System\CurrentControlSet\Control\Terminal Server;System\CurrentControlSet\Control\Terminal Server\UserConfig;System\CurrentControlSet\Control\Terminal Server\DefaultUserConfiguration;Software\Microsoft\Windows NT\CurrentVersion\Perflib;System\CurrentControlSet\Services\SysmonLog
+reg|Anonymous access to pipes and shares is restricted|HKLM\System\CurrentControlSet\Services\LanManServer\Parameters|RestrictNullSessAccess|D|1
+reg|Only administrators can query accounts from the network|HKLM\System\CurrentControlSet\Control\Lsa|RestrictRemoteSAM|S|O:BAG:BAD:(A;;RC;;;BA)
+reg|No shares for anonymous users|HKLM\System\CurrentControlSet\Services\LanManServer\Parameters|NullSessionShares|M
+reg|Local accounts sign in as themselves over the network|HKLM\System\CurrentControlSet\Control\Lsa|ForceGuest|D|0
+# Who may do what
+right|Right: Use the Credential Manager as a trusted caller|SeTrustedCredManAccessPrivilege|
+right|Right: Reach this PC over the network|SeNetworkLogonRight|S-1-5-32-544,S-1-5-32-555
+right|Right: Act as part of the system|SeTcbPrivilege|
+right|Right: Change memory quotas|SeIncreaseQuotaPrivilege|S-1-5-32-544,S-1-5-19,S-1-5-20
+right|Right: Sign in at the PC|SeInteractiveLogonRight|S-1-5-32-544,S-1-5-32-545
+right|Right: Sign in over Remote Desktop|SeRemoteInteractiveLogonRight|S-1-5-32-544,S-1-5-32-555
+right|Right: Back up files|SeBackupPrivilege|S-1-5-32-544
+right|Right: Change the time|SeSystemtimePrivilege|S-1-5-32-544,S-1-5-19
+right|Right: Create a page file|SeCreatePagefilePrivilege|S-1-5-32-544
+right|Right: Create access tokens|SeCreateTokenPrivilege|
+right|Right: Create global objects|SeCreateGlobalPrivilege|S-1-5-32-544,S-1-5-19,S-1-5-20,S-1-5-6
+right|Right: Create permanent shared objects|SeCreatePermanentPrivilege|
+right|Right: Create symbolic links|SeCreateSymbolicLinkPrivilege|S-1-5-32-544|S-1-5-83-0
+right|Right: Debug programs|SeDebugPrivilege|S-1-5-32-544
+right|Right: Trust accounts for delegation|SeEnableDelegationPrivilege|
+right|Right: Shut this PC down over the network|SeRemoteShutdownPrivilege|S-1-5-32-544
+right|Right: Write security audits|SeAuditPrivilege|S-1-5-19,S-1-5-20|S-1-5-99-216390572-1995538116-3857911515-2404958512-2623887229
+right|Right: Act for a client after it signed in|SeImpersonatePrivilege|S-1-5-32-544,S-1-5-19,S-1-5-20,S-1-5-6|S-1-5-99-216390572-1995538116-3857911515-2404958512-2623887229,S-1-5-32-568
+right|Right: Raise the priority of programs|SeIncreaseBasePriorityPrivilege|S-1-5-32-544,S-1-5-90-0
+right|Right: Load drivers|SeLoadDriverPrivilege|S-1-5-32-544
+right|Right: Lock pages in memory|SeLockMemoryPrivilege|
+right|Right: Manage the security log|SeSecurityPrivilege|S-1-5-32-544
+right|Right: Change object labels|SeRelabelPrivilege|
+right|Right: Change firmware values|SeSystemEnvironmentPrivilege|S-1-5-32-544
+right|Right: Maintain volumes|SeManageVolumePrivilege|S-1-5-32-544
+right|Right: Profile a program|SeProfileSingleProcessPrivilege|S-1-5-32-544
+right|Right: Profile the system|SeSystemProfilePrivilege|S-1-5-32-544,S-1-5-80-3139157870-2983391045-3678747466-658725712-1809340420
+right|Right: Replace the token of a program|SeAssignPrimaryTokenPrivilege|S-1-5-19,S-1-5-20
+right|Right: Restore files|SeRestorePrivilege|S-1-5-32-544
+right|Right: Shut this PC down|SeShutdownPrivilege|S-1-5-32-544,S-1-5-32-545
+right|Right: Take ownership of files|SeTakeOwnershipPrivilege|S-1-5-32-544
+deny|Guests can't sign in over the network|SeDenyNetworkLogonRight|S-1-5-32-546
+deny|Guests can't sign in as a batch job|SeDenyBatchLogonRight|S-1-5-32-546
+deny|Guests can't sign in as a service|SeDenyServiceLogonRight|S-1-5-32-546
+deny|Guests can't sign in at the PC|SeDenyInteractiveLogonRight|S-1-5-32-546
+deny|Guests can't sign in over Remote Desktop|SeDenyRemoteInteractiveLogonRight|S-1-5-32-546
+# Security options
+reg|Detailed audit settings win over the old ones|HKLM\System\CurrentControlSet\Control\Lsa|SCENoApplyLegacyAuditPolicy|D|1
+reg|A full security log does not stop the PC|HKLM\SYSTEM\CurrentControlSet\Control\Lsa|CrashOnAuditFail|D|0
+reg|File sharing client: signed connections only|HKLM\System\CurrentControlSet\Services\LanmanWorkstation\Parameters|RequireSecuritySignature|D|1
+reg|File sharing client: signs if the server agrees|HKLM\System\CurrentControlSet\Services\LanmanWorkstation\Parameters|EnableSecuritySignature|D|1
+reg|File sharing client: no unencrypted passwords|HKLM\System\CurrentControlSet\Services\LanmanWorkstation\Parameters|EnablePlainTextPassword|D|0
+reg|File sharing: idle sessions end after 15 minutes|HKLM\SYSTEM\CurrentControlSet\Services\LanManServer\Parameters|AutoDisconnect|D|15|<=15
+reg|File sharing: signed connections only|HKLM\System\CurrentControlSet\Services\LanManServer\Parameters|RequireSecuritySignature|D|1
+reg|File sharing: signs if the client agrees|HKLM\System\CurrentControlSet\Services\LanManServer\Parameters|EnableSecuritySignature|D|1
+reg|File sharing: sessions end with the permitted hours|HKLM\System\CurrentControlSet\Services\LanManServer\Parameters|enableforcedlogoff|D|1
+reg|File sharing: checks the name that the client asked for|HKLM\System\CurrentControlSet\Services\LanManServer\Parameters|SMBServerNameHardeningLevel|D|1|>=1
+reg|Windows uses the PC's identity for NTLM|HKLM\System\CurrentControlSet\Control\Lsa|UseMachineId|D|1
+reg|No anonymous sessions for Windows itself|HKLM\System\CurrentControlSet\Control\Lsa\MSV1_0|allownullsessionfallback|D|0
+reg|No sign-in from other PCs with online identities|HKLM\System\CurrentControlSet\Control\Lsa\pku2u|AllowOnlineID|D|0
+reg|Kerberos uses AES encryption only|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters|SupportedEncryptionTypes|D|2147483640|<=2147483640
+reg|No old LAN Manager password hashes|HKLM\System\CurrentControlSet\Control\Lsa|NoLMHash|D|1
+sec|Sessions end when the permitted hours end|ForceLogoffWhenHourExpire|1
+reg|NTLMv2 only, LM and NTLM refused|HKLM\System\CurrentControlSet\Control\Lsa|LmCompatibilityLevel|D|5
+reg|LDAP client asks for encryption|HKLM\SYSTEM\CurrentControlSet\Services\LDAP|LDAPClientConfidentiality|D|1|>=1
+reg|LDAP client asks for signing|HKLM\System\CurrentControlSet\Services\LDAP|LDAPClientIntegrity|D|1|>=1
+reg|NTLM client: NTLMv2 and 128-bit encryption|HKLM\System\CurrentControlSet\Control\Lsa\MSV1_0|NTLMMinClientSec|D|537395200
+reg|NTLM server: NTLMv2 and 128-bit encryption|HKLM\System\CurrentControlSet\Control\Lsa\MSV1_0|NTLMMinServerSec|D|537395200
+reg|Incoming NTLM connections are logged|HKLM\System\CurrentControlSet\Control\Lsa\MSV1_0|AuditReceivingNTLMTraffic|D|2
+reg|Outgoing NTLM connections are logged|HKLM\System\CurrentControlSet\Control\Lsa\MSV1_0|RestrictSendingNTLMTraffic|D|1|>=1
+reg|File names ignore case in all subsystems|HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Kernel|ObCaseInsensitive|D|1
+reg|Stronger permissions on system objects|HKLM\System\CurrentControlSet\Control\Session Manager|ProtectionMode|D|1
+reg|User Account Control also for the built-in Administrator|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|FilterAdministratorToken|D|1
+reg|Administrators confirm on the secure desktop|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|ConsentPromptBehaviorAdmin|D|2|1/2
+reg|Standard users can't start programs as administrator|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|ConsentPromptBehaviorUser|D|0
+reg|Installers are noticed and ask for permission|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableInstallerDetection|D|1
+reg|Only programs in safe places get UI access|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableSecureUIAPaths|D|1
+reg|User Account Control is on|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|D|1
+reg|User Account Control asks on the secure desktop|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|PromptOnSecureDesktop|D|1
+reg|Old programs write to a virtual folder|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableVirtualization|D|1
+# Services
+svc|Service off: Computer Browser|Browser
+svc|Service off: IIS administration|IISADMIN|keep
+svc|Service off: Infrared monitor|irmon
+svc|Service off: Internet connection sharing|SharedAccess|keep
+svc|Service off: Windows Subsystem for Linux|LxssManager|keep
+svc|Service off: FTP server|FTPSVC|keep
+svc|Service off: SSH server|sshd|keep
+svc|Service off: RPC locator|RpcLocator
+svc|Service off: Routing and remote access|RemoteAccess|keep
+svc|Service off: Simple TCP/IP services|simptcp|keep
+svc|Service off: Special administration console|sacsvr
+svc|Service off: SSDP discovery|SSDPSRV
+svc|Service off: UPnP device host|upnphost
+svc|Service off: Web management|WMSvc|keep
+svc|Service off: Media Player network sharing|WMPNetworkSvc
+svc|Service off: Mobile hotspot|icssvc
+svc|Service off: Web server|W3SVC|keep
+svc|Service off: Xbox accessories|XboxGipSvc
+svc|Service off: Xbox Live sign-in|XblAuthManager
+svc|Service off: Xbox Live game save|XblGameSave
+svc|Service off: Xbox Live networking|XboxNetApiSvc
+# Firewall
+reg|Private network: firewall on|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile|EnableFirewall|D|1
+reg|Private network: incoming connections blocked|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile|DefaultInboundAction|D|1
+reg|Private network: no notifications|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile|DisableNotifications|D|1
+reg|Private network: log file|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile\Logging|LogFilePath|S|%SystemRoot%\System32\logfiles\firewall\privatefw.log
+reg|Private network: log size 16 MB or more|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile\Logging|LogFileSize|D|16384|>=16384
+reg|Private network: dropped packets logged|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile\Logging|LogDroppedPackets|D|1
+reg|Private network: connections logged|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile\Logging|LogSuccessfulConnections|D|1
+reg|Public network: firewall on|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile|EnableFirewall|D|1
+reg|Public network: incoming connections blocked|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile|DefaultInboundAction|D|1
+reg|Public network: no notifications|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile|DisableNotifications|D|1
+reg|Public network: log file|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile\Logging|LogFilePath|S|%SystemRoot%\System32\logfiles\firewall\publicfw.log
+reg|Public network: log size 16 MB or more|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile\Logging|LogFileSize|D|16384|>=16384
+reg|Public network: dropped packets logged|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile\Logging|LogDroppedPackets|D|1
+reg|Public network: connections logged|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile\Logging|LogSuccessfulConnections|D|1
+reg|Public network: rules of programs don't apply|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile|AllowLocalPolicyMerge|D|0
+reg|Public network: local IPsec rules don't apply|HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile|AllowLocalIPsecPolicyMerge|D|0
+# What Windows logs
+audit|Log: Credential validation|{0cce923f-69ae-11d9-bed3-505054503030}|3
+audit|Log: Application group management|{0cce9239-69ae-11d9-bed3-505054503030}|3
+audit|Log: Security group management|{0cce9237-69ae-11d9-bed3-505054503030}|1
+audit|Log: User account management|{0cce9235-69ae-11d9-bed3-505054503030}|3
+audit|Log: Plug and Play|{0cce9248-69ae-11d9-bed3-505054503030}|1
+audit|Log: Process creation|{0cce922b-69ae-11d9-bed3-505054503030}|1
+audit|Log: Account lockout|{0cce9217-69ae-11d9-bed3-505054503030}|2
+audit|Log: Group membership|{0cce9249-69ae-11d9-bed3-505054503030}|1
+audit|Log: Sign-out|{0cce9216-69ae-11d9-bed3-505054503030}|1
+audit|Log: Sign-in|{0cce9215-69ae-11d9-bed3-505054503030}|3
+audit|Log: Other sign-in events|{0cce921c-69ae-11d9-bed3-505054503030}|3
+audit|Log: Special sign-in|{0cce921b-69ae-11d9-bed3-505054503030}|1
+audit|Log: Detailed file share|{0cce9244-69ae-11d9-bed3-505054503030}|2
+audit|Log: File share|{0cce9224-69ae-11d9-bed3-505054503030}|3
+audit|Log: Other object access|{0cce9227-69ae-11d9-bed3-505054503030}|3
+audit|Log: Removable storage|{0cce9245-69ae-11d9-bed3-505054503030}|3
+audit|Log: Audit policy change|{0cce922f-69ae-11d9-bed3-505054503030}|1
+audit|Log: Authentication policy change|{0cce9230-69ae-11d9-bed3-505054503030}|1
+audit|Log: Authorization policy change|{0cce9231-69ae-11d9-bed3-505054503030}|1
+audit|Log: Firewall rule change|{0cce9232-69ae-11d9-bed3-505054503030}|3
+audit|Log: Other policy change|{0cce9234-69ae-11d9-bed3-505054503030}|2
+audit|Log: Use of sensitive rights|{0cce9228-69ae-11d9-bed3-505054503030}|3
+audit|Log: IPsec driver|{0cce9213-69ae-11d9-bed3-505054503030}|3
+audit|Log: Other system events|{0cce9214-69ae-11d9-bed3-505054503030}|3
+audit|Log: Security state change|{0cce9210-69ae-11d9-bed3-505054503030}|1
+audit|Log: Security system extension|{0cce9211-69ae-11d9-bed3-505054503030}|1
+audit|Log: System integrity|{0cce9212-69ae-11d9-bed3-505054503030}|3
+reg|Logged programs include their command line|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit|ProcessCreationIncludeCmdLine_Enabled|D|1
+reg|Application log: old events give way|HKLM\Software\Policies\Microsoft\Windows\EventLog\Application|Retention|S|0
+reg|Application log: larger size|HKLM\Software\Policies\Microsoft\Windows\EventLog\Application|MaxSize|D|32768|>=32768
+reg|Security log: old events give way|HKLM\Software\Policies\Microsoft\Windows\EventLog\Security|Retention|S|0
+reg|Security log: larger size|HKLM\Software\Policies\Microsoft\Windows\EventLog\Security|MaxSize|D|196608|>=196608
+reg|Setup log: old events give way|HKLM\Software\Policies\Microsoft\Windows\EventLog\Setup|Retention|S|0
+reg|Setup log: larger size|HKLM\Software\Policies\Microsoft\Windows\EventLog\Setup|MaxSize|D|32768|>=32768
+reg|System log: old events give way|HKLM\Software\Policies\Microsoft\Windows\EventLog\System|Retention|S|0
+reg|System log: larger size|HKLM\Software\Policies\Microsoft\Windows\EventLog\System|MaxSize|D|32768|>=32768
+reg|Warning when the security log is 90% full|HKLM\SYSTEM\CurrentControlSet\Services\Eventlog\Security|WarningLevel|D|90|<=90
+# Network
+reg?service|Old file sharing (SMB 1) is off in the client|HKLM\SYSTEM\CurrentControlSet\Services\MrxSmb10|Start|D|4
+reg|Old file sharing (SMB 1) is off in the server|HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters|SMB1|D|0
+reg|NetBIOS names are not asked by broadcast|HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters|NodeType|D|2
+reg|No IPv6 source routing|HKLM\System\CurrentControlSet\Services\Tcpip6\Parameters|DisableIPSourceRouting|D|2
+reg|No IPv4 source routing|HKLM\System\CurrentControlSet\Services\Tcpip\Parameters|DisableIPSourceRouting|D|2
+reg|ICMP redirects don't change routes|HKLM\System\CurrentControlSet\Services\Tcpip\Parameters|EnableICMPRedirect|D|0
+reg|NetBIOS name release only from WINS servers|HKLM\System\CurrentControlSet\Services\Netbt\Parameters|NoNameReleaseOnDemand|D|1
+reg|No NetBIOS names on public networks|HKLM\Software\Policies\Microsoft\Windows NT\DNSClient|EnableNetbios|D|2
+reg|No LLMNR name resolution|HKLM\Software\Policies\Microsoft\Windows NT\DNSClient|EnableMulticast|D|0
+reg|File sharing: log clients without encryption|HKLM\Software\Policies\Microsoft\Windows\LanmanServer|AuditClientDoesNotSupportEncryption|D|1
+reg|File sharing: log clients without signing|HKLM\Software\Policies\Microsoft\Windows\LanmanServer|AuditClientDoesNotSupportSigning|D|1
+reg|File sharing: log guest sign-ins|HKLM\Software\Policies\Microsoft\Windows\LanmanServer|AuditInsecureGuestLogon|D|1
+reg|File sharing: slow down password guessing|HKLM\Software\Policies\Microsoft\Windows\LanmanServer|EnableAuthRateLimiter|D|1
+reg|File sharing: slow down password guessing|HKLM\Software\Policies\Microsoft\Windows\LanmanServer|InvalidAuthenticationDelayTimeInMs|D|2000|>=2000
+reg|File sharing: no remote mailslots|HKLM\Software\Policies\Microsoft\Windows\Bowser|EnableMailslots|D|0
+reg|File sharing: SMB 3.1.1 or newer|HKLM\Software\Policies\Microsoft\Windows\LanmanServer|MinSmb2Dialect|D|785
+reg|File sharing client: log guest sign-ins|HKLM\Software\Policies\Microsoft\Windows\LanmanWorkstation|AuditInsecureGuestLogon|D|1
+reg|File sharing client: log servers without encryption|HKLM\Software\Policies\Microsoft\Windows\LanmanWorkstation|AuditServerDoesNotSupportEncryption|D|1
+reg|File sharing client: log servers without signing|HKLM\Software\Policies\Microsoft\Windows\LanmanWorkstation|AuditServerDoesNotSupportSigning|D|1
+reg|File sharing client: no guest sign-ins|HKLM\Software\Policies\Microsoft\Windows\LanmanWorkstation|AllowInsecureGuestAuth|D|0
+reg|File sharing client: no remote mailslots|HKLM\Software\Policies\Microsoft\Windows\NetworkProvider|EnableMailslots|D|0
+reg|File sharing client: SMB 3.1.1 or newer|HKLM\Software\Policies\Microsoft\Windows\LanmanWorkstation|MinSmb2Dialect|D|785
+reg|No network bridges by users|HKLM\Software\Policies\Microsoft\Windows\Network Connections|NC_AllowNetBridge_NLA|D|0
+reg|No internet connection sharing|HKLM\Software\Policies\Microsoft\Windows\Network Connections|NC_ShowSharedAccessUI|D|0
+reg|Changing the network type needs an administrator|HKLM\Software\Policies\Microsoft\Windows\Network Connections|NC_StdDomainUserSetLocation|D|1
+reg|No Wi-Fi while a cable is connected|HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy|fMinimizeConnections|D|3
+reg|No automatic connection to open hotspots|HKLM\Software\Microsoft\wcmsvc\wifinetworkmanager\config|AutoConnectAllowedOEM|D|0
+reg|RPC endpoint mapper asks who is calling|HKLM\Software\Policies\Microsoft\Windows NT\Rpc|EnableAuthEpResolution|D|1
+reg|RPC only for known callers|HKLM\Software\Policies\Microsoft\Windows NT\Rpc|RestrictRemoteClients|D|1
+reg|Time is synchronized from a time server|HKLM\Software\Policies\Microsoft\W32time\TimeProviders\NtpClient|Enabled|D|1
+reg|This PC is no time server|HKLM\Software\Policies\Microsoft\W32time\TimeProviders\NtpServer|Enabled|D|0
+reg|Remote management client: no basic sign-in|HKLM\Software\Policies\Microsoft\Windows\WinRM\Client|AllowBasic|D|0
+reg|Remote management client: encrypted only|HKLM\Software\Policies\Microsoft\Windows\WinRM\Client|AllowUnencryptedTraffic|D|0
+reg|Remote management client: no digest sign-in|HKLM\Software\Policies\Microsoft\Windows\WinRM\Client|AllowDigest|D|0
+reg|Remote management: no basic sign-in|HKLM\Software\Policies\Microsoft\Windows\WinRM\Service|AllowBasic|D|0
+reg|Remote management: encrypted only|HKLM\Software\Policies\Microsoft\Windows\WinRM\Service|AllowUnencryptedTraffic|D|0
+reg|Remote management: no stored passwords|HKLM\Software\Policies\Microsoft\Windows\WinRM\Service|DisableRunAs|D|1
+# Printing
+reg|Print service takes no connections from the network|HKLM\Software\Policies\Microsoft\Windows NT\Printers|RegisterSpoolerRemoteRpcEndPoint|D|2
+reg|Print service: redirection guard|HKLM\Software\Policies\Microsoft\Windows NT\Printers|RedirectionGuardPolicy|D|1
+reg|Printers over the network: RPC over TCP|HKLM\Software\Policies\Microsoft\Windows NT\Printers\RPC|RpcUseNamedPipeProtocol|D|0
+reg|Printers over the network: RPC over TCP|HKLM\Software\Policies\Microsoft\Windows NT\Printers\RPC|RpcAuthentication|D|0
+reg|Print service: RPC over TCP with sign-in|HKLM\Software\Policies\Microsoft\Windows NT\Printers\RPC|RpcProtocols|D|5
+reg|Print service: RPC over TCP with sign-in|HKLM\Software\Policies\Microsoft\Windows NT\Printers\RPC|ForceKerberosForRpc|D|0|>=0
+reg|Print service: no fixed RPC port|HKLM\Software\Policies\Microsoft\Windows NT\Printers\RPC|RpcTcpPort|D|0
+reg|Print service: private RPC connections|HKLM\System\CurrentControlSet\Control\Print|RpcAuthnLevelPrivacyEnabled|D|1
+reg|Only administrators install printer drivers|HKLM\Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint|RestrictDriverInstallationToAdministrators|D|1
+reg|Printers bring only color profiles|HKLM\Software\Policies\Microsoft\Windows NT\Printers|CopyFilesPolicy|D|1
+reg|Warning before a printer driver is installed|HKLM\Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint|NoWarningNoElevationOnInstall|D|0
+reg|Warning before a printer driver is updated|HKLM\Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint|UpdatePromptSettings|D|0
+reg|No printer drivers over the web|HKLM\Software\Policies\Microsoft\Windows NT\Printers|DisableWebPnPDownload|D|1
+# System
+reg|No online speech recognition|HKLM\SOFTWARE\Policies\Microsoft\InputPersonalization|AllowInputPersonalization|D|0
+reg|Strict check of program signatures|HKLM\SOFTWARE\Microsoft\Cryptography\Wintrust\Config|EnableCertPaddingCheck|D|1
+reg|Protection against overwritten exception handlers|HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel|DisableExceptionChainValidation|D|0
+reg|No readable passwords in memory (WDigest)|HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest|UseLogonCredential|D|0
+reg|Safe search order for program libraries|HKLM\SYSTEM\CurrentControlSet\Control\Session Manager|SafeDLLSearchMode|D|1
+reg|CredSSP: only updated partners|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters|AllowEncryptionOracle|D|0
+reg|Remote Desktop can connect without handing over the password|HKLM\Software\Policies\Microsoft\Windows\CredentialsDelegation|AllowProtectedCreds|D|1
+reg|No device information from the internet|HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata|PreventDeviceMetadataFromNetwork|D|1
+reg|Known bad drivers don't start|HKLM\System\CurrentControlSet\Policies\EarlyLaunch|DriverLoadPolicy|D|3
+reg|No shared activities between devices|HKLM\SOFTWARE\Policies\Microsoft\Windows\System|EnableCdp|D|0
+reg|No web publishing and ordering wizards|HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer|NoWebServices|D|1
+reg|No unknown security packages in the sign-in service|HKLM\Software\Policies\Microsoft\Windows\System|AllowCustomSSPsAPs|D|0
+reg|Sign-in service is protected (RunAsPPL)|HKLM\SYSTEM\CurrentControlSet\Control\Lsa|RunAsPPL|D|2|1/2
+reg|No offers of Remote Assistance|HKLM\Software\policies\Microsoft\Windows NT\Terminal Services|fAllowUnsolicited|D|0
+reg|No requests for Remote Assistance|HKLM\Software\policies\Microsoft\Windows NT\Terminal Services|fAllowToGetHelp|D|0
+reg|Password changes over RPC only with strong encryption|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\SAM|SamrChangeUserPasswordApiPolicy|D|1
+reg|No sudo command|HKLM\Software\Policies\Microsoft\Windows\Sudo|Enabled|D|0
+reg|No API sampling|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat|DisableAPISamping|D|1
+reg|No application footprint|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat|DisableApplicationFootprint|D|1
+reg|No install tracing|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat|DisableInstallTracing|D|1
+reg|No unsigned app packages per user|HKLM\SOFTWARE\Policies\Microsoft\Windows\Appx|DisablePerUserUnsignedPackagesByDefault|D|1
+reg|Only administrators install app packages|HKLM\SOFTWARE\Policies\Microsoft\Windows\Appx|BlockNonAdminUserInstall|D|1
+reg|Apps don't require a Microsoft account|HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System|MSAOptional|D|1
+reg|Nothing starts by itself from drives and devices|HKLM\Software\Policies\Microsoft\Windows\Explorer|NoAutoplayfornonVolume|D|1
+reg|Nothing starts by itself from drives and devices|HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer|NoAutorun|D|1
+reg|Nothing starts by itself from drives and devices|HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer|NoDriveTypeAutoRun|D|255
+reg|Wireless display asks for a PIN|HKLM\SOFTWARE\Policies\Microsoft\Windows\Connect|RequirePinForPairing|D|1|>=1
+reg|Only required diagnostic data|HKLM\Software\Policies\Microsoft\Windows\DataCollection|AllowTelemetry|D|1|<=1
+reg|No configuration downloads from OneSettings|HKLM\Software\Policies\Microsoft\Windows\DataCollection|DisableOneSettingsDownloads|D|1
+reg|No feedback questions|HKLM\Software\Policies\Microsoft\Windows\DataCollection|DoNotShowFeedbackNotifications|D|1
+reg|OneSettings downloads are logged|HKLM\Software\Policies\Microsoft\Windows\DataCollection|EnableOneSettingsAuditing|D|1
+reg|No diagnostic logs to Microsoft|HKLM\Software\Policies\Microsoft\Windows\DataCollection|LimitDiagnosticLogCollection|D|1
+reg|Only small memory dumps to Microsoft|HKLM\Software\Policies\Microsoft\Windows\DataCollection|LimitDumpCollection|D|1
+reg|Updates are not shared with PCs on the internet|HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization|DODownloadMode|D|1|0/1/2/99/100
+reg|winget: no experimental features|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppInstaller|EnableExperimentalFeatures|D|0
+reg|winget: no installers with another checksum|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppInstaller|EnableHashOverride|D|0
+reg|winget: archives are always scanned|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppInstaller|EnableLocalArchiveMalwareScanOverride|D|0
+reg|winget: Store certificate is always checked|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppInstaller|EnableBypassCertificatePinningForMicrosoftStore|D|0
+reg|winget: no installation from web links|HKLM\SOFTWARE\Policies\Microsoft\Windows\AppInstaller|EnableMSAppInstallerProtocol|D|0
+reg|Explorer: data execution prevention|HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer|NoDataExecutionPrevention|D|0
+reg|Explorer: files from unsafe paths are marked|HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer|DisableMotWOnInsecurePathCopy|D|0
+reg|Explorer: ends when its memory is damaged|HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer|NoHeapTerminationOnCorruption|D|0
+reg|Explorer: protected shell links|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer|PreXPSP2ShellProtocolBehavior|D|0
+reg|No files from RSS feeds|HKLM\Software\Policies\Microsoft\Internet Explorer\Feeds|DisableEnclosureDownload|D|1
+reg|No readable passwords for RSS feeds|HKLM\Software\Policies\Microsoft\Internet Explorer\Feeds|AllowBasicAuthInClear|D|0
+reg|Encrypted files are not indexed|HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search|AllowIndexingEncryptedStoresOrItems|D|0
+reg|Installers don't take settings from users|HKLM\Software\Policies\Microsoft\Windows\Installer|EnableUserControl|D|0
+reg|Installers don't get extra rights|HKLM\Software\Policies\Microsoft\Windows\Installer|AlwaysInstallElevated|D|0
+reg|Installers don't get extra rights|USER\Software\Policies\Microsoft\Windows\Installer|AlwaysInstallElevated|D|0
+reg|Windows Sandbox: no shared clipboard|HKLM\SOFTWARE\Policies\Microsoft\Windows\Sandbox|AllowClipboardRedirection|D|0
+reg|Windows Sandbox: shared folders are read-only|HKLM\SOFTWARE\Policies\Microsoft\Windows\Sandbox|AllowWriteToMappedFolders|D|0
+reg|Windows Sandbox: no network|HKLM\SOFTWARE\Policies\Microsoft\Windows\Sandbox|AllowNetworking|D|0
+# Microsoft Defender
+reg|Defender acts when another scanner missed something|HKLM\Software\Policies\Microsoft\Windows Defender\Features|PassiveRemediation|D|1
+reg|Users can't change the reports to Microsoft|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Spynet|LocalSettingOverrideSpynetReporting|D|0
+reg|Defender rule: Office: no child programs|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR|ExploitGuard_ASR_Rules|D|1
+reg|Defender rule: Office: no child programs|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|d4f940ab-401b-4efc-aadc-ad5f3c50688a|S|1
+reg|Defender rule: Office: no programs put into files|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|3b576869-a4ec-4529-8536-b80a7769e899|S|1
+reg|Defender rule: Scripts: none that hide what they do|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|5beb7efe-fd9a-4556-801d-275e5ffc04cc|S|1
+reg|Defender rule: Office: no code in other programs|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|75668c1f-73b5-4cf0-bb93-3ecf5cb7cc84|S|1
+reg|Defender rule: Adobe Reader: no child programs|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|7674ba52-37eb-4a4f-a9a1-f0f9a1619a2c|S|1
+reg|Defender rule: Office macros: no Windows calls|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|92e97fa1-2edf-4476-bdd6-9dd0b4dddc7b|S|1
+reg|Defender rule: No theft of sign-in data from Windows|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2|S|1
+reg|Defender rule: USB drives: no unknown programs|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|b2b3f03d-6a65-4f7b-a9c7-1c7ef74a9ba4|S|1
+reg|Defender rule: Mail: no programs from attachments|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|be9ba2d9-53ea-4cdc-84e5-9b1eeee46550|S|1
+reg|Defender rule: Scripts: no start of downloaded programs|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|d3e037e1-3eb8-44c8-a917-57927947596d|S|1
+reg|Defender rule: Outlook: no child programs|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|26190899-1602-49e8-8b27-eb1d0a1ce869|S|1
+reg|Defender rule: No hiding in WMI events|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|e6db77e5-3df2-4cf1-b95a-636979351e5b|S|1
+reg|Defender rule: No drivers with known holes|HKLM\Software\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\rules|56a863a9-875e-4185-98a7-b882c64b5ce5|S|1
+reg|Defender blocks dangerous addresses|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Network Protection|EnableNetworkProtection|D|1
+reg|Defender computes file checksums|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine|EnableFileHashComputation|D|1
+reg|Defender blocks instead of warning on the network|HKLM\Software\Policies\Microsoft\Windows Defender\NIS|EnableConvertWarnToBlock|D|1
+reg|Defender protects during the setup|HKLM\Software\Policies\Microsoft\Windows Defender\Real-Time Protection|OobeEnableRtpAndSigUpdate|D|1
+reg|Defender scans downloads|HKLM\Software\Policies\Microsoft\Windows Defender\Real-Time Protection|DisableIOAVProtection|D|0
+reg|Defender real-time protection|HKLM\Software\Policies\Microsoft\Windows Defender\Real-Time Protection|DisableRealtimeMonitoring|D|0
+reg|Defender watches behavior|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection|DisableBehaviorMonitoring|D|0
+reg|Defender scans scripts|HKLM\Software\Policies\Microsoft\Windows Defender\Real-Time Protection|DisableScriptScanning|D|0
+reg|Defender stops password guessing|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Remediation\Behavioral Network Blocks\Brute Force Protection|BruteForceProtectionAggressiveness|D|1|>=1
+reg|Defender stops password guessing|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Remediation\Behavioral Network Blocks\Brute Force Protection|BruteForceProtectionConfiguredState|D|1|>=1
+reg|Defender stops encryption from other PCs|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Remediation\Behavioral Network Blocks\Remote Encryption Protection|RemoteEncryptionProtectionAggressiveness|D|1|>=1
+reg|Defender quick scan includes exclusions|HKLM\Software\Policies\Microsoft\Windows Defender\Scan|QuickScanIncludeExclusions|D|1
+reg|Defender scans packed programs|HKLM\Software\Policies\Microsoft\Windows Defender\Scan|DisablePackedExeScanning|D|0
+reg|Defender scans USB drives|HKLM\Software\Policies\Microsoft\Windows Defender\Scan|DisableRemovableDriveScanning|D|0
+reg|Defender catches up on missed quick scans|HKLM\Software\Policies\Microsoft\Windows Defender\Scan|DaysUntilAggressiveCatchupQuickScan|D|7
+reg|Defender scans mail|HKLM\Software\Policies\Microsoft\Windows Defender\Scan|DisableEmailScanning|D|0
+reg|Defender blocks unwanted programs|HKLM\Software\Policies\Microsoft\Windows Defender|PUAProtection|D|1
+reg|Exclusions are hidden from users|HKLM\Software\Policies\Microsoft\Windows Defender|HideExclusionsFromLocalUsers|D|1
+reg|SmartScreen blocks unknown programs|HKLM\SOFTWARE\Policies\Microsoft\Windows\System|EnableSmartScreen|D|1
+reg|SmartScreen blocks unknown programs|HKLM\SOFTWARE\Policies\Microsoft\Windows\System|ShellSmartScreenLevel|S|Block
+reg|Phishing protection warns about typed passwords|HKLM\Software\Policies\Microsoft\Windows\WTDS\Components|CaptureThreatWindow|D|1
+reg|Phishing protection warns about typed passwords|HKLM\Software\Policies\Microsoft\Windows\WTDS\Components|NotifyMalicious|D|1
+reg|Phishing protection warns about typed passwords|HKLM\Software\Policies\Microsoft\Windows\WTDS\Components|NotifyPasswordReuse|D|1
+reg|Phishing protection warns about typed passwords|HKLM\Software\Policies\Microsoft\Windows\WTDS\Components|NotifyUnsafeApp|D|1
+reg|Phishing protection warns about typed passwords|HKLM\Software\Policies\Microsoft\Windows\WTDS\Components|ServiceEnabled|D|1
+reg|Users can't change exploit protection|HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\App and Browser protection|DisallowExploitProtectionOverride|D|1
+# Apps and content
+reg|No suggestions for the Microsoft account|HKLM\Software\Policies\Microsoft\Windows\CloudContent|DisableConsumerAccountStateContent|D|1
+reg|No promoted apps|HKLM\Software\Policies\Microsoft\Windows\CloudContent|DisableWindowsConsumerFeatures|D|1
+reg?msaccount|Apps can't use Microsoft accounts|HKLM\SOFTWARE\Policies\Microsoft\MicrosoftAccount|DisableUserAuth|D|1
+reg?onedrive|No OneDrive|HKLM\Software\Policies\Microsoft\Windows\OneDrive|DisableFileSyncNGSC|D|1
+reg|No Cortana|HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search|AllowCortana|D|0
+reg|No Cortana|HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search|AllowCortanaAboveLock|D|0
+reg|Search does not use the location|HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search|AllowSearchToUseLocation|D|0
+reg|Store apps are updated|HKLM\SOFTWARE\Policies\Microsoft\WindowsStore|AutoDownload|D|4
+reg|No offer of a new Windows version in the Store|HKLM\SOFTWARE\Policies\Microsoft\WindowsStore|DisableOSUpgrade|D|1
+reg|No widgets|HKLM\SOFTWARE\Policies\Microsoft\Dsh|AllowNewsAndInterests|D|0
+reg|No game recording|HKLM\Software\Policies\Microsoft\Windows\GameDVR|AllowGameDVR|D|0
+reg|Ink Workspace not above the lock screen|HKLM\Software\Policies\Microsoft\WindowsInkWorkspace|AllowWindowsInkWorkspace|D|1|0/1
+reg|Downloaded files keep their mark|USER\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments|SaveZoneInformation|D|2
+reg|Attachments are scanned|USER\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments|ScanWithAntiVirus|D|3
+reg|No third-party suggestions|USER\Software\Policies\Microsoft\Windows\CloudContent|DisableThirdPartySuggestions|D|1
+reg|No Spotlight pictures on the desktop|USER\Software\Policies\Microsoft\Windows\CloudContent|DisableSpotlightCollectionOnDesktop|D|1
+reg|Users can't share folders of their profile|USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer|NoInplaceSharing|D|1
+reg|No Windows Copilot|USER\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot|TurnOffWindowsCopilot|D|1
+# Remote Desktop
+reg|Remote Desktop: Passwords are not saved|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|DisablePasswordSaving|D|1
+reg|Remote Desktop: No access to the drives of the other PC|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|fDisableCdm|D|1
+reg|Remote Desktop: Always asks for the password|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|fPromptForPassword|D|1
+reg|Remote Desktop: Encrypted RPC|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|fEncryptRPCTraffic|D|1
+reg|Remote Desktop: TLS only|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|SecurityLayer|D|2
+reg|Remote Desktop: Sign-in before the session|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|UserAuthentication|D|1
+reg|Remote Desktop: High encryption|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|MinEncryptionLevel|D|3
+reg|Remote Desktop: Temporary folders are deleted|HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services|DeleteTempDirsOnExit|D|1
+# Windows Update
+reg|Restarts for updates are not put off for ever|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\Au|NoAutoRebootWithLoggedOnUsers|D|0
+reg|Automatic updates are on|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\Au|NoAutoUpdate|D|0
+reg|Automatic updates every day|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\Au|ScheduledInstallDay|D|0
+reg|Users can't pause updates|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|SetDisablePauseUXAccess|D|1
+reg|No preview versions of Windows|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|ManagePreviewBuilds|D|1
+reg|No preview versions of Windows|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|ManagePreviewBuildsPolicyValue|D|0
+reg|New Windows versions after 180 days|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|DeferFeatureUpdates|D|1
+reg|New Windows versions after 180 days|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|DeferFeatureUpdatesPeriodInDays|D|180|>=180
+reg|Security updates without delay|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|DeferQualityUpdates|D|1
+reg|Security updates without delay|HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate|DeferQualityUpdatesPeriodInDays|D|0
+# Left out
+skip|Secure Boot, TPM and Credential Guard|Needs hardware settings that can keep the PC from starting
+skip|BitLocker|Left out, it depends on the TPM
+skip|Turning winget off|This server installs software with winget
+skip|Turning optional updates off|This server can install them
+skip|Turning the proxy discovery service off|Windows Update and winget need it
+skip|Encryption on every file share|Many NAS devices can't do it, and would be out of reach
+skip|New names for Administrator and Guest|Choose these names yourself
+skip|Passwords, lockout, sign-in and lock screen|See the command "Harden the sign-in rules"

@@ -130,7 +130,7 @@ func (s *Server) throughRestart(id int, j *driveJob, r driveRequest) error {
 		if c.Waiting != nil {
 			return errors.New("a backup or restore already waits for this PC to restart")
 		}
-		if c.Deploy != nil && c.Deploy.Stage == DeployStarting {
+		if c.Deploy != nil && (c.Deploy.Stage == DeployStarting || c.Deploy.Stage == DeployFinishing) {
 			return errors.New("Windows is still being set up on this PC")
 		}
 		before = *c

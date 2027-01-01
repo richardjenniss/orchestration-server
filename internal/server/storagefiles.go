@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
 // Files on a storage: browse, upload, delete. Storages are mounted read-only.
@@ -292,6 +294,13 @@ func (s *Server) deleteFile(id, p string) error {
 	for _, a := range st.Answers {
 		if a.Options.ISO.Storage == id && a.Options.ISO.Path == p {
 			return fmt.Errorf("the answer file %q still uses this file", a.Name)
+		}
+	}
+	if st.Software != nil {
+		for _, k := range st.Software.Packages {
+			if slices.Contains(k.Files, proto.WinFile{Storage: id, Path: p}) {
+				return fmt.Errorf("the package %q still uses this file", k.Name)
+			}
 		}
 	}
 	if err := s.storage.hold(x); err != nil {

@@ -81,15 +81,22 @@ func (r *jobRunner) software(ctx context.Context, j proto.WinJob) error {
 		}
 		return err
 	}
-	if exe, _ := r.m.wingetPath(); exe == "" {
+	missing := func() error {
+		if exe, _ := r.m.wingetPath(); exe != "" {
+			return nil
+		}
+		if renewed {
+			return errors.New("this PC has no winget, and it could not be installed")
+		}
 		if err := renew(); err != nil {
 			return fmt.Errorf("this PC has no winget, and it could not be installed: %w", err)
 		}
 		if exe, _ := r.m.wingetPath(); exe == "" {
 			return errors.New("this PC has no winget, and it could not be installed")
 		}
+		return nil
 	}
-	failed := 0
+	failed, restart := 0, false
 	for i, p := range j.Packages {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -104,12 +111,21 @@ func (r *jobRunner) software(ctx context.Context, j proto.WinJob) error {
 			s.Items[i].State = proto.JobRunning
 			s.Step = fmt.Sprintf("Installing %s (%d of %d)", p.Name, i+1, len(j.Packages))
 		})
-		detail, out, code, err := r.install(ctx, p)
-		if tooOld(code) && !renewed && ctx.Err() == nil {
-			if e := renew(); e == nil {
-				detail, out, code, err = r.install(ctx, p)
-			} else {
-				out += "\nwinget could not be updated: " + e.Error()
+		var detail, out string
+		var code uint32
+		var err error
+		if len(p.Files) > 0 {
+			var again bool
+			detail, out, again, err = r.installFiles(ctx, p, fmt.Sprintf("%s (%d of %d)", p.Name, i+1, len(j.Packages)))
+			restart = restart || again
+		} else if err = missing(); err == nil {
+			detail, out, code, err = r.install(ctx, p)
+			if tooOld(code) && !renewed && ctx.Err() == nil {
+				if e := renew(); e == nil {
+					detail, out, code, err = r.install(ctx, p)
+				} else {
+					out += "\nwinget could not be updated: " + e.Error()
+				}
 			}
 		}
 		if ctx.Err() != nil {
@@ -125,6 +141,14 @@ func (r *jobRunner) software(ctx context.Context, j proto.WinJob) error {
 				x.State, x.Detail = proto.JobFailed, err.Error()
 			}
 		})
+	}
+	if restart {
+		// This comes before the job ends, so that the outcome includes it.
+		how, err := r.restartAfterUpdates(proto.WinUpdateOptions{Restart: j.Restart})
+		r.set(false, func(s *proto.WinJobStatus) { s.Restart = how })
+		if err != nil {
+			return fmt.Errorf("the restart could not be arranged: %w", err)
+		}
 	}
 	switch {
 	case failed == 0:

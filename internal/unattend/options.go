@@ -77,7 +77,16 @@ type Options struct {
 	Remove  []string `json:"remove"` // apps
 	Scripts []Script `json:"scripts"`
 
-	Software string `json:"software"` // package list that the server installs in the end
+	Software    string   `json:"software"`    // package list that the server installs in the end
+	UpdateFiles []string `json:"updateFiles"` // packages with updates from a storage, installed first
+	Updates     Updates  `json:"updates"`
+}
+
+// Updates is what the server installs from Windows Update before the software.
+type Updates struct {
+	Install  bool `json:"install"`
+	Optional bool `json:"optional"`
+	Drivers  bool `json:"drivers"`
 }
 
 // Image is one edition inside an ISO.
@@ -136,7 +145,7 @@ func Defaults() Options {
 		LockoutMode: "default", LockoutTries: 10, LockoutMin: 10,
 		Privacy: "off", Wifi: Wifi{Mode: "skip", Security: "wpa2"},
 		Hidden: "hide", Search: "box", Effects: "default", Theme: Theme{Transparency: true, Accent: "#0078d4"},
-		NumLock: "default", CapsLock: "default", Tweaks: []string{}, Remove: []string{}, Scripts: []Script{},
+		NumLock: "default", CapsLock: "default", Tweaks: []string{}, Remove: []string{}, Scripts: []Script{}, UpdateFiles: []string{},
 	}
 }
 
@@ -344,7 +353,10 @@ func (o *Options) Validate() error {
 			return errors.New("a script is too long or contains characters that are not text")
 		}
 	}
-	for _, l := range []*[]string{&o.Tweaks, &o.Remove} {
+	if !o.Updates.Install {
+		o.Updates = Updates{}
+	}
+	for _, l := range []*[]string{&o.Tweaks, &o.Remove, &o.UpdateFiles} {
 		if *l == nil {
 			*l = []string{}
 		}
