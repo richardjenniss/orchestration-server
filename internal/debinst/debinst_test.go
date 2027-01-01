@@ -2,6 +2,7 @@ package debinst
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,12 +133,32 @@ func TestPickDisk(t *testing.T) {
 }
 
 func TestBootOrder(t *testing.T) {
-	list := "BootCurrent: 0001\nBootOrder: 0003,0001,0002\nBoot0001* UEFI PXE\nBoot0002* USB\nBoot0003* debian\tHD(1)\n"
-	if o := newOrder(list); o != "0001,0002,0003" {
-		t.Error(o)
+	dir := t.TempDir()
+	put := func(name string, b []byte) {
+		if err := os.WriteFile(filepath.Join(dir, name+efiGlobal), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if o := newOrder(strings.Replace(list, "0003,0001,0002", "0001,0002,0003", 1)); o != "" {
-		t.Error("nothing to change, but", o)
+	for i, name := range []string{"UiApp", "UEFI PXEv4", "debian", "USB"} {
+		b := []byte{7, 0, 0, 0, 1, 0, 0, 0, 4, 0}
+		for _, r := range name + "\x00" {
+			b = append(b, byte(r), 0)
+		}
+		put(fmt.Sprintf("Boot000%d", i), append(b, 0x7f, 0xff, 4, 0))
+	}
+	// Entry 9 has no name. It stays where it is.
+	put("BootOrder", []byte{7, 0, 0, 0, 2, 0, 1, 0, 9, 0, 3, 0, 0, 0})
+	want := []byte{7, 0, 0, 0, 1, 0, 9, 0, 3, 0, 0, 0, 2, 0}
+	for range 2 {
+		if err := debianLast(dir); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "BootOrder"+efiGlobal)); !bytes.Equal(b, want) {
+			t.Errorf("% x", b)
+		}
+	}
+	if debianLast(t.TempDir()) == nil {
+		t.Error("no boot order, but no error")
 	}
 }
 

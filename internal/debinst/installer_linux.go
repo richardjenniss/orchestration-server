@@ -3,6 +3,7 @@ package debinst
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/winagent"
@@ -310,20 +312,21 @@ func finish(c *proto.LinuxSetup) error {
 			return fmt.Errorf("the agent could not be installed: %w", err)
 		}
 	}
+	note := ""
 	if err := keepBootOrder(); err != nil {
-		log.Print("boot order: ", err)
+		note = err.Error() // the installation is good all the same
 	}
 	d, err := describeDisk(disk)
 	if err != nil {
 		return err
 	}
-	return insist(c, h, proto.LinuxReport{State: proto.InstallDone, Percent: 100, Disk: d}, 60)
+	return insist(c, h, proto.LinuxReport{State: proto.InstallDone, Percent: 100, Disk: d, BootOrder: note}, 60)
 }
 
 // openTarget lets programs in the new system see the hardware.
 func openTarget() (undo func()) {
 	var done []string
-	for _, m := range [][2]string{{"sysfs", "/sys"}, {"efivarfs", "/sys/firmware/efi/efivars"}} {
+	for _, m := range [][2]string{{"sysfs", "/sys"}, {"efivarfs", efiVars}} {
 		if _, err := os.Stat(m[1]); err != nil {
 			continue // not a UEFI computer
 		}
@@ -353,29 +356,54 @@ func inTarget(stdin string, args ...string) (string, error) {
 	return string(out), err
 }
 
-var (
-	bootOrderRE = regexp.MustCompile(`(?m)^BootOrder: ([0-9A-F,]+)`)
-	debianRE    = regexp.MustCompile(`(?mi)^Boot([0-9A-F]{4})\*? debian\b`)
+const (
+	efiVars   = "/sys/firmware/efi/efivars"
+	efiGlobal = "-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 )
 
-// newOrder puts Debian's entries last. It is empty when nothing has to change.
-func newOrder(list string) string {
-	m := bootOrderRE.FindStringSubmatch(list)
-	if m == nil {
+// bootName reads the description of a UEFI boot entry, as the kernel shows it:
+// four bytes in front, then the attributes, the length of the path and the
+// name in UTF-16.
+func bootName(b []byte) string {
+	if len(b) < 10 {
 		return ""
 	}
-	var ours, rest []string
-	for _, n := range strings.Split(m[1], ",") {
-		if slices.ContainsFunc(debianRE.FindAllStringSubmatch(list, -1), func(e []string) bool { return e[1] == n }) {
-			ours = append(ours, n)
+	var u []uint16
+	for b = b[10:]; len(b) >= 2 && (b[0] != 0 || b[1] != 0); b = b[2:] {
+		u = append(u, binary.LittleEndian.Uint16(b))
+	}
+	return string(utf16.Decode(u))
+}
+
+// debianLast moves Debian's entries behind all others.
+func debianLast(vars string) error {
+	p := filepath.Join(vars, "BootOrder"+efiGlobal)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	if len(b) < 4 || len(b)%2 != 0 {
+		return errors.New("the boot order can't be read")
+	}
+	order := slices.Clone(b[:4])
+	var ours []byte
+	for e := b[4:]; len(e) >= 2; e = e[2:] {
+		x, _ := os.ReadFile(filepath.Join(vars, fmt.Sprintf("Boot%04X%s", binary.LittleEndian.Uint16(e), efiGlobal)))
+		if strings.EqualFold(strings.TrimSpace(bootName(x)), "debian") {
+			ours = append(ours, e[:2]...)
 		} else {
-			rest = append(rest, n)
+			order = append(order, e[:2]...)
 		}
 	}
-	if o := strings.Join(append(rest, ours...), ","); o != m[1] {
-		return o
+	if order = append(order, ours...); bytes.Equal(order, b) {
+		return nil
 	}
-	return ""
+	f, err := os.OpenFile(p, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(order) // the firmware takes it in one piece only
+	return errors.Join(err, f.Close())
 }
 
 // keepBootOrder lets the machine go on starting from the network or the iPXE
@@ -388,14 +416,7 @@ func keepBootOrder() error {
 	if _, err := inTarget("grub-efi-amd64 grub2/update_nvram boolean false\n", "debconf-set-selections"); err != nil {
 		log.Print(err)
 	}
-	out, err := inTarget("", "efibootmgr")
-	if err != nil {
-		return err
-	}
-	if o := newOrder(out); o != "" {
-		_, err = inTarget("", "efibootmgr", "--quiet", "--bootorder", o)
-	}
-	return err
+	return debianLast(target + efiVars)
 }
 
 // describeDisk tells the server what to start, without waiting for the

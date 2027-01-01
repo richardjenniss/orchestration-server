@@ -445,6 +445,9 @@ func (s *Server) handleLinuxReport(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if in.BootOrder != "" {
+			s.events.add(c.ID, "Keep the network first in the UEFI boot order", errors.New(clip(in.BootOrder, 200)+". Set it in the client's BIOS"))
+		}
 	default:
 		in.Log = ""
 		s.linuxRuns.set(c.ID, linuxRun{deploy: d.ID, at: time.Now(), LinuxReport: in})

@@ -29,4 +29,7 @@ type LinuxReport struct {
 	Error   string `json:"error,omitempty"`
 	Log     string `json:"log,omitempty"`  // the installer's last lines, after a failure
 	Disk    *Disk  `json:"disk,omitempty"` // its new partitions, in the end
+
+	// Why the network could not be kept first in the UEFI boot order, in the end.
+	BootOrder string `json:"bootOrder,omitempty"`
 }
