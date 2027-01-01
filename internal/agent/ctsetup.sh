@@ -42,7 +42,12 @@ if [ -n "$(echo $want)" ]; then
       apt-cache show "$p" >/dev/null 2>&1 || fail "there is no package with the name $p for this system"
     done
     echo "STEP Loading and installing $(echo $missing | wc -w) packages"
-    apt-get -q -y --no-install-recommends -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-confold install $missing || fail "the packages could not be installed"
+    # An earlier setup may still run, or may have been cut off.
+    i=0
+    while pgrep -x dpkg >/dev/null 2>&1 && [ $i -lt 600 ]; do i=$((i + 1)); sleep 3; done
+    dpkg --force-confold --configure -a || :
+    apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-confold -f install || :
+    apt-get -q -y --no-install-recommends -o DPkg::Lock::Timeout=600 -o Dpkg::Use-Pty=0 -o Dpkg::Options::=--force-confold install $missing || fail "the packages could not be installed"
     apt-get clean
   fi
 fi

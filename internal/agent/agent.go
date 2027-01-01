@@ -208,7 +208,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 	}
 	if a.boot.Mode == proto.ModeHypervisor {
 		what = "QEMU hypervisor is ready. The VM is controlled from the web interface." +
-			"\nWhile it runs, Ctrl+Alt+F12 switches between this screen and the VM."
+			"\nWhile it runs, Ctrl+Alt+F12 switches between this screen and the VM or the desktop of a container."
 		if !inv.KVM {
 			what += "\nHardware virtualization is off. Turn on VT-x or AMD-V in the BIOS setup, or the VM will be very slow."
 		}

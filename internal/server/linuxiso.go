@@ -192,7 +192,7 @@ func (s *Server) startLinuxDownload(x *linuxSystem, storage string) error {
 
 func (s *Server) startDownload(f *linuxFetch, d linuxDownload, what string, get func(context.Context) (string, error)) error {
 	if s.store.Get().storage(d.Storage) == nil {
-		return errors.New("choose the storage for the ISO")
+		return errors.New("choose a storage of this server")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
