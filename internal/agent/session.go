@@ -49,7 +49,13 @@ func (v *vmManager) screenArgs(in *proto.StartVM) []string {
 		mem *= 2
 	}
 	// The card only has widths that are a multiple of 8, so 1366 becomes 1360.
-	return []string{"-device", fmt.Sprintf("VGA,vgamem_mb=%d,xres=%d,yres=%d", mem, w&^7, h)}
+	card := fmt.Sprintf("VGA,vgamem_mb=%d,xres=%d,yres=%d", mem, w&^7, h)
+	// At QEMU's 75 Hz, a 4K picture doesn't fit into the part of the EDID that
+	// UEFI firmware reads, and the VM would start with 1280x800.
+	if hz := 655_000_000 * 5 / 7 / (w * h); hz < 75 {
+		card += fmt.Sprintf(",refresh_rate=%d", min(hz, 50)*1000)
+	}
+	return []string{"-device", card}
 }
 
 // measure finds out which size the VM's picture has now.

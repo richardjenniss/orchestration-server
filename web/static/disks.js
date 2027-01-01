@@ -9,7 +9,7 @@ const diskTypes = ['.qcow2', '.vhdx', '.raw', '.img'];
 const formatOf = f => ({ qcow2: 'qcow2', vhdx: 'vhdx' }[f.split('.').pop().toLowerCase()] || 'raw');
 const formats = [['qcow2', 'QCOW2 (grows as it fills)'], ['raw', 'Raw (fastest)'], ['vhdx', 'VHDX (for Hyper-V)']];
 const usableFS = ['vfat', 'exfat', 'ntfs', 'ext4', 'ext3', 'ext2', 'xfs', 'btrfs']; // the same list is in internal/server/storage.go
-const localParts = inv => (inv?.disks || []).filter(d => !d.bootDrive).flatMap(d => d.partitions.filter(p => usableFS.includes(p.fsType)).map(p => [p.path, `${p.label || p.name} on ${d.model || d.name}, ${bytes(p.sizeBytes)} ${p.fsType}`]));
+export const localParts = inv => (inv?.disks || []).filter(d => !d.bootDrive).flatMap(d => d.partitions.filter(p => usableFS.includes(p.fsType)).map(p => [p.path, `${p.label || p.name} on ${d.model || d.name}, ${bytes(p.sizeBytes)} ${p.fsType}`]));
 const vmOn = (c, id) => !!c && !!runningVM(c, id);
 
 // diskText names a disk, also one that is not saved yet. In a VM profile there is no client.

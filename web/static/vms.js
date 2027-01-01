@@ -7,7 +7,7 @@ import { targetPicker, label, count } from './groups.js';
 
 // The same list is in internal/proto.
 const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080', '1920x1200', '2560x1080', '2560x1440', '3440x1440', '3840x2160'];
-const nice = s => ({ auto: 'Automatic', full: 'Automatic, with full 4K' })[s] || s.replace('x', ' x ');
+const nice = s => ({ auto: 'Automatic', full: 'Automatic (full 4K)' })[s] || s.replace('x', ' x ');
 export const monitorName = m => [m.name || 'Monitor', m.inches ? `${m.inches} inch` : ''].filter(Boolean).join(', ');
 
 // screenSlider has one stop for each size.
@@ -30,7 +30,7 @@ function automatic(mode, monitor) {
 // With profile, the size of the VM profile, that is the first choice.
 export function screenPicker(value, c, profile) {
   const fixed = /^\d/.test(value), slide = screenSlider(fixed ? value : profile && /^\d/.test(profile) ? profile : '1280x1024'), now = h('div', { class: 'hint' });
-  const mode = select(profile && !value ? 'profile' : fixed ? 'fixed' : value || 'auto', [...(profile ? [['profile', `As in the profile: ${nice(profile)}`]] : []), ['auto', 'Automatic: the best size of the monitor, and 1920 x 1080 scaled up on 4K'], ['full', 'Automatic, with full 4K'], ['fixed', 'Fixed size']], { 'aria-label': 'Screen size' });
+  const mode = select(profile && !value ? 'profile' : fixed ? 'fixed' : value || 'auto', [...(profile ? [['profile', `As in the profile: ${nice(profile)}`]] : []), ['auto', 'Automatic (1920 x 1080 scaled up on 4K)'], ['full', 'Automatic (full 4K)'], ['fixed', 'Fixed size']], { 'aria-label': 'Screen size' });
   const sync = () => {
     slide.el.style.display = mode.value === 'fixed' ? '' : 'none';
     const at = mode.value === 'profile' ? profile : mode.value, m = c?.inventory?.monitors?.[0];

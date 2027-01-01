@@ -5,7 +5,7 @@ import { vmOf, runningVM, runningVMs, startVM, notes, lastHour, nameOfVM } from 
 import { virtioKnown, virtioWarning } from './drivers.js';
 import { consoleTab, consoleSettings } from './console.js';
 import { ctRunning, ctNames } from './containers.js';
-import { diskEditor, discDialog, diskKind, diskText, storageIdentity } from './disks.js';
+import { diskEditor, discDialog, localParts, diskKind, diskText, storageIdentity } from './disks.js';
 import { usbEditor } from './usb.js';
 import { makeImage, readyImages, cloneFields } from './images.js';
 import { count } from './groups.js';
@@ -88,7 +88,8 @@ const sources = [['iso', 'An ISO file, to install a system'], ['image', 'A root 
 // newVMForm asks for the hardware of a VM and for what to install on it. state returns the latest state.
 function newVMForm(state, c, refresh) {
   const s = state(), inv = c.inventory, images = readyImages(s), free = s.profiles.filter(p => !p.clients.includes(c.id));
-  const stores = s.storages.filter(t => t.live.online && t.use !== 'backups'), drives = inv.disks.filter(d => !d.bootDrive);
+  const stores = s.storages.filter(t => t.live.online && t.use !== 'backups'), parts = localParts(inv), drives = inv.disks.filter(d => !d.bootDrive);
+  const newFile = v => stores.some(t => t.id === v) ? { kind: 'file', storage: v } : parts.some(p => p[0] === v) ? { kind: 'local', path: v } : null;
   const possible = sources.filter(([k]) => ({ image: images.length, profile: free.length }[k] ?? true));
   const name = text('', { required: true, maxlength: 40, placeholder: 'Linux' }), from = select('iso', possible);
   const cores = number(Math.min(4, inv.threads || 1), { min: 1, max: inv.threads || 1 }), mem = number(Math.min(4096, c.maxMemoryMb), { min: 128, max: c.maxMemoryMb });
@@ -98,7 +99,7 @@ function newVMForm(state, c, refresh) {
   let disc = null;
   const have = h('span', { class: 'muted' }, 'None chosen');
   const iso = h('div', { class: 'line' }, have, button('Choose ISO', async () => { const d = await discDialog(state(), c, 'Choose an ISO file'); if (d) { disc = d; have.textContent = d.file; have.className = ''; } }));
-  const place = select(stores[0]?.id || drives[0]?.path || '', [...stores.map(t => [t.id, `New disk on ${t.name}, ${bytes(t.live.free)} free`]), ...drives.map(d => [d.path, `Whole drive of this client: ${d.model || d.name}, ${bytes(d.sizeBytes)}`]), ['', 'No drive']]);
+  const place = select(stores[0]?.id || parts[0]?.[0] || '', [...stores.map(t => [t.id, `New disk on ${t.name}, ${bytes(t.live.free)} free`]), ...parts.map(([p, n]) => [p, `New disk on this client: ${n}`]), ...drives.map(d => [d.path, `Whole drive of this client: ${d.name}, ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]), ['', 'No drive']]);
   const gb = number(64, { min: 1, max: 65536 }), sizeRow = field('Size in GB', gb, 'The file starts small and grows as it fills.');
   const clone = cloneFields(s), prof = select(free[0]?.id, free.map(p => [p.id, p.name])), same = check('Keep it like the profile: changes to the profile count here too', true);
   const old = select(c.vms[0].id, c.vms.map(v => [v.id, v.name])), save = check('Also save it as a VM profile, for other clients', false), start = check('Start it now', true);
@@ -118,7 +119,7 @@ function newVMForm(state, c, refresh) {
     note.textContent = given && x ? `${hardwareText(x)}. It comes from ${k === 'copy' ? 'that VM, and you can change it afterwards' : 'the profile'}.` : 'More drives, adapters and USB devices can be added later on its Hardware page.';
     name.disabled = follows(); name.required = !follows();
     if (follows()) name.value = chosenProfile()?.name || '';
-    sizeRow.style.display = stores.some(t => t.id === place.value) ? '' : 'none';
+    sizeRow.style.display = newFile(place.value) ? '' : 'none';
     save.parentElement.style.display = k === 'copy' || follows() ? 'none' : '';
     const now = state().clients.find(x => x.id === c.id) || c, other = !now.several && runningVMs(now)[0], can = vmOf(now) && !other && k !== 'none' && k !== 'copy';
     start.parentElement.style.display = k === 'none' || k === 'copy' ? 'none' : '';
@@ -136,7 +137,7 @@ function newVMForm(state, c, refresh) {
     const disks = [], k = from.value, p = chosenProfile()?.config;
     if (k === 'iso') {
       if (!disc) throw new Error('choose an ISO file first');
-      if (stores.some(t => t.id === place.value)) disks.push({ kind: 'file', bus: 'sata', storage: place.value, file: `vm/{id}-${slug()}-${Date.now().toString(36)}.qcow2`, format: 'qcow2', bytes: Number(gb.value) * GB });
+      if (newFile(place.value)) disks.push({ ...newFile(place.value), bus: 'sata', file: `vm/${save.input.checked ? '{id}' : '{client}'}-${slug()}-${Date.now().toString(36)}.qcow2`, format: 'qcow2', bytes: Number(gb.value) * GB });
       else if (place.value) disks.push({ kind: 'drive', bus: 'sata', path: place.value });
       disks.push({ cdrom: true, ...disc });
     }

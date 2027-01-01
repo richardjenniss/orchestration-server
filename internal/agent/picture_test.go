@@ -74,7 +74,7 @@ func TestPut565(t *testing.T) {
 
 func TestScreenArgs(t *testing.T) {
 	for in, want := range map[string]string{"": "xres=1280,yres=1024", "640x480": "xres=640,yres=480", "1366x768": "xres=1360,yres=768",
-		"1920x1080": "xres=1920,yres=1080", "9x9": "xres=1280,yres=1024", "auto": "vgamem_mb=64,xres=1920,yres=1080", "full": "vgamem_mb=64,xres=3840,yres=2160"} {
+		"1920x1080": "xres=1920,yres=1080", "9x9": "xres=1280,yres=1024", "auto": "vgamem_mb=64,xres=1920,yres=1080", "full": "vgamem_mb=64,xres=3840,yres=2160,refresh_rate=50000"} {
 		if a := (&vmManager{}).screenArgs(&proto.StartVM{Config: proto.VMConfig{Screen: in}, Monitor: "3840x2160"}); !strings.HasSuffix(a[1], want) {
 			t.Errorf("%q: %v", in, a)
 		}
