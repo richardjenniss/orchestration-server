@@ -7,12 +7,12 @@ const diskTypes = ['.qcow2', '.vhdx', '.raw', '.img'];
 const formatOf = f => ({ qcow2: 'qcow2', vhdx: 'vhdx' }[f.split('.').pop().toLowerCase()] || 'raw');
 const formats = [['qcow2', 'QCOW2 (grows as it fills)'], ['raw', 'Raw (fastest)'], ['vhdx', 'VHDX (for Hyper-V)']];
 const usableFS = ['vfat', 'exfat', 'ntfs', 'ext4', 'ext3', 'ext2', 'xfs', 'btrfs']; // the same list is in internal/server/storage.go
-const localParts = inv => inv.disks.filter(d => !d.bootDrive).flatMap(d => d.partitions.filter(p => usableFS.includes(p.fsType)).map(p => [p.path, `${p.label || p.name} on ${d.model || d.name}, ${bytes(p.sizeBytes)} ${p.fsType}`]));
-const vmOn = c => c.online && c.status?.vm && c.status.vm.state !== 'stopped';
+const localParts = inv => (inv?.disks || []).filter(d => !d.bootDrive).flatMap(d => d.partitions.filter(p => usableFS.includes(p.fsType)).map(p => [p.path, `${p.label || p.name} on ${d.model || d.name}, ${bytes(p.sizeBytes)} ${p.fsType}`]));
+const vmOn = (c, id) => c?.online && c.status?.vm && c.status.vm.state !== 'stopped' && (c.status.vm.vmId || '') === id;
 
-// diskText names a disk, also one that is not saved yet.
+// diskText names a disk, also one that is not saved yet. In a VM profile there is no client.
 export function diskText(s, c, d) {
-  const inv = c.inventory;
+  const inv = c?.inventory;
   if (!d.kind) return 'Empty';
   if (d.kind === 'drive') { const x = inv?.disks.find(y => y.path === d.path); return x ? `${x.model || x.name}, ${bytes(x.sizeBytes)}` : `Missing: ${d.path}`; }
   if (d.kind === 'file') return `${d.file} on ${s.storages.find(t => t.id === d.storage)?.name || 'a missing storage'}`;
@@ -59,25 +59,26 @@ function discDialog(s, c, title) {
     const d = modal(title, [h('div', { class: 'line' }, iso, isos.length ? button('Insert', () => { const [storage, file] = JSON.parse(iso.value); take({ kind: 'file', storage, file }); }, 'primary') : null),
       h('div', { class: 'actions' }, button('Look in folders', async () => { const f = await pickFile(s.storages, { title: 'Choose an ISO file', accept: ['.iso'] }); take(f && { kind: 'file', storage: f.storage, file: f.path }); }),
         uploadButton('Upload an ISO', s.storages, { accept: ['.iso'], one: true, done: f => take({ kind: 'file', storage: f.storage, file: f.path }) }),
-        c.online ? button('On this client', async () => take(await pickLocal(c, ['.iso'], 'Choose an ISO file on this client').then(f => f && { kind: 'local', ...f }))) : null,
+        c?.online ? button('On this client', async () => take(await pickLocal(c, ['.iso'], 'Choose an ISO file on this client').then(f => f && { kind: 'local', ...f }))) : null,
         button('Cancel', () => d.close()))]);
     d.addEventListener('close', () => resolve(out));
   });
 }
 
 // addDrive asks for a new hard disk and resolves to it, or to null.
-function addDrive(s, c, used) {
+// fileName suggests the name of the new disk number n.
+function addDrive(s, c, used, fileName) {
   return new Promise(resolve => {
     let out = null;
-    const inv = c.inventory, parts = localParts(inv), places = s.storages.filter(t => t.live.online && t.use !== 'backups');
-    const drives = inv.disks.filter(d => !d.bootDrive && !used.some(x => x.kind === 'drive' && x.path === d.path));
+    const inv = c?.inventory, parts = localParts(inv), places = s.storages.filter(t => t.live.online && t.use !== 'backups');
+    const drives = (inv?.disks || []).filter(d => !d.bootDrive && !used.some(x => x.kind === 'drive' && x.path === d.path));
     const opts = [drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection']].filter(Boolean);
     const where = select(opts.find(o => o[0] === 'file')?.[0] || opts[0]?.[0], opts);
     const drive = select('', drives.map(d => [d.path, `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]));
     const place = select('', places.map(t => [t.id, `${t.name} (${bytes(t.live.free)} free)`])), part = select('', parts);
     const mode = select('new', [['new', 'Make a new disk'], ['old', 'Use a file that exists']]);
     let n = 0;
-    const nameFor = () => { while (used.some(x => x.file?.includes(`disk${n}.`))) n++; return `vm/${c.name}-disk${n}.qcow2`; };
+    const nameFor = () => { while (used.some(x => x.file?.includes(`disk${n}.`))) n++; return fileName(n); };
     const name = text(nameFor(), { maxlength: 200 }), format = select('qcow2', formats), size = number(64, { min: 1, max: 65536, step: 'any' });
     const have = h('span', { class: 'muted' }, 'None chosen'), conn = select('', s.connections.map(x => [x.id, x.name]));
     let file = null;
@@ -115,22 +116,25 @@ function addDrive(s, c, used) {
         out = { ...base, ...at, file: p, format: format.value, ...(later ? { bytes: b } : {}) };
       }
       d.close();
-    }, 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, 'This client has no drive that can be used, and no storage or connection is set up. Add one under Server, Storage.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+    }, 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, (c ? 'This client has no drive that can be used, and no' : 'No') + ' storage or connection is set up. Add one under Server, Storage.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
     d.addEventListener('close', () => resolve(out));
   });
 }
 
-// diskEditor is the list of drives in the hardware form. get returns it, mark is called after each change.
-export function diskEditor(c, state, mark, refresh) {
-  let disks = structuredClone(c.vm.disks);
+// diskEditor is the list of drives of a VM in a form. get returns it, mark is called after each change.
+// vm has the id and config of the VM, and can have a fileName for new disks. With fixed, only discs can be changed.
+// Without a client c, it is for a VM profile.
+export function diskEditor(c, state, mark, refresh, vm) {
+  const had = vm.config.disks, fileName = vm.fileName || (n => `vm/${c.name}-disk${n}.qcow2`);
+  let disks = structuredClone(had);
   const box = h('div', { class: 'disks' });
-  const saved = d => d.id && c.vm.disks.some(x => x.id === d.id);
+  const saved = d => c && d.id && had.some(x => x.id === d.id);
   const change = f => { f(); mark(); draw(); };
   const setDisc = async (d, disc) => {
     const next = { id: d.id, cdrom: true, ...disc };
     if (!saved(d)) return change(() => { disks[disks.indexOf(d)] = next; });
     try {
-      await api('PUT', `/clients/${c.id}/media/${d.id}`, next);
+      await api('PUT', `/clients/${c.id}/media/${d.id}?vm=${vm.id}`, next);
       disks[disks.indexOf(d)] = next; draw();
       toast(disc.kind ? 'Disc inserted' : 'Disc ejected');
     } catch (e) { toast(e.message, true); }
@@ -140,22 +144,22 @@ export function diskEditor(c, state, mark, refresh) {
     h('span', { class: 'num muted' }, `${i + 1}.`),
     h('div', { class: 'what' }, h('div', {}, diskText(state(), c, d)), h('div', { class: 'muted' }, [diskKind(d), d.format && d.format.toUpperCase(), d.bytes && `${bytes(d.bytes)}, made at the first start`].filter(Boolean).join(', '))),
     d.cdrom ? [button(d.kind ? 'Change disc' : 'Insert disc', async () => { const x = await discDialog(state(), c, 'Insert a disc'); if (x) setDisc(d, x); }), d.kind ? button('Eject', () => setDisc(d, {})) : null]
-      : select(d.bus, [['sata', 'SATA'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Connected as', onchange: e => { d.bus = e.target.value; mark(); } }),
-    button('Up', () => change(() => disks.splice(i - 1, 0, ...disks.splice(i, 1))), '', { disabled: i === 0, 'aria-label': 'Start from this earlier' }),
+      : vm.fixed ? null : select(d.bus, [['sata', 'SATA'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Connected as', onchange: e => { d.bus = e.target.value; mark(); } }),
+    vm.fixed ? null : [button('Up', () => change(() => disks.splice(i - 1, 0, ...disks.splice(i, 1))), '', { disabled: i === 0, 'aria-label': 'Start from this earlier' }),
     button('Down', () => change(() => disks.splice(i + 1, 0, ...disks.splice(i, 1))), '', { disabled: i === disks.length - 1, 'aria-label': 'Start from this later' }),
-    button('Remove', () => change(() => disks.splice(i, 1)), 'danger'))) : [h('p', { class: 'muted' }, 'The VM has no drives.')]));
+    button('Remove', () => change(() => disks.splice(i, 1)), 'danger')])) : [h('p', { class: 'muted' }, 'The VM has no drives.')]));
   draw();
   const add = button('Add', () => {
     const d = modal('Add hardware', [h('div', { class: 'picks' },
-      button('Hard disk', async () => { d.close(); const x = await addDrive(state(), c, disks); if (x) change(() => disks.push(x)); }, '', { title: 'A drive, a file or block storage' }),
+      button('Hard disk', async () => { d.close(); const x = await addDrive(state(), c, [...disks, ...(c?.vms || []).flatMap(v => v.config.disks.filter(x => x.kind !== 'drive'))], fileName); if (x) change(() => disks.push(x)); }, '', { title: 'A drive, a file or block storage' }),
       button('CD/DVD drive', async () => { d.close(); const x = await discDialog(state(), c, 'Insert a disc into the new drive'); change(() => disks.push({ cdrom: true, ...x })); })),
     h('div', { class: 'actions' }, button('Cancel', () => d.close()))]);
   });
   return {
-    el: panel('Drives', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, 'The VM starts from the first one that has a system on it.', vmOn(c) ? ' Discs can be changed while it runs, other changes wait for its next start.' : ''), box, add)),
+    el: panel('Drives', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, 'The VM starts from the first one that has a system on it.', vmOn(c, vm.id) ? ' Discs can be changed while it runs, other changes wait for its next start.' : ''), box, vm.fixed ? null : add)),
     get: () => disks,
     // Whole drives that the VM did not have before, for the warning.
-    added: () => disks.filter(d => d.kind === 'drive' && !c.vm.disks.some(x => x.kind === 'drive' && x.path === d.path)),
+    added: () => disks.filter(d => d.kind === 'drive' && !had.some(x => x.kind === 'drive' && x.path === d.path)),
   };
 }
 

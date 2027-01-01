@@ -1,5 +1,5 @@
 // What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
-import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, select, check, form, modal, confirmBox } from './ui.js';
+import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, number, select, check, form, modal, confirmBox } from './ui.js';
 import { winOnly, windowsPower } from './winagent.js';
 
 export const bootsLocally = c => c.boot.local;
@@ -58,14 +58,28 @@ function mainDrive(c, refresh) {
   }, 'Save', [button('Cancel', () => d.close())]));
 }
 
+// localMenu is the setting for the menu that the client shows on its own monitor.
+function localMenu(c, refresh) {
+  const on = check('Show a menu on the client\'s own monitor', c.menu.on), secs = number(c.menu.seconds || 15, { min: 3, max: 600, style: 'max-width:110px' });
+  const f = form([on, field('Countdown in seconds', secs, 'Then the usual VM starts, unless somebody at the client has pressed a key.'),
+    h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, its own system, a restart or turning it off. The menu comes back when the VM has ended. With the menu on, the box for starting the VM by itself counts only for a start that was chosen once.')], async () => {
+    await api('PUT', `/clients/${c.id}/menu`, { on: on.input.checked, seconds: Number(secs.value) });
+    delete f.dataset.dirty; toast('Menu saved'); refresh();
+  }, 'Save');
+  f.addEventListener('input', () => { f.dataset.dirty = 1; });
+  return panel('Menu on the client\'s own monitor', h('div', { class: 'in' }, f));
+}
+
 export const bootMenu = {
   open(el, { refresh, swap }) {
-    const top = h('div'), box = h('div');
-    let shown = '';
-    el.append(top, box);
+    const top = h('div'), box = h('div'), local = h('div');
+    let shown = '', menuShown = '';
+    el.append(top, box, local);
     return {
       update(s, c) {
         const b = c.boot;
+        const mk = JSON.stringify(c.menu);
+        if (c.inventory && mk !== menuShown && !(menuShown && local.querySelector('form')?.dataset.dirty)) { menuShown = mk; local.replaceChildren(localMenu(c, refresh)); }
         swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
           try { await api('DELETE', `/clients/${c.id}/boot/next`); } catch (e) { toast(e.message, true); }
           refresh();
@@ -74,13 +88,13 @@ export const bootMenu = {
           button('Change', () => mainDrive(c, refresh), '', { 'data-k': 'main' }))],
         ['Boot file', h('div', { class: 'mono' }, c.bootFiles.map(f => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + f)))]])),
         up(c) ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
-        const key = JSON.stringify([b.choices, c.orchestration, c.vm.autoStart, !!c.san, up(c), !!c.inventory]);
+        const key = JSON.stringify([b.choices, c.orchestration, c.vms.map(v => v.config.autoStart), !!c.san, up(c), !!c.inventory]);
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
         const radio = (name, value, label, hint, on) => h('label', { class: 'check' }, h('input', { type: 'radio', name, value, checked: on }), h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
-        const auto = check('Start the VM when this client starts', c.vm.autoStart);
-        const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return x.id === 'qemu-hypervisor' ? h('div', { class: 'beside' }, r, auto) : r; };
+        const auto = Object.fromEntries(c.vms.map(v => [v.choice, check('Start the VM when this client starts', v.config.autoStart)]));
+        const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return auto[x.id] ? h('div', { class: 'beside' }, r, auto[x.id]) : r; };
         const groups = [...new Set(b.choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
           b.choices.filter(x => x.group === g).map(row)));
         const hours = h('fieldset', { class: 'choices' }, h('legend', {}, 'When'), radio('when', 'every', 'Every start', '', true), radio('when', 'next', 'Next start only', 'The start after that is the usual one again.'));
@@ -89,7 +103,7 @@ export const bootMenu = {
           const choice = f.elements.choice.value, once = f.elements.when.value === 'next', go = now;
           now = false;
           if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/san`; return toast('Choose the drives to export first'); }
-          await api('POST', `/clients/${c.id}/boot`, { choice, once, autoStart: auto.input.checked });
+          await api('POST', `/clients/${c.id}/boot`, { choice, once, autoStarts: Object.fromEntries(Object.entries(auto).map(([k, x]) => [k, x.input.checked])) });
           delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
           if (go) await restart(c, refresh); else refresh();
         }, 'Save', up(c) ? [button('Save and restart client', () => { now = true; f.requestSubmit(); })] : []);
@@ -127,7 +141,7 @@ export const sanTab = {
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!drives.length) return box.replaceChildren(h('div', { class: 'note' }, 'No local drive was found on this client.'));
-        const inVM = d => c.vm.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
+        const inVM = d => c.vms.flatMap(v => v.config.disks).some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
         const picks = drives.map(d => check(h('span', {}, `${d.model || d.name}, ${bytes(d.sizeBytes)}`, h('div', { class: 'hint' }, [d.name, d.transport === 'usb' ? 'USB drive' : '', d.partitions.length ? `${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}` : 'empty', inVM(d) ? 'used by the VM of this client' : ''].filter(Boolean).join(', '))),
           san ? san.drives.includes(d.path) : d.transport !== 'usb', { 'data-d': d.path }));
         const gone = (san?.drives || []).filter(p => !drives.some(d => d.path === p));

@@ -184,7 +184,7 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 		req.Check, req.ClientID = true, id
 	}
 	if vd != nil {
-		req.VMDisk = &proto.VMDiskJob{Disk: *vd}
+		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd}
 	}
 	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Start backup of " + name, storage: t.storage, write: true,
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil, Drive: name, Target: t.Name, File: in.File, Method: in.Method},
@@ -367,7 +367,7 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 	}
 	req := proto.StartRestore{ID: randomHex(8), Target: source, TargetLen: in.DriveBytes, Device: t.device, Dir: t.Dir, File: in.File, Command: command}
 	if vd != nil {
-		req.VMDisk = &proto.VMDiskJob{Disk: *vd}
+		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd}
 	}
 	return &driveJob{cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Start restore of " + in.File + " to " + name, storage: t.storage,
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil, Drive: name, Target: t.Name, File: in.File, Method: in.Method},

@@ -57,8 +57,8 @@ type Agent struct {
 	gate   sync.Mutex    // the VM and a job never start at the same moment
 	rescan chan struct{} // hardware was plugged in or pulled
 	http   *http.Client
-	screen string
-	log    string // last text shown on the client's own screen
+	mon    *monitor
+	picks  chan string // chosen in the menu, for the server
 }
 
 func New(b Boot, runDir, screen string) (*Agent, error) {
@@ -82,22 +82,28 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	}
 	vm := newVMManager(runDir, b.MAC, screen)
 	vm.identity = strings.Trim(b.UUID+"-"+strings.ReplaceAll(b.MAC, ":", ""), "-")
-	return &Agent{boot: b, runDir: runDir, screen: screen, vm: vm, stats: newStatReader(),
+	a := &Agent{boot: b, runDir: runDir, picks: make(chan string), vm: vm, stats: newStatReader(),
 		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1),
-		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}, nil
+		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}
+	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
+		return vm.status().State == proto.VMStopped && a.jobs.busy() == nil
+	}}
+	return a, nil
 }
 
 func (a *Agent) show(text string) {
-	if text == a.log {
-		return
+	if a.mon.setText(text) {
+		log.Print(strings.ReplaceAll(text, "\n", " | "))
 	}
-	a.log = text
-	log.Print(strings.ReplaceAll(text, "\n", " | "))
-	if a.screen != "" {
-		if f, err := os.OpenFile(a.screen, os.O_WRONLY, 0); err == nil {
-			fmt.Fprintf(f, "\033[H\033[2J\r\n  Orchestration client\r\n  --------------------\r\n\r\n  %s\r\n", strings.ReplaceAll(text, "\n", "\r\n  "))
-			f.Close()
-		}
+}
+
+// pick hands a choice from the menu to the session with the server.
+func (a *Agent) pick(id string) bool {
+	select {
+	case a.picks <- id:
+		return true
+	case <-time.After(2 * time.Second):
+		return false
 	}
 }
 
@@ -108,6 +114,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.vm.recover()
 	go a.vm.loop(ctx)
 	go a.san.loop()
+	if a.boot.Mode == proto.ModeHypervisor {
+		go a.mon.run(ctx)
+	}
 	go func() {
 		if err := watchDevices(ctx, a.rescan); err != nil {
 			log.Print("watching for new hardware: ", err)
@@ -201,6 +210,21 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		what = "The drive that was chosen for this client could not be started.\n" + what
 	}
 	a.show(fmt.Sprintf("Client %d (%s), connected to %s.\n\n%s", w.ClientID, w.Name, a.boot.Server, what))
+	a.mon.setOnline(true)
+	defer a.mon.setOnline(false)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case id := <-a.picks:
+				b, _ := json.Marshal(proto.MenuPick{ID: id})
+				wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+				wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgMenu, Data: b})
+				wc()
+			}
+		}
+	}()
 
 	sendInventory := func(ctx context.Context) error {
 		next := CollectInventory(a.boot.MAC)
@@ -240,9 +264,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			b, _ := json.Marshal(a.status())
 			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 			err := wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
-			if nv := a.vm.takeNVRAM(); err == nil && nv != nil {
+			if nv, vm := a.vm.takeNVRAM(); err == nil && nv != nil {
 				b, _ := json.Marshal(nv)
-				if err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgNVRAM, Data: b}); err != nil {
+				if err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgNVRAM, Name: vm, Data: b}); err != nil {
 					a.vm.returnNVRAM()
 				}
 			}
@@ -346,6 +370,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			}
 		}
 		return a.vm.start(&in)
+	case proto.CmdMenu:
+		var in proto.Menu
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		a.mon.setMenu(in, time.Now())
+		return nil
 	case proto.CmdVMShutdown:
 		return a.vm.shutdown()
 	case proto.CmdVMStop:

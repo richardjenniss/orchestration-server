@@ -465,6 +465,35 @@ changes, and QEMU's block node is called after it. A disk is one of these:
 - A name with a placeholder, such as `vm/{id}.qcow2`, is a file that the server makes at the first start. It makes it only
   once. If it is missing later, the start fails instead of continuing with an empty disk.
 
+### Several VMs and VM profiles
+
+A client can have up to 20 VMs and runs one at a time. The first is `Client.VM` and always exists. The others are in
+`Client.MoreVMs`. Each has its own UUID, MAC addresses, UEFI variables and start box. In the boot menu the first VM is
+`qemu-hypervisor`, as before, and the others are `vm:<ID>`. All of them boot the same hypervisor, and the choice only
+says which VM is the usual one. `internal/server/profiles.go` has all of this.
+
+A **VM profile** is a VM on the server that many clients can have. Every client gets a full copy of its settings, made
+by `derive`. The copy is made again when the profile or the client's hardware changes. These differ on each client:
+
+- The UUID, MAC addresses, UEFI variables and the start box, which stay when the profile changes.
+- Processor cores and memory, which are limited to what the client has.
+- The network adapters. A profile only says "the client network" or "another adapter".
+- The disks, through {id} and the other placeholders in their names. A profile can't use drives of a client.
+- A disc that was inserted on one client, until the profile is edited.
+
+Deleting a VM or a profile keeps its disk files unless the administrator ticks the box. A file that another VM still
+uses is never deleted.
+
+### The menu on the client's own monitor
+
+It is set per client and off by default. The server sends the agent a list of entries (`proto.Menu`) when the client
+connects and when something changes. Each entry has an ID that means nothing to the agent: it sends the ID of the
+chosen one back, and the server does the rest. So new kinds of entries need no change in the agent.
+
+- The countdown to the usual VM only runs when the client has just started. Any key stops it.
+- The agent shows the menu only while it is connected and no VM, test, backup or installation runs.
+- Whoever sits at the client can start its VMs and its own system, restart it and turn it off. They can't change any settings.
+
 ### Connections to a NAS or SAN
 
 A connection is saved once on the server, with placeholders in the names of the target, the image and the client

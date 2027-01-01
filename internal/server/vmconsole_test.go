@@ -10,15 +10,15 @@ import (
 func TestUnlockKeys(t *testing.T) {
 	st := newState()
 	c := withKey(st)
-	if k := st.unlockKeys(c); len(k) != 0 {
+	if k := st.unlockKeys(c, &c.VM); len(k) != 0 {
 		t.Errorf("%d keys for a VM without the drive", len(k))
 	}
 	c.VM.Disks = []proto.VMDisk{{Path: c.Inventory.Disks[0].Path, Bus: "sata"}}
-	if k := st.unlockKeys(c); len(k) != 1 || k[0].Key != testKey || k[0].KeyIDs[0] != testKeyID {
+	if k := st.unlockKeys(c, &c.VM); len(k) != 1 || k[0].Key != testKey || k[0].KeyIDs[0] != testKeyID {
 		t.Errorf("keys: %v", k)
 	}
 	st.BitLocker = nil
-	if k := st.unlockKeys(c); len(k) != 0 {
+	if k := st.unlockKeys(c, &c.VM); len(k) != 0 {
 		t.Errorf("%d keys without a saved one", len(k))
 	}
 }

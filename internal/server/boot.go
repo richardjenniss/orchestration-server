@@ -20,6 +20,8 @@ import (
 //	drive:<Disk.Path>            what is on this drive
 //	efi:<partition>:<file>       one entry of the UEFI boot list
 //	usb                          the USB drive that is plugged in
+//
+// or vm:<ID>, which starts the hypervisor for one of several VMs (profiles.go).
 const (
 	choiceUSB   = "usb"
 	choiceDrive = "drive:"
@@ -171,6 +173,13 @@ func (c *Client) choiceName(choice string) string {
 		if e := c.bootEntry(choice); e != nil {
 			name += " " + e.Name
 		}
+	case bootsVM(choice):
+		name = orchNames[OrchHypervisor]
+		if r := c.vmOf(choice); r == nil {
+			name += ", missing VM"
+		} else if len(c.MoreVMs) > 0 {
+			name += ", " + r.Name
+		}
 	default:
 		return orchNames[choice]
 	}
@@ -202,6 +211,10 @@ func (c *Client) checkChoice(choice string) error {
 	}
 	switch {
 	case choice == choiceUSB:
+	case bootsVM(choice):
+		if c.vmOf(choice) == nil {
+			return errors.New("that VM does not exist any more")
+		}
 	case choice == OrchStorage:
 		if c.SAN == nil || len(c.SAN.Drives) == 0 {
 			return errors.New("choose the drives to export first")
@@ -240,11 +253,22 @@ type bootChoice struct {
 }
 
 func (c *Client) bootChoices() []bootChoice {
-	l := []bootChoice{
-		{OrchHypervisor, "Orchestrations", "QEMU hypervisor", "Debian 13 with kernel 7. The VM is controlled from here."},
+	l := []bootChoice{}
+	if len(c.MoreVMs) == 0 {
+		l = append(l, bootChoice{OrchHypervisor, "Orchestrations", "QEMU hypervisor", "Debian 13 with kernel 7. The VM is controlled from here."})
+	} else {
+		for _, r := range c.vms() {
+			hint := ""
+			if r.Profile {
+				hint = "From a VM profile."
+			}
+			l = append(l, bootChoice{r.choice(), "QEMU hypervisor", r.Name, hint})
+		}
+	}
+	l = append(l, []bootChoice{
 		{OrchStorage, "Orchestrations", "iSCSI storage (SAN)", "Exports this client's drives to other computers. No VM can run meanwhile."},
 		{OrchNone, "Orchestrations", "None", "Only collects the hardware and waits."},
-	}
+	}...)
 	add := func(id, group, hint string) {
 		if !slices.ContainsFunc(l, func(b bootChoice) bool { return b.ID == id }) {
 			l = append(l, bootChoice{id, group, c.choiceName(id), hint})
@@ -576,7 +600,10 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 			Choice string `json:"choice"`
 			Once   bool   `json:"once"`
 			// AutoStart is the same setting as in the VM's hardware. Left out, it stays.
+			// It belongs to the VM that is chosen, or to the usual one.
 			AutoStart *bool `json:"autoStart"`
+			// AutoStarts is the same for several VMs, by their boot choice.
+			AutoStarts map[string]bool `json:"autoStarts"`
 		}
 		if !readJSON(w, r, &in) {
 			return
@@ -589,8 +616,17 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 			}
 			name = c.choiceName(in.Choice)
 			onlyVM := false
-			if in.AutoStart != nil && *in.AutoStart != c.VM.AutoStart {
-				c.VM.AutoStart, onlyVM = *in.AutoStart, in.Choice == c.Orchestration
+			if in.AutoStart != nil {
+				r := c.vmOf(in.Choice)
+				if r == nil {
+					r = c.usualVM()
+				}
+				in.AutoStarts = map[string]bool{r.choice(): *in.AutoStart}
+			}
+			for choice, on := range in.AutoStarts {
+				if r := c.vmOf(choice); r != nil && r.Config.AutoStart != on {
+					r.Config.AutoStart, onlyVM = on, in.Choice == c.Orchestration
+				}
 			}
 			if in.Once {
 				return c.setNext(in.Choice)
@@ -611,6 +647,7 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 			what = "Next start set to " + name
 		}
 		s.events.add(id, what, nil)
+		s.menuChanged(id)
 		writeJSON(w, ok)
 	})
 	mux.HandleFunc("DELETE /api/clients/{id}/boot/next", func(w http.ResponseWriter, r *http.Request) {

@@ -791,7 +791,7 @@ func (s *Server) startDriveBackup(x *Schedule, i *RunItem) error {
 	}
 	method, name, source := x.Method, "", i.Drive
 	if id, ok := strings.CutPrefix(i.Drive, vmDiskPrefix); ok {
-		name, source = "vm-"+id, proto.VMDiskDevice
+		name, source = "vm-"+strings.ReplaceAll(id, "/", "-"), proto.VMDiskDevice
 		if method == "" {
 			method = image.QemuImg
 		}

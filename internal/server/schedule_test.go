@@ -331,3 +331,61 @@ func TestVMDiskReserved(t *testing.T) {
 	pc.report(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore, State: proto.JobPassed})
 	until(t, "the disk stays reserved", func() bool { return len(s.store.Get().client(100).Uses) == 0 })
 }
+
+// The disks of the VMs of one client have the same IDs.
+func TestBackupOfOtherVM(t *testing.T) {
+	s, url, _, _ := schedServer(t)
+	disk := func(f string) []proto.VMDisk {
+		return []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s00000001", File: f, Format: "qcow2"}}
+	}
+	s.store.Update(func(st *State) error {
+		c := st.client(100)
+		c.VM.AutoStart, c.VM.Disks = false, disk("a.qcow2")
+		c.MoreVMs = []*ClientVM{{ID: "p00000001", Name: "Class", Config: proto.VMConfig{UUID: "x", Disks: disk("b.qcow2")}}}
+		return nil
+	})
+	pc := connectClient(t, s, url, false, false)
+	cfg := s.store.Get().client(100).MoreVMs[0].Config
+	report := func(state string) {
+		b, _ := json.Marshal(proto.Status{VM: proto.VMStatus{State: state, VMID: "p00000001", Config: &cfg}, Job: &proto.JobStatus{}})
+		wsjson.Write(t.Context(), pc.ws, proto.Message{Type: proto.MsgStatus, Data: b})
+	}
+	report(proto.VMRunning)
+	until(t, "not running", func() bool { return s.hub.get(100).vmRuns() })
+	views := s.vmDiskViews(s.store.Get(), s.store.Get().client(100))
+	if len(views) != 1 || views[0].Path != "vm:p00000001/disk0" || views[0].ID != "p00000001-disk0" || !strings.Contains(views[0].Label, "b.qcow2") {
+		t.Fatalf("%+v", views)
+	}
+	in := backupRequest{Drive: "vm:disk0", Target: "storage:s00000001", File: "a.img.zst", Method: image.DD, Command: "x"}
+	if err := s.startDriveJob(100, driveRequest{Backup: &in}); err == nil || !strings.Contains(err.Error(), "another VM") {
+		t.Errorf("a disk of a VM that does not run: %v", err)
+	}
+	in.Drive = views[0].Path
+	go s.startDriveJob(100, driveRequest{Backup: &in})
+	var got proto.StartBackup
+	if n := pc.command(&got); n != proto.CmdBackup || got.VMDisk.Drive != in.Drive || got.VMDisk.Disk.File != "b.qcow2" {
+		t.Fatalf("%s %+v", n, got)
+	}
+
+	// A visit starts the VM again that it shut down, and nobody else does before.
+	s.visits.take(100, "run")
+	if err := s.startVMByID(100, "p00000001"); err != errHeld {
+		t.Error(err)
+	}
+	var v Visit
+	s.store.Update(func(st *State) error { st.client(100).Backup = nil; return nil })
+	done := make(chan error, 1)
+	go func() { done <- s.freeDrives(t.Context(), 100, &v, func() {}, visitOptions{note: func(string) {}}) }()
+	if n := pc.command(&struct{}{}); n != proto.CmdVMShutdown {
+		t.Fatal(n)
+	}
+	report(proto.VMStopped)
+	if err := <-done; err != nil || v.VM != "p00000001" {
+		t.Fatalf("%v %+v", err, v)
+	}
+	go s.giveBack(100, &v, func() {})
+	var start proto.StartVM
+	if n := pc.command(&start); n != proto.CmdVMStart || start.VMID != "p00000001" {
+		t.Errorf("%s %q", n, start.VMID)
+	}
+}

@@ -229,26 +229,30 @@ type clientView struct {
 	VM            proto.VMConfig   `json:"vm"`
 	MaxMemoryMB   int              `json:"maxMemoryMb"`
 	HasNVRAM      bool             `json:"hasNvram"`
-	Online        bool             `json:"online"`
-	Mode          string           `json:"mode"`
-	IP            string           `json:"ip"`
-	Kernel        string           `json:"kernel"`
-	NeedsReboot   bool             `json:"needsReboot"` // it runs something other than its orchestration
-	Status        *proto.Status    `json:"status"`
-	Deploy        *Deploy          `json:"deploy"`
-	Test          *JobRecord       `json:"test"`
-	Backup        *JobRecord       `json:"backup"`
-	Restore       *JobRecord       `json:"restore"`
-	Health        *healthView      `json:"health"`
-	VMDisks       []vmDiskView     `json:"vmDisks"` // that can be backed up, besides the drives
-	Scan          *JobRecord       `json:"scan"`
-	BackupPlan    *BackupPlan      `json:"backupPlan"`
-	BackupTargets []BackupTarget   `json:"backupTargets"`
-	Windows       *winView         `json:"windows"`
-	Boot          bootView         `json:"boot"`
-	Screen        string           `json:"screen"` // the kind of picture it has for the Screens page
-	SAN           *SAN             `json:"san"`
-	SANTargets    []sanTarget      `json:"sanTargets"`
+	// VM is the one that runs, or else the usual one. All of them are in VMs.
+	VMID          string         `json:"vmId"`
+	VMs           []vmView       `json:"vms"`
+	Menu          LocalMenu      `json:"menu"`
+	Online        bool           `json:"online"`
+	Mode          string         `json:"mode"`
+	IP            string         `json:"ip"`
+	Kernel        string         `json:"kernel"`
+	NeedsReboot   bool           `json:"needsReboot"` // it runs something other than its orchestration
+	Status        *proto.Status  `json:"status"`
+	Deploy        *Deploy        `json:"deploy"`
+	Test          *JobRecord     `json:"test"`
+	Backup        *JobRecord     `json:"backup"`
+	Restore       *JobRecord     `json:"restore"`
+	Health        *healthView    `json:"health"`
+	VMDisks       []vmDiskView   `json:"vmDisks"` // that can be backed up, besides the drives
+	Scan          *JobRecord     `json:"scan"`
+	BackupPlan    *BackupPlan    `json:"backupPlan"`
+	BackupTargets []BackupTarget `json:"backupTargets"`
+	Windows       *winView       `json:"windows"`
+	Boot          bootView       `json:"boot"`
+	Screen        string         `json:"screen"` // the kind of picture it has for the Screens page
+	SAN           *SAN           `json:"san"`
+	SANTargets    []sanTarget    `json:"sanTargets"`
 
 	StorageKey string            `json:"storageKey"`
 	DiskNames  map[string]string `json:"diskNames"` // of the VM, by the ID of the disk
@@ -333,6 +337,7 @@ type stateView struct {
 	Groups     []*Group         `json:"groups"`
 
 	Connections []connectionView `json:"connections"`
+	Profiles    []profileView    `json:"profiles"`
 	Bulk        []*bulkRun       `json:"bulk"`
 }
 
@@ -390,7 +395,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
 		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view()}
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -398,11 +403,13 @@ func (s *Server) view() stateView {
 	}
 	s.applyMu.Unlock()
 	for _, c := range st.Clients {
+		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
-			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: c.VM,
-			HasNVRAM: len(c.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
+			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
+			HasNVRAM: len(*shown.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c)}
-		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, &c.VM), append([]DiskUse{}, c.Uses...)
+		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
+		cv.VMID, cv.VMs, cv.Menu = shown.ID, st.vmViews(c), c.Menu
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
@@ -571,6 +578,7 @@ func (s *Server) api() http.Handler {
 	s.groupRoutes(mux)
 	s.connectionRoutes(mux)
 	s.diskRoutes(mux)
+	s.profileRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
 	s.bootRoutes(mux)
@@ -734,6 +742,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		Orchestration *string         `json:"orchestration"`
 		DNS           *proto.DNS      `json:"dns"`
 		VM            *proto.VMConfig `json:"vm"`
+		VMID          string          `json:"vmId"` // empty for the first one
 		MainDrive     *string         `json:"mainDrive"`
 	}
 	if !readJSON(w, r, &in) {
@@ -783,20 +792,25 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			what = append(what, "DNS changed")
 		}
 		if in.VM != nil {
-			if err := validateVM(st, c, in.VM); err != nil {
+			r := c.vm(in.VMID)
+			if r == nil {
+				return errors.New("that VM does not exist any more")
+			}
+			if r.Profile {
+				return errors.New("this VM comes from a profile. Change it there")
+			}
+			if err := validateVM(st, c, r.Config, in.VM); err != nil {
 				return err
 			}
-			for _, x := range st.Clients {
-				for _, n := range x.VM.NICs {
-					if x.ID != id && slices.ContainsFunc(in.VM.NICs, func(y proto.VMNIC) bool { return y.MAC == n.MAC }) {
-						return fmt.Errorf("MAC address %s is already used by the VM on %s", n.MAC, x.Name)
-					}
+			for _, n := range in.VM.NICs {
+				if err := st.macFree(id, in.VMID, n.MAC); err != nil {
+					return err
 				}
 			}
 			if in.VM.Firmware == "bios" {
-				c.NVRAM = nil
+				*r.NVRAM = nil
 			}
-			c.VM = *in.VM
+			*r.Config = *in.VM
 			what = append(what, "VM hardware changed")
 		}
 		return nil
@@ -820,6 +834,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action string `json:"action"`
 		Force  bool   `json:"force"`
+		// VM is the one to start. Left out, it is the usual one.
+		VM *string `json:"vm"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -838,10 +854,12 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"unlock":   {"Type BitLocker key", proto.CmdUnlock},
 	}
 	var err error
-	if in.Action == "start" && s.held(id) {
-		err = errHeld
-	} else if in.Action == "start" {
-		err = s.startVM(id)
+	if in.Action == "start" {
+		if in.VM == nil {
+			err = s.startVM(id)
+		} else {
+			err = s.startVMByID(id, *in.VM)
+		}
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
 		err = s.windowsPower(id, in.Action == "reboot", in.Force)
 	} else if in.Action == "cancel" && s.cancelWaiting(id) {
@@ -985,6 +1003,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkConnections(); err != nil {
+		return err
+	}
+	if err := s.checkVMs(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {

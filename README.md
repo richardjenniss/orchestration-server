@@ -122,6 +122,9 @@ by the Center for Internet Security, and are no proof of compliance.
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | USB devices | Hand a device that is plugged into the client to the running VM, and take it back. |
 | VM hardware | Cores, memory, screen size from 640 x 480 to 1920 x 1080, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
+| Several VMs | A client can have several VMs and runs one at a time. Each has its own line in the boot menu. |
+| VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
+| Menu at the client | Whoever sits at a client chooses the VM or the client's own system. After a countdown the usual VM starts. Off by default, set per client under **Boot menu**. |
 | VM drives | Hard disks and CD/DVD drives in the order you choose: whole local drives, files (QCOW2, raw, VHDX) on a storage or on the client, iSCSI, NVMe over TCP, Ceph. Discs can be changed while the VM runs. |
 | NAS and SAN | A connection is set up once and works for all clients: `{id}` in a name leads each client to a disk of its own. With a preview, a test and exceptions. |
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
@@ -154,6 +157,15 @@ and tells you when that happens. To try it, copy a large file between two client
 
 A VM whose storage doesn't answer is halted after about 30 seconds and goes on by itself when the storage is back. For VM disks as files on a
 drive in the server, format that drive with ext4.
+
+## One VM for many clients
+
+1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open **Hardware** on a client whose VM is already right, and press **Save as VM profile**.
+2. Add the drives. Keep {id} in the name of a disk file, so that each client gets a disk of its own.
+3. Press **Clients** beside the profile and choose who gets it.
+4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page and choose what they boot.
+
+A change to the profile reaches all its clients, at the next start of the VM.
 
 ## Backing up and restoring drives
 

@@ -37,7 +37,7 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	}
 	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time, Source: in.Source, ClientID: in.ClientID, Schedule: in.Schedule}
 	if in.VMDisk != nil {
-		info.Source = "vm:" + in.VMDisk.Disk.ID
+		info.Source = in.VMDisk.Drive
 	} else if err := describe(in.Source, &info); err != nil {
 		return err
 	}

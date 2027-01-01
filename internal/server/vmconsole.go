@@ -15,13 +15,13 @@ import (
 const maxTyped = 20000 // characters, more than ten minutes at the normal speed
 
 // unlockKeys are the saved BitLocker keys for the drives of a client's VM.
-func (s *State) unlockKeys(c *Client) []proto.BitLockerKey {
+func (s *State) unlockKeys(c *Client, vm *proto.VMConfig) []proto.BitLockerKey {
 	var out []proto.BitLockerKey
 	if c.Inventory == nil {
 		return nil
 	}
 	for _, d := range c.Inventory.Disks {
-		if !slices.ContainsFunc(c.VM.Disks, func(x proto.VMDisk) bool { return x.Path == d.Path }) {
+		if !slices.ContainsFunc(vm.Disks, func(x proto.VMDisk) bool { return x.Path == d.Path }) {
 			continue
 		}
 		for _, p := range d.Partitions {

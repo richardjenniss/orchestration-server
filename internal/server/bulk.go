@@ -150,7 +150,7 @@ func (c *Client) setMainDrive(choice string) error {
 }
 
 // bulkChoice sets what one client boots.
-func (c *Client) bulkChoice(r *bulkRequest) error {
+func (s *State) bulkChoice(c *Client, r *bulkRequest) error {
 	choice, err := r.Choice, error(nil)
 	if choice == choiceLocal {
 		if choice, err = c.mainLocal(); err != nil {
@@ -160,11 +160,20 @@ func (c *Client) bulkChoice(r *bulkRequest) error {
 	if c.Waiting != nil {
 		return errors.New("it restarts for a backup or restore")
 	}
+	if id, ok := strings.CutPrefix(choice, choiceVM); ok {
+		if _, err := s.addProfile(c, id); err != nil {
+			return err
+		}
+	}
 	if err := c.checkChoice(choice); err != nil {
 		return err
 	}
 	if r.StartVM {
-		c.VM.AutoStart = true
+		r := c.vmOf(choice)
+		if r == nil {
+			r = c.usualVM()
+		}
+		r.Config.AutoStart = true
 	}
 	if !r.Every {
 		return c.setNext(choice)
@@ -179,6 +188,9 @@ func (r *bulkRequest) title(st *State) string {
 		what := "each client's own system"
 		if r.Choice != choiceLocal {
 			what = (&Client{}).choiceName(r.Choice)
+			if p := st.profile(strings.TrimPrefix(r.Choice, choiceVM)); p != nil {
+				what = "the VM profile " + p.Name
+			}
 		}
 		when := "the next start"
 		if r.Every {
@@ -237,7 +249,12 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 	restart := r.Action == bulkRestart || r.Action == bulkBoot && r.Restart
 	if r.Action == bulkBoot {
 		x := *c // what is set here goes nowhere
-		if err := x.bulkChoice(r); err != nil {
+		x.MoreVMs = nil
+		for _, v := range c.MoreVMs {
+			y := *v
+			x.MoreVMs = append(x.MoreVMs, &y)
+		}
+		if err := st.bulkChoice(&x, r); err != nil {
 			return "", err
 		}
 		choice := x.Orchestration
@@ -340,7 +357,7 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 		err := s.store.Update(func(st *State) error {
 			for _, it := range run.Items {
 				if c := st.client(it.Client); c != nil {
-					errs[c.ID] = c.bulkChoice(&req)
+					errs[c.ID] = st.bulkChoice(c, &req)
 				}
 			}
 			return nil
@@ -350,6 +367,7 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 			return "", err
 		}
 		s.changed()
+		s.menuChanged(0)
 		for _, it := range run.Items {
 			if err := errs[it.Client]; err != nil {
 				it.State, it.Error = proto.JobFailed, err.Error()

@@ -30,6 +30,7 @@ type DiskUse struct {
 	Label   string `json:"label"`
 	Storage string `json:"storage,omitempty"`
 	File    string `json:"file,omitempty"`
+	VM      string `json:"vm,omitempty"`  // its UUID
 	Via     string `json:"via,omitempty"` // how the client writes to a storage of this server: nfs or smb
 }
 
@@ -46,9 +47,11 @@ var (
 )
 
 func (c *Client) usesDisk(f func(*proto.VMDisk) bool) bool {
-	for i := range c.VM.Disks {
-		if f(&c.VM.Disks[i]) {
-			return true
+	for _, r := range c.vms() {
+		for i := range r.Config.Disks {
+			if f(&r.Config.Disks[i]) {
+				return true
+			}
 		}
 	}
 	return false
@@ -364,6 +367,7 @@ func (s *Server) openDisks(id int, cfg *proto.VMConfig) (map[string]*proto.DiskS
 			if slices.ContainsFunc(uses, func(u DiskUse) bool { return u.Key == p.use.Key }) {
 				return nil, fmt.Errorf("two drives of the VM are the same disk: %s", p.use.Label)
 			}
+			p.use.VM = cfg.UUID
 			uses = append(uses, *p.use)
 		}
 		plans = append(plans, p)
@@ -713,7 +717,11 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			return
 		}
 		in.ID, in.CDROM = r.PathValue("disk"), true
-		if err := s.changeMedia(id, in); err != nil {
+		vm := s.store.Get().client(id).shownVM(s.hub.get(id)).ID
+		if q := r.URL.Query(); q.Has("vm") {
+			vm = q.Get("vm")
+		}
+		if err := s.changeMedia(id, vm, in); err != nil {
 			fail(w, err)
 			return
 		}
@@ -767,12 +775,15 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 	})
 }
 
-// changeMedia puts another disc into a CD/DVD drive, in the settings and in the running VM.
-func (s *Server) changeMedia(id int, d proto.VMDisk) error {
+// changeMedia puts another disc into a CD/DVD drive of a VM, in the settings and while it runs.
+func (s *Server) changeMedia(id int, vm string, d proto.VMDisk) error {
 	st := s.store.Get()
 	c := st.client(id)
-	have := c.VM.Disk(d.ID)
-	if have == nil || !have.CDROM {
+	ref := c.vm(vm)
+	if ref == nil {
+		return errors.New("that VM does not exist any more")
+	}
+	if have := ref.Config.Disk(d.ID); have == nil || !have.CDROM {
 		return errors.New("the VM has no such CD/DVD drive")
 	}
 	if err := validateDisk(st, c, &d); err != nil {
@@ -782,7 +793,7 @@ func (s *Server) changeMedia(id int, d proto.VMDisk) error {
 	if err != nil {
 		return err
 	}
-	if a := s.hub.get(id); a != nil && a.vmRuns() {
+	if a := s.hub.get(id); a != nil && s.runsVM(id, vm) {
 		what := "Eject disc"
 		if p.source != nil {
 			what = "Insert " + p.source.Label
@@ -793,8 +804,10 @@ func (s *Server) changeMedia(id int, d proto.VMDisk) error {
 	}
 	err = s.store.Update(func(st *State) error {
 		if c := st.client(id); c != nil {
-			if x := c.VM.Disk(d.ID); x != nil && x.CDROM {
-				*x = d
+			if r := c.vm(vm); r != nil {
+				if x := r.Config.Disk(d.ID); x != nil && x.CDROM {
+					*x = d
+				}
 			}
 		}
 		return nil
@@ -809,16 +822,24 @@ func (a *agentConn) vmRuns() bool {
 	return a.status != nil && a.status.VM.State != proto.VMStopped
 }
 
-// vmConfig is what the VM was started with, or what it will be started with.
-func (s *Server) vmConfig(c *Client) *proto.VMConfig {
+// runsOther tells that the client runs a VM, but not this one.
+func (a *agentConn) runsOther(vm string) bool {
+	id, runs := a.vmID()
+	return runs && id != vm
+}
+
+// vmNow is the VM that runs with what it was started with, or else the usual
+// one with what it will be started with.
+func (s *Server) vmNow(c *Client) (string, *proto.VMConfig) {
 	if a := s.hub.get(c.ID); a != nil {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.status != nil && a.status.VM.State != proto.VMStopped && a.status.VM.Config != nil {
-			return a.status.VM.Config
+			return a.status.VM.VMID, a.status.VM.Config
 		}
 	}
-	return &c.VM
+	r := c.usualVM()
+	return r.ID, r.Config
 }
 
 // hasDisk is false for a file with a placeholder in its name that was never made.
@@ -830,8 +851,25 @@ func (c *Client) hasDisk(d *proto.VMDisk) bool {
 	return err != nil || c.made(cmp.Or(d.Storage, d.Path), f)
 }
 
-// Backups name a disk of the VM like a drive, with this in front of its ID.
+// Backups name a disk of a VM like a drive: "vm:disk0" in the first VM of a
+// client and "vm:<VM>/disk0" in the others. Old backups of a schedule are found
+// by it, so two VMs must never share a name.
 const vmDiskPrefix = "vm:"
+
+func vmDiskPath(vm, disk string) string {
+	if vm != "" {
+		disk = vm + "/" + disk
+	}
+	return vmDiskPrefix + disk
+}
+
+func splitVMDisk(drive string) (vm, disk string, ok bool) {
+	disk, ok = strings.CutPrefix(drive, vmDiskPrefix)
+	if a, b, more := strings.Cut(disk, "/"); more {
+		vm, disk = a, b
+	}
+	return vm, disk, ok
+}
 
 // copyable lists the disks of a VM that are not a whole drive of the client.
 func copyable(cfg *proto.VMConfig) []proto.VMDisk {
@@ -847,14 +885,25 @@ func copyable(cfg *proto.VMConfig) []proto.VMDisk {
 // vmDisk finds the disk that a request names, and how to call it. Without the
 // prefix it returns nil.
 func (s *Server) vmDisk(st *State, c *Client, drive string) (*proto.VMDisk, string, error) {
-	id, ok := strings.CutPrefix(drive, vmDiskPrefix)
+	vm, id, ok := splitVMDisk(drive)
 	if !ok {
 		return nil, "", nil
 	}
-	cfg := s.vmConfig(c)
+	now, cfg := s.vmNow(c)
+	r := c.vm(vm)
+	if vm != now {
+		if r == nil {
+			return nil, "", errors.New("that VM does not exist any more")
+		}
+		cfg = r.Config
+	}
+	what := "VM disk " + id
+	if r != nil && len(c.MoreVMs) > 0 {
+		what = r.Name + ", " + what
+	}
 	for _, d := range copyable(cfg) {
 		if d.ID == id {
-			return &d, "VM disk " + id + ": " + st.diskLabels(c, cfg)[id], nil
+			return &d, what + ": " + st.diskLabels(c, cfg)[id], nil
 		}
 	}
 	return nil, "", errors.New("the VM has no such disk any more")
@@ -917,9 +966,11 @@ type vmDiskView struct {
 
 func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 	out := []vmDiskView{}
-	for _, d := range copyable(s.vmConfig(c)) {
-		if _, name, err := s.vmDisk(st, c, vmDiskPrefix+d.ID); err == nil {
-			out = append(out, vmDiskView{vmDiskPrefix + d.ID, d.ID, name})
+	vm, cfg := s.vmNow(c)
+	for _, d := range copyable(cfg) {
+		path := vmDiskPath(vm, d.ID)
+		if _, name, err := s.vmDisk(st, c, path); err == nil {
+			out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name})
 		}
 	}
 	return out

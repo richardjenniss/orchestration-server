@@ -19,9 +19,10 @@ import (
 
 // Visit is what has to be undone in the end. It is saved with the run.
 type Visit struct {
-	Woke      bool `json:"woke,omitempty"`      // it was off
-	StoppedVM bool `json:"stoppedVm,omitempty"` // its VM was running
-	Left      bool `json:"left,omitempty"`      // the visit is over
+	Woke      bool   `json:"woke,omitempty"`      // it was off
+	StoppedVM bool   `json:"stoppedVm,omitempty"` // a VM was running
+	VM        string `json:"vm,omitempty"`        // which one. Empty is the first
+	Left      bool   `json:"left,omitempty"`      // the visit is over
 }
 
 type holds struct {
@@ -333,7 +334,7 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 			if err := s.command(id, "Shut down VM", proto.CmdVMShutdown, nil, 30*time.Second); err != nil {
 				return false, err
 			}
-			asked, v.StoppedVM = time.Now(), true
+			asked, v.StoppedVM, v.VM = time.Now(), true, st.VM.VMID
 			save()
 		} else if time.Since(asked) > vmStopLimit {
 			v.StoppedVM = false // it still runs
@@ -374,7 +375,7 @@ func (s *Server) giveBack(id int, v *Visit, save func()) {
 	case c.Back != nil && online:
 		s.goBack(id, nil)
 	case v.StoppedVM && online:
-		s.startVM(id)
+		s.startVMByID(id, v.VM)
 	}
 }
 
