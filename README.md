@@ -110,7 +110,8 @@ by the Center for Internet Security, and are no proof of compliance.
 
 ### Sharing USB devices and printers
 
-To use a USB device of one client in the VM of another, open **Hardware** of that VM, then **Add**, **USB device**,
+The **Hardware** page of a client shows its USB devices and what uses them. **Share** there gives a device to a VM or
+container of this client or another one. From the other side: open **Hardware** of the VM, then **Add**, **USB device**,
 and choose it from the list. In a VM profile it works the same way, and for a container you find it under **Edit**. The VM starts without the device if it is missing, and
 gets it as soon as it is plugged in. **USB and printers** on the server shows every device and who uses it. The client with the
 device has to run our Linux, and so does the one with the VM. Webcams and sound devices usually don't work over the network. USB drives and network adapters work
@@ -140,7 +141,7 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | Boot menu | What a client starts, every time or only the next time: the hypervisor, one of its own drives, an entry of its UEFI firmware, a USB drive, or iSCSI storage. If its own system can't be started, the hypervisor starts instead. |
 | Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
 | Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |
-| iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. |
+| iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. Set it up with **Setup iSCSI** in the boot menu. |
 | BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it, and typed in for you when a VM starts Windows from that drive. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Linux | The server installs Debian Server 13 with CIS Level 1 hardening on a client's own drive over the network, without questions, with an agent for restart, shut down, usage, updates, packages and commands. Profiles keep the answers for the next client. |

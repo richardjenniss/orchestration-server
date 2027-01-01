@@ -79,12 +79,12 @@ function localMenu(c, refresh) {
 export const bootMenu = {
   open(el, { refresh, swap }) {
     const top = h('div'), box = h('div'), local = h('div'), display = h('div');
-    let now0 = null, shown = '', menuShown = '', displayShown = '';
+    let shown = '', menuShown = '', displayShown = '', latest = null, state = null;
     el.append(top, box, local, display);
     return {
       update(s, c) {
+        latest = c; state = s;
         const b = c.boot;
-        now0 = { s, c };
         const mk = JSON.stringify(c.menu);
         if (c.inventory && mk !== menuShown && !(menuShown && local.querySelector('form')?.dataset.dirty)) { menuShown = mk; local.replaceChildren(localMenu(c, refresh)); }
         const dk = c.desktops.length ? JSON.stringify(c.display) : '';
@@ -104,7 +104,7 @@ export const bootMenu = {
         if (['waiting', 'installing'].includes(c.deploy?.stage)) return box.replaceChildren(h('div', { class: 'note' }, h('span', {}, 'An installation is under way, so the boot choice can\'t be changed now. Cancel the installation first if you want another one.')));
         const radio = (name, value, label, hint, on) => h('label', { class: 'check' }, h('input', { type: 'radio', name, value, checked: on }), h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
         const auto = Object.fromEntries(c.vms.map(v => [v.choice, check('Start the VM when this client starts', v.config.autoStart)]));
-        const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return auto[x.id] ? h('div', { class: 'beside' }, r, auto[x.id]) : r; };
+        const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return auto[x.id] ? h('div', { class: 'beside' }, r, auto[x.id]) : x.id === 'iscsi-storage' ? h('div', { class: 'beside' }, r, h('div', { class: 'actions tight' }, button('Setup iSCSI', () => iscsiDialog(latest, refresh)), c.san ? button('Show targets', () => { location.hash = `client/${c.id}/boot/iscsi`; }) : null)) : r; };
         const groups = [...new Set(b.choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
           b.choices.filter(x => x.group === g).map(row)));
         // Deployments install a system on a drive. They have a form of their own, below this one.
@@ -117,7 +117,7 @@ export const bootMenu = {
         const f = form([groups, hours, after], async () => {
           const choice = f.elements.choice.value, once = f.elements.when.value === 'next', go = now;
           now = false;
-          if (choice === 'iscsi-storage' && !c.san) { delete f.dataset.dirty; location.hash = `client/${c.id}/boot/iscsi`; return toast('Choose the drives to export first'); }
+          if (choice === 'iscsi-storage' && !latest.san && !await iscsiDialog(latest, refresh, true)) return; // the choice from before stays
           await api('POST', `/clients/${c.id}/boot`, { choice, once, autoStarts: Object.fromEntries(Object.entries(auto).map(([k, x]) => [k, x.input.checked])) });
           delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
           if (go) await restart(c, refresh); else refresh();
@@ -127,7 +127,7 @@ export const bootMenu = {
           for (const x of [hours, after, ...f.querySelectorAll(':scope > .actions')]) x.hidden = on;
           if (!on) return install.replaceChildren();
           const go = () => { delete f.dataset.dirty; shown = ''; if (location.hash === `#client/${c.id}/boot`) location.hash = `client/${c.id}/boot/${what.slice(7)}`; refresh(); };
-          const g = what === 'deploy:windows' ? windowsInstall(now0.s, now0.c, go) : linuxInstall(now0.s, now0.c, now0.s.linux.systems[0], go);
+          const g = what === 'deploy:windows' ? windowsInstall(state, latest, go) : linuxInstall(state, latest, state.linux.systems[0], go);
           install.replaceChildren(panel(what === 'deploy:windows' ? 'Install Windows' : 'Install Linux', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'The installation starts at once. When the system is on the drive, the boot setting changes to that drive by itself, so that the installation goes on.'), g)));
         };
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
@@ -140,50 +140,57 @@ export const bootMenu = {
 
 // ---- iSCSI storage ----
 
+const exportable = c => (c.inventory?.disks || []).filter(d => !d.bootDrive);
+
+// iscsiDialog asks which drives the client exports, and how. It resolves to whether that was saved.
+// With first, the boot menu opened it because nothing was set up yet.
+function iscsiDialog(c, refresh, first) {
+  return new Promise(resolve => {
+    let saved = false;
+    const san = c.san, live = isStorage(c), drives = exportable(c);
+    const inVM = d => c.vms.flatMap(v => v.config.disks).some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
+    const picks = drives.map(d => check(h('span', {}, `${d.model || d.name}, ${bytes(d.sizeBytes)}`, h('div', { class: 'hint' }, [d.name, d.transport === 'usb' ? 'USB drive' : '', d.partitions.length ? `${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}` : 'empty', inVM(d) ? 'used by a VM of this client' : ''].filter(Boolean).join(', '))),
+      san ? san.drives.includes(d.path) : d.transport !== 'usb', { 'data-d': d.path }));
+    const gone = (san?.drives || []).filter(p => !drives.some(d => d.path === p));
+    const ro = check('Read only: connected computers can copy data but change nothing', san?.readOnly), auth = check('Ask for a user and password (CHAP)', san ? san.auth : true);
+    const shared = check('Let several computers use the same drive at the same time', san?.shared), fresh = check('Make a new password', false);
+    const d = modal('Set up iSCSI storage', drives.length ? form([h('p', { class: 'lead' }, 'The client exports these drives to other computers over the network, as a quick SAN.', first ? ' After you save, it is also what the client boots. If you cancel, the boot menu stays as it was.' : ''),
+      field('Drives', h('div', {}, picks, gone.length ? h('div', { class: 'hint' }, `Not found now and removed when you save: ${gone.join(', ')}`) : null)),
+      field('Access', h('div', {}, ro, auth, san?.auth ? fresh : null, shared, h('div', { class: 'hint' }, 'Two computers damage a drive if they write to it at the same time, unless they use a cluster file system such as VMFS or Hyper-V\'s CSV.')))], async () => {
+      const list = picks.filter(p => p.input.checked).map(p => p.input.dataset.d);
+      if (!list.length) throw new Error('choose at least one drive');
+      const names = list.map(p => drives.find(x => x.path === p));
+      const grow = !san || list.some(p => !san.drives.includes(p)) || (san.readOnly && !ro.input.checked), busy = live && connected(c) > 0;
+      if ((grow || busy) && !await confirmBox('Export these drives', h('div', {}, busy ? h('p', { style: 'margin-top:0' }, 'Computers are connected now. Their connections end, and data they have not written yet is lost.') : null,
+        h('p', { style: 'margin-top:0' }, ro.input.checked ? 'Connected computers can read everything on:' : 'Connected computers can read, change and erase everything on:'), h('ul', {}, names.map(x => h('li', {}, `${x.model || x.name}, ${bytes(x.sizeBytes)}`)))), 'Export', !ro.input.checked || busy)) return;
+      await api('PUT', `/clients/${c.id}/san`, { drives: list, readOnly: ro.input.checked, auth: auth.input.checked, shared: shared.input.checked, newPassword: fresh.input.checked, force: busy });
+      saved = true; d.close(); toast('iSCSI settings saved'); refresh();
+    }, 'Save', [button('Cancel', () => d.close())]) : [h('p', {}, 'No local drive was found on this client.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+    d.addEventListener('close', () => resolve(saved));
+  });
+}
+
+// sanTab shows the exported drives and who uses them.
 export const sanTab = {
   open(el, { refresh, swap }) {
-    const top = h('div'), box = h('div');
-    let shown = '';
-    el.append(top, box);
+    let latest = null;
     return {
       update(_, c) {
+        latest = c; state = s;
         const live = isStorage(c), san = c.san, st = c.status?.san;
+        const setup = button('Setup iSCSI', () => iscsiDialog(latest, refresh), san ? '' : 'primary', { 'data-k': 'setup' }), menu = button('Boot menu', () => { location.hash = `client/${latest.id}/boot`; }, '', { 'data-k': 'menu' });
         const state = t => {
           const x = live && st?.targets.find(y => y.iqn === t.iqn);
           if (!x) return ['Not exported now'];
           if (x.error) return [h('span', { class: 'fail' }, sentence(x.error))];
           return [x.computers.length ? x.computers.map(n => h('div', { class: 'mono' }, n)) : 'Waiting for a connection', speed(x.readPs), speed(x.writePs)];
         };
-        swap(top, !san ? h('div', { class: 'note' }, h('span', {}, 'This client can export its drives to other computers over the network, as a quick SAN. Choose the drives below, then choose iSCSI storage in the boot menu.'))
-          : [live ? null : h('div', { class: 'note' }, h('span', {}, c.orchestration === 'iscsi-storage' ? 'The drives are exported from the next start on.' : 'The settings are saved. The export starts when this client boots iSCSI storage.'), button('Boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')),
+        swap(el, !san ? h('div', { class: 'note' }, h('span', {}, 'This client can export its drives to other computers over the network, as a quick SAN. Set it up, then choose iSCSI storage in the boot menu.'), menu, setup)
+          : [live ? null : h('div', { class: 'note' }, h('span', {}, c.orchestration === 'iscsi-storage' ? 'The drives are exported from the next start on.' : 'The settings are saved. The export starts when this client boots iSCSI storage.'), menu),
             panel('Targets', [h('div', { class: 'in' }, list([['Address', live ? h('span', { class: 'mono' }, `${c.ip}:3260`) : 'Known when the export runs'],
               san.auth ? ['User (CHAP)', h('span', { class: 'mono' }, san.user)] : ['Sign-in', 'None: every computer on this network can connect'], san.auth && ['Password', h('span', { class: 'mono' }, san.password)],
               ['Access', san.readOnly ? 'Read only' : 'Read and write'], live && ['Connected from', st?.peers.length ? st.peers.join(', ') : 'Nobody']])),
-              table(['Drive', 'Target name', 'Connected computers', '#Reading', '#Writing'], c.sanTargets.map(t => h('tr', {}, h('td', {}, t.name), h('td', { class: 'mono' }, t.iqn), state(t).map((x, i) => h('td', { class: i ? 'num' : '' }, x)))), '')])]);
-        const drives = (c.inventory?.disks || []).filter(d => !d.bootDrive);
-        const key = JSON.stringify([san, drives.map(d => [d.path, d.name]), live]);
-        if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
-        shown = key;
-        if (!drives.length) return box.replaceChildren(h('div', { class: 'note' }, 'No local drive was found on this client.'));
-        const inVM = d => c.vms.flatMap(v => v.config.disks).some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
-        const picks = drives.map(d => check(h('span', {}, `${d.model || d.name}, ${bytes(d.sizeBytes)}`, h('div', { class: 'hint' }, [d.name, d.transport === 'usb' ? 'USB drive' : '', d.partitions.length ? `${d.partitions.length} partition${d.partitions.length > 1 ? 's' : ''}` : 'empty', inVM(d) ? 'used by the VM of this client' : ''].filter(Boolean).join(', '))),
-          san ? san.drives.includes(d.path) : d.transport !== 'usb', { 'data-d': d.path }));
-        const gone = (san?.drives || []).filter(p => !drives.some(d => d.path === p));
-        const ro = check('Read only: connected computers can copy data but change nothing', san?.readOnly), auth = check('Ask for a user and password (CHAP)', san ? san.auth : true);
-        const shared = check('Let several computers use the same drive at the same time', san?.shared), fresh = check('Make a new password', false);
-        const f = form([field('Drives', h('div', {}, picks, gone.length ? h('div', { class: 'hint' }, `Not found now and removed when you save: ${gone.join(', ')}`) : null)),
-          field('Access', h('div', {}, ro, auth, san?.auth ? fresh : null, shared, h('div', { class: 'hint' }, 'Two computers damage a drive if they write to it at the same time, unless they use a cluster file system such as VMFS or Hyper-V\'s CSV.')))], async () => {
-          const list = picks.filter(p => p.input.checked).map(p => p.input.dataset.d);
-          if (!list.length) throw new Error('choose at least one drive');
-          const names = list.map(p => drives.find(d => d.path === p));
-          const grow = !san || list.some(p => !san.drives.includes(p)) || (san.readOnly && !ro.input.checked), busy = live && connected(c) > 0;
-          if ((grow || busy) && !await confirmBox('Export these drives', h('div', {}, busy ? h('p', { style: 'margin-top:0' }, 'Computers are connected now. Their connections end, and data they have not written yet is lost.') : null,
-            h('p', { style: 'margin-top:0' }, ro.input.checked ? 'Connected computers can read everything on:' : 'Connected computers can read, change and erase everything on:'), h('ul', {}, names.map(d => h('li', {}, `${d.model || d.name}, ${bytes(d.sizeBytes)}`)))), 'Export', !ro.input.checked || busy)) return;
-          await api('PUT', `/clients/${c.id}/san`, { drives: list, readOnly: ro.input.checked, auth: auth.input.checked, shared: shared.input.checked, newPassword: fresh.input.checked, force: busy });
-          delete f.dataset.dirty; shown = ''; toast('iSCSI settings saved'); refresh();
-        }, 'Save');
-        f.addEventListener('input', () => { f.dataset.dirty = 1; });
-        box.replaceChildren(panel('What to export', h('div', { class: 'in' }, f)));
+              table(['Drive', 'Target name', 'Connected computers', '#Reading', '#Writing'], c.sanTargets.map(t => h('tr', {}, h('td', {}, t.name), h('td', { class: 'mono' }, t.iqn), state(t).map((x, i) => h('td', { class: i ? 'num' : '' }, x)))), '')], setup)]);
       },
     };
   },

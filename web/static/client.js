@@ -15,6 +15,7 @@ import { reserved } from './disks.js';
 import { containersTab, ctRunning, ctNames } from './containers.js';
 import { vmAddress, mainVM, runningVM, hypervisorPage, newVMPage, vmScreen, vmSummary, vmSettings, vmBoot, vmHardware } from './hypervisor.js';
 import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
+import { clientUSB } from './usb.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
@@ -182,9 +183,11 @@ const hasDrive = (v, d) => v.config.disks.some(x => x.path && (x.path === d.path
 // hardware is the real machine: everything Linux sees on the client, usable by a VM or not.
 const hardware = {
   open(el, { refresh, swap }) {
+    let state = null;
     return {
       update(s, c) {
         const i = c.inventory;
+        state = s;
         if (!i) { swap(el, h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
         swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), refreshButton(c, refresh)),
           h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. VMs can use the drives, the wired network adapters and the USB devices. Follow a link under Used by to change that.'),
@@ -194,7 +197,7 @@ const hardware = {
           windowsKeyPanel(c), bitLockerPanel(c, refresh),
           panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used by'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.speedMb > 0 ? `${n.speedMb} Mb/s` : ''),
             h('td', {}, usedBy(c, n.boot || n.mac === c.bootMac ? 'Hypervisor' : null, v => v.config.nics.some(x => x.adapter === n.mac))))), 'None')),
-          devicePanels(i));
+          devicePanels(i, clientUSB(c, () => state, refresh)));
       },
     };
   },
