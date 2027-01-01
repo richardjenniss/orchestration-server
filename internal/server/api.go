@@ -411,7 +411,7 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
@@ -463,7 +463,7 @@ func (s *Server) view() stateView {
 		v.Storages = append(v.Storages, sv)
 	}
 	for _, a := range st.Answers {
-		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, KeyMode: a.Options.KeyMode, Server: a.Options.Server, Updated: a.Updated})
+		v.Answers = append(v.Answers, answerView{ID: a.ID, Name: a.Name, Edition: a.Options.Image.Name, ISO: a.Options.ISO, KeyMode: a.Options.KeyMode, Server: a.Options.Server, Updated: a.Updated, Draft: a.Draft})
 	}
 	return v
 }
@@ -710,7 +710,7 @@ func (s *Server) api() http.Handler {
 				}
 			}
 			for _, a := range st.Answers {
-				if a.Options.ISO.Storage == id {
+				if !a.Draft && a.Options.ISO.Storage == id {
 					return fmt.Errorf("the answer file %q still uses an ISO from this storage", a.Name)
 				}
 			}
@@ -1028,6 +1028,9 @@ func checkBackup(s *State) error {
 	for _, a := range s.Answers {
 		if a == nil || !answerIDRE.MatchString(a.ID) {
 			return errors.New("its list of answer files is damaged")
+		}
+		if a.Draft {
+			continue // the wizard checks it in the end
 		}
 		if err := a.Options.Validate(); err != nil {
 			return err

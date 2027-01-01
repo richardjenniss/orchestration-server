@@ -481,7 +481,7 @@ func (s *Server) deployReady(id int, deploy string) {
 		}
 		c.Windows.Setup, d.Server = d.Server, nil
 		for _, j := range jobs {
-			j.Deploy = d.ID
+			j.Deploy, j.Linux = d.ID, d.linux()
 			c.Windows.add(j)
 		}
 		d.stage(DeployFinishing)
@@ -499,6 +499,9 @@ func (d *Deploy) jobs(sw *Software) ([]*WinRecord, error) {
 	var out []*WinRecord
 	var err error
 	var last []*WinRecord
+	if d.linux() {
+		return d.Linux.jobs(), nil
+	}
 	if d.Server != nil { // updates come after the roles, because they also change those
 		out, last = d.Server.jobs()
 	}
@@ -549,7 +552,7 @@ func (s *Server) settleDeploy(id int) {
 		d.stage(DeployReady)
 		return nil
 	}) == nil {
-		s.events.add(id, "Updates and software of the new Windows are done", nil)
+		s.events.add(id, "Updates and software of the new "+c.Deploy.system()+" are done", nil)
 	}
 }
 
@@ -616,6 +619,7 @@ type WinRecord struct {
 	AfterStart bool `json:"afterStart,omitempty"`
 	Linux      bool `json:"linux,omitempty"` // for a client with two systems: the one it was made for
 	Round      int  `json:"round,omitempty"`
+	Last       bool `json:"last,omitempty"` // nothing follows it: its installation was canceled
 }
 
 const (
@@ -793,7 +797,7 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 		done := slices.ContainsFunc(j.Items, func(x proto.WinItem) bool { return x.State == proto.JobPassed })
 		// Some updates only show up after others were installed.
 		restarts := j.Restart == proto.RestartStarted
-		if u := r.Job.Updates; u != nil && j.State != proto.JobCanceled {
+		if u := r.Job.Updates; u != nil && !r.Last && !r.Linux && j.State != proto.JobCanceled {
 			next := &WinRecord{Job: proto.WinJob{Kind: r.Job.Kind, Updates: u}, Name: "Windows updates, next round", AfterStart: restarts, Round: r.Round + 1, Deploy: r.Deploy}
 			if restarts {
 				next.Name = "Windows updates after the restart"

@@ -130,17 +130,9 @@ func TestLinuxInstallerFails(t *testing.T) {
 		return s.store.Get().client(100).Deploy.Token
 	}
 	stage := func() string { return s.store.Get().client(100).Deploy.Stage }
-	// Canceled while it waits, and only then.
-	start()
-	if w := do(t, api, "DELETE", "/api/clients/100/linux", ""); w.Code != 200 || stage() != DeployFailed {
-		t.Error(w.Body, stage())
-	}
 	// The client starts again in the middle: nothing may be erased by itself.
 	token := start()
 	do(t, plain, "GET", "/linux/"+token+"/boot", "")
-	if w := do(t, api, "DELETE", "/api/clients/100/linux", ""); w.Code == 200 {
-		t.Error("a running installation was canceled")
-	}
 	if w := do(t, plain, "GET", "/linux/"+token+"/boot", ""); w.Code != 409 || stage() != DeployFailed {
 		t.Error("the installer started twice")
 	}

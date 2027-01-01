@@ -321,7 +321,7 @@ func (s *Server) removeFile(id, p string) error {
 		return fmt.Errorf("it belongs to the container template %q. Delete that instead", t)
 	}
 	for _, a := range st.Answers {
-		if a.Options.ISO.Storage == id && a.Options.ISO.Path == p {
+		if !a.Draft && a.Options.ISO.Storage == id && a.Options.ISO.Path == p {
 			return fmt.Errorf("the answer file %q still uses this file", a.Name)
 		}
 	}

@@ -467,17 +467,17 @@ func (s *Server) handleContinue(w http.ResponseWriter, r *http.Request) {
 		vmd, err = s.checkDrivers(picksOf(in.Drivers))
 	}
 	if err == nil {
-		err = s.updateDeploy(id, d.ID, func(_ *Client, d *Deploy) error { d.MoreDrivers = in.Drivers; return nil })
+		err = s.updateDeploy(id, d.ID, func(_ *Client, d *Deploy) error { d.MoreDrivers, d.Paused = in.Drivers, false; return nil })
 	}
 	if err != nil {
 		httpError(w, http.StatusBadRequest, err)
 		return
 	}
 	if err := s.command(id, "Continue Windows Setup", proto.CmdInstallContinue, proto.InstallContinue{ID: d.ID, Drivers: len(in.Drivers) > 0, VMD: append(vmd, d.VMD...)}, 3*time.Minute); err != nil {
+		s.updateDeploy(id, d.ID, func(_ *Client, d *Deploy) error { d.Paused = d.Stage == DeployInstalling; return nil })
 		httpError(w, http.StatusConflict, err)
 		return
 	}
-	s.updateDeploy(id, d.ID, func(_ *Client, d *Deploy) error { d.Paused = false; return nil })
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

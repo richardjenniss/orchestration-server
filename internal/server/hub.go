@@ -346,6 +346,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				s.vmReport(cl.ID, &st)
 				s.hub.record(cl.ID, &st)
 				s.installReport(cl.ID, st.Install)
+				s.stopCanceled(cl.ID, st.Install)
 				s.trackJob(cl.ID, st.Job)
 			}
 		case proto.MsgInventory:

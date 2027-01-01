@@ -76,6 +76,9 @@ func (r *jobRunner) updates(ctx context.Context, j proto.WinJob) error {
 	if j.Updates != nil {
 		o = *j.Updates
 	}
+	if m, ok := r.m.(packager); ok {
+		return m.updates(ctx, r, o)
+	}
 	r.set(false, func(s *proto.WinJobStatus) { s.Step = "Looking for updates" })
 	env := []string{"ORCH_CRITERIA=" + updateCriteria(o)}
 	if o.CheckOnly {

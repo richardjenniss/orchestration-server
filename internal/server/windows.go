@@ -21,6 +21,7 @@ type Answer struct {
 	Name    string           `json:"name"`
 	Options unattend.Options `json:"options"`
 	Updated time.Time        `json:"updated"`
+	Draft   bool             `json:"draft,omitempty"` // the wizard was left before the end, so nothing is checked yet
 }
 
 // Stages of a deployment.
@@ -31,6 +32,7 @@ const (
 	DeployFinishing  = "finishing"  // Windows runs, and gets its updates and software
 	DeployReady      = "ready"      // somebody, or the automatic sign-in, reached the desktop
 	DeployFailed     = "failed"
+	DeployCanceled   = "canceled" // by the administrator, see cancel.go
 )
 
 // Deploy is a client's last installation of Windows or Linux on its own drive.
@@ -44,6 +46,8 @@ type Deploy struct {
 	DiskName  string    `json:"diskName"`
 	Stage     string    `json:"stage"`
 	Error     string    `json:"error,omitempty"`
+	At        string    `json:"at,omitempty"`     // the stage in which it was canceled
+	Erased    bool      `json:"erased,omitempty"` // and whether the drive had to be given up
 	Started   time.Time `json:"started"`
 	Changed   time.Time `json:"changed"`
 	ESP       string    `json:"esp,omitempty"`
@@ -65,6 +69,8 @@ type Deploy struct {
 	Server *ServerSetup `json:"server,omitempty"` // what a Windows Server gets afterwards
 	InVM   bool         `json:"inVm,omitempty"`   // it then runs in the client's VM, and not on the machine itself
 
+	Before *WinPC `json:"before,omitempty"` // the system until now, which stays if this is canceled early enough
+
 	Linux *LinuxInstall `json:"linux,omitempty"` // it installs Linux, see linux.go
 }
 
@@ -74,15 +80,26 @@ func (d *Deploy) active() bool {
 
 // installed says whether this Windows is on the drive.
 func (d *Deploy) installed() bool {
-	return d != nil && (d.Stage == DeployStarting || d.Stage == DeployFinishing || d.Stage == DeployReady)
+	if d == nil {
+		return false
+	}
+	at := d.Stage
+	if at == DeployCanceled {
+		at = d.At // the drive has it all the same
+	}
+	return at == DeployStarting || at == DeployFinishing || at == DeployReady
 }
 
-func (d *Deploy) stage(s string) { d.Stage, d.Error, d.Changed = s, "", time.Now() }
+func (d *Deploy) stage(s string) {
+	if d.Stage, d.Error, d.Changed = s, "", time.Now(); !d.active() {
+		d.Before = nil
+	}
+}
 
 func (d *Deploy) fail(err error) {
 	d.Stage, d.Error, d.Changed = DeployFailed, err.Error(), time.Now()
 	d.Linux.forget()
-	d.Server = nil
+	d.Server, d.Before = nil, nil
 }
 
 func (s *State) answer(id string) *Answer {
@@ -94,6 +111,8 @@ func (s *State) answer(id string) *Answer {
 	return nil
 }
 
+var errDraft = errors.New("this answer file is a draft. Finish it in the wizard first")
+
 type answerView struct {
 	ID      string             `json:"id"`
 	Name    string             `json:"name"`
@@ -102,12 +121,16 @@ type answerView struct {
 	KeyMode string             `json:"keyMode"`
 	Server  *winserver.Options `json:"server"`
 	Updated time.Time          `json:"updated"`
+	Draft   bool               `json:"draft"`
 }
 
 // saveAnswer checks and stores a wizard result. Every answer file has a name
 // of its own, because the administrator picks them by name.
 func saveAnswer(st *State, a *Answer) error {
 	a.Name = strings.TrimSpace(a.Name)
+	if a.Draft {
+		return saveDraft(st, a)
+	}
 	if a.Name == "" || len(a.Name) > 60 || strings.ContainsAny(a.Name, "\r\n\x00") {
 		return errors.New("give the answer file a name of up to 60 characters")
 	}
@@ -130,6 +153,31 @@ func saveAnswer(st *State, a *Answer) error {
 			return errors.New("another answer file already has that name")
 		}
 	}
+	return storeAnswer(st, a)
+}
+
+// saveDraft keeps an unfinished answer file. It gets a free name by itself.
+func saveDraft(st *State, a *Answer) error {
+	if old := st.answer(a.ID); old != nil && !old.Draft {
+		return errors.New("this answer file is finished. Changes to it can only be saved as a whole")
+	}
+	base := clip(strings.Map(func(r rune) rune {
+		if r < ' ' {
+			return ' '
+		}
+		return r
+	}, a.Name), 50)
+	if base == "" {
+		base = "Unfinished answer file"
+	}
+	a.Name = base
+	for n := 2; slices.ContainsFunc(st.Answers, func(x *Answer) bool { return x.ID != a.ID && strings.EqualFold(x.Name, a.Name) }); n++ {
+		a.Name = fmt.Sprintf("%s (%d)", base, n)
+	}
+	return storeAnswer(st, a)
+}
+
+func storeAnswer(st *State, a *Answer) error {
 	a.Updated = time.Now()
 	if a.ID == "" {
 		a.ID = "a" + randomHex(4)
@@ -183,6 +231,10 @@ func (s *Server) windowsRoutes(mux *http.ServeMux) {
 		if a == nil {
 			return
 		}
+		if a.Draft {
+			httpError(w, http.StatusConflict, errDraft)
+			return
+		}
 		// This copy is for other installation media, so it must not erase a drive without asking.
 		b, err := unattend.Render(&a.Options, unattend.Target{AskDisk: true})
 		if err != nil {
@@ -198,13 +250,18 @@ func (s *Server) windowsRoutes(mux *http.ServeMux) {
 		var in struct {
 			Name    string           `json:"name"`
 			Options unattend.Options `json:"options"`
+			Draft   bool             `json:"draft"`
 		}
 		if !readJSON(w, r, &in) {
 			return
 		}
-		a := &Answer{ID: r.PathValue("id"), Name: in.Name, Options: in.Options}
+		a := &Answer{ID: r.PathValue("id"), Name: in.Name, Options: in.Options, Draft: in.Draft}
 		if s.save(w, func(st *State) error { return saveAnswer(st, a) }) {
-			s.events.add(0, "Answer file "+a.Name+" saved", nil)
+			what := "Answer file " + a.Name + " saved"
+			if a.Draft {
+				what += " as a draft"
+			}
+			s.events.add(0, what, nil)
 			writeJSON(w, map[string]string{"id": a.ID})
 		}
 	}
@@ -226,20 +283,7 @@ func (s *Server) windowsRoutes(mux *http.ServeMux) {
 		}
 	})
 	mux.HandleFunc("POST /api/clients/{id}/windows", s.handleDeploy)
-	mux.HandleFunc("DELETE /api/clients/{id}/windows", func(w http.ResponseWriter, r *http.Request) {
-		id, found := s.pathClient(w, r)
-		if found && s.save(w, func(st *State) error {
-			c := st.client(id)
-			if c == nil || c.Deploy == nil || c.Deploy.linux() || c.Deploy.Stage != DeployWaiting {
-				return errors.New("no installation is waiting. Stop the VM to end one that is running")
-			}
-			c.Deploy.fail(errors.New("cancelled before it started"))
-			return nil
-		}) {
-			s.events.add(id, "Windows installation cancelled", nil)
-			writeJSON(w, ok)
-		}
-	})
+	mux.HandleFunc("DELETE /api/clients/{id}/deploy", s.handleCancelDeploy)
 }
 
 // handleDeploy starts an installation, or lets it wait for the client.
@@ -263,7 +307,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var vmd []string
-	if a := s.store.Get().answer(in.Answer); a != nil {
+	if a := s.store.Get().answer(in.Answer); a != nil && !a.Draft {
 		picks, err := s.driverPicks(&a.Options)
 		if err == nil {
 			vmd, err = s.checkDrivers(picks)
@@ -280,6 +324,9 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		}
 		if a == nil {
 			return errors.New("choose an answer file")
+		}
+		if a.Draft {
+			return errDraft
 		}
 		if c.Deploy.active() {
 			return errors.New("an installation is already under way on this client")
@@ -316,6 +363,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 			c.Deploy.Updates = &proto.WinUpdateOptions{Optional: u.Optional, Drivers: u.Drivers, Restart: proto.RestartAlways}
 		}
 		// The new Windows is another one, with a key of its own.
+		c.Deploy.Before = c.Windows
 		c.Windows = &WinPC{Token: randomHex(16)}
 		c.Deploy.stage(DeployWaiting)
 		c.Next = nil
@@ -462,7 +510,11 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 		go func() {
 			// Setup made a new partition table, and the boot file names it.
 			s.command(id, "Refresh hardware", proto.CmdRefresh, nil, 40*time.Second)
-			if c := s.store.Get().client(id); c != nil && c.Deploy != nil && c.Deploy.InVM {
+			c := s.store.Get().client(id)
+			if c != nil && c.Deploy != nil && c.Deploy.ID == in.ID && c.Deploy.Stage == DeployCanceled {
+				return
+			}
+			if c != nil && c.Deploy != nil && c.Deploy.InVM {
 				s.startVM(id)
 				return
 			}

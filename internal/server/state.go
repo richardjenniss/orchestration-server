@@ -47,6 +47,9 @@ type State struct {
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 
+	LinuxProfiles []*LinuxProfile `json:"linuxProfiles,omitempty"`
+	LinuxSoftware *LinuxSoftware  `json:"linuxSoftware,omitempty"`
+
 	// StartGUI opens the web interface on the server's own screen at each start.
 	StartGUI bool `json:"startGui,omitempty"`
 

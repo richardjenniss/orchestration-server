@@ -28,6 +28,8 @@ type linuxPC struct {
 	dir string
 	net *netrate.Reader
 
+	sourcesAt time.Time // when apt read its sources. Only the running job uses it
+
 	mu         sync.Mutex
 	idle, busy uint64 // of the last measurement
 }
@@ -97,7 +99,7 @@ func (l *linuxPC) status() proto.WinStatus {
 	st.MemUsed = st.MemTotal - min(st.MemTotal, mem["MemAvailable"])
 	st.NICs = l.net.Read()
 	_, err := os.Stat("/run/reboot-required")
-	st.RestartNeeded = err == nil
+	st.RestartNeeded = err == nil || newKernel("/boot", readTrim("/proc/sys/kernel/osrelease"), time.Now().Add(-time.Duration(st.UptimeSec)*time.Second))
 	return st
 }
 
@@ -166,7 +168,7 @@ func (l *linuxPC) power(restart bool, delay time.Duration, why string) error {
 	return nil
 }
 
-// The server asks Linux only for commands, so the rest of machine has no use here.
+// The rest of machine is for Windows. Packages and updates are in apt_linux.go.
 func (l *linuxPC) build() int { return 0 }
 func (l *linuxPC) runLine(context.Context, func(string), string, string) (int, error) {
 	return 0, errors.New("this agent can't install files")

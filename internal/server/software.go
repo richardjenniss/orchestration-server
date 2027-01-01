@@ -138,9 +138,13 @@ func (s *Software) validate() error {
 			}
 		}
 	}
-	names = map[string]bool{}
-	for i := range s.Commands {
-		c := &s.Commands[i]
+	return checkCommands(s.Commands)
+}
+
+func checkCommands(l []SavedCommand) (err error) {
+	names, ids := map[string]bool{}, map[string]bool{}
+	for i := range l {
+		c := &l[i]
 		if c.Name, err = title("the command", c.Name); err != nil {
 			return err
 		}
@@ -224,7 +228,7 @@ func (s *Software) view() Software {
 
 type winRequest struct {
 	Clients  []int                   `json:"clients"`
-	Linux    bool                    `json:"linux"` // the clients run Linux: only commands
+	Linux    bool                    `json:"linux"` // the clients run Linux
 	Kind     string                  `json:"kind"`
 	List     string                  `json:"list"`     // software: a package list
 	Packages []string                `json:"packages"` // or these
@@ -342,6 +346,9 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 				return err
 			}
 			for _, a := range st.Answers {
+				if a.Draft {
+					continue
+				}
 				if id := a.Options.Software; id != "" && in.list(id) == nil {
 					return fmt.Errorf("the answer file %q installs this package list", a.Name)
 				}
@@ -379,9 +386,10 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		name, j, err := in.job(s.store.Get().Software)
-		if err == nil && in.Linux && j.Kind != proto.WinCommand {
-			err = errors.New("only commands can run on Linux")
+		st := s.store.Get()
+		name, j, err := in.job(st.Software)
+		if in.Linux {
+			name, j, err = in.linuxJob(st.LinuxSoftware)
 		}
 		if err == nil {
 			err = s.queueJobs(in.Clients, name, j, in.Linux)
@@ -437,6 +445,9 @@ func restoreWindows(in *State) {
 
 func checkWindows(in *State) error {
 	bad := errors.New("its list of Windows PCs is damaged")
+	if err := errors.Join(in.checkLinuxProfiles(), checkLinuxSoftware(in.LinuxSoftware)); err != nil {
+		return err
+	}
 	if in.WinKey != "" && !tokenRE.MatchString(in.WinKey) {
 		return bad
 	}

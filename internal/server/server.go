@@ -87,6 +87,7 @@ type Server struct {
 	glpi glpiState
 
 	visits     holds
+	stopping   holds // canceled installations whose VM is being stopped
 	sched      scheduler
 	clam       definitions
 	lvfs       lvfs
@@ -392,6 +393,7 @@ func (s *Server) plainHandler() http.Handler {
 	}
 	mux.HandleFunc("GET /iso/{token}/{storage}/{path...}", s.storage.serveISO(func() []byte { return s.store.Get().Secret }))
 	mux.HandleFunc("GET /start/{token}/{id}", s.handleStart)
+	mux.HandleFunc("GET /linux/agent/{key}/"+proto.LinuxAgentFile, s.handleLinuxSetup)
 	mux.HandleFunc("GET /linux/{token}/boot", s.handleLinuxBoot)
 	mux.HandleFunc("GET /linux/{token}/{file}", s.handleLinuxFile)
 	mux.HandleFunc("POST /windows/{token}/ready", s.handleWindowsReady)

@@ -69,6 +69,10 @@ func Installer(step string) error {
 	return fmt.Errorf("unknown step %q", step)
 }
 
+// errCanceled means that the server does not want this installation any more:
+// it was canceled, or another one took its place.
+var errCanceled = errors.New("the installation was canceled on the server")
+
 func report(c *proto.LinuxSetup, h *http.Client, r proto.LinuxReport) error {
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -88,6 +92,9 @@ func report(c *proto.LinuxSetup, h *http.Client, r proto.LinuxReport) error {
 	}
 	defer res.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(res.Body, 1<<16))
+	if res.StatusCode == http.StatusGone || res.StatusCode == http.StatusForbidden {
+		return errCanceled
+	}
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("the server answered %s", res.Status)
 	}
@@ -98,8 +105,8 @@ func report(c *proto.LinuxSetup, h *http.Client, r proto.LinuxReport) error {
 func insist(c *proto.LinuxSetup, h *http.Client, r proto.LinuxReport, tries int) error {
 	var err error
 	for range tries {
-		if err = report(c, h, r); err == nil {
-			return nil
+		if err = report(c, h, r); err == nil || err == errCanceled {
+			return err
 		}
 		log.Print("report: ", err)
 		time.Sleep(5 * time.Second)
@@ -227,20 +234,28 @@ func watch(c *proto.LinuxSetup) error {
 		}
 		if p.Failed != "" {
 			log.Print(p.Failed)
-			insist(c, h, proto.LinuxReport{State: proto.InstallFailed, Error: p.Failed, Log: strings.Join(last, "\n")}, 12)
-			// The boot file leads to the hypervisor again, so the server can reach the client.
-			time.Sleep(20 * time.Second)
-			syscall.Sync()
-			return syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
+			if insist(c, h, proto.LinuxReport{State: proto.InstallFailed, Error: p.Failed, Log: strings.Join(last, "\n")}, 12) != errCanceled {
+				time.Sleep(20 * time.Second)
+			}
+			return restart()
 		}
 		r := proto.LinuxReport{State: proto.InstallRunning, Step: p.Step, Percent: p.Percent}
-		if r != sent || time.Since(told) > 20*time.Second {
+		if r != sent || time.Since(told) > 5*time.Second { // the answer may be that it was canceled
 			if err := report(c, h, r); err == nil {
 				sent, told = r, time.Now()
+			} else if err == errCanceled {
+				log.Print(err)
+				return restart()
 			}
 		}
 		time.Sleep(3 * time.Second)
 	}
+}
+
+// restart leads to the hypervisor again, so that the server can reach the client.
+func restart() error {
+	syscall.Sync()
+	return syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
 }
 
 // ---- the drive ----

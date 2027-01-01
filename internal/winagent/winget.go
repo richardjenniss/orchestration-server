@@ -69,6 +69,13 @@ const onlyForUser = "This package only installs for the person who uses it, not 
 //go:embed winget.ps1
 var getWinget string
 
+// packager is a machine with its own way to install packages and updates
+// instead of winget and Windows Update.
+type packager interface {
+	installPackage(ctx context.Context, p proto.WinPackage) (detail, output string, err error)
+	updates(ctx context.Context, r *jobRunner, o proto.WinUpdateOptions) error
+}
+
 func (r *jobRunner) software(ctx context.Context, j proto.WinJob) error {
 	renewed := false
 	renew := func() error {
@@ -118,6 +125,8 @@ func (r *jobRunner) software(ctx context.Context, j proto.WinJob) error {
 			var again bool
 			detail, out, again, err = r.installFiles(ctx, p, fmt.Sprintf("%s (%d of %d)", p.Name, i+1, len(j.Packages)))
 			restart = restart || again
+		} else if m, ok := r.m.(packager); ok {
+			detail, out, err = m.installPackage(ctx, p)
 		} else if err = missing(); err == nil {
 			detail, out, code, err = r.install(ctx, p)
 			if tooOld(code) && !renewed && ctx.Err() == nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path"
@@ -32,17 +33,14 @@ import (
 type LinuxInstall struct {
 	System   string       `json:"system"` // of linuxSystems
 	ISO      proto.ISORef `json:"iso"`
+	Profile  string       `json:"profile,omitempty"` // that the choices came from
 	Hostname string       `json:"hostname"`
-	User     string       `json:"user"`
-	Agent    bool         `json:"agent"`
+	Address  string       `json:"address,omitempty"` // fixed, or empty for DHCP
+	LinuxChoices
 
 	// The drive as it was confirmed.
 	Bytes  uint64 `json:"bytes"`
 	Serial string `json:"serial"`
-
-	// Only kept until the installation has ended.
-	PasswordHash string `json:"passwordHash,omitempty"`
-	GrubPassword string `json:"grubPassword,omitempty"`
 
 	Log   string `json:"log,omitempty"`   // the installer's last lines, after a failure
 	Tries int    `json:"tries,omitempty"` // starts of the client that did not reach the installer
@@ -75,7 +73,7 @@ func (s *Server) shownDeploy(id int, d *Deploy) *Deploy {
 		return nil
 	}
 	x := *d
-	x.Token, x.Server = "", nil
+	x.Token, x.Server, x.Before = "", nil, nil
 	if d.Linux != nil {
 		l := *d.Linux
 		l.forget()
@@ -120,34 +118,27 @@ func (p *linuxProgress) get(id int, deploy string) *linuxRun {
 const (
 	minLinuxDrive  = 20e9       // as the installer's own description asks for
 	minLinuxMemory = 2800 << 20 // the disc is in memory twice for a moment
-	// The installer reports every 20 seconds.
+	// The installer reports every few seconds.
 	linuxLost = 15 * time.Minute
 )
 
 type linuxRequest struct {
-	System       string       `json:"system"`
-	ISO          proto.ISORef `json:"iso"`
-	Disk         string       `json:"disk"`
-	Bytes        uint64       `json:"bytes"` // of the drive, as the administrator confirmed it
-	Hostname     string       `json:"hostname"`
-	User         string       `json:"user"`
-	Password     string       `json:"password"`
-	GrubPassword string       `json:"grubPassword"`
-	Agent        bool         `json:"agent"`
+	System   string       `json:"system"`
+	ISO      proto.ISORef `json:"iso"`
+	Disk     string       `json:"disk"`
+	Bytes    uint64       `json:"bytes"` // of the drive, as the administrator confirmed it
+	Hostname string       `json:"hostname"`
+	Address  string       `json:"address"`
+	Profile  string       `json:"profile"` // instead of the choices below
+	linuxChoicesInput
 }
 
 func (r *linuxRequest) check() error {
 	r.Hostname = strings.ToLower(strings.TrimSpace(r.Hostname))
-	r.User = strings.TrimSpace(r.User)
 	if linuxSystemByID(r.System) == nil {
 		return errors.New("choose the Linux to install")
 	}
-	for _, err := range []error{debinst.CheckHostname(r.Hostname), debinst.CheckUser(r.User), debinst.CheckPassword(r.Password), debinst.CheckGrubPassword(r.GrubPassword)} {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return debinst.CheckHostname(r.Hostname)
 }
 
 // linuxDrive finds the drive of a request and says why it can't be used.
@@ -215,10 +206,13 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 		refuse(err)
 		return
 	}
-	hash, err := hashPassword(in.Password)
-	if err != nil {
-		refuse(err)
-		return
+	var choices *LinuxChoices
+	if in.Profile == "" {
+		var err error
+		if choices, err = in.choices(nil); err != nil {
+			refuse(err)
+			return
+		}
 	}
 	if !s.save(w, func(st *State) error {
 		c := st.client(id)
@@ -236,12 +230,25 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		sys := linuxSystemByID(in.System)
+		if in.Profile != "" {
+			p := st.linuxProfile(in.Profile)
+			if p == nil {
+				return errors.New("this profile was removed. Choose another")
+			}
+			if p.System != sys.ID {
+				return errors.New("this profile is for another Linux")
+			}
+			choices = &p.LinuxChoices
+		}
+		if in.Address, err = st.fixedAddress(c, choices.Fixed, in.Address); err != nil {
+			return err
+		}
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Name: sys.Name, Edition: sys.Short, Disk: d.Path,
 			DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
-			Linux: &LinuxInstall{System: sys.ID, ISO: in.ISO, Hostname: in.Hostname, User: in.User, Agent: in.Agent,
-				Bytes: d.SizeBytes, Serial: d.Serial, PasswordHash: hash, GrubPassword: in.GrubPassword}}
-		c.Windows = nil
-		if in.Agent {
+			Linux: &LinuxInstall{System: sys.ID, ISO: in.ISO, Profile: in.Profile, Hostname: in.Hostname, Address: in.Address, LinuxChoices: *choices,
+				Bytes: d.SizeBytes, Serial: d.Serial}}
+		c.Deploy.Before, c.Windows = c.Windows, nil
+		if choices.Agent {
 			c.Windows = &WinPC{Token: randomHex(16), Linux: true}
 		}
 		c.Deploy.stage(DeployWaiting)
@@ -411,12 +418,22 @@ func (s *Server) linuxAnswers(st *State, c *Client, dir string) ([]debinst.Entry
 		a := s.winConfig(st, c.Windows.Token)
 		setup.Agent = &a
 	}
-	dns := c.DNS.Servers
+	dns := l.DNS
+	if len(dns) == 0 {
+		dns = c.DNS.Servers
+	}
 	if len(dns) == 0 {
 		dns = st.Settings.nameServers()
 	}
-	return debinst.Answers(string(disc), &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, DNS: dns, User: l.User,
-		PasswordHash: l.PasswordHash, GrubPassword: l.GrubPassword}, setup, program)
+	o := &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, DNS: dns, User: l.User, PasswordHash: l.PasswordHash, GrubPassword: l.GrubPassword}
+	if l.Address != "" {
+		p, err := netip.ParsePrefix(st.Settings.Address)
+		if err != nil {
+			return nil, err
+		}
+		o.Address, o.Gateway = fmt.Sprintf("%s/%d", l.Address, p.Bits()), st.Settings.Router
+	}
+	return debinst.Answers(string(disc), o, setup, program)
 }
 
 // handleLinuxReport is called by our program in the installer.
@@ -432,6 +449,10 @@ func (s *Server) handleLinuxReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := c.Deploy
+	if d.Stage == DeployCanceled {
+		http.Error(w, "this installation was canceled", http.StatusGone) // the installer stops and restarts the client
+		return
+	}
 	if d.Stage != DeployInstalling {
 		w.WriteHeader(http.StatusNoContent) // it asks again when it did not get the answer
 		return
@@ -560,21 +581,8 @@ func mountISO(iso, dir string) error {
 }
 
 func (s *Server) linuxRoutes(mux *http.ServeMux) {
-	ok := map[string]bool{"ok": true}
+	s.linuxProfileRoutes(mux)
+	s.linuxPCRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/linux", s.handleLinux)
-	mux.HandleFunc("DELETE /api/clients/{id}/linux", func(w http.ResponseWriter, r *http.Request) {
-		id, found := s.pathClient(w, r)
-		if found && s.save(w, func(st *State) error {
-			c := st.client(id)
-			if c == nil || !c.Deploy.linux() || c.Deploy.Stage != DeployWaiting {
-				return errors.New("no installation is waiting")
-			}
-			c.Deploy.fail(errors.New("canceled before it started. Nothing was erased"))
-			return nil
-		}) {
-			s.events.add(id, "Linux installation canceled", nil)
-			writeJSON(w, ok)
-		}
-	})
 	s.linuxISORoutes(mux)
 }
