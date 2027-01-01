@@ -582,6 +582,14 @@ func (r *rdpManager) session(ctx context.Context, c *proto.RDP, step func(string
 		return rdpResult{err: err}
 	}
 
+	select { // a container or a VM may just be leaving the monitor
+	case monitorFree <- struct{}{}:
+		defer func() { <-monitorFree }()
+	case <-ctx.Done():
+		return fail(context.Cause(ctx))
+	case <-time.After(20 * time.Second):
+		return fail(errors.New("something else is on the monitor"))
+	}
 	display, stopX, err := r.startX(ctx, graphics(ctx, c.Display.Simple))
 	if err != nil {
 		return rdpResult{err: err}

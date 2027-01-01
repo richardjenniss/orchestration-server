@@ -110,6 +110,31 @@ func TestFront(t *testing.T) {
 	}
 }
 
+func TestSignInHidesContainers(t *testing.T) {
+	m := newCTManager(newVMManager(t.TempDir(), "", ""), "")
+	mon := &monitor{}
+	m.tty, m.signing, m.hold, mon.arrange = "/dev/null", mon.signing, mon.signing, m.arrange
+	m.list["a"] = &container{in: proto.StartCT{ID: "a"}, state: proto.CTRunning}
+	monitorFree <- struct{}{} // so that nothing touches a real monitor
+	m.arrange()
+	if !m.onScreen() {
+		t.Error("a container is not on the monitor")
+	}
+	mon.setSign(newSignIn(proto.RDP{}))
+	if m.onScreen() || m.choose("a") == nil {
+		t.Error("a container takes the monitor from a remote desktop")
+	}
+	mon.setSign(nil)
+	if !m.onScreen() {
+		t.Error("the container does not come back")
+	}
+	m.mu.Lock()
+	m.hide()
+	m.mu.Unlock()
+	time.Sleep(20 * time.Millisecond)
+	<-monitorFree
+}
+
 func TestLXCError(t *testing.T) {
 	log := "lxc-start ca1b2c3d4 20270101120000.123 ERROR    conf - conf.c:lxc_mount_rootfs:1223 - Permission denied - Failed\nlxc-start x y ERROR z - a.c:f:1 - later"
 	if s := lxcError(log, io.EOF); s != "Permission denied - Failed" {
