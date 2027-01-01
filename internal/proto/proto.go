@@ -400,6 +400,8 @@ type Status struct {
 	Install *InstallStatus `json:"install,omitempty"` // the last installation since the client started
 	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
 	SAN     *SANStatus     `json:"san,omitempty"`
+
+	Containers []CTStatus `json:"containers,omitempty"`
 }
 
 // Kinds of jobs. A client does one at a time, and never while its VM runs.

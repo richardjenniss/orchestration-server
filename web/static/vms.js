@@ -9,7 +9,7 @@ const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '
 const nice = s => s.replace('x', ' x ');
 
 // screenSlider has one stop for each size.
-function screenSlider(value) {
+export function screenSlider(value) {
   const at = h('output', { class: 'size' }), i = h('input', { type: 'range', min: 0, max: screenSizes.length - 1, step: 1, 'aria-label': 'Screen size', value: Math.max(0, screenSizes.indexOf(value)) });
   const show = () => { at.textContent = nice(screenSizes[i.value]); i.setAttribute('aria-valuetext', at.textContent); };
   i.addEventListener('input', show); show();
@@ -46,7 +46,7 @@ export function vmFields(v, o) {
 
 // ---- the VMs of one client ----
 
-const diskBox = files => files ? check('Also delete its disk files on the storages and its copies of root images. This can\'t be undone.', false) : null;
+export const diskBox = files => files ? check('Also delete its disk files on the storages and its copies of root images. This can\'t be undone.', false) : null;
 const hasFiles = v => v.disks.some(d => (d.kind === 'file' || d.kind === 'clone') && !d.cdrom);
 
 export function addVM(c, refresh, done) {
@@ -76,7 +76,7 @@ export async function deleteVM(c, v, refresh, done) {
 
 // ---- VM profiles ----
 
-const adapters = [['boot', 'The client network'], ['other', 'Another adapter, if the client has one']];
+export const adapters = [['boot', 'The client network'], ['other', 'Another adapter, if the client has one']];
 const fresh = { cores: 4, memoryMb: 4096, firmware: 'uefi', screen: '1280x800', localTime: false, autoStart: false, disks: [{ id: 'cd0', cdrom: true }], nics: [{ adapter: 'boot', model: 'e1000e' }] };
 
 // profileFrom makes a VM of a client fit for others. Its own drives stay out.

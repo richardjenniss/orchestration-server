@@ -68,20 +68,21 @@ function discDialog(s, c, title) {
 }
 
 // addDrive asks for a new hard disk and resolves to it, or to null.
-// fileName suggests the name of the new disk number n.
-function addDrive(s, c, used, fileName) {
+// fileName suggests the name of the new disk number n. For a container, ct is
+// true: it can't have a whole drive.
+export function addDrive(s, c, used, fileName, ct) {
   return new Promise(resolve => {
     let out = null;
     const inv = c?.inventory, parts = localParts(inv), places = s.storages.filter(t => t.live.online && t.use !== 'backups');
     const drives = (inv?.disks || []).filter(d => !d.bootDrive && !used.some(x => x.kind === 'drive' && x.path === d.path));
-    const opts = [drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection'], readyImages(s).length && ['clone', 'Own copy of a root image']].filter(Boolean);
+    const opts = [!ct && drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection'], !ct && readyImages(s).length && ['clone', 'Own copy of a root image']].filter(Boolean);
     const where = select(opts.find(o => o[0] === 'file')?.[0] || opts[0]?.[0], opts);
     const drive = select('', drives.map(d => [d.path, `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]));
     const place = select('', places.map(t => [t.id, `${t.name} (${bytes(t.live.free)} free)`])), part = select('', parts);
     const mode = select('new', [['new', 'Make a new disk'], ['old', 'Use a file that exists']]);
     let n = 0;
     const nameFor = () => { while (used.some(x => x.file?.includes(`disk${n}.`))) n++; return fileName(n); };
-    const name = text(nameFor(), { maxlength: 200 }), format = select('qcow2', formats), size = number(64, { min: 1, max: 65536, step: 'any' });
+    const name = text(nameFor(), { maxlength: 200 }), format = select('qcow2', formats), size = number(ct ? 16 : 64, { min: 1, max: 65536, step: 'any' });
     const have = h('span', { class: 'muted' }, 'None chosen'), conn = select('', s.connections.map(x => [x.id, x.name]));
     let file = null;
     const choose = button('Choose file', async () => {
@@ -95,7 +96,7 @@ function addDrive(s, c, used, fileName) {
     const rows = {
       drive: field('Drive', drive, 'The VM gets the whole physical drive and can change or erase everything on it.'),
       place: field('Storage', place, 'For a drive in the server, the ext4 format is the best choice.'), part: field('Drive', part), mode: field('Disk', mode),
-      name: field('File name', name, 'With {id} in the name, a VM that several clients use gets a disk of its own for each of them. It is made at the first start.'), format: field('Format', format), size: field('Size in GB', size, 'It can\'t be larger than what the storage can hold in the end.'),
+      name: field('File name', name, `With {id} in the name, a ${ct ? 'container' : 'VM'} that several clients use gets a disk of its own for each of them. It is made at the first start.`), format: field('Format', format), size: field('Size in GB', size, 'It can\'t be larger than what the storage can hold in the end.'),
       old: field('File', h('div', { class: 'line' }, have, choose)), conn: field('Connection', conn, 'Saved on the server\'s Storage page. The disk itself is made on the NAS or SAN.'), clone: h('div', {}, clone.els),
     };
     const sync = () => {
@@ -106,7 +107,7 @@ function addDrive(s, c, used, fileName) {
     };
     where.addEventListener('change', () => { file = null; have.textContent = 'None chosen'; have.className = 'muted'; sync(); });
     mode.addEventListener('change', sync); sync();
-    const d = modal('Add drive', opts.length ? form([field('Where', where), ...Object.values(rows), field('Connected as', bus)], async () => {
+    const d = modal(ct ? 'Choose a disk' : 'Add drive', opts.length ? form([field('Where', where), ...Object.values(rows), ct ? null : field('Connected as', bus)], async () => {
       const k = where.value, base = { kind: k, bus: bus.value };
       if (k === 'drive') out = { ...base, path: drive.value };
       else if (k === 'clone') out = { ...base, ...clone.get() };
@@ -120,7 +121,7 @@ function addDrive(s, c, used, fileName) {
         out = { ...base, ...at, file: p, format: format.value, ...(later ? { bytes: b } : {}) };
       }
       d.close();
-    }, 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, (c ? 'This client has no drive that can be used, and no' : 'No') + ' storage or connection is set up. Add one under Server, Storage.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+    }, ct ? 'Use this disk' : 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, (c ? 'This client has no drive that can be used, and no' : 'No') + ' storage or connection is set up. Add one under Server, Storage.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
     d.addEventListener('close', () => resolve(out));
   });
 }
@@ -181,9 +182,9 @@ export function storageIdentity(c, refresh) {
 }
 
 // reserved tells about disks that stay reserved for a client that is gone.
-export const reserved = (c, refresh) => c.online || !c.uses.length ? null : h('div', { class: 'note' }, h('span', {}, `This client was not shut down properly, or its connection is lost. ${c.uses.map(u => u.label).join(', ')} ${c.uses.length > 1 ? 'stay' : 'stays'} reserved for its VM until it is back.`),
+export const reserved = (c, refresh) => c.online || !c.uses.length ? null : h('div', { class: 'note' }, h('span', {}, `This client was not shut down properly, or its connection is lost. ${c.uses.map(u => u.label).join(', ')} ${c.uses.length > 1 ? 'stay' : 'stays'} reserved for it until it is back.`),
   button('Release', async () => {
-    if (!await confirmBox('Release the disks', 'Do this only when the client is turned off. If its VM still runs and another one uses the same disk, the data on it is destroyed.', 'Release', true)) return;
+    if (!await confirmBox('Release the disks', 'Do this only when the client is turned off. If its VM or container still runs and another one uses the same disk, the data on it is destroyed.', 'Release', true)) return;
     try { await api('DELETE', `/clients/${c.id}/disk-use`); } catch (e) { toast(e.message, true); }
     refresh();
   }));

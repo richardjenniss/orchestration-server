@@ -12,7 +12,8 @@ import (
 )
 
 func TestScreenPicture(t *testing.T) {
-	a := &Agent{vm: &vmManager{dir: t.TempDir()}}
+	vm := &vmManager{dir: t.TempDir()}
+	a := &Agent{vm: vm, ct: newCTManager(vm, "")}
 	ask := func() (*proto.ScreenPicture, error) {
 		b, err := a.screenPicture(json.RawMessage(`{"width":320}`))
 		if err != nil {

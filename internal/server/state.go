@@ -73,9 +73,11 @@ type State struct {
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
 	Printers    []*Printer    `json:"printers,omitempty"`    // USB printers that everybody can use
 
-	Pools  []*Pool      `json:"pools,omitempty"`  // thin storages
-	Images []*RootImage `json:"images,omitempty"` // root images
-	Copies []*DiskCopy  `json:"copies,omitempty"` // and the clients' copies of them
+	Templates  []*Template  `json:"templates,omitempty"`  // for Linux containers
+	CTProfiles []*CTProfile `json:"ctProfiles,omitempty"` // containers that many clients can have
+	Pools      []*Pool      `json:"pools,omitempty"`      // thin storages
+	Images     []*RootImage `json:"images,omitempty"`     // root images
+	Copies     []*DiskCopy  `json:"copies,omitempty"`     // and the clients' copies of them
 	// NewClients is the VM profile that every new client gets and starts.
 	NewClients string `json:"newClients,omitempty"`
 }
@@ -120,7 +122,8 @@ type Client struct {
 	NVRAM         []byte           `json:"nvram,omitempty"`
 	VMName        string           `json:"vmName,omitempty"`
 	MoreVMs       []*ClientVM      `json:"moreVms,omitempty"` // besides VM, see profiles.go
-	Menu          LocalMenu        `json:"menu"`              // on its own monitor
+	Containers    []*ClientCT      `json:"containers,omitempty"`
+	Menu          LocalMenu        `json:"menu"` // on its own monitor
 	Deploy        *Deploy          `json:"deploy,omitempty"`
 	Test          *JobRecord       `json:"test,omitempty"`        // the last hardware test
 	Backup        *JobRecord       `json:"backup,omitempty"`      // the last drive backup
@@ -138,7 +141,7 @@ type Client struct {
 	LastStart     *LastStart       `json:"lastStart,omitempty"`
 	SAN           *SAN             `json:"san,omitempty"`
 	StorageKey    string           `json:"storageKey"`          // what {id} stands for, see connections.go
-	Uses          []DiskUse        `json:"uses,omitempty"`      // the disks that its running VM writes to
+	Uses          []DiskUse        `json:"uses,omitempty"`      // the disks of its running VM and containers
 	MadeDisks     []string         `json:"madeDisks,omitempty"` // disk files that were made for it, see made
 	MainDrive     string           `json:"mainDrive,omitempty"` // the boot choice for its own system, empty to find it
 }

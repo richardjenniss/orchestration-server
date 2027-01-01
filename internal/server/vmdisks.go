@@ -22,7 +22,7 @@ import (
 // The disks of the VMs: what they may be, how a client reaches them, and that
 // only one client writes to one at a time.
 
-// DiskUse is a disk that the running VM of a client writes to. It is saved
+// DiskUse is a disk that a running VM or container of a client writes to. It is saved
 // before the VM starts, so that nobody else gets the disk, also after a restart
 // of this server.
 type DiskUse struct {
@@ -30,7 +30,7 @@ type DiskUse struct {
 	Label   string `json:"label"`
 	Storage string `json:"storage,omitempty"`
 	File    string `json:"file,omitempty"`
-	VM      string `json:"vm,omitempty"`  // its UUID
+	VM      string `json:"vm,omitempty"`  // its UUID, or ctOwner of a container
 	Via     string `json:"via,omitempty"` // how the client writes to a storage of this server: nfs or smb
 	// A volume of a thin storage of this server. Via is iscsi or nvme then.
 	Pool     string `json:"pool,omitempty"`
@@ -57,7 +57,7 @@ func (c *Client) usesDisk(f func(*proto.VMDisk) bool) bool {
 			}
 		}
 	}
-	return false
+	return slices.ContainsFunc(c.Containers, func(x *ClientCT) bool { return f(&x.Config.Disk) })
 }
 
 // usesFile tells that a VM of this client has a file of a storage, or with p
@@ -345,26 +345,32 @@ func (c *Client) made(place, file string) bool {
 	return slices.Contains(c.MadeDisks, place+"|"+file)
 }
 
-// diskFree tells who else writes to a disk.
-func (s *State) diskFree(client int, key string) error {
+// diskFree tells who else writes to a disk. owner is the VM or container that wants it.
+func (s *State) diskFree(client int, owner, key string) error {
 	for _, c := range s.Clients {
-		if c.ID == client {
-			continue
-		}
 		for _, u := range c.Uses {
-			if u.Key == key {
-				return fmt.Errorf("%s is in use by the VM of %s", u.Label, c.Name)
+			if u.Key != key || u.ReadOnly || c.ID == client && sameOwner(u.VM, owner) {
+				continue
 			}
+			if isCTOwner(u.VM) {
+				return fmt.Errorf("%s is in use by a container of %s", u.Label, c.Name)
+			}
+			return fmt.Errorf("%s is in use by the VM of %s", u.Label, c.Name)
 		}
 	}
 	return nil
 }
 
+// sameOwner compares who uses disks. A client has one VM at a time, so whatever
+// an earlier one had is free again.
+func sameOwner(a, b string) bool { return a == b || !isCTOwner(a) && !isCTOwner(b) }
+
 // reserve makes sure that nobody else writes to these disks, and opens the
-// storages for the client. releaseDisks undoes it. vm is the UUID of the VM.
-func (s *Server) reserve(id int, vm string, plans []*diskPlan) error {
+// storages for the client. releaseUses undoes it. owner is the UUID of the VM
+// or ctOwner of a container, more is what else it needs meanwhile.
+func (s *Server) reserve(id int, owner string, plans []*diskPlan, more ...DiskUse) error {
 	st := s.store.Get()
-	uses := []DiskUse{}
+	uses := slices.Clone(more)
 	for _, p := range plans {
 		if p.use == nil {
 			continue
@@ -375,14 +381,14 @@ func (s *Server) reserve(id int, vm string, plans []*diskPlan) error {
 			}
 		}
 		if slices.ContainsFunc(uses, func(u DiskUse) bool { return u.Key == p.use.Key }) {
-			return fmt.Errorf("two drives of the VM are the same disk: %s", p.use.Label)
+			return fmt.Errorf("two drives are the same disk: %s", p.use.Label)
 		}
-		p.use.VM = vm
+		p.use.VM = owner
 		uses = append(uses, *p.use)
 	}
 	if err := s.store.Update(func(st *State) error {
 		for _, u := range uses {
-			if err := st.diskFree(id, u.Key); err != nil {
+			if err := st.diskFree(id, owner, u.Key); err != nil {
 				return err
 			}
 		}
@@ -390,13 +396,13 @@ func (s *Server) reserve(id int, vm string, plans []*diskPlan) error {
 		if c == nil {
 			return errors.New("no such client")
 		}
-		c.Uses = uses
+		c.Uses = append(slices.DeleteFunc(c.Uses, func(u DiskUse) bool { return sameOwner(u.VM, owner) }), uses...)
 		return nil
 	}); err != nil {
 		return err
 	}
 	if err := s.syncVMShares(); err != nil {
-		s.releaseDisks(id)
+		s.releaseUses(id, owner)
 		return err
 	}
 	return nil
@@ -404,7 +410,7 @@ func (s *Server) reserve(id int, vm string, plans []*diskPlan) error {
 
 // openDisks reserves the disks of a VM, makes files that are missing, and
 // returns what the client needs to open them.
-func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig) (map[string]*proto.DiskSource, error) {
+func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig, more ...DiskUse) (map[string]*proto.DiskSource, error) {
 	st := s.store.Get()
 	c := st.client(id)
 	if c == nil {
@@ -418,7 +424,7 @@ func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig) (map[string]*
 		}
 		plans = append(plans, p)
 	}
-	err := s.reserve(id, cfg.UUID, plans)
+	err := s.reserve(id, cfg.UUID, plans, more...)
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +454,7 @@ func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig) (map[string]*
 		out[p.disk.ID] = p.source
 	}
 	if err != nil {
-		s.releaseDisks(id)
+		s.releaseUses(id, cfg.UUID)
 		return nil, err
 	}
 	if len(made) > 0 {
@@ -458,7 +464,7 @@ func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig) (map[string]*
 			}
 			return nil
 		}); err != nil {
-			s.releaseDisks(id)
+			s.releaseUses(id, cfg.UUID)
 			return nil, err
 		}
 	}
@@ -466,13 +472,25 @@ func (s *Server) openDisks(id int, vm string, cfg *proto.VMConfig) (map[string]*
 }
 
 // releaseDisks is called when the VM of a client has ended.
-func (s *Server) releaseDisks(id int) {
-	if c := s.store.Get().client(id); c == nil || len(c.Uses) == 0 {
+func (s *Server) releaseDisks(id int) { s.releaseUses(id, "") }
+
+// releaseAll is for a client that has started anew or is gone.
+func (s *Server) releaseAll(id int) {
+	s.release(id, func(DiskUse) bool { return true })
+}
+
+// releaseUses gives back what the VM or one container of a client had.
+func (s *Server) releaseUses(id int, owner string) {
+	s.release(id, func(u DiskUse) bool { return sameOwner(u.VM, owner) })
+}
+
+func (s *Server) release(id int, which func(DiskUse) bool) {
+	if c := s.store.Get().client(id); c == nil || !slices.ContainsFunc(c.Uses, which) {
 		return
 	}
 	s.store.Update(func(st *State) error {
 		if c := st.client(id); c != nil {
-			c.Uses = nil
+			c.Uses = slices.DeleteFunc(c.Uses, which)
 		}
 		return nil
 	})
@@ -513,6 +531,7 @@ func (s *Server) isStarting(id int) bool {
 
 // vmReport releases the disks when a client says that no VM runs.
 func (s *Server) vmReport(id int, st *proto.Status) {
+	s.ctReport(id, st)
 	if st.VM.State == proto.VMStopped && !s.isStarting(id) {
 		if c := s.store.Get().client(id); c != nil && (c.usesVMDisk() || c.copying()) {
 			return
@@ -537,11 +556,15 @@ func (s *Server) syncVMShares() error {
 			}
 			switch u.Via {
 			case viaNFS:
+				if u.ReadOnly { // everybody may read it anyway
+					continue
+				}
 				if !slices.Contains(nfs[u.Storage], c.LastIP) {
 					nfs[u.Storage] = append(nfs[u.Storage], c.LastIP)
 				}
 			case viaSMB:
-				smb[shareKey{c.ID, u.Storage}] = shareUse{u.Storage, true}
+				k := shareKey{c.ID, u.Storage}
+				smb[k] = shareUse{u.Storage, !u.ReadOnly || smb[k].write}
 			}
 		}
 	}
@@ -792,7 +815,7 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 				return errors.New("no such client")
 			}
 			if len(c.Uses) > 0 {
-				return errors.New("the VM of this client is running. Shut it down first")
+				return errors.New("a VM or container of this client is running. Shut it down first")
 			}
 			if c.StorageKey = in.Key; in.Key == "" {
 				c.setStorageKey()
@@ -811,10 +834,10 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			return
 		}
 		if s.hub.get(id) != nil {
-			fail(w, errors.New("this client is connected. Stop its VM instead"))
+			fail(w, errors.New("this client is connected. Stop its VM or container instead"))
 			return
 		}
-		s.releaseDisks(id)
+		s.releaseAll(id)
 		s.events.add(id, "Disks released", nil)
 		writeJSON(w, ok)
 	})

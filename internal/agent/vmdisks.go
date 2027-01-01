@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,6 +96,16 @@ func (v *vmManager) mount(ctx context.Context, s *proto.DiskSource, write bool) 
 		return dir, nil
 	}
 	if s.Device != "" {
+		// The VM and several containers can have files on the same drive.
+		if old := ownMount(s.Device); old != "" {
+			if write && !mountedWritable(old) {
+				return "", errors.New("the drive is in use on this client, only for reading")
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return "", err
+			}
+			return dir, run(ctx, "mount", "--bind", old, dir)
+		}
 		if err := checkFree(s.Device); err != nil {
 			return "", err
 		}
@@ -112,7 +123,11 @@ func (v *vmManager) mount(ctx context.Context, s *proto.DiskSource, write bool) 
 	nfsIdentity(v.identity)
 	mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	cmd, done, err := proto.MountDisks(mctx, *s.Share, dir, mode)
+	mount := proto.MountDisks
+	if v.containers {
+		mount = proto.MountContainers
+	}
+	cmd, done, err := mount(mctx, *s.Share, dir, mode)
 	if err != nil {
 		return "", err
 	}
@@ -125,6 +140,21 @@ func (v *vmManager) mount(ctx context.Context, s *proto.DiskSource, write bool) 
 		return "", fmt.Errorf("the client could not open the share on %s: %s", s.Share.Server, strings.TrimSpace(string(out)))
 	}
 	return dir, nil
+}
+
+// ownMount tells where the VM or a container of this client has mounted a file system.
+func ownMount(device string) string {
+	real, err := filepath.EvalSymlinks(device)
+	if err != nil {
+		return ""
+	}
+	out, _ := exec.Command("findmnt", "-n", "-r", "-o", "TARGET", "--source", real).Output()
+	for _, d := range strings.Fields(string(out)) {
+		if filepath.Base(filepath.Dir(d)) == "mnt" && strings.HasPrefix(d, "/run/orch") {
+			return d
+		}
+	}
+	return ""
 }
 
 func mountedWritable(dir string) bool {
@@ -348,6 +378,9 @@ func (v *vmManager) openSAN(ctx context.Context, id string, s *proto.SANDisk) (o
 		if err != nil {
 			return nil, nil, err
 		}
+		if err := os.WriteFile(v.file("nvme-"+id), []byte(s.Target), 0o600); err != nil {
+			return nil, nil, err
+		}
 		return hostDevice(dev), nil, nil
 	case proto.SANCeph:
 		conf := v.file("ceph-" + id + ".conf")
@@ -468,8 +501,13 @@ func fromNetwork(name string) bool {
 
 // closeDisks undoes openDisks.
 func (v *vmManager) closeDisks() {
-	for _, n := range networkNVMe() {
-		disconnectNVMe(n)
+	mine, _ := filepath.Glob(v.file("nvme-*"))
+	for _, f := range mine {
+		n := readFile(f)
+		os.Remove(f)
+		if slices.Contains(networkNVMe(), n) && !v.nvmeInUse(n) {
+			disconnectNVMe(n)
+		}
 	}
 	l, _ := os.ReadDir(v.mountDir())
 	for _, e := range l {
@@ -490,6 +528,17 @@ func (v *vmManager) closeDisks() {
 			os.Remove(f)
 		}
 	}
+}
+
+// nvmeInUse tells that the VM or a container still has a disk of this target.
+func (v *vmManager) nvmeInUse(nqn string) bool {
+	for _, p := range []string{v.file("nvme-*"), "/run/orch/nvme-*", "/run/orch-ct/*/nvme-*"} {
+		l, _ := filepath.Glob(p)
+		if slices.ContainsFunc(l, func(f string) bool { return readFile(f) == nqn }) {
+			return true
+		}
+	}
+	return false
 }
 
 func networkNVMe() []string {

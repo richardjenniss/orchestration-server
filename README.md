@@ -1,7 +1,7 @@
 # Orchestration Server
 
 A Linux you boot from a USB drive. It turns a machine into a server that network-boots other machines and
-runs a virtual machine on each of them, installs Windows on them, starts their own systems or turns them into
+runs a virtual machine and Linux containers on each of them, installs Windows on them, starts their own systems or turns them into
 iSCSI storage, all controlled from one web interface.
 
 ```
@@ -151,6 +151,9 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
 | Menu at the client | Whoever sits at a client chooses the VM or the client's own system. After a countdown the usual VM starts. Off by default, set per client under **Boot menu**. |
 | Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
+| Linux containers | Small Linux systems (LXC) on a client, several at the same time and also beside the VM. Each starts and stops on its own, with a terminal in the browser. Templates are downloaded from linuxcontainers.org or Proxmox, uploaded, or made from a container. |
+| Containers with a desktop | A light desktop (XFCE) in a container with Debian or Ubuntu: in the browser, on the **Screens** page and on the client's own monitor. |
+| Container profiles | A container set up once for many clients, with a disk of its own for each of them. |
 | VM drives | Hard disks and CD/DVD drives in the order you choose: whole local drives, files (QCOW2, raw, VHDX) on a storage or on the client, iSCSI, NVMe over TCP, Ceph. Discs can be changed while the VM runs. |
 | NAS and SAN | A connection is set up once and works for all clients: `{id}` in a name leads each client to a disk of its own. With a preview, a test and exceptions. |
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
@@ -194,6 +197,26 @@ drive in the server, format that drive with ext4.
 To start the VM right away on clients that already run the QEMU hypervisor, choose **Start VM** as the command and then the profile. Clients that don't have the profile yet get it.
 
 A change to the profile reaches all its clients, at the next start of the VM.
+
+## Linux containers
+
+1. Open **Server**, **Containers** and press **Download**. Or press **Upload** for a template file that you have, such as a
+   system template from a Proxmox server. Templates are kept on a storage.
+2. Open **Containers** on a client that runs the QEMU hypervisor and press **Add container**. Choose the template and a disk.
+   Without a disk, the container starts fresh from its template each time.
+3. Press **Start**, then **Terminal**.
+
+Each container gets an address of its own from this server. To have one container on many clients, add a container profile
+under **Server**, **Containers**, and press **Clients** beside it. To start it on many of them at once, use **Start container**
+under **Command** on the **Clients** page.
+
+**With desktop** and extra packages need Debian or Ubuntu as the template, and the internet: set a router under **Network**
+first. The first start then takes several minutes. Afterwards **Save as template** keeps everything, so that other containers
+start with it at once. The client's monitor shows the VM while one runs, otherwise the container that started last. On the
+container's page you can choose another one. At the client, **Ctrl+Alt+F12** switches between a desktop and the status screen. For a
+container without a desktop these are **Ctrl+Alt+F8** and **Ctrl+Alt+F1**.
+
+Containers share the kernel of the client. So they only run Linux, and can't use the client's real graphics chip.
 
 ## One Windows for many clients
 

@@ -44,6 +44,13 @@ func (m *monitor) setText(s string) bool {
 	return true
 }
 
+// counting tells whether the menu still decides what starts.
+func (m *monitor) counting() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.shown && !m.until.IsZero()
+}
+
 func (m *monitor) setOnline(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

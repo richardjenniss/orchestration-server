@@ -456,7 +456,7 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 			}
 			for _, c := range st.Clients {
 				if c.usesDisk(func(d *proto.VMDisk) bool { return d.Connection == id }) {
-					return fmt.Errorf("a VM of %s still uses this connection", c.Name)
+					return fmt.Errorf("a VM or container of %s still uses this connection", c.Name)
 				}
 			}
 			st.Connections = slices.DeleteFunc(st.Connections, func(x *Connection) bool { return x.ID == id })
@@ -482,7 +482,7 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 		}
 		d, err := x.check(c)
 		if err == nil {
-			err = st.diskFree(c.ID, sanKey(d))
+			err = st.diskFree(c.ID, "", sanKey(d))
 		}
 		var info proto.DiskInfo
 		if err == nil {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -14,7 +15,7 @@ import (
 // trial is a copy of a client. What is set in it goes nowhere.
 func (s *Server) trial(c *Client) *Client {
 	x := *c
-	x.MoreVMs = nil
+	x.MoreVMs, x.Containers = nil, slices.Clone(c.Containers)
 	for _, v := range c.MoreVMs {
 		y := *v
 		x.MoreVMs = append(x.MoreVMs, &y)

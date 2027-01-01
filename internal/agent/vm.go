@@ -36,6 +36,9 @@ type vmManager struct {
 	identity string
 	changed  chan struct{} // wakes the status sender
 
+	containers bool        // this one only opens the disk of a container
+	front      func() bool // whether the VM may be on the client's monitor, nil for always
+
 	op    sync.Mutex // one start or stop at a time
 	picMu sync.Mutex // one picture for the Screens page at a time
 

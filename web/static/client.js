@@ -13,6 +13,7 @@ import { windowsKeyPanel } from './windowskey.js';
 import { consoleTab } from './console.js';
 import { clientHealth } from './health.js';
 import { diskEditor, diskKind, storageIdentity, reserved } from './disks.js';
+import { containersTab, ctRunning, ctNames } from './containers.js';
 import { usbEditor } from './usb.js';
 import { makeImage, readyImages } from './images.js';
 import { vmFields, addVM, renameVM, deleteVM, profileFrom, editProfile, profileNote } from './vms.js';
@@ -34,11 +35,13 @@ export function clientState(c) {
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
   const name = c.vms.length > 1 && vm.state !== 'stopped' ? nameOfVM(c, vm.vmId || '') : 'VM';
-  return { running: `${name} running`, paused: vm.detail ? `${name} halted (${vm.detail})` : `${name} paused`, stopped: 'VM stopped' }[vm.state];
+  const n = ctRunning(c).length, cts = `${n} container${n === 1 ? '' : 's'}`;
+  if (n && vm.state === 'stopped') return `${cts} running`;
+  return { running: `${name} running`, paused: vm.detail ? `${name} halted (${vm.detail})` : `${name} paused`, stopped: 'VM stopped' }[vm.state] + (n ? `, ${cts}` : '');
 }
 export function clientDot(c) {
   const s = vmOf(c)?.state;
-  return h('span', { class: 'dot ' + (s === 'running' || winOnly(c) ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : ''), title: clientState(c) });
+  return h('span', { class: 'dot ' + (s === 'running' || winOnly(c) || s === 'stopped' && ctRunning(c).length ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : ''), title: clientState(c) });
 }
 
 async function act(c, action, refresh, force, vm) {
@@ -49,7 +52,8 @@ export async function deleteClient(c, refresh) {
   const again = check('Also restart the machine, so that it starts fresh right away', true);
   const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'Its inventory, VM hardware, settings and saved BitLocker keys are deleted from this server. The machine\'s own drives are not touched.'),
     h('div', {}, c.online ? [again, h('div', { class: 'hint' }, 'Without a restart it comes back as a new client within seconds.')] : c.windows?.online ? 'It comes back as a new client within seconds, because the agent in its system runs. To prevent that, remove the agent there first.' : 'The next time the machine starts from its iPXE drive, it appears as a new client.'),
-    c.online && vmOf(c)?.state !== 'stopped' ? h('p', {}, 'Its VM is running. Restarting the machine is like pulling the VM\'s power plug.') : null);
+    c.online && vmOf(c)?.state !== 'stopped' ? h('p', {}, 'Its VM is running. Restarting the machine is like pulling the VM\'s power plug.') : null,
+    ctRunning(c).length ? h('p', {}, `These containers are running: ${ctNames(c)}.`) : null);
   if (!await confirmBox(`Delete ${c.id} (${c.name})`, text, 'Delete client', true)) return;
   try {
     await api('DELETE', `/clients/${c.id}${c.online && again.input.checked ? '?restart=1' : ''}`);
@@ -156,7 +160,7 @@ const summary = {
             meter('Memory', `${bytes(hst.memUsed)} of ${bytes(hst.memTotal)}, ${bytes(hst.memTotal - hst.memUsed)} available`, hst.memUsed / hst.memTotal),
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
           list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
-            c.test && ['Hardware test', h('a', { href: `#client/${c.id}/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/backup` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
+            c.containers.length > 0 && ['Containers', h('a', { href: `#client/${c.id}/containers` }, ctNames(c) ? `${ctNames(c)} running` : `None of ${c.containers.length} running`)], c.test && ['Hardware test', h('a', { href: `#client/${c.id}/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/backup` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
           refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), button('Delete client', () => deleteClient(c, refresh), 'danger'))),
         on && vm.disks.length ? panel('VM drives', table(['Drive', 'Type', '#Size', '#Reading', '#Writing', '#Read in total', '#Written in total'], vm.disks.map(d => h('tr', {},
           h('td', {}, names[d.name] || d.name || 'Empty', d.id === vm.config.disks.find(x => x.kind)?.id ? h('span', { class: 'muted' }, ' (starts first)') : null), h('td', {}, diskKind(vm.config.disks.find(x => x.id === d.id) || d)),
@@ -267,7 +271,7 @@ const tests = {
           h('div', { class: 'muted', style: 'margin-top:6px' }, `${t.thorough ? 'Thorough' : 'Quick'} test, started ${when(t.at)}`)),
           table(['Test', 'Result', 'Details', '#Time'], (t.tests || []).map(x => h('tr', {}, h('td', {}, x.name), h('td', {}, result(x.state, x.state === 'running' ? `Running, ${Math.floor(x.percent)}%` : '')), h('td', {}, x.detail ? sentence(x.detail) : ''), h('td', { class: 'num' }, x.seconds ? duration(x.seconds) : ''))), 'No results were received.'),
         ], t.state === 'running' && c.online ? cancelButton(c, refresh, 'test') : null) : null);
-        const key = JSON.stringify([inv?.disks.map(d => [d.path, d.name]), inv?.nics.map(n => [n.mac, n.name, n.carrier]), c.online, vmBusy(c), !!job]);
+        const key = JSON.stringify([inv?.disks.map(d => [d.path, d.name]), inv?.nics.map(n => [n.mac, n.name, n.carrier]), c.online, vmBusy(c), ctRunning(c).length, !!job]);
         if (key === shown) return;
         shown = key;
         if (!inv) return pick.replaceChildren(h('div', { class: 'note' }, 'Tests become available after the client\'s first start.'));
@@ -278,7 +282,7 @@ const tests = {
           ['log', 'Hardware errors since the start', 'Looks for errors that Linux logged.']];
         const boxes = items.map(([id, name, hint, on = true]) => check(h('span', {}, name, h('span', { class: 'hint' }, ' ', hint)), old[id] ?? on, { 'data-t': id }));
         const len = select(oldLen || 'quick', [['quick', 'Quick: a few minutes'], ['thorough', 'Thorough: all memory and every sector of the drives, can take hours']]);
-        const why = !c.online ? 'The client is offline.' : vmBusy(c) ? 'Shut the VM down first. The tests need the hardware for themselves.' : job && job.kind !== 'test' ? 'A backup or a restore is running on this client.' : '';
+        const why = !c.online ? 'The client is offline.' : vmBusy(c) ? 'Shut the VM down first. The tests need the hardware for themselves.' : ctRunning(c).length ? 'Stop the containers first. The tests need the hardware for themselves.' : job && job.kind !== 'test' ? 'A backup or a restore is running on this client.' : '';
         const f = form([field('Tests', h('div', {}, boxes)), field('Length', len), why ? h('p', { class: 'muted' }, why) : null], async () => {
           const ids = boxes.filter(b => b.input.checked).map(b => b.input.dataset.t);
           if (!ids.length) throw new Error('choose at least one test');
@@ -310,8 +314,8 @@ const settings = {
         el.replaceChildren(panel('Name', h('div', { class: 'in' }, f2)), panel('DNS', h('div', { class: 'in' }, f3)),
           panel('Client machine', h('div', { class: 'in actions', style: 'margin:0' },
             wakeButton(c, refresh),
-            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. If its VM is running, that is like pulling the VM\'s power plug. A running test, backup or restore ends, and so do iSCSI connections.', 'Restart client', true)),
-            button('Power off client', askAct(c, 'poweroff', refresh, 'Power off the client', 'The physical machine turns off. If its VM is running, that is like pulling the VM\'s power plug.', 'Power off client', true)),
+            button('Restart client', askAct(c, 'reboot', refresh, 'Restart the client', 'The physical machine restarts. Its containers are shut down first. If its VM is running, that is like pulling the VM\'s power plug. A running test, backup or restore ends, and so do iSCSI connections.', 'Restart client', true)),
+            button('Power off client', askAct(c, 'poweroff', refresh, 'Power off the client', 'The physical machine turns off. Its containers are shut down first. If its VM is running, that is like pulling the VM\'s power plug.', 'Power off client', true)),
             button('Delete client', () => deleteClient(c, refresh), 'danger'))));
       },
     };
@@ -334,6 +338,6 @@ const summaryTab = {
 };
 
 export const clientTabs = [
-  { id: 'summary', name: 'Summary', ...summaryTab }, { id: 'linux', name: 'Linux', ...clientLinux }, { id: 'boot', name: 'Boot menu', ...bootMenu }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware }, { id: 'health', name: 'Health', ...clientHealth },
+  { id: 'summary', name: 'Summary', ...summaryTab }, { id: 'linux', name: 'Linux', ...clientLinux }, { id: 'boot', name: 'Boot menu', ...bootMenu }, { id: 'console', name: 'Console', ...consoleTab }, { id: 'hardware', name: 'Hardware', ...hardware }, { id: 'containers', name: 'Containers', ...containersTab }, { id: 'health', name: 'Health', ...clientHealth },
   { id: 'tests', name: 'Tests', ...tests }, { id: 'backup', name: 'Backup', ...backup }, { id: 'windows', name: 'Windows', ...clientWindows }, { id: 'san', name: 'iSCSI', ...sanTab }, { id: 'settings', name: 'Settings', ...settings },
 ];
