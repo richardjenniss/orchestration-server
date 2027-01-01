@@ -45,6 +45,20 @@ LIO has no limit of one computer per target. The agent looks once a second: whil
 one may log in. Two computers that connect within the same second can both get in. After a computer lost its power,
 the drive is locked until LIO notices, which can take about half a minute.
 
+## Storage on the server
+
+A drive is found by the identifier of its file system (UUID), so its port and its letter don't matter. Every storage
+is mounted read-only under `/srv/storage/<id>`. Whoever writes, an upload or a backup, calls `hold`, which makes it
+writable until the last one calls `release`. So a power cut or a pulled plug does no harm most of the time.
+
+If it happens while something is written, NTFS refuses to be writable until it is checked. **Check** runs `ntfsfix`,
+`e2fsck` or `fsck.vfat`. A half-written upload never shows up: it has a hidden name until it is complete, and the
+next upload to that folder removes it.
+
+Before a drive is changed, the server compares model, serial number and size with what the administrator saw. It
+never changes the drive it runs from, iPXE drives, and drives with something mounted that is not a storage.
+New drives get a GPT. Partitions that are added to an older drive keep its kind of table.
+
 ## Connections
 
 The agent always dials the server, never the other way round. Commands, status and the VNC screen all use

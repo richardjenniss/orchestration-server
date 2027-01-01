@@ -71,6 +71,8 @@ type Server struct {
 
 	glpi glpiState
 
+	driveMu sync.Mutex // one change to the server's drives at a time
+
 	certMu sync.Mutex
 	certPE string
 	cert   *tls.Certificate

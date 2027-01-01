@@ -3,6 +3,7 @@ import { h, api, toast, bytes, pct, duration, when, button, panel, list, table, 
 import { windowsPage } from './windows.js';
 import { softwarePage } from './winagent.js';
 import { glpiPage } from './glpi.js';
+import { storagePage } from './storage.js';
 import { clientDot, clientState, deleteClient } from './client.js';
 
 const live = draw => ({
@@ -36,59 +37,16 @@ const clients = live((s, { refresh }) => [panel('Clients', table(['Client', 'Sta
     h('td', {}, button('Delete', e => { e.stopPropagation(); deleteClient(c, refresh); }, 'danger')))),
   'No clients yet. Start a machine from the network or from an iPXE drive, and it appears here by itself.'))]);
 
-// ---- storage ----
-
-const kinds = { usb: 'USB drive', nfs: 'NFS share', cifs: 'Windows share' };
-
-async function editStorage(st, refresh) {
-  const isNew = !st;
-  st = st || { name: '', kind: 'usb', relay: false };
-  const drives = await api('GET', '/usb-drives').catch(() => []);
-  if (st.fsUuid && !drives.some(d => d.fsUuid === st.fsUuid)) drives.push({ fsUuid: st.fsUuid, label: 'Current drive', model: 'not plugged in', size: 0, fsType: '' });
-  const name = text(st.name, { required: true, maxlength: 60 });
-  const kind = select(st.kind, Object.entries(kinds), { disabled: !isNew });
-  const drive = drives.length ? select(st.fsUuid, drives.map(d => [d.fsUuid, `${d.label || d.device}, ${d.model || 'drive'}, ${bytes(d.size)} ${d.fsType}${d.usb ? '' : ' (internal)'}`]))
-    : h('div', { class: 'muted' }, 'No drive found. Plug a USB drive into the server and open this dialog again.');
-  const server = text(st.server, { placeholder: '10.77.0.5' }), share = text(st.share);
-  const user = text(st.user), pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: st.hasPassword ? 'Unchanged' : '' }), domain = text(st.domain);
-  const vers = select(st.smbVersion || '', [['', 'Automatic'], ['3.1.1', 'SMB 3.1.1'], ['3.0', 'SMB 3.0'], ['2.1', 'SMB 2.1'], ['2.0', 'SMB 2.0'], ['1.0', 'SMB 1.0 (old devices)']]);
-  const relay = check('Relay through this server', st.relay);
-  const shareRow = field('Share', share);
-  const rows = { drive: field('Drive', drive, 'It is only read, except while a client writes a backup to it.'), server: field('Server', server), share: shareRow, user: field('User', user, 'Leave empty for guest access.'), pass: field('Password', pass), domain: field('Domain', domain), vers: field('Protocol', vers) };
-  const relayRow = field('Access', h('div', {}, relay, h('div', { class: 'hint' }, 'Use this when clients can\'t reach the share themselves, for example a NAS on another network that only this server is connected to.')));
-  const sync = () => {
-    const k = kind.value;
-    rows.drive.hidden = k !== 'usb'; rows.server.hidden = rows.share.hidden = k === 'usb'; relayRow.hidden = k === 'usb';
-    for (const n of ['user', 'pass', 'domain', 'vers']) rows[n].hidden = k !== 'cifs';
-    for (const r of [...Object.values(rows), relayRow]) r.style.display = r.hidden ? 'none' : '';
-    share.placeholder = k === 'nfs' ? '/volume1/iso' : 'iso';
-  };
-  kind.addEventListener('change', sync); sync();
-  const d = modal(isNew ? 'Add storage' : 'Edit storage', form(
-    [field('Name', name), field('Type', kind), ...Object.values(rows), relayRow], async () => {
-      const k = kind.value, body = { name: name.value, kind: k, relay: k !== 'usb' && relay.input.checked };
-      if (k === 'usb') body.fsUuid = drive.value || ''; else Object.assign(body, { server: server.value.trim(), share: share.value.trim() });
-      if (k === 'cifs') Object.assign(body, { user: user.value, password: pass.value, domain: domain.value, smbVersion: vers.value });
-      await api(isNew ? 'POST' : 'PUT', '/storages' + (isNew ? '' : '/' + st.id), body);
-      d.close(); toast('Storage saved'); refresh();
-    }, isNew ? 'Add storage' : 'Save', [button('Cancel', () => d.close())]));
-}
-
-const storage = live((s, { refresh }) => [
-  panel('Storage for ISO files and backups', table(['Name', 'Type', 'Location', 'State', 'Clients read it', '#ISOs', ''], s.storages.map(t => h('tr', {},
-    h('td', {}, t.name), h('td', {}, kinds[t.kind]), h('td', {}, t.kind === 'usb' ? `${bytes(t.live.free)} free of ${bytes(t.live.total)}` : t.kind === 'nfs' ? `${t.server}:${t.share}` : `\\\\${t.server}\\${t.share.replaceAll('/', '\\')}`),
-    h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (t.live.online ? 'run' : 'err') }), t.live.online ? 'Available' : t.live.error || 'Checking')),
-    h('td', {}, t.live.viaServer ? 'Relayed by this server' : t.kind === 'usb' ? 'NFS from this server' : 'Directly'), h('td', { class: 'num' }, t.live.isos.length),
-    h('td', {}, h('div', { class: 'actions', style: 'margin:0' }, button('Edit', () => editStorage(t, refresh)), button('Remove', async () => {
-      if (!await confirmBox('Remove storage', `"${t.name}" is removed from this list. The files on it are not touched.`, 'Remove', true)) return;
-      try { await api('DELETE', '/storages/' + t.id); refresh(); } catch (e) { toast(e.message, true); }
-    }, 'danger'))))), 'No storage yet. Plug a USB drive into the server, or add a NAS or Windows share.'),
-    button('Look for new files', async () => { await api('POST', '/storages/rescan'); toast('Checking all storages'); }), button('Add storage', () => editStorage(null, refresh), 'primary')),
-  panel('ISO files', table(['File', 'Storage', '#Size'], s.storages.flatMap(t => t.live.isos.map(i => h('tr', {}, h('td', {}, i.path), h('td', {}, t.name), h('td', { class: 'num' }, bytes(i.size))))), 'No ISO files found.'))]);
-
 // ---- network ----
 
 const words = v => v.split(/[\s,]+/).filter(Boolean);
+
+const ipNumber = a => a.split('.').reduce((n, x) => n * 256 + Number(x), 0);
+// Whether an address is in the network of another one, written as 10.77.0.1/24.
+const inNetwork = (cidr, ip) => {
+  const [a, bits] = cidr.split('/'), size = 2 ** (32 - Number(bits));
+  return Math.floor(ipNumber(a) / size) === Math.floor(ipNumber(ip) / size);
+};
 
 const network = {
   open(el, { refresh }) {
@@ -102,7 +60,7 @@ const network = {
         const nics = s.host.nics.map(n => [n.mac, nicText(n)]);
         if (!nics.some(n => n[0] === c.interface)) nics.unshift([c.interface, `Missing: ${c.interface}`]);
         const f = {
-          iface: select(c.interface, nics), address: text(c.address), a: text(c.dhcpStart), b: text(c.dhcpEnd), lease: number(Math.round(c.leaseSeconds / 60), { min: 2 }),
+          iface: select(c.interface, nics), address: text(c.address), a: text(c.dhcpStart), b: text(c.dhcpEnd), lease: number(Math.round(c.leaseSeconds / 60), { min: 2 }), dns2: text(c.dnsSecondary, { placeholder: 'None' }),
           domain: text(c.domain), router: text(c.router, { placeholder: 'None: clients have no internet' }), dns: text(c.upstreamDns.join(', '), { placeholder: 'The router, when one is set' }),
           up: select(u.interface, [['', 'Not used'], ...nics]), mode: select(u.mode || 'dhcp', [['dhcp', 'Automatic (DHCP)'], ['static', 'Static address']]),
           upa: text(u.address, { placeholder: '192.168.1.5/24' }), upg: text(u.gateway, { placeholder: '192.168.1.1' }),
@@ -110,14 +68,24 @@ const network = {
         const rows = [field('Mode', f.mode), field('Address', f.upa), field('Gateway', f.upg)];
         const sync = () => rows.forEach((r, i) => { r.style.display = f.up.value && (i === 0 || f.mode.value === 'static') ? '' : 'none'; });
         f.up.addEventListener('change', sync); f.mode.addEventListener('change', sync); sync();
+        // What the two DNS fields mean with the other fields as they are now.
+        const own = h('div', { class: 'plain num' }), far = h('div', { class: 'note warn', hidden: true }, h('span', {}, 'The secondary DNS server is outside the client network, and no router is set. Clients can\'t reach it until you enter a router above.'));
+        const dnsHints = () => {
+          own.textContent = f.address.value.trim().split('/')[0];
+          far.hidden = !f.dns2.value.trim() || !!f.router.value.trim() || inNetwork(f.address.value.trim(), f.dns2.value.trim());
+          far.style.display = far.hidden ? 'none' : '';
+        };
+        for (const i of [f.address, f.router, f.dns2]) i.addEventListener('input', dnsHints);
+        dnsHints();
         const frm = form([
           panel('Client network', h('div', { class: 'in' }, field('Adapter', f.iface), field('Server address', f.address, 'Clients that are running must be restarted after you change it.'),
             field('Router', f.router, 'Optional. Clients use it as their gateway to the internet.'))),
-          panel('DHCP', h('div', { class: 'in' }, field('First address', f.a), field('Last address', f.b), field('Lease time (minutes)', f.lease))),
+          panel('DHCP', h('div', { class: 'in' }, field('First address', f.a), field('Last address', f.b), field('Lease time (minutes)', f.lease),
+            field('DNS Primary', own, 'This server. It follows the server address above.'), field('DNS Server Secondary', f.dns2, 'Optional. Clients that are running get it when they renew their address or restart. It doesn\'t know the names of your clients.'), far)),
           panel('DNS', h('div', { class: 'in' }, field('Domain', f.domain, 'Clients get names in it, for example client-100.' + c.domain + '.'), field('Forward to', f.dns, 'DNS servers for outside names, separated by commas.'))),
           panel('Second adapter', h('div', { class: 'in' }, field('Adapter', f.up, 'Optional. Connects this server to another network, for example the one your NAS is on.'), rows))], async () => {
           const next = {
-            interface: f.iface.value, address: f.address.value.trim(), dhcpStart: f.a.value.trim(), dhcpEnd: f.b.value.trim(), leaseSeconds: Math.round(Number(f.lease.value) * 60),
+            interface: f.iface.value, address: f.address.value.trim(), dhcpStart: f.a.value.trim(), dhcpEnd: f.b.value.trim(), leaseSeconds: Math.round(Number(f.lease.value) * 60), dnsSecondary: f.dns2.value.trim(),
             domain: f.domain.value, router: f.router.value.trim(), upstreamDns: words(f.dns.value), uplink: { interface: f.up.value, mode: f.mode.value, address: f.upa.value.trim(), gateway: f.upg.value.trim() },
           };
           const ip = next.address.split('/')[0];
@@ -168,6 +136,6 @@ const admin = {
 };
 
 export const serverTabs = [
-  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
+  { id: 'summary', name: 'Summary', ...summary }, { id: 'clients', name: 'Clients', ...clients }, { id: 'storage', name: 'Storage', ...storagePage }, { id: 'windows', name: 'Windows', ...windowsPage }, { id: 'software', name: 'Software', ...softwarePage }, { id: 'glpi', name: 'GLPI', ...glpiPage },
   { id: 'network', name: 'Network', ...network }, { id: 'admin', name: 'Administration', ...admin },
 ];
