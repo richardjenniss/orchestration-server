@@ -808,12 +808,12 @@ func (r *rdpManager) startCUPS(ctx context.Context) (names []string, socket stri
 	}
 	socket = filepath.Join(dir, "sock")
 	files := fmt.Sprintf("FileDevice Yes\nSystemGroup root\nServerRoot %[1]s\nRequestRoot %[1]s/spool\nCacheDir %[1]s/cache\nStateDir %[1]s/state\nErrorLog %[1]s/error.log\nAccessLog %[1]s/access.log\nPageLog %[1]s/page.log\n", dir)
-	conf := "Listen " + socket + "\nBrowsing Off\nDefaultAuthType None\nMaxJobs 50\nPreserveJobHistory No\n<Location />\n  Order allow,deny\n  Allow all\n</Location>\n"
+	conf := "Listen " + socket + "\nBrowsing Off\nDefaultAuthType None\nMaxJobs 50\nJobRetryInterval 10\nPreserveJobHistory No\n<Location />\n  Order allow,deny\n  Allow all\n</Location>\n"
 	list := ""
 	for _, p := range l {
 		n := "Printer-" + strings.TrimPrefix(filepath.Base(p), "lp")
 		names = append(names, n)
-		list += fmt.Sprintf("<Printer %s>\nInfo %s\nDeviceURI file://%s\nState Idle\nAccepting Yes\nShared No\nErrorPolicy abort-job\n</Printer>\n", n, n, p)
+		list += fmt.Sprintf("<Printer %s>\nInfo %s\nDeviceURI file://%s\nState Idle\nAccepting Yes\nShared No\nErrorPolicy retry-job\n</Printer>\n", n, n, p)
 	}
 	for n, text := range map[string]string{"cups-files.conf": files, "cupsd.conf": conf, "printers.conf": list} {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte(text), 0o644); err != nil {
