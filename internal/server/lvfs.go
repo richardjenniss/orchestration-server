@@ -186,7 +186,7 @@ func (s *Server) loadLVFS(ctx context.Context) (map[string][]*lvfsComponent, err
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "HOME=/root")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		s := string(out)
-		if strings.Contains(s, "esolve") || strings.Contains(s, "onnect") || strings.Contains(s, "imed out") || strings.Contains(s, "download") {
+		if strings.Contains(s, "esolv") || strings.Contains(s, "onnect") || strings.Contains(s, "unreachable") || strings.Contains(s, "imed out") || strings.Contains(s, "download") {
 			return nil, errors.New("this server can't reach fwupd.org. It needs a way to the internet, see Network")
 		}
 		lines := strings.Split(strings.TrimSpace(s), "\n")
