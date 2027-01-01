@@ -65,7 +65,7 @@ function showClients(s, x) {
     const b = e.currentTarget, cell = b.closest('td');
     b.disabled = true; b.textContent = 'Testing';
     try { const r = await api('POST', `/connections/${x.id}/test/${p.client}`); cell.replaceChildren(h('span', { class: 'st' }, h('span', { class: 'dot run' }), `Works, ${bytes(r.bytes)}`)); } catch (err) { cell.replaceChildren(h('span', { class: 'fail' }, err.message), ' ', b); b.disabled = false; b.textContent = 'Test again'; }
-  }, '', { disabled: !ready(c) || !!p.error })), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+  }, '', { disabled: !ready(c) || !!p.error, title: ready(c) ? '' : 'The client has to run the QEMU hypervisor, with its VM off' })), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
   d.classList.add('wide');
 }
 

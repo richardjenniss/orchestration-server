@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -256,6 +257,9 @@ func (x *Connection) check(c *Client) (*proto.SANDisk, error) {
 			if !cephRE.MatchString(n) {
 				return nil, fmt.Errorf("%q is not a valid name in Ceph", n)
 			}
+		}
+		if k, err := base64.StdEncoding.DecodeString(d.Password); err != nil || d.Password != "" && len(k) < 16 {
+			return nil, errors.New("the key must be the one that ceph auth get-key shows, which ends in ==")
 		}
 		if d.Namespace != "" && !cephRE.MatchString(d.Namespace) {
 			return nil, fmt.Errorf("%q is not a valid name in Ceph", d.Namespace)

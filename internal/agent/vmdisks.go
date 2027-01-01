@@ -314,13 +314,13 @@ func (p *ports) next(fromEnd bool) string {
 
 // ---- block storage ----
 
-func (v *vmManager) secret(id, value string) (string, []string, error) {
+func (v *vmManager) secret(id, value, format string) (string, []string, error) {
 	name := "pw-" + id
 	f := v.file(name)
 	if err := os.WriteFile(f, []byte(value), 0o600); err != nil {
 		return "", nil, err
 	}
-	return name, []string{"-object", jsonArg(obj{"qom-type": "secret", "id": name, "file": f})}, nil
+	return name, []string{"-object", jsonArg(obj{"qom-type": "secret", "id": name, "file": f, "format": format})}, nil
 }
 
 func (v *vmManager) openSAN(ctx context.Context, id string, s *proto.SANDisk) (obj, []string, error) {
@@ -336,7 +336,7 @@ func (v *vmManager) openSAN(ctx context.Context, id string, s *proto.SANDisk) (o
 			n["initiator-name"] = s.Initiator
 		}
 		if s.User != "" {
-			name, a, err := v.secret(id, s.Password)
+			name, a, err := v.secret(id, s.Password, "raw")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -378,7 +378,7 @@ func (v *vmManager) openSAN(ctx context.Context, id string, s *proto.SANDisk) (o
 			n["user"] = s.User
 		}
 		if s.Password != "" {
-			name, a, err := v.secret(id, s.Password)
+			name, a, err := v.secret(id, s.Password, "base64")
 			if err != nil {
 				return nil, nil, err
 			}

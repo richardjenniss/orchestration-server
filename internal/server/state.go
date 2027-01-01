@@ -47,6 +47,7 @@ type State struct {
 
 	GLPI       *GLPISettings `json:"glpi,omitempty"`
 	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
+	NetLimits  *NetLimits    `json:"netLimits,omitempty"`
 
 	Mail     *MailSettings        `json:"mail,omitempty"`
 	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
@@ -110,6 +111,7 @@ type Client struct {
 	StorageKey    string           `json:"storageKey"`          // what {id} stands for, see connections.go
 	Uses          []DiskUse        `json:"uses,omitempty"`      // the disks that its running VM writes to
 	MadeDisks     []string         `json:"madeDisks,omitempty"` // disk files that were made for it, see made
+	MainDrive     string           `json:"mainDrive,omitempty"` // the boot choice for its own system, empty to find it
 }
 
 type Storage struct {

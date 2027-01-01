@@ -35,7 +35,8 @@ type vmManager struct {
 	identity string
 	changed  chan struct{} // wakes the status sender
 
-	op sync.Mutex // one start or stop at a time
+	op    sync.Mutex // one start or stop at a time
+	picMu sync.Mutex // one picture for the Screens page at a time
 
 	mu        sync.Mutex
 	q         *qmp
@@ -191,7 +192,7 @@ func (v *vmManager) cleanup() {
 	exec.Command("systemctl", "stop", vmUnit+".service").Run()
 	cleanNet(ctx)
 	v.closeDisks()
-	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm"} {
+	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
 		os.Remove(v.file(n))
 	}
 }

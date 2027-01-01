@@ -33,9 +33,11 @@ export function targetPicker(s, value = {}, usable = () => true) {
 
 export function editGroup(s, g, refresh, chosen = []) {
   const name = text(g?.name, { maxlength: 60, required: true, placeholder: 'Classroom 1' }), boxes = clientBoxes(s.clients, g?.clients || chosen);
+  const screens = check('Show the screens of its PCs that run Windows directly', g?.agentScreens);
   const d = modal(g ? `Group ${g.name}` : 'New group', form([field('Name', name),
-    field('Clients', h('div', {}, boxes.length > 2 ? groupButtons(s, boxes) : null, boxes.length ? h('div', { class: 'grid' }, boxes) : h('div', { class: 'muted plain' }, 'There are no clients yet.')), 'A client can be in several groups.')], async () => {
-    await api(g ? 'PUT' : 'POST', '/groups' + (g ? '/' + g.id : ''), { name: name.value, clients: ticked(boxes) });
+    field('Clients', h('div', {}, boxes.length > 2 ? groupButtons(s, boxes) : null, boxes.length ? h('div', { class: 'grid' }, boxes) : h('div', { class: 'muted plain' }, 'There are no clients yet.')), 'A client can be in several groups.'),
+    field('Screens page', screens, 'Off by default. Whoever sits at such a PC sees a notice at the top of the screen while you look. VMs are always shown.')], async () => {
+    await api(g ? 'PUT' : 'POST', '/groups' + (g ? '/' + g.id : ''), { name: name.value, clients: ticked(boxes), agentScreens: screens.input.checked });
     d.close(); toast('Group saved'); refresh();
   }, 'Save group', [button('Cancel', () => d.close())]));
   name.focus();

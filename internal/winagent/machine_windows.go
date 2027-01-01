@@ -38,6 +38,9 @@ type windowsPC struct {
 
 	mu         sync.Mutex
 	idle, busy uint64 // of the last measurement
+	net        map[uint64]netCount
+
+	shot screenHelper
 }
 
 func (w *windowsPC) tempDir() string { return w.dir }
@@ -117,7 +120,7 @@ func (w *windowsPC) cpu() float64 {
 
 func (w *windowsPC) status() proto.WinStatus {
 	st := proto.WinStatus{UptimeSec: int64(windows.DurationSinceBoot().Seconds()), Threads: runtime.NumCPU(), CPUPercent: w.cpu(),
-		Drives: []proto.WinDrive{}, Users: signedIn(), RestartNeeded: restartPending()}
+		Drives: []proto.WinDrive{}, Users: signedIn(), NICs: w.nics(), RestartNeeded: restartPending()}
 	var m struct {
 		length, load                                                    uint32
 		total, avail, pageTotal, pageAvail, virtTotal, virtAvail, extra uint64

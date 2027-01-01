@@ -77,6 +77,8 @@ func Main() {
 		if err = uninstall(); err == nil {
 			fmt.Println("The Orchestration Agent was removed.")
 		}
+	case screenArg: // started by the service, see screen_windows.go
+		err = showScreen()
 	case "version":
 		fmt.Println(Version)
 	default:
@@ -289,7 +291,8 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 	os.Remove(exe + ".old") // left from an update of the agent
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a, err := newAgent(dir, exe, &windowsPC{dir: dir})
+	pc := &windowsPC{dir: dir}
+	a, err := newAgent(dir, exe, pc)
 	if err != nil {
 		log.Print(err)
 		return true, 1
@@ -309,6 +312,9 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 			case svc.Stop, svc.Shutdown:
 				st <- svc.Status{State: svc.StopPending}
 				cancel()
+				pc.shot.mu.Lock()
+				pc.shot.stop()
+				pc.shot.mu.Unlock()
 				select {
 				case <-done:
 				case <-time.After(5 * time.Second):

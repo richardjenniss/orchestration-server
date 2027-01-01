@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/richardjenniss/orchestration-server/internal/netrate"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
@@ -105,6 +106,7 @@ func physicalNICs() []proto.NIC {
 		}
 		n := proto.NIC{Name: e.Name(), MAC: readFile(d + "/address"), Carrier: readFile(d+"/carrier") == "1", Wake: canWake(e.Name())}
 		fmt.Sscan(readFile(d+"/speed"), &n.SpeedMb)
+		n.MaxMb = netrate.MaxSpeed(e.Name())
 		if l, err := os.Readlink(d + "/device/driver"); err == nil {
 			n.Driver = filepath.Base(l)
 		}
