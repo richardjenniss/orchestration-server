@@ -4,6 +4,8 @@ package proto
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"time"
 )
 
@@ -109,6 +111,10 @@ type Inventory struct {
 
 	// What a UEFI machine could start from its own drives, in the firmware's order.
 	BootEntries []BootEntry `json:"bootEntries"`
+
+	// WindowsKey is the product key that the PC's maker stored in its firmware.
+	// The web interface gets it only when somebody asks for it.
+	WindowsKey string `json:"windowsKey,omitempty"`
 }
 
 type BootEntry struct {
@@ -211,6 +217,23 @@ type VMConfig struct {
 	NICs      []VMNIC  `json:"nics"`
 	LocalTime bool     `json:"localTime"` // clock in local time, as Windows expects
 	AutoStart bool     `json:"autoStart"`
+	Screen    string   `json:"screen"` // one of ScreenSizes
+}
+
+// ScreenSizes are what the VM's screen can be set to.
+var ScreenSizes = []string{"640x480", "800x600", "1024x768", "1280x720", "1280x768", "1280x800", "1280x1024",
+	"1366x768", "1440x900", "1400x1050", "1680x1050", "1920x1080"}
+
+const DefaultScreen = "1280x1024"
+
+// ScreenSize returns the points of a screen, those of the default one if c has none.
+func (c *VMConfig) ScreenSize() (w, h int) {
+	s := c.Screen
+	if !slices.Contains(ScreenSizes, s) {
+		s = DefaultScreen
+	}
+	fmt.Sscanf(s, "%dx%d", &w, &h)
+	return w, h
 }
 
 type VMDisk struct {
@@ -447,6 +470,9 @@ type VMStatus struct {
 	NetRxPS    float64    `json:"netRxPs"`
 	NetTxPS    float64    `json:"netTxPs"`
 	Config     *VMConfig  `json:"config,omitempty"` // what the running VM was started with
+
+	Width  int `json:"width,omitempty"` // of the VM's picture now, 0 when unknown
+	Height int `json:"height,omitempty"`
 
 	USB    []string `json:"usb,omitempty"` // IDs of the client's USB devices that the VM has
 	Typing *Typing  `json:"typing,omitempty"`

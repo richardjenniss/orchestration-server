@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -80,6 +81,14 @@ func (s *Server) sendBackup(w http.ResponseWriter, password string) {
 	st := *s.store.Get()
 	if password == "" {
 		st.BitLocker = nil
+		st.Clients = slices.Clone(st.Clients)
+		for i, c := range st.Clients {
+			if c.Inventory != nil { // the clients send their product keys again
+				x := *c
+				x.Inventory, _ = withoutKey(c.Inventory)
+				st.Clients[i] = &x
+			}
+		}
 	}
 	b, err := json.MarshalIndent(st, "", " ")
 	if err == nil && password != "" {

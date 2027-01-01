@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -33,19 +34,32 @@ func (v *vmManager) setConsole(c proto.Console) error {
 	return err
 }
 
-// screenArgs gives the VM a screen that suits the client's monitor.
-func screenArgs(c proto.Console) []string {
-	dev := "VGA,vgamem_mb=64"
-	if !c.NoScreen {
-		if f, err := os.Open(fbPath); err == nil {
-			if fb, _, err := fbInfo(f); err == nil {
-				w, h := guestSize(fb.w, fb.h)
-				dev += fmt.Sprintf(",xres=%d,yres=%d", w, h)
-			}
-			f.Close()
-		}
+// screenArgs gives the VM a monitor whose best size is the chosen one. The
+// system in the VM reads that when it starts and can still choose another.
+func screenArgs(c *proto.VMConfig) []string {
+	w, h := c.ScreenSize()
+	// The card only has widths that are a multiple of 8, so 1366 becomes 1360.
+	return []string{"-device", fmt.Sprintf("VGA,vgamem_mb=64,xres=%d,yres=%d", w&^7, h)}
+}
+
+// measure finds out which size the VM's picture has now.
+func (v *vmManager) measure() {
+	v.mu.Lock()
+	q := v.q
+	v.mu.Unlock()
+	if q == nil {
+		return
 	}
-	return []string{"-device", dev}
+	c, err := dialVNC(v.vncSocket())
+	if err != nil {
+		return
+	}
+	c.c.Close()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.q == q {
+		v.width, v.height = c.w, c.h
+	}
 }
 
 // localScreen starts or ends the display on the client's monitor, whichever
@@ -86,6 +100,9 @@ func (v *vmManager) localScreen() {
 
 // event gets QEMU's messages.
 func (v *vmManager) event(name string) {
+	if strings.HasPrefix(name, "VNC_") {
+		return // somebody looks at the screen, or measure does
+	}
 	switch name {
 	case "RESET", "STOP":
 		v.mu.Lock()

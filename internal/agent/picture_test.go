@@ -2,7 +2,10 @@ package agent
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
 func testFB(w, h int) *framebuffer {
@@ -69,10 +72,11 @@ func TestPut565(t *testing.T) {
 	}
 }
 
-func TestGuestSize(t *testing.T) {
-	for _, c := range [][4]int{{1920, 1080, 1920, 1080}, {3840, 2160, 1920, 1080}, {1366, 768, 1360, 768}, {1024, 768, 1024, 768}} {
-		if w, h := guestSize(c[0], c[1]); w != c[2] || h != c[3] {
-			t.Errorf("%v: %dx%d", c, w, h)
+func TestScreenArgs(t *testing.T) {
+	for in, want := range map[string]string{"": "xres=1280,yres=1024", "640x480": "xres=640,yres=480", "1366x768": "xres=1360,yres=768",
+		"1920x1080": "xres=1920,yres=1080", "9x9": "xres=1280,yres=1024"} {
+		if a := screenArgs(&proto.VMConfig{Screen: in}); !strings.HasSuffix(a[1], want) {
+			t.Errorf("%q: %v", in, a)
 		}
 	}
 }
