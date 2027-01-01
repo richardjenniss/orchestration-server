@@ -353,7 +353,7 @@ func TestBackupOfOtherVM(t *testing.T) {
 	report(proto.VMRunning)
 	until(t, "not running", func() bool { return s.hub.get(100).vmRuns() })
 	views := s.vmDiskViews(s.store.Get(), s.store.Get().client(100))
-	if len(views) != 1 || views[0].Path != "vm:p00000001/disk0" || views[0].ID != "p00000001-disk0" || !strings.Contains(views[0].Label, "b.qcow2") {
+	if len(views) != 2 || !views[0].Live || views[1].Live || views[1].Path != "vm:disk0" || views[0].Path != "vm:p00000001/disk0" || views[0].ID != "p00000001-disk0" || !strings.Contains(views[0].Label, "b.qcow2") {
 		t.Fatalf("%+v", views)
 	}
 	in := backupRequest{Drive: "vm:disk0", Target: "storage:s00000001", File: "a.img.zst", Method: image.DD, Command: "x"}
@@ -387,5 +387,57 @@ func TestBackupOfOtherVM(t *testing.T) {
 	var start proto.StartVM
 	if n := pc.command(&start); n != proto.CmdVMStart || start.VMID != "p00000001" {
 		t.Errorf("%s %q", n, start.VMID)
+	}
+}
+
+// A schedule copies the disk of the VM that runs first, and shuts it down for
+// the disks of the others. A VM that was never started has nothing to copy.
+func TestScheduleOfManyVMs(t *testing.T) {
+	s, url, dir, id := schedServer(t)
+	vm := func(id, file string) *ClientVM {
+		return &ClientVM{ID: id, Name: id, Config: proto.VMConfig{UUID: id, Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s00000001", File: file, Format: "qcow2"}}}}
+	}
+	s.store.Update(func(st *State) error {
+		c := st.client(100)
+		c.VM.AutoStart, c.VM.Disks = false, vm("", "a.qcow2").Config.Disks
+		c.MoreVMs = []*ClientVM{vm("p00000001", "b.qcow2"), vm("p00000002", "new-{client}.qcow2")}
+		x := st.schedule(id)
+		x.Drives, x.VMDisks, x.Method = DrivesNone, true, image.DD
+		return nil
+	})
+	pc := connectClient(t, s, url, false, false)
+	cfg := s.store.Get().client(100).MoreVMs[0].Config
+	report := func(state string, j *proto.JobStatus) {
+		b, _ := json.Marshal(proto.Status{VM: proto.VMStatus{State: state, VMID: "p00000001", Config: &cfg}, Job: j})
+		wsjson.Write(t.Context(), pc.ws, proto.Message{Type: proto.MsgStatus, Data: b})
+	}
+	report(proto.VMRunning, &proto.JobStatus{})
+	until(t, "not running", func() bool { return s.hub.get(100).vmRuns() })
+	run, err := s.newRun(id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := func(drive, state string, off bool) {
+		var in proto.StartBackup
+		if n := pc.command(&in); n != proto.CmdBackup || in.VMDisk == nil || in.VMDisk.Drive != drive || (in.VMDisk.Source != nil) != off {
+			t.Fatalf("%s %+v", n, in)
+		}
+		until(t, "not started", func() bool { b := s.store.Get().client(100).Backup; return b != nil && b.ID == in.ID })
+		writeBackup(t, dir, in.File, image.Info{Format: 1, Method: image.DD, Made: time.Now(), Schedule: id, ClientID: 100, Source: drive})
+		report(state, &proto.JobStatus{ID: in.ID, Kind: proto.JobBackup, State: proto.JobPassed, Bytes: 5})
+	}
+	backup("vm:p00000001/disk0", proto.VMRunning, false)
+	if n := pc.command(&struct{}{}); n != proto.CmdVMShutdown {
+		t.Fatal(n)
+	}
+	report(proto.VMStopped, &proto.JobStatus{})
+	backup("vm:disk0", proto.VMStopped, true)
+	var start proto.StartVM
+	if n := pc.command(&start); n != proto.CmdVMStart || start.VMID != "p00000001" {
+		t.Fatalf("%s %q", n, start.VMID)
+	}
+	until(t, "not finished", func() bool { return s.store.Get().run(run).State == proto.JobPassed })
+	if l := s.store.Get().run(run).Items; len(l) != 2 {
+		t.Errorf("%d backups", len(l))
 	}
 }

@@ -428,8 +428,8 @@ is reported instead of made up for, because a late start would shut down VMs whi
 `visit.go` borrows a client and gives it back. It turns the client on, or restarts it from its own system into the
 hypervisor once nobody is signed in, waits for other jobs, and shuts the VM down properly. It never forces
 anything. What it did is kept in `Visit`, and undone in the end: off again, back into its own system, or the VM started
-again. Disks of the VM that are files or on a SAN come first, while the VM runs, and it is shut down only if drives of the
-client follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
+again. Disks of the running VM that are files or on a SAN come first, and the VM is shut down only if drives of the
+client or disks of its other VMs follow. While the visit lasts the client is held (`held`): its VM doesn't start by itself, and nothing else sends the client back.
 
 A scheduled backup is read again before it counts. The client drops the file from its memory first, so that it
 comes from the storage. VHDX and dd files are compared with the drive, and the partition
@@ -562,6 +562,11 @@ network in the clear. The kernel offers a volume only once, so a client that rea
 
 When the pool is full, writes fail at once and the VMs halt, instead of losing data. The server reads the use every 15 seconds,
 writes an email, and refuses new copies from 90%.
+
+**Backups.** A schedule of the kind `images` copies each finished version once, because it never changes, and only checks that
+copy later (`imagebackup.go`). The server reads the image itself: with `qemu-img` into a VHDX file, and from Ceph as a compressed
+stream. **Put back** makes a lost volume again under its old name, so the copies that build on it work again. It refuses while the
+volume is there, and gives the new one its name only when it is complete.
 
 **Deploying to many.** The wizard saves a VM profile and runs the command "deploy" on the chosen clients. It works like the
 other commands for many clients. With "new clients", a computer that the server has never seen gets the profile when it signs up.

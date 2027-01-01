@@ -127,6 +127,18 @@ export const imagesPage = {
       const name = text(x.name, { required: true, maxlength: 60 });
       const d = modal('Rename the root image', form([field('Name', name)], async () => { await api('PUT', '/images/' + x.id, { name: name.value }); d.close(); refresh(); }, 'Save', [button('Cancel', () => d.close())]));
     };
+    const putBack = (x, v) => async () => {
+      let l;
+      try { l = await api('GET', `/images/${x.id}/${v.n}/backups`); } catch (e) { toast(e.message, true); return; }
+      if (!l.length) { toast('There is no backup of it on the storages of this server. Make a schedule for it under Schedules', true); return; }
+      const pick = select('0', l.map((b, i) => [String(i), `${b.name}: ${b.file}, ${when(b.made)}`]));
+      const place = select(v.place, [...places(last).filter(([id]) => id !== v.place), [v.place, `${placeName(last, v.place)} (as before)`]].reverse());
+      const d = modal(`Put back version ${v.n} of ${x.name}`, form([h('p', { class: 'lead' }, 'For a root image whose disk was lost, for example with its drive. It gets the same content again. In the same place, VMs that were made from it work again. A root image that is still there is not changed.'), field('Backup', pick), field('Put it on', place, 'Choose another place only if the old one is lost for good.')], async () => {
+        const b = l[Number(pick.value)];
+        await api('POST', `/images/${x.id}/${v.n}/put-back`, { storage: b.storage, file: b.file, place: place.value });
+        d.close(); toast('Started. The task list at the bottom shows when it is done'); refresh();
+      }, 'Put back', [button('Cancel', () => d.close())]));
+    };
     return {
       update(s) {
         last = s;
@@ -137,7 +149,7 @@ export const imagesPage = {
           h('td', {}, placeName(s, v.place), h('div', { class: 'muted' }, [v.bytes && `Disk of ${bytes(v.bytes)}`, v.stored && `${bytes(v.stored)} stored`].filter(Boolean).join(', '))),
           h('td', {}, stateOf(v), progress(s, v), v.error ? h('div', { class: 'fail' }, sentence(v.error)) : null),
           h('td', { class: 'num' }, s.copies.filter(k => k.image === x.id && k.version === v.n).length),
-          h('td', {}, h('div', { class: 'actions tight' }, v.state === 'ready' && v === newest(x) ? button('Deploy to clients', () => deployWizard(last, x, refresh), 'primary', { 'data-k': 'dep-' + x.id }) : null,
+          h('td', {}, h('div', { class: 'actions tight' }, v.state === 'ready' && v === newest(x) ? button('Deploy to clients', () => deployWizard(last, x, refresh), 'primary', { 'data-k': 'dep-' + x.id }) : null, v.state === 'ready' ? button('Put back', putBack(x, v), '', { 'data-k': `back-${x.id}-${v.n}`, title: 'Restore it from a backup when its disk was lost' }) : null,
             v.state === 'copying' ? button('Cancel', call('POST', `/clients/${v.client}/action`, { action: 'cancel' })) : button(v.state === 'waiting' ? 'Cancel' : 'Delete', v.state === 'ready' ? ask('Delete the root image', `Version ${v.n} of ${x.name} is deleted. This can't be undone.`, 'Delete', call('DELETE', `/images/${x.id}/${v.n}`)) : call('DELETE', `/images/${x.id}/${v.n}`), 'danger'))))));
         const copies = s.copies.map(k => {
           const c = s.clients.find(y => y.id === k.client), x = s.images.find(y => y.id === k.image), top = x && newest(x), runs = c?.status?.vm && c.status.vm.state !== 'stopped' && (c.status.vm.vmId || '') === k.vm;
