@@ -141,7 +141,7 @@ func (s *Server) bitLockerRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, errors.New("that drive is not in this client any more"))
 			return
 		}
-		if err := s.command(id, "Test BitLocker key of "+k.Drive, proto.CmdBitLockerTest, proto.BitLockerTest{Path: path, Key: key}, 70*time.Second); err != nil {
+		if err := s.command(r.Context(), id, "Test BitLocker key of "+k.Drive, proto.CmdBitLockerTest, proto.BitLockerTest{Path: path, Key: key}, 70*time.Second); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
@@ -149,7 +149,7 @@ func (s *Server) bitLockerRoutes(mux *http.ServeMux) {
 			st.BitLocker = append(slices.DeleteFunc(st.BitLocker, func(x *BitLockerKey) bool { return overlap(x.KeyIDs, k.KeyIDs) }), k)
 			return nil
 		}) {
-			s.events.add(id, "BitLocker key saved for "+k.Drive, nil)
+			s.events.add(r.Context(), id, "BitLocker key saved for "+k.Drive, nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -176,11 +176,11 @@ func (s *Server) bitLockerRoutes(mux *http.ServeMux) {
 			return
 		}
 		if code, err := s.checkAdmin(r, in.Password); err != nil {
-			s.events.add(k.Client, "Show the BitLocker key of "+k.Drive, err)
+			s.events.add(r.Context(), k.Client, "Show the BitLocker key of "+k.Drive, err)
 			httpError(w, code, err)
 			return
 		}
-		s.events.add(k.Client, "BitLocker key of "+k.Drive+" shown", nil)
+		s.events.add(r.Context(), k.Client, "BitLocker key of "+k.Drive+" shown", nil)
 		writeJSON(w, map[string]string{"key": k.Key})
 	})
 	mux.HandleFunc("DELETE /api/bitlocker/{key}", func(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +189,7 @@ func (s *Server) bitLockerRoutes(mux *http.ServeMux) {
 			st.BitLocker = slices.DeleteFunc(st.BitLocker, func(x *BitLockerKey) bool { return overlap(x.KeyIDs, k.KeyIDs) })
 			return nil
 		}) {
-			s.events.add(k.Client, "BitLocker key deleted for "+k.Drive, nil)
+			s.events.add(r.Context(), k.Client, "BitLocker key deleted for "+k.Drive, nil)
 			writeJSON(w, ok)
 		}
 	})

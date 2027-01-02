@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -23,7 +24,7 @@ func (v *vmManager) usbAttached(q *qmp) []string { return peripherals(q, usbPref
 
 // peripherals lists the devices that were added to QEMU with this prefix in their names.
 func peripherals(q *qmp, prefix string) []string {
-	b, err := q.call("qom-list", obj{"path": "/machine/peripheral"})
+	b, err := q.call(context.Background(), "qom-list", obj{"path": "/machine/peripheral"})
 	if err != nil {
 		return nil
 	}
@@ -38,7 +39,7 @@ func peripherals(q *qmp, prefix string) []string {
 	return out
 }
 
-func (v *vmManager) usb(id string, attach bool) error {
+func (v *vmManager) usb(ctx context.Context, id string, attach bool) error {
 	q, err := v.conn()
 	if err != nil {
 		return err
@@ -48,7 +49,7 @@ func (v *vmManager) usb(id string, attach bool) error {
 		return errors.New("unknown USB device")
 	}
 	if !attach {
-		_, err := q.call("device_del", obj{"id": usbPrefix + id})
+		_, err := q.call(ctx, "device_del", obj{"id": usbPrefix + id})
 		return err
 	}
 	if driverOf(usbDir(id)) == usbipHost {
@@ -57,11 +58,11 @@ func (v *vmManager) usb(id string, attach bool) error {
 	if err := usbFree(usbDir(id), []string{v.bootMAC}, v.drives()); err != nil {
 		return err
 	}
-	return plugUSB(q, usbPrefix+id, id)
+	return plugUSB(ctx, q, usbPrefix+id, id)
 }
 
 // plugUSB gives the device in a port to QEMU, which calls it name.
-func plugUSB(q *qmp, name, port string) error {
+func plugUSB(ctx context.Context, q *qmp, name, port string) error {
 	m, dir := usbIDRE.FindStringSubmatch(port), usbDir(port)
 	if m == nil {
 		return errors.New("unknown USB device")
@@ -70,13 +71,13 @@ func plugUSB(q *qmp, name, port string) error {
 	hex := func(n string) int64 { x, _ := strconv.ParseInt(readFile(dir+"/"+n), 16, 32); return x }
 	// Bound to its position and kind, it comes back by itself when it was pulled
 	// for a moment, and another device in the same port stays with the client.
-	if _, err := q.call("device_add", obj{"driver": "usb-host", "id": name, "bus": "usb.0",
+	if _, err := q.call(ctx, "device_add", obj{"driver": "usb-host", "id": name, "bus": "usb.0",
 		"hostbus": bus, "hostport": m[2], "vendorid": hex("idVendor"), "productid": hex("idProduct")}); err != nil {
 		return err
 	}
 	for range 30 {
 		var on bool
-		if b, err := q.call("qom-get", obj{"path": "/machine/peripheral/" + name, "property": "attached"}); err == nil {
+		if b, err := q.call(ctx, "qom-get", obj{"path": "/machine/peripheral/" + name, "property": "attached"}); err == nil {
 			json.Unmarshal(b, &on)
 		}
 		if on {
@@ -84,7 +85,7 @@ func plugUSB(q *qmp, name, port string) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	q.call("device_del", obj{"id": name})
+	q.call(ctx, "device_del", obj{"id": name})
 	return errors.New("the client could not hand this device over")
 }
 
@@ -137,7 +138,7 @@ func usbFree(dir string, macs, vmDisks []string) error {
 					return errors.New("the VM already has this drive, under its Hardware")
 				}
 			}
-			if err := checkFree("/dev/" + name); err != nil {
+			if err := checkFree(context.Background(), "/dev/"+name); err != nil {
 				return err
 			}
 			return filepath.SkipDir

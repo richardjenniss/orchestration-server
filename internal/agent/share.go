@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // shareManager offers folders and whole drives of this machine to other
@@ -39,7 +40,7 @@ type shareManager struct {
 	// The server has files of its own on some partitions, and a Samba with other
 	// shares. Both are nil on a client.
 	mount func(p proto.Partition, write bool) (dir string, done func(), err error)
-	samba func(sections string, guests bool, closed []string) error
+	samba func(ctx context.Context, sections string, guests bool, closed []string) error
 
 	op     sync.Mutex // one change at a time
 	want   []proto.Share
@@ -49,12 +50,15 @@ type shareManager struct {
 	smbOn  string                  // the sections that Samba has now
 	failed map[string]failedShare  // by Share.ID
 
+	ctx context.Context // of the task that changes the shares now, for its commands
+
 	mu sync.Mutex
 	st []proto.ShareStatus
 }
 
 type openShare struct {
 	s     proto.Share
+	m     *shareManager
 	dev   string // the real device of the drive
 	close func()
 	users func() []proto.ShareUser // of block storage
@@ -77,7 +81,7 @@ type shareVolume struct {
 }
 
 func newShares(dir string, notify func()) *shareManager {
-	return &shareManager{dir: dir, disks: disks, notify: notify, free: func(string) error { return nil }, on: map[string]*openShare{}, vols: map[string]*shareVolume{}, failed: map[string]failedShare{}}
+	return &shareManager{ctx: context.Background(), dir: dir, disks: disks, notify: notify, free: func(string) error { return nil }, on: map[string]*openShare{}, vols: map[string]*shareVolume{}, failed: map[string]failedShare{}}
 }
 
 const (
@@ -114,25 +118,25 @@ func (m *shareManager) clearOld() {
 	}
 	l, _ = filepath.Glob(proto.ShareDir + "/*")
 	for _, d := range l {
-		unexportNFS(d, nil)
-		unmountShare(d)
+		unexportNFS(m.ctx, d, nil)
+		unmountShare(m.ctx, d)
 	}
 	l, _ = filepath.Glob(m.dir + "/*")
 	for _, d := range l {
-		unmountShare(d)
+		unmountShare(m.ctx, d)
 	}
 	l, _ = filepath.Glob("/dev/mapper/share-*")
 	for _, d := range l {
 		name := filepath.Base(d)
-		if run(context.Background(), "cryptsetup", "close", name) != nil {
-			run(context.Background(), "dmsetup", "remove", name)
+		if run(m.ctx, "cryptsetup", "close", name) != nil {
+			run(m.ctx, "dmsetup", "remove", name)
 		}
 	}
 }
 
 // apply shares exactly what is in l. What is shared already stays as it is. The
 // error is about those that were not in the list before.
-func (m *shareManager) apply(l []proto.Share) error {
+func (m *shareManager) apply(ctx context.Context, l []proto.Share) error {
 	for _, s := range l {
 		if err := checkShare(&s); err != nil {
 			return err
@@ -140,6 +144,7 @@ func (m *shareManager) apply(l []proto.Share) error {
 	}
 	m.op.Lock()
 	defer m.op.Unlock()
+	defer m.forTask(ctx)()
 	known := map[string]bool{}
 	for _, s := range m.want {
 		known[s.ID] = true
@@ -184,6 +189,13 @@ func isAllowed(l []string, addr string) bool {
 		p, err := allowed(a)
 		return err == nil && p.Contains(ip.Unmap())
 	})
+}
+
+// forTask takes the context of a task until the result is called. The caller holds
+// op. What began is finished even if the task is canceled.
+func (m *shareManager) forTask(ctx context.Context) func() {
+	m.ctx = context.WithoutCancel(ctx)
+	return func() { m.ctx = context.Background() }
 }
 
 // isPaused is also true for a share that arrives while the job runs, such as
@@ -314,9 +326,10 @@ func (m *shareManager) loop(ctx context.Context) {
 // hold takes the shares of these drives off the network, for a job that needs the
 // drives to itself. It refuses while somebody is connected. The result brings
 // them back.
-func (m *shareManager) hold(drives []string) (func(), error) {
+func (m *shareManager) hold(ctx context.Context, drives []string) (func(), error) {
 	m.op.Lock()
 	defer m.op.Unlock()
+	defer m.forTask(ctx)()
 	var mine []string // as the shares name them. A partition stands for its drive
 	for _, s := range m.want {
 		if !slices.Contains(mine, s.Drive) && (len(drives) == 0 || slices.ContainsFunc(drives, func(d string) bool { return sameDrive(d, s.Drive) })) {
@@ -347,6 +360,7 @@ func (m *shareManager) hold(drives []string) (func(), error) {
 	return func() {
 		m.op.Lock()
 		defer m.op.Unlock()
+		defer m.forTask(ctx)()
 		for _, d := range drives {
 			if i := slices.Index(m.paused, d); i >= 0 {
 				m.paused = slices.Delete(m.paused, i, i+1)
@@ -391,12 +405,12 @@ func (m *shareManager) open(s proto.Share, d proto.Disk, write bool) (*openShare
 	if err != nil {
 		return nil, errors.New("the drive is not plugged in")
 	}
-	o := &openShare{s: s, dev: dev}
+	o := &openShare{s: s, m: m, dev: dev}
 	if s.What == proto.ShareFiles {
 		o.close, err = m.openFiles(s, d, write)
 		return o, err
 	}
-	if err := checkFree(s.Drive); err != nil {
+	if err := checkFree(m.ctx, s.Drive); err != nil {
 		return nil, err
 	}
 	switch s.Via {
@@ -447,36 +461,35 @@ func (m *shareManager) openFiles(s proto.Share, d proto.Disk, write bool) (done 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	if err := run(context.Background(), "mount", "--bind", "--", src, dir); err != nil {
+	if err := run(m.ctx, "mount", "--bind", "--", src, dir); err != nil {
 		os.Remove(dir)
 		return nil, err
 	}
 	if s.NFS {
-		if err := exportNFS(&s, dir); err != nil {
-			unexportNFS(dir, s.Allow)
-			unmountShare(dir)
+		if err := exportNFS(m.ctx, &s, dir); err != nil {
+			unexportNFS(m.ctx, dir, s.Allow)
+			unmountShare(m.ctx, dir)
 			return nil, err
 		}
 	}
 	return func() {
 		if s.NFS {
-			unexportNFS(dir, s.Allow)
+			unexportNFS(m.ctx, dir, s.Allow)
 		}
-		unmountShare(dir)
+		unmountShare(m.ctx, dir)
 		release()
 	}, nil
 }
 
-func unmountShare(dir string) {
-	bg := context.Background()
+func unmountShare(ctx context.Context, dir string) {
 	for range 20 { // the kernel needs a moment after the last connection ended
-		if !isMounted(dir) || run(bg, "umount", dir) == nil {
+		if !isMounted(dir) || run(ctx, "umount", dir) == nil {
 			os.Remove(dir)
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	run(bg, "umount", "-l", dir)
+	run(ctx, "umount", "-l", dir)
 	os.Remove(dir)
 }
 
@@ -492,12 +505,11 @@ func (m *shareManager) openVolume(p proto.Partition, keys []string, write bool) 
 			return &shareVolume{dir: dir, write: write, close: done}, nil
 		}
 	}
-	if err := checkFree(p.Path); err != nil {
+	if err := checkFree(m.ctx, p.Path); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(m.ctx, time.Minute)
 	defer cancel()
-	bg := context.Background()
 	var undo []func()
 	closeAll := func() {
 		for _, f := range slices.Backward(undo) {
@@ -515,11 +527,11 @@ func (m *shareManager) openVolume(p proto.Partition, keys []string, write bool) 
 	}
 	name := "share-" + filepath.Base(dev)
 	if !write {
-		b, err := exec.CommandContext(ctx, "losetup", "--read-only", "--find", "--show", "--", dev).Output()
+		b, err := trace.Command(ctx, "losetup", "--read-only", "--find", "--show", "--", dev).Output()
 		if dev = strings.TrimSpace(string(b)); err != nil || dev == "" {
 			return nil, errors.New("the partition can't be opened")
 		}
-		undo = append(undo, func() { run(bg, "losetup", "-d", dev) })
+		undo = append(undo, func() { run(m.ctx, "losetup", "-d", dev) })
 	}
 	kind := p.FSType
 	if kind == "BitLocker" {
@@ -529,7 +541,7 @@ func (m *shareManager) openVolume(p proto.Partition, keys []string, write bool) 
 		if !unlockVolume(ctx, dev, name, keys, write) {
 			return nil, errLocked
 		}
-		undo = append(undo, func() { run(bg, "cryptsetup", "close", name) })
+		undo = append(undo, func() { run(m.ctx, "cryptsetup", "close", name) })
 		dev, kind = "/dev/mapper/"+name, "ntfs"
 	}
 	opts, known := mountTypes[kind]
@@ -566,7 +578,7 @@ func (m *shareManager) openVolume(p proto.Partition, keys []string, write bool) 
 		os.Remove(dir)
 		return nil, errors.New("its file system is damaged or still in use by a system that was not shut down fully")
 	}
-	undo = append(undo, func() { unmountShare(dir) })
+	undo = append(undo, func() { unmountShare(m.ctx, dir) })
 	var st unix.Statfs_t
 	if write && (unix.Statfs(dir, &st) != nil || st.Flags&unix.ST_RDONLY != 0) {
 		return nil, errors.New("it can only be read, because its file system has errors")
@@ -576,8 +588,7 @@ func (m *shareManager) openVolume(p proto.Partition, keys []string, write bool) 
 
 // ---- NFS ----
 
-func exportNFS(s *proto.Share, dir string) error {
-	ctx := context.Background()
+func exportNFS(ctx context.Context, s *proto.Share, dir string) error {
 	if err := run(ctx, "systemctl", "start", "nfs-server"); err != nil {
 		return fmt.Errorf("the NFS server could not be started: %w", err)
 	}
@@ -601,8 +612,7 @@ func exportNFS(s *proto.Share, dir string) error {
 // shareFSID stays the same after a restart, so that other computers don't lose the folder.
 func shareFSID(id string) string { return "0c5a4e00-0000-4000-8000-0000" + strings.TrimPrefix(id, "h") }
 
-func unexportNFS(dir string, allow []string) {
-	bg := context.Background()
+func unexportNFS(ctx context.Context, dir string, allow []string) {
 	if allow == nil { // whoever it was
 		out, _ := exec.Command("exportfs", "-s").Output()
 		for l := range strings.Lines(string(out)) {
@@ -616,9 +626,9 @@ func unexportNFS(dir string, allow []string) {
 		}
 	}
 	for _, a := range allow {
-		run(bg, "exportfs", "-u", a+":"+dir)
+		run(ctx, "exportfs", "-u", a+":"+dir)
 	}
-	run(bg, "exportfs", "-f")
+	run(ctx, "exportfs", "-f")
 	os.WriteFile("/proc/fs/nfsd/unlock_filesystem", []byte(dir), 0o600) // whoever still has a file open loses it
 }
 
@@ -670,14 +680,14 @@ func (m *shareManager) syncSamba(closed []string) error {
 	if key == m.smbOn && len(closed) == 0 {
 		return nil
 	}
-	if err := smbAccounts(l); err != nil {
+	if err := smbAccounts(m.ctx, l); err != nil {
 		return err
 	}
 	apply := clientSamba
 	if m.samba != nil {
 		apply = m.samba
 	}
-	if err := apply(text, guests, closed); err != nil {
+	if err := apply(m.ctx, text, guests, closed); err != nil {
 		return err
 	}
 	m.smbOn = key
@@ -685,7 +695,7 @@ func (m *shareManager) syncSamba(closed []string) error {
 }
 
 // smbAccounts makes the accounts that the shares need.
-func smbAccounts(l []proto.Share) error {
+func smbAccounts(ctx context.Context, l []proto.Share) error {
 	users, text := map[string]string{}, ""
 	for _, s := range l {
 		if s.User != "" && users[s.User] == "" {
@@ -699,11 +709,11 @@ func smbAccounts(l []proto.Share) error {
 	for u, pw := range users {
 		a := smbAccount(u)
 		if exec.Command("id", "-u", a).Run() != nil {
-			if err := run(context.Background(), "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", a); err != nil {
+			if err := run(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", a); err != nil {
 				return err
 			}
 		}
-		cmd := exec.Command("smbpasswd", "-s", "-a", a)
+		cmd := trace.Command(trace.Hide(ctx, pw), "smbpasswd", "-s", "-a", a)
 		cmd.Stdin = strings.NewReader(pw + "\n" + pw + "\n")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("smbpasswd: %v: %s", err, strings.TrimSpace(string(out)))
@@ -712,8 +722,7 @@ func smbAccounts(l []proto.Share) error {
 	return nil
 }
 
-func clientSamba(sections string, guests bool, closed []string) error {
-	bg := context.Background()
+func clientSamba(ctx context.Context, sections string, guests bool, closed []string) error {
 	conf := `# Written by the agent of the orchestration server.
 [global]
 	server role = standalone server
@@ -730,14 +739,14 @@ func clientSamba(sections string, guests bool, closed []string) error {
 		return err
 	}
 	if sections == "" {
-		return run(bg, "systemctl", "stop", "smbd")
+		return run(ctx, "systemctl", "stop", "smbd")
 	}
 	if exec.Command("systemctl", "is-active", "--quiet", "smbd").Run() != nil {
-		return run(bg, "systemctl", "restart", "smbd")
+		return run(ctx, "systemctl", "restart", "smbd")
 	}
-	run(bg, "smbcontrol", "smbd", "reload-config")
+	run(ctx, "smbcontrol", "smbd", "reload-config")
 	for _, n := range closed {
-		run(bg, "smbcontrol", "smbd", "close-share", n)
+		run(ctx, "smbcontrol", "smbd", "close-share", n)
 	}
 	return nil
 }
@@ -749,7 +758,7 @@ func (o *openShare) openISCSI(d proto.Disk) error {
 	m := newSAN("", nil)
 	os.MkdirAll("/etc/target", 0o700)
 	for _, x := range []string{"target_core_iblock", "iscsi_target_mod"} {
-		if err := run(context.Background(), "modprobe", x); err != nil {
+		if err := run(o.m.ctx, "modprobe", x); err != nil {
 			return fmt.Errorf("could not load the iSCSI target: %w", err)
 		}
 	}
@@ -759,7 +768,7 @@ func (o *openShare) openISCSI(d proto.Disk) error {
 	c := &proto.SANConfig{ReadOnly: !o.s.Write, User: o.s.User, Password: o.s.Password}
 	t := proto.SANTarget{IQN: o.s.Target, Disk: o.s.Drive, Name: d.Model}
 	n, _ := strconv.ParseUint(strings.TrimPrefix(o.s.ID, "h"), 16, 32)
-	if err := m.export(c, 1000+int(n%1e6), t); err != nil {
+	if err := m.export(o.m.ctx, c, 1000+int(n%1e6), t); err != nil {
 		m.remove(t.IQN)
 		return err
 	}
@@ -787,9 +796,8 @@ func (o *openShare) openISCSI(d proto.Disk) error {
 const nvmetRoot = "/sys/kernel/config/nvmet"
 
 func (o *openShare) openNVMe() (err error) {
-	bg := context.Background()
 	for _, x := range []string{"nvmet", "nvmet-tcp"} {
-		if err := run(bg, "modprobe", x); err != nil {
+		if err := run(o.m.ctx, "modprobe", x); err != nil {
 			return fmt.Errorf("could not load the NVMe target: %w", err)
 		}
 	}
@@ -798,7 +806,7 @@ func (o *openShare) openNVMe() (err error) {
 	o.close = func() {
 		removeNVMe(nqn)
 		if !o.s.Write {
-			run(bg, "dmsetup", "remove", "--retry", guard)
+			run(o.m.ctx, "dmsetup", "remove", "--retry", guard)
 		}
 	}
 	defer func() {
@@ -809,12 +817,12 @@ func (o *openShare) openNVMe() (err error) {
 	if !o.s.Write {
 		// The target has no switch for that, and opens its device for writing. This
 		// device answers every write with an error.
-		if err := run(bg, "modprobe", "dm-flakey"); err != nil {
+		if err := run(o.m.ctx, "modprobe", "dm-flakey"); err != nil {
 			return err
 		}
 		size := strings.TrimSpace(readFile("/sys/class/block/" + filepath.Base(dev) + "/size"))
 		table := fmt.Sprintf("0 %s flakey %s 0 0 1 1 error_writes", size, dev)
-		if err := run(bg, "dmsetup", "create", guard, "--table", table); err != nil {
+		if err := run(o.m.ctx, "dmsetup", "create", guard, "--table", table); err != nil {
 			return err
 		}
 		dev = "/dev/mapper/" + guard
@@ -898,7 +906,7 @@ func (o *openShare) openNBD(dir string) error {
 	} else {
 		args = append(args, "--discard=unmap")
 	}
-	cmd := exec.Command("qemu-nbd", append(args, "--", o.dev)...)
+	cmd := trace.Plain(o.m.ctx, "qemu-nbd", append(args, "--", o.dev)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var out tail
 	r, w, err := os.Pipe()

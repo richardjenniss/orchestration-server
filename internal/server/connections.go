@@ -443,7 +443,7 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(0, "Connection "+x.Name+" saved", nil)
+		s.events.add(r.Context(), 0, "Connection "+x.Name+" saved", nil)
 		writeJSON(w, map[string]string{"id": x.ID})
 	}
 	mux.HandleFunc("POST /api/connections", put)
@@ -462,7 +462,7 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 			st.Connections = slices.DeleteFunc(st.Connections, func(x *Connection) bool { return x.ID == id })
 			return nil
 		}) {
-			s.events.add(0, "Connection removed", nil)
+			s.events.add(r.Context(), 0, "Connection removed", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -486,9 +486,9 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 		}
 		var info proto.DiskInfo
 		if err == nil {
-			err = s.askClient(cid, proto.CmdDiskTest, proto.DiskSource{Label: x.Name, SAN: d, ReadOnly: true}, 60*time.Second, &info)
+			err = s.askClient(r.Context(), cid, proto.CmdDiskTest, proto.DiskSource{Label: x.Name, SAN: d, ReadOnly: true}, 60*time.Second, &info)
 		}
-		s.events.add(cid, "Test connection "+x.Name, err)
+		s.events.add(r.Context(), cid, "Test connection "+x.Name, err)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
@@ -498,7 +498,7 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 }
 
 // askClient runs a command that answers with something. Nothing is logged.
-func (s *Server) askClient(id int, cmd string, in any, limit time.Duration, out any) error {
+func (s *Server) askClient(ctx context.Context, id int, cmd string, in any, limit time.Duration, out any) error {
 	a := s.hub.get(id)
 	if a == nil {
 		return errOffline
@@ -506,7 +506,7 @@ func (s *Server) askClient(id int, cmd string, in any, limit time.Duration, out 
 	if a.mode != proto.ModeHypervisor {
 		return errors.New("this client is not running the QEMU hypervisor")
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, limit)
+	ctx, cancel := context.WithTimeout(values(s.ctx, ctx), limit)
 	defer cancel()
 	b, err := a.ask(ctx, cmd, in)
 	if err != nil {

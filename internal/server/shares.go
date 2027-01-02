@@ -309,22 +309,27 @@ func (s *State) sharesFor(c *Client) []proto.Share {
 }
 
 // sendShares makes a machine share what is saved for it.
-func (s *Server) sendShares(id int, what string) error {
+func (s *Server) sendShares(ctx context.Context, id int, what string) error {
 	st := s.store.Get()
 	c, a := st.client(id), s.hub.get(id)
 	if c == nil || a == nil || a.mode != proto.ModeHypervisor {
 		return errOffline
 	}
 	l := st.sharesFor(c)
+	if id == hostID {
+		s.shares.mu.Lock()
+		l = slices.DeleteFunc(l, func(x proto.Share) bool { return s.shares.held[x.Drive] })
+		s.shares.mu.Unlock()
+	}
 	if what != "" {
-		return s.command(id, what, proto.CmdShares, l, 2*time.Minute)
+		return s.command(ctx, id, what, proto.CmdShares, l, 2*time.Minute)
 	}
 	// On every connection, so this is worth a line only when it fails.
-	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(values(s.ctx, ctx), 2*time.Minute)
 	defer cancel()
 	err := a.call(ctx, proto.CmdShares, l)
 	if err != nil && len(l) > 0 {
-		s.events.add(id, "Share drives over the network", err)
+		s.events.add(ctx, id, "Share drives over the network", err)
 	}
 	return err
 }
@@ -334,7 +339,7 @@ func (s *Server) sendShares(id int, what string) error {
 func (s *Server) oldShares(id int, l []proto.ShareStatus) {
 	c := s.store.Get().client(id)
 	if c != nil && slices.ContainsFunc(l, func(x proto.ShareStatus) bool { return c.share(x.ID) == nil }) {
-		go s.sendShares(id, "")
+		go s.sendShares(s.ctx, id, "")
 	}
 }
 
@@ -357,7 +362,7 @@ func (a *agentConn) shareUsers(id string) []proto.ShareUser {
 	return out
 }
 
-func (s *Server) saveShare(id int, in *shareRequest) (*Share, error) {
+func (s *Server) saveShare(ctx context.Context, id int, in *shareRequest) (*Share, error) {
 	a := s.hub.get(id)
 	switch {
 	case a == nil && s.windowsOnline(id):
@@ -404,7 +409,7 @@ func (s *Server) saveShare(id int, in *shareRequest) (*Share, error) {
 	if err := put(x); err != nil {
 		return nil, err
 	}
-	err = s.sendShares(id, "Share "+x.title())
+	err = s.sendShares(ctx, id, "Share "+x.title())
 	if err == nil {
 		for _, y := range s.shareStates(id) { // changed ones report it only here
 			if y.ID == x.ID && y.State == proto.ShareFailed {
@@ -415,7 +420,7 @@ func (s *Server) saveShare(id int, in *shareRequest) (*Share, error) {
 	if err != nil {
 		old := before
 		put(old)
-		s.sendShares(id, "")
+		s.sendShares(ctx, id, "")
 		return nil, err
 	}
 	return x, nil
@@ -494,7 +499,7 @@ func (s *Server) shareRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		x, err := s.saveShare(id, &in)
+		x, err := s.saveShare(r.Context(), id, &in)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
@@ -519,8 +524,8 @@ func (s *Server) shareRoutes(mux *http.ServeMux) {
 			return
 		}
 		if s.hub.get(id) == nil {
-			s.events.add(id, "Stop sharing "+x.title(), nil)
-		} else if err := s.sendShares(id, "Stop sharing "+x.title()); err != nil {
+			s.events.add(r.Context(), id, "Stop sharing "+x.title(), nil)
+		} else if err := s.sendShares(r.Context(), id, "Stop sharing "+x.title()); err != nil {
 			httpError(w, http.StatusConflict, fmt.Errorf("the client did not stop sharing it: %w", err))
 			return
 		}
@@ -542,7 +547,7 @@ func (s *Server) shareRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
-		s.events.add(0, "Storage "+x.Name+" added", nil)
+		s.events.add(r.Context(), 0, "Storage "+x.Name+" added", nil)
 		writeJSON(w, map[string]string{"id": x.ID})
 	})
 }
@@ -556,23 +561,24 @@ type hostSMB struct {
 }
 
 // hostSamba is called when the folders that the server shares have changed.
-func (s *Server) hostSamba(sections string, guests bool, closed []string) error {
+func (s *Server) hostSamba(ctx context.Context, sections string, guests bool, closed []string) error {
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
 	was := s.shares.host
 	s.shares.host = hostSMB{sections, guests}
-	if err := s.writeSamba(s.store.Get(), s.shares.uses(), was); err != nil {
+	if err := s.writeSamba(ctx, s.store.Get(), s.shares.uses(), was); err != nil {
 		return err
 	}
 	for _, n := range closed {
-		s.sys.run("smbcontrol", "smbd", "close-share", n)
+		s.sys.with(ctx).run("smbcontrol", "smbd", "close-share", n)
 	}
 	return nil
 }
 
 // writeSamba writes the configuration, and starts or stops Samba. was is what the
 // server shared before.
-func (s *Server) writeSamba(st *State, uses shareUses, was hostSMB) error {
+func (s *Server) writeSamba(ctx context.Context, st *State, uses shareUses, was hostSMB) error {
+	sys := s.sys.with(ctx)
 	conf := smbConfig(st.Settings, s.cfg.StorageDir, uses.ids(), uses.writable())
 	h := s.shares.host
 	if h.sections != "" {
@@ -580,19 +586,19 @@ func (s *Server) writeSamba(st *State, uses shareUses, was hostSMB) error {
 		conf = bindRE.ReplaceAllString(conf, "")
 		conf = strings.Replace(conf, "\tmap to guest = never\n", agent.SMBGlobals(h.guests), 1) + h.sections
 	}
-	if _, err := s.sys.put("/etc/samba/smb.conf", conf, 0o644); err != nil {
+	if _, err := sys.put("/etc/samba/smb.conf", conf, 0o644); err != nil {
 		return err
 	}
-	_, err := s.sys.run("systemctl", "is-active", "--quiet", "smbd")
+	_, err := sys.run("systemctl", "is-active", "--quiet", "smbd")
 	switch {
 	case len(uses) == 0 && h.sections == "":
-		s.sys.run("systemctl", "stop", "smbd")
+		sys.run("systemctl", "stop", "smbd")
 	case err != nil || (was.sections == "") != (h.sections == ""): // the addresses it listens on change only at a start
-		if _, err := s.sys.run("systemctl", "restart", "smbd"); err != nil {
+		if _, err := sys.run("systemctl", "restart", "smbd"); err != nil {
 			return err
 		}
 	default:
-		s.sys.run("smbcontrol", "smbd", "reload-config")
+		sys.run("smbcontrol", "smbd", "reload-config")
 	}
 	return nil
 }

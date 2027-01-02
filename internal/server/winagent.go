@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -330,7 +331,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := wel.ClientID
-	conn := &winConn{uuid: strings.ToLower(hello.UUID), old: hello.SHA256 != "" && wel.SHA256 != "" && hello.SHA256 != wel.SHA256, agentConn: &agentConn{ws: ws, mode: "windows", ip: ip, version: hello.Version, since: time.Now(), pending: map[string]chan proto.Message{}}}
+	conn := &winConn{uuid: strings.ToLower(hello.UUID), old: hello.SHA256 != "" && wel.SHA256 != "" && hello.SHA256 != wel.SHA256, agentConn: &agentConn{ws: ws, mode: "windows", ip: ip, version: hello.Version, since: time.Now(), pending: map[string]chan proto.Message{}, log: s.events}}
 	s.win.mu.Lock()
 	old := s.win.m[id]
 	s.win.m[id] = conn
@@ -353,7 +354,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 				}
 				return nil
 			})
-			s.events.add(id, systemName(hello.Linux)+" disconnected", nil)
+			s.events.add(ctx, id, systemName(hello.Linux)+" disconnected", nil)
 		}
 		s.win.mu.Lock()
 		if s.win.m[id] == conn {
@@ -365,7 +366,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 	if created {
 		what = "New client found, a PC that runs " + systemName(hello.Linux)
 	}
-	s.events.add(id, what, nil)
+	s.events.add(ctx, id, what, nil)
 	go s.keepAlive(ctx, cancel, ws)
 	for {
 		var in proto.Message
@@ -402,6 +403,11 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			s.trackWinJob(id, conn, st.Job)
 			s.settleDeploy(id)
 			go s.pumpWindows(id)
+		case proto.MsgTrace:
+			var t proto.Trace
+			if json.Unmarshal(in.Data, &t) == nil {
+				s.windowsTrace(id, &t)
+			}
 		case proto.MsgResult:
 			conn.mu.Lock()
 			if ch := conn.pending[in.ID]; ch != nil {
@@ -414,14 +420,72 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // winCommand sends a command to the Windows on a client.
-func (s *Server) winCommand(id int, name string, data any) error {
+func (s *Server) winCommand(ctx context.Context, id int, name string, data any) error {
 	c := s.win.get(id)
 	if c == nil {
 		return errors.New(s.runs(id) + " on this client is not connected")
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(values(s.ctx, ctx), 30*time.Second)
 	defer cancel()
 	return c.call(ctx, name, data)
+}
+
+// windowsTrace puts the commands of a job where they belong.
+func (s *Server) windowsTrace(id int, t *proto.Trace) {
+	c := s.store.Get().client(id)
+	if job, ok := strings.CutPrefix(t.Key, "job:"); ok {
+		r := c.winJob(job)
+		if r == nil {
+			return
+		}
+		t.Key = r.task()
+	}
+	where := s.runs(id)
+	if s.hub.get(id) != nil {
+		where += " in the VM"
+	}
+	s.events.heard(where, t)
+}
+
+func (c *Client) winJob(job string) *WinRecord {
+	if c == nil {
+		return nil
+	}
+	return c.Windows.job(job)
+}
+
+// task is what the task of a job follows. A job of an installation is a step there.
+func (r *WinRecord) task() string {
+	if r.Deploy != "" {
+		return "deploy:" + r.Deploy
+	}
+	return "win:" + r.Job.ID
+}
+
+// beginWinJob makes the task of a job that waits for its PC.
+func (s *Server) beginWinJob(ctx context.Context, id int, r *WinRecord) {
+	if _, _, ok := s.events.of(ctx, r.task()); ok || r.Deploy != "" {
+		return
+	}
+	_, t := s.events.begin(apart(ctx), id, r.Name)
+	t.progress(0, "Waits for "+s.runs(id))
+	t.follow(r.task())
+}
+
+// winJobSteps shows how far a job is. In an installation it is one step.
+func (s *Server) winJobSteps(r *WinRecord, j *proto.WinJobStatus) {
+	_, t, ok := s.events.of(s.ctx, r.task())
+	if !ok || r.Deploy != "" || len(j.Items) == 0 {
+		return
+	}
+	l := make([]TaskStep, len(j.Items))
+	for i, x := range j.Items {
+		l[i] = TaskStep{Name: cmp.Or(x.Name, x.ID), State: x.State, Note: x.Detail}
+		if x.State == proto.JobFailed {
+			l[i].Error, l[i].Note = x.Detail, ""
+		}
+	}
+	t.setSteps(l)
 }
 
 // runs names the system on a client that has our agent.
@@ -437,11 +501,12 @@ func (s *Server) windowsOnline(id int) bool { return s.win.get(id) != nil }
 
 // windowsPower restarts Windows or turns the PC off. People who are signed in
 // get a minute to save their work. Without force it refuses while a job runs.
-func (s *Server) windowsPower(id int, restart, force bool) error {
+func (s *Server) windowsPower(ctx context.Context, id int, restart, force bool) error {
 	what := "Shut down " + s.runs(id)
 	if restart {
 		what = "Restart " + s.runs(id)
 	}
+	ctx, t := s.events.begin(ctx, id, what)
 	err := func() error {
 		if c := s.store.Get().client(id); c != nil && c.Windows.running() != nil && !force {
 			return errors.New("a job is still running on this PC")
@@ -452,9 +517,9 @@ func (s *Server) windowsPower(id int, restart, force bool) error {
 				p.Delay = 60
 			}
 		}
-		return s.winCommand(id, proto.CmdWinPower, p)
+		return s.winCommand(ctx, id, proto.CmdWinPower, p)
 	}()
-	s.events.add(id, what, err)
+	t.end(err)
 	return err
 }
 
@@ -489,7 +554,12 @@ func (s *Server) deployReady(id int, deploy string) {
 	if err != nil {
 		return
 	}
-	s.events.add(id, s.store.Get().client(id).Deploy.system()+" is ready", nil)
+	ctx := s.ofDeploy(id)
+	if ctx == s.ctx { // of a version without the task list
+		s.events.add(ctx, id, s.store.Get().client(id).Deploy.system()+" is ready", nil)
+	} else {
+		s.events.add(ctx, id, stepFirst, nil)
+	}
 	sw := s.store.Get().Software
 	err = s.updateDeploy(id, deploy, func(c *Client, d *Deploy) error {
 		var jobs []*WinRecord
@@ -509,8 +579,9 @@ func (s *Server) deployReady(id int, deploy string) {
 		return nil
 	})
 	if err = errors.Join(err, problem); err != nil {
-		s.events.add(id, "Install updates and software", err)
+		s.events.add(ctx, id, "Install updates and software", err)
 	}
+	s.endDeploy(id) // when nothing is left to do
 	go s.pumpWindows(id)
 }
 
@@ -573,7 +644,7 @@ func (s *Server) settleDeploy(id int) {
 		d.stage(DeployReady)
 		return nil
 	}) == nil {
-		s.events.add(id, "Updates and software of the new "+c.Deploy.system()+" are done", nil)
+		s.endDeploy(id)
 	}
 }
 
@@ -761,6 +832,13 @@ func (s *Server) pumpWindows(id int) {
 	}
 	job := r.Job
 	var err error
+	s.beginWinJob(s.ctx, id, r)
+	ctx, task, _ := s.events.of(s.ctx, r.task())
+	if r.Deploy != "" {
+		ctx, _ = s.events.begin(ctx, id, r.Name) // trackWinJob ends it
+	} else {
+		task.progress(0, "Running")
+	}
 	if strings.HasPrefix(job.Builtin, serverJob) {
 		err = s.serverScript(id, &job)
 	} else if job.Builtin != "" {
@@ -768,13 +846,12 @@ func (s *Server) pumpWindows(id int) {
 			err = errors.New("this server does not have this command any more")
 		}
 		if job.Builtin == virtioJob {
-			err = s.testDrive(id, true)
+			err = s.testDrive(ctx, id, true)
 		}
 	}
 	if err == nil {
-		err = s.winCommand(id, proto.CmdWinJob, job)
+		err = s.winCommand(ctx, id, proto.CmdWinJob, job)
 	}
-	s.events.add(id, "Start: "+r.Name, err)
 	if err == nil {
 		return
 	}
@@ -782,11 +859,22 @@ func (s *Server) pumpWindows(id int) {
 	s.updateWinJob(id, r.Job.ID, func(_ *WinPC, r *WinRecord) error {
 		if s.win.get(id) == conn && s.ctx.Err() == nil {
 			r.Status.State, r.Status.Error, r.Finished = proto.JobFailed, err.Error(), time.Now()
+			s.endWinJob(id, r)
 		} else {
 			r.Status.State = proto.JobWaiting
 		}
 		return nil
 	})
+}
+
+// endWinJob notes in the task list how a job ended.
+func (s *Server) endWinJob(id int, r *WinRecord) {
+	err := jobError(r.Status.State, r.Status.Error)
+	if r.Deploy == "" && s.events.done(r.task(), err) {
+		return
+	}
+	ctx, _, _ := s.events.of(s.ctx, r.task())
+	s.events.add(ctx, id, r.Name, err)
 }
 
 // trackWinJob saves the outcome of a job once the PC reports it.
@@ -796,7 +884,11 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 		return
 	}
 	r := c.Windows.running()
-	if r == nil || j.Running() && j.ID == r.Job.ID {
+	if r != nil && j.Running() && j.ID == r.Job.ID {
+		s.winJobSteps(r, j)
+		return
+	}
+	if r == nil {
 		return
 	}
 	if j == nil || j.ID != r.Job.ID {
@@ -810,16 +902,18 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 		return
 	}
 	again := false
+	var ended, next *WinRecord
 	err := s.updateWinJob(id, r.Job.ID, func(p *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobRunning {
 			return errors.New("already finished")
 		}
 		r.Status, r.Finished = *j, time.Now()
+		ended = r
 		done := slices.ContainsFunc(j.Items, func(x proto.WinItem) bool { return x.State == proto.JobPassed })
 		// Some updates only show up after others were installed.
 		restarts := j.Restart == proto.RestartStarted
 		if u := r.Job.Updates; u != nil && !r.Last && !r.Linux && j.State != proto.JobCanceled {
-			next := &WinRecord{Job: proto.WinJob{Kind: r.Job.Kind, Updates: u}, Name: "Windows updates, next round", AfterStart: restarts, Round: r.Round + 1, Deploy: r.Deploy}
+			next = &WinRecord{Job: proto.WinJob{Kind: r.Job.Kind, Updates: u}, Name: "Windows updates, next round", AfterStart: restarts, Round: r.Round + 1, Deploy: r.Deploy}
 			if restarts {
 				next.Name = "Windows updates after the restart"
 			}
@@ -850,20 +944,11 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 	if r.Job.Builtin == virtioJob {
 		go s.virtioPrepared(id, j.State == proto.JobPassed)
 	}
-	switch j.State {
-	case proto.JobPassed:
-		s.events.add(id, r.Name+" finished", nil)
-	case proto.JobCanceled:
-		s.events.add(id, r.Name+" canceled", nil)
-	default:
-		s.events.add(id, r.Name, errors.New(j.Error))
-	}
+	s.winJobSteps(ended, j)
+	ctx, _, _ := s.events.of(s.ctx, r.task()) // who asked for it
+	s.endWinJob(id, ended)
 	if again {
-		what := "Windows looks for more updates"
-		if j.Restart == proto.RestartStarted {
-			what = "Windows restarts, and then looks for more updates"
-		}
-		s.events.add(id, what, nil)
+		s.beginWinJob(ctx, id, next)
 	}
 	if r.Deploy != "" && j.State == proto.JobFailed {
 		s.updateDeploy(id, r.Deploy, func(_ *Client, d *Deploy) error {
@@ -882,18 +967,20 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 }
 
 // queueWindows puts the same job in line on several clients.
-func (s *Server) queueWindows(clients []int, name string, job proto.WinJob) error {
-	return s.queueJobs(clients, name, job, false)
+func (s *Server) queueWindows(ctx context.Context, clients []int, name string, job proto.WinJob) error {
+	return s.queueJobs(ctx, clients, name, job, false)
 }
 
 // queueJobs is for one of the two systems: neither understands the other's commands.
-func (s *Server) queueJobs(clients []int, name string, job proto.WinJob, linux bool) error {
+func (s *Server) queueJobs(ctx context.Context, clients []int, name string, job proto.WinJob, linux bool) error {
 	if len(clients) == 0 {
 		return errors.New("choose at least one client")
 	}
 	slices.Sort(clients)
 	clients = slices.Compact(clients)
+	added := map[int]*WinRecord{}
 	err := s.store.Update(func(st *State) error {
+		clear(added)
 		for _, id := range clients {
 			c := st.client(id)
 			if c == nil {
@@ -917,7 +1004,8 @@ func (s *Server) queueJobs(clients []int, name string, job proto.WinJob, linux b
 			if n >= maxWinWaiting {
 				return fmt.Errorf("%s already has %d jobs waiting", c.Name, n)
 			}
-			c.Windows.add(&WinRecord{Job: job, Name: name, Linux: linux})
+			added[id] = &WinRecord{Job: job, Name: name, Linux: linux}
+			c.Windows.add(added[id])
 		}
 		return nil
 	})
@@ -925,22 +1013,22 @@ func (s *Server) queueJobs(clients []int, name string, job proto.WinJob, linux b
 		return err
 	}
 	for _, id := range clients {
-		s.events.add(id, "Requested: "+name, nil)
+		s.beginWinJob(ctx, id, added[id])
 		go s.pumpWindows(id)
 	}
 	return nil
 }
 
-func (s *Server) cancelWinJob(id int, job string) error {
+func (s *Server) cancelWinJob(ctx context.Context, id int, job string) error {
 	r := s.store.Get().client(id).Windows.job(job)
 	if r == nil || !r.open() {
 		return errors.New("this job is not running any more")
 	}
 	if r.Status.State == proto.JobRunning {
-		return s.winCommand(id, proto.CmdWinCancel, proto.WinCancel{ID: job})
+		return s.winCommand(ctx, id, proto.CmdWinCancel, proto.WinCancel{ID: job})
 	}
 	defer s.settleDeploy(id)
-	return s.updateWinJob(id, job, func(p *WinPC, r *WinRecord) error {
+	err := s.updateWinJob(id, job, func(p *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobWaiting {
 			return errors.New("this job has just started. Cancel it again")
 		}
@@ -948,6 +1036,10 @@ func (s *Server) cancelWinJob(id int, job string) error {
 		p.forgetSetup()
 		return nil
 	})
+	if err == nil {
+		s.endWinJob(id, s.store.Get().client(id).winJob(job))
+	}
+	return err
 }
 
 // ---- views ----

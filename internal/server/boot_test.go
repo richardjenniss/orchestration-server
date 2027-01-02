@@ -99,7 +99,7 @@ func TestNextStartOnly(t *testing.T) {
 	}
 	// Once into the hypervisor, from a client that normally runs its own system.
 	choose(t, s, "drive:/dev/sda", false)
-	if err := s.bootOnce(100, OrchHypervisor); err != nil {
+	if err := s.bootOnce(t.Context(), 100, OrchHypervisor); err != nil {
 		t.Fatal(err)
 	}
 	c = s.store.Get().client(100)

@@ -473,7 +473,7 @@ func restoreDrive(dir, path string) error {
 	if err := fits(info, now.DriveBytes, now.SectorBytes); err != nil {
 		return err
 	}
-	if err := checkFree(dev); err != nil {
+	if err := checkFree(context.Background(), dev); err != nil {
 		return err
 	}
 	// Everything that is needed must be there before the drive is erased.

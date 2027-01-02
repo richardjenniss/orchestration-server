@@ -121,7 +121,7 @@ func TestSeveralVMs(t *testing.T) {
 	if err := <-done; err != nil || len(v.VMs) != 2 {
 		t.Fatal(err, v)
 	}
-	go s.giveBack(100, &v, func() {})
+	go s.giveBack(t.Context(), 100, &v, func() {})
 	for _, want := range []string{"", "v00000001"} {
 		in = proto.StartVM{}
 		if n := pc.command(&in); n != proto.CmdVMStart || in.VMID != want {
@@ -139,7 +139,7 @@ func TestOneVMAtATime(t *testing.T) {
 		t.Fatalf("%s %+v", n, in)
 	}
 	pc.reports(s, "")
-	if err := s.startVMByID(100, "v00000001"); err == nil || !strings.Contains(err.Error(), "a VM is already running") {
+	if err := s.startVMByID(t.Context(), 100, "v00000001"); err == nil || !strings.Contains(err.Error(), "a VM is already running") {
 		t.Error(err)
 	}
 	h := s.localOnly(s.api())

@@ -9,14 +9,14 @@ import (
 // A share that arrives during a job must not open the drive that the job reads.
 func TestShareHoldsDrive(t *testing.T) {
 	m := newShares(t.TempDir(), func() {})
-	back, err := m.hold([]string{"/dev/sdb"})
+	back, err := m.hold(t.Context(), []string{"/dev/sdb"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !m.isPaused("/dev/sdb") || m.isPaused("/dev/sdc") {
 		t.Error("only the drive of the job should wait")
 	}
-	all, err := m.hold(nil)
+	all, err := m.hold(t.Context(), nil)
 	if err != nil || !m.isPaused("/dev/sdc") {
 		t.Error("a job without drives needs all of them")
 	}

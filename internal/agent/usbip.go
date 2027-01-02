@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // USB devices that another machine uses. The kernel's own USB/IP does the work
@@ -49,8 +49,8 @@ func driverOf(dir string) string {
 	return filepath.Base(l)
 }
 
-func modprobe(name string) error {
-	if out, err := exec.Command("modprobe", name).CombinedOutput(); err != nil {
+func modprobe(ctx context.Context, name string) error {
+	if out, err := trace.Plain(ctx, "modprobe", name).CombinedOutput(); err != nil {
 		return fmt.Errorf("could not load %s: %s", name, strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -133,10 +133,10 @@ func (l *Lender) Share(port, kind string, macs, drives []string) (net.Conn, *pro
 	if err := usbFree(dir, macs, drives); err != nil {
 		return nil, nil, err
 	}
-	if err := freeBlocks(dir); err != nil {
+	if err := freeBlocks(context.Background(), dir); err != nil {
 		return nil, nil, err
 	}
-	if err := modprobe(usbipHost); err != nil {
+	if err := modprobe(context.Background(), usbipHost); err != nil {
 		return nil, nil, err
 	}
 	c, f, err := kernelSocket()
@@ -244,10 +244,10 @@ func (l *Lender) watchPort(port string) {
 
 // freeBlocks refuses drives with a volume group or the like on them, which
 // don't show up as mounted.
-func freeBlocks(dir string) error {
+func freeBlocks(ctx context.Context, dir string) error {
 	l, _ := filepath.Glob(dir + "/*/host*/target*/*/block/*")
 	for _, b := range l {
-		out, _ := exec.Command("lsblk", "-n", "-r", "-o", "TYPE", "/dev/"+filepath.Base(b)).Output()
+		out, _ := trace.Plain(ctx, "lsblk", "-n", "-r", "-o", "TYPE", "/dev/"+filepath.Base(b)).Output()
 		for _, t := range strings.Fields(string(out)) {
 			if t != "disk" && t != "part" && t != "rom" {
 				return fmt.Errorf("drive %s is in use on the machine it is plugged into", filepath.Base(b))
@@ -318,7 +318,7 @@ var vhciMu sync.Mutex // one new connection at a time
 // the data between the connection and the other machine, and then
 // waitBorrowed tells where the device is.
 func borrowUSB(info proto.USBInfo) (net.Conn, int, error) {
-	if err := modprobe("vhci-hcd"); err != nil {
+	if err := modprobe(context.Background(), "vhci-hcd"); err != nil {
 		return nil, 0, err
 	}
 	vhciMu.Lock()
@@ -381,7 +381,7 @@ func (a *Agent) tunnel(id string) (net.Conn, error) {
 	return websocket.NetConn(context.Background(), ws, websocket.MessageBinary), nil
 }
 
-func (a *Agent) shareUSB(data []byte) (json.RawMessage, error) {
+func (a *Agent) shareUSB(ctx context.Context, data []byte) (json.RawMessage, error) {
 	var in proto.USBShare
 	if err := json.Unmarshal(data, &in); err != nil {
 		return nil, err
@@ -457,14 +457,14 @@ func (a *Agent) useUSB(ctx context.Context, in *proto.USBUse) error {
 	}()
 	pos, err := waitBorrowed(num)
 	if err == nil {
-		err = plugUSB(q, name, pos)
+		err = plugUSB(ctx, q, name, pos)
 	}
 	if err != nil {
 		c.Close()
 	}
 	go func() {
 		<-ended
-		q.call("device_del", obj{"id": name}) // an error means that the VM is gone
+		q.call(ctx, "device_del", obj{"id": name}) // an error means that the VM is gone
 		v.mu.Lock()
 		delete(v.borrowed, in.Link)
 		v.mu.Unlock()
@@ -498,7 +498,7 @@ func (v *vmManager) dropStaleUSB(q *qmp) {
 		c := v.borrowed[id]
 		v.mu.Unlock()
 		if c == nil {
-			q.call("device_del", obj{"id": borrowedPrefix + id})
+			q.call(context.Background(), "device_del", obj{"id": borrowedPrefix + id})
 		}
 	}
 }

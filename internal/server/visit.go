@@ -289,7 +289,7 @@ func (s *Server) leaveSystem(ctx context.Context, id int, o visitOptions) error 
 	s.changed()
 	o.note("Restarting into the hypervisor")
 	asked := time.Now()
-	if err = s.windowsPower(id, true, false); err == nil {
+	if err = s.windowsPower(ctx, id, true, false); err == nil {
 		err = s.wait(ctx, intoHypLimit, errors.New("the PC did not start the hypervisor within an hour"), func() (bool, error) {
 			if s.hub.get(id) != nil {
 				return true, nil
@@ -335,7 +335,7 @@ func (s *Server) pauseContainer(ctx context.Context, id int, ct string, v *Visit
 		v.Containers = append(slices.Clone(v.Containers), ct)
 		save()
 	}
-	err := s.stopContainer(id, ct, false)
+	err := s.stopContainer(ctx, id, ct, false)
 	if err == nil {
 		err = s.wait(ctx, ctStopLimit, errors.New("it did not stop"), func() (bool, error) { return !s.runsCT(id, ct), nil })
 	}
@@ -345,11 +345,11 @@ func (s *Server) pauseContainer(ctx context.Context, id int, ct string, v *Visit
 	return err
 }
 
-func (s *Server) resumeContainer(id int, ct string, v *Visit, save func()) {
+func (s *Server) resumeContainer(ctx context.Context, id int, ct string, v *Visit, save func()) {
 	if !slices.Contains(v.Containers, ct) || s.hub.get(id) == nil {
 		return // giveBack tries again
 	}
-	if x := s.store.Get().client(id).container(ct); x != nil && !s.runsCT(id, ct) && s.runContainer(id, ct) != nil {
+	if x := s.store.Get().client(id).container(ct); x != nil && !s.runsCT(id, ct) && s.runContainer(ctx, id, ct) != nil {
 		return
 	}
 	v.Containers = slices.DeleteFunc(slices.Clone(v.Containers), func(x string) bool { return x == ct })
@@ -405,7 +405,7 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 		for _, x := range st.Running() {
 			vms := slices.DeleteFunc(slices.Clone(v.VMs), func(y string) bool { return y == x.VMID })
 			if at := asked[x.VMID]; at.IsZero() {
-				if err := s.vmCommand(id, x.VMID, "Shut down VM", proto.CmdVMShutdown); err != nil {
+				if err := s.vmCommand(ctx, id, x.VMID, "Shut down VM", proto.CmdVMShutdown); err != nil {
 					return false, err
 				}
 				asked[x.VMID], v.VMs = time.Now(), append(vms, x.VMID)
@@ -421,7 +421,7 @@ func (s *Server) freeDrives(ctx context.Context, id int, v *Visit, save func(), 
 }
 
 // giveBack puts a client back into the state from before the visit.
-func (s *Server) giveBack(id int, v *Visit, save func()) {
+func (s *Server) giveBack(ctx context.Context, id int, v *Visit, save func()) {
 	if v.Left {
 		return
 	}
@@ -434,7 +434,7 @@ func (s *Server) giveBack(id int, v *Visit, save func()) {
 	case v.Woke:
 		if online {
 			if err := s.busy(id); err != nil {
-				s.events.add(id, "Turn the client off again", err)
+				s.events.add(ctx, id, "Turn the client off again", err)
 				return
 			}
 			s.store.Update(func(st *State) error {
@@ -443,21 +443,21 @@ func (s *Server) giveBack(id int, v *Visit, save func()) {
 				}
 				return nil
 			})
-			s.command(id, "Power off client", proto.CmdPowerOff, nil, 30*time.Second)
+			s.command(ctx, id, "Power off client", proto.CmdPowerOff, nil, 30*time.Second)
 		} else if s.windowsOnline(id) && len(s.signedIn(id)) == 0 {
-			s.windowsPower(id, false, false)
+			s.windowsPower(ctx, id, false, false)
 		}
 	case c.Back != nil && online:
 		s.goBack(id, nil)
 	case online:
 		if v.StoppedVM {
-			s.startVMByID(id, v.VM)
+			s.startVMByID(ctx, id, v.VM)
 		}
 		for _, vm := range v.VMs {
-			s.startVMByID(id, vm)
+			s.startVMByID(ctx, id, vm)
 		}
 		for _, ct := range slices.Clone(v.Containers) {
-			s.resumeContainer(id, ct, v, save)
+			s.resumeContainer(ctx, id, ct, v, save)
 		}
 	}
 }

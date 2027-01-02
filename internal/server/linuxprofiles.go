@@ -253,7 +253,7 @@ func (s *Server) linuxProfileRoutes(mux *http.ServeMux) {
 			}
 			return nil
 		}) {
-			s.events.add(0, "Linux profile "+name+" saved", nil)
+			s.events.add(r.Context(), 0, "Linux profile "+name+" saved", nil)
 			writeJSON(w, map[string]string{"id": p.ID})
 		}
 	}
@@ -264,7 +264,7 @@ func (s *Server) linuxProfileRoutes(mux *http.ServeMux) {
 			st.LinuxProfiles = slices.DeleteFunc(st.LinuxProfiles, func(p *LinuxProfile) bool { return p.ID == r.PathValue("id") })
 			return nil
 		}) {
-			s.events.add(0, "Linux profile removed", nil)
+			s.events.add(r.Context(), 0, "Linux profile removed", nil)
 			writeJSON(w, map[string]bool{"ok": true})
 		}
 	})

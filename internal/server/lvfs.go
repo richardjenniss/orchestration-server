@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // LVFS is the public list of firmware updates that manufacturers give out.
@@ -190,7 +190,7 @@ func (s *Server) loadLVFS(ctx context.Context) (map[string][]*lvfsComponent, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "fwupdtool", "refresh", "--force", "--assume-yes")
+	cmd := trace.Command(ctx, "fwupdtool", "refresh", "--force", "--assume-yes")
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "HOME=/root")
 	if out, err := cmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "already up to date") {
 		s := string(out)
@@ -200,7 +200,7 @@ func (s *Server) loadLVFS(ctx context.Context) (map[string][]*lvfsComponent, err
 		lines := strings.Split(strings.TrimSpace(s), "\n")
 		return nil, fmt.Errorf("the list of firmware updates could not be loaded: %s", strings.TrimSpace(lines[len(lines)-1]))
 	}
-	b, err := exec.CommandContext(ctx, "zstd", "-q", "-d", "-c", lvfsList).Output()
+	b, err := trace.Command(ctx, "zstd", "-q", "-d", "-c", lvfsList).Output()
 	if err != nil {
 		return nil, errors.New("the list of firmware updates can't be read")
 	}

@@ -137,7 +137,7 @@ func (s *Server) groupRoutes(mux *http.ServeMux) {
 		}
 		g.ID = r.PathValue("id")
 		if s.save(w, func(st *State) error { return st.putGroup(&g) }) {
-			s.events.add(0, "Group "+g.Name+" saved", nil)
+			s.events.add(r.Context(), 0, "Group "+g.Name+" saved", nil)
 			s.menuChanged(0) // remote desktops can be for groups
 			writeJSON(w, map[string]string{"id": g.ID})
 		}
@@ -155,7 +155,7 @@ func (s *Server) groupRoutes(mux *http.ServeMux) {
 			st.Groups = slices.DeleteFunc(st.Groups, func(x *Group) bool { return x == g })
 			return nil
 		}) {
-			s.events.add(0, "Group "+name+" deleted", nil)
+			s.events.add(r.Context(), 0, "Group "+name+" deleted", nil)
 			s.menuChanged(0)
 			writeJSON(w, map[string]bool{"ok": true})
 		}

@@ -386,6 +386,11 @@ func (s *State) freeName(st *Storage) error {
 
 // addStorage saves a checked storage under a new ID.
 func (s *Server) addStorage(st *Storage) error {
+	if st.Kind == "usb" {
+		if n := s.sharedPart(s.store.Get(), func(p ServerPart) bool { return p.FSUUID == st.FSUUID }); n != "" {
+			return fmt.Errorf("the folder %s on this drive is shared over the network. Stop sharing it first, and share it again afterwards", n)
+		}
+	}
 	st.ID = "s" + randomHex(4)
 	err := s.store.Update(func(x *State) error {
 		if err := x.freeName(st); err != nil {

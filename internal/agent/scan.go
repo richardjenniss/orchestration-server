@@ -14,7 +14,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -29,6 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
@@ -77,7 +77,7 @@ func openVolume(ctx context.Context, p proto.Partition, keys []string, write boo
 	if err != nil {
 		return nil, errors.New("the partition is not there any more")
 	}
-	if old := mountedAt(dev); old != "" { // the server's storages, or files of a VM or container
+	if old := mountedAt(ctx, dev); old != "" { // the server's storages, or files of a VM or container
 		if write {
 			return nil, errors.New("it is in use. Files on it can't be removed from here")
 		}
@@ -97,7 +97,7 @@ func openVolume(ctx context.Context, p proto.Partition, keys []string, write boo
 		return &volume{path: p.Path, name: volumeName(p), dir: dir, kind: volumeKind(p, dir), close: closeAll}, nil
 	}
 	if !write {
-		b, err := exec.CommandContext(ctx, "losetup", "--read-only", "--find", "--show", "--", dev).Output()
+		b, err := trace.Command(ctx, "losetup", "--read-only", "--find", "--show", "--", dev).Output()
 		if dev = strings.TrimSpace(string(b)); err != nil || dev == "" {
 			return nil, errors.New("the partition can't be opened")
 		}
@@ -148,8 +148,8 @@ func openVolume(ctx context.Context, p proto.Partition, keys []string, write boo
 }
 
 // mountedAt is where a partition is mounted, or empty.
-func mountedAt(dev string) string {
-	out, _ := exec.Command("findmnt", "-n", "-r", "-f", "-o", "TARGET,FSROOT", "--source", dev).Output()
+func mountedAt(ctx context.Context, dev string) string {
+	out, _ := trace.Command(ctx, "findmnt", "-n", "-r", "-f", "-o", "TARGET,FSROOT", "--source", dev).Output()
 	if f := strings.Fields(string(out)); len(f) == 2 && f[1] == "/" && !strings.Contains(f[0], `\x`) {
 		return f[0]
 	}
@@ -431,7 +431,7 @@ func (a *Agent) scanAct(ctx context.Context, in *proto.ScanAct) (*proto.Finding,
 			if err := a.drivesOff([]string{d.Path}); err != nil {
 				return nil, err
 			}
-			back, err := a.shares.hold([]string{d.Path})
+			back, err := a.shares.hold(ctx, []string{d.Path})
 			if err != nil {
 				return nil, err
 			}

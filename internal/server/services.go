@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // System applies configuration to the operating system. In development mode
@@ -21,6 +21,15 @@ import (
 type System struct {
 	Root string // "" on the appliance
 	Dev  bool
+
+	ctx context.Context // of the task that its commands belong to
+}
+
+// with lets the commands that follow belong to the task of ctx.
+func (y *System) with(ctx context.Context) *System {
+	x := *y
+	x.ctx = ctx
+	return &x
 }
 
 func (y *System) path(p string) string { return filepath.Join(y.Root, p) }
@@ -29,9 +38,13 @@ func (y *System) run(name string, args ...string) (string, error) {
 	if y.Dev {
 		return "", nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx := context.Background()
+	if y.ctx != nil {
+		ctx = values(ctx, y.ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := trace.Command(ctx, name, args...).CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}

@@ -37,7 +37,8 @@ func newHost() *Client { return &Client{ID: hostID, Name: "server"} }
 
 // startLocal connects the server with its own drives.
 func (s *Server) startLocal() error {
-	l, err := agent.NewLocal(filepath.Join(s.cfg.Root, localDir), agent.LocalHooks{Definitions: s.copyDefinitions, Mount: s.storageFolder, Samba: s.hostSamba})
+	l, err := agent.NewLocal(filepath.Join(s.cfg.Root, localDir), agent.LocalHooks{Definitions: s.copyDefinitions, Mount: s.storageFolder, Samba: s.hostSamba,
+		Trace: func(t *proto.Trace) { s.events.heard("Server", t) }})
 	if err != nil {
 		return err
 	}
@@ -47,7 +48,7 @@ func (s *Server) startLocal() error {
 		select {
 		case <-s.ctx.Done():
 		case <-time.After(15 * time.Second): // the storages are connected by then
-			s.sendShares(hostID, "")
+			s.sendShares(s.ctx, hostID, "")
 		}
 	}()
 	go func() {
@@ -267,7 +268,7 @@ func (s *Server) storageFolder(p proto.Partition, write bool) (string, func(), e
 			}
 			return dir, func() {
 				if err := s.storage.release(st); err != nil {
-					s.events.add(0, "Close the storage "+st.Name, err)
+					s.events.add(s.ctx, 0, "Close the storage "+st.Name, err)
 				}
 				s.storage.Kick()
 			}, nil
@@ -278,11 +279,16 @@ func (s *Server) storageFolder(p proto.Partition, write bool) (string, func(), e
 
 // storageIdle makes sure that nobody reads from a storage on a drive.
 func (s *Server) storageIdle(st *State, id string) error {
-	if s.shareOpen(id) {
-		return errWriting
-	}
 	if n := s.sharedFrom(st, id); n != "" {
 		return fmt.Errorf("the folder %s on this drive is shared over the network. Stop sharing first", n)
+	}
+	return s.storageUnused(st, id)
+}
+
+// storageUnused is storageIdle without the shares, which can wait for a job.
+func (s *Server) storageUnused(st *State, id string) error {
+	if s.shareOpen(id) {
+		return errWriting
 	}
 	for _, c := range st.Clients {
 		if a := s.hub.get(c.ID); a.vmRuns() && c.usesFile(id, "") || slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.Storage == id }) {
@@ -294,12 +300,16 @@ func (s *Server) storageIdle(st *State, id string) error {
 
 // sharedFrom is the name of a shared folder that is on a storage, or empty.
 func (s *Server) sharedFrom(st *State, storage string) string {
+	return s.sharedPart(st, func(p ServerPart) bool { return p.StorageID == storage })
+}
+
+func (s *Server) sharedPart(st *State, is func(ServerPart) bool) string {
 	if st.Host == nil || len(st.Host.Shares) == 0 {
 		return ""
 	}
 	for _, d := range s.hostDrives() {
 		for _, p := range d.Parts {
-			if p.StorageID != storage {
+			if !is(p) {
 				continue
 			}
 			for _, x := range st.Host.Shares {
@@ -318,7 +328,7 @@ func (s *Server) sharedFrom(st *State, storage string) string {
 
 // pauseDrive unmounts the storages on a drive of the server, so that a backup
 // copies all of it at one moment. They come back when the result is called.
-func (s *Server) pauseDrive(path string) (func(), error) {
+func (s *Server) pauseDrive(ctx context.Context, path string) (func(), error) {
 	st := s.store.Get()
 	x := st.Host.disk(path)
 	if x == nil {
@@ -330,22 +340,43 @@ func (s *Server) pauseDrive(path string) (func(), error) {
 	}
 	l, _ := d.holds()
 	for _, id := range l {
-		if err := s.storageIdle(st, id); err != nil {
+		if err := s.storageUnused(st, id); err != nil {
 			return nil, err
 		}
 	}
+	if len(l) == 0 {
+		return func() {}, nil
+	}
+	files := slices.ContainsFunc(st.Host.Shares, func(x *Share) bool { return x.Drive == path })
 	back := func() {
 		for _, id := range l {
 			s.storage.resume(id)
 		}
 		s.storage.Kick()
+		if files {
+			for i := 0; i < 20 && slices.ContainsFunc(l, func(id string) bool { return !s.storage.Live(id).Online }); i++ {
+				time.Sleep(500 * time.Millisecond)
+			}
+			s.holdShares(ctx, path, false)
+		}
+	}
+	if files { // they are folders of the storages
+		for _, x := range st.Host.Shares {
+			if x.Drive == path && len(s.hub.get(hostID).shareUsers(x.ID)) > 0 {
+				return nil, fmt.Errorf("somebody is connected to the folder %s on this drive. Stop sharing first", x.Name)
+			}
+		}
+		if err := s.holdShares(ctx, path, true); err != nil {
+			back()
+			return nil, err
+		}
 	}
 	for _, id := range l {
 		if !s.storage.pause(id, "the drive is being backed up") {
 			back()
 			return nil, errWriting
 		}
-		if err := s.unmountStorage(id, st); err != nil {
+		if err := s.unmountStorage(ctx, id, st); err != nil {
 			back()
 			return nil, err
 		}
@@ -353,12 +384,24 @@ func (s *Server) pauseDrive(path string) (func(), error) {
 	return back, nil
 }
 
-func (s *Server) unmountStorage(id string, st *State) error {
+// holdShares takes the shares of a drive away for a while, or brings them back.
+func (s *Server) holdShares(ctx context.Context, drive string, hold bool) error {
+	s.shares.mu.Lock()
+	if s.shares.held == nil {
+		s.shares.held = map[string]bool{}
+	}
+	s.shares.held[drive] = hold
+	s.shares.mu.Unlock()
+	return s.sendShares(ctx, hostID, "")
+}
+
+func (s *Server) unmountStorage(ctx context.Context, id string, st *State) error {
+	sys := s.sys.with(ctx)
 	dir := filepath.Join(s.cfg.StorageDir, id)
 	s.storage.unexport(dir, st.Settings)
-	s.sys.run("exportfs", "-f")
-	if _, err := s.sys.run("mountpoint", "-q", dir); err == nil {
-		if _, err := s.sys.run("umount", dir); err != nil {
+	sys.run("exportfs", "-f")
+	if _, err := sys.run("mountpoint", "-q", dir); err == nil {
+		if _, err := sys.run("umount", dir); err != nil {
 			return errors.New("a client still reads from this drive. Try again in a minute")
 		}
 	}
@@ -408,7 +451,7 @@ func (s *Server) hostDriveRoutes(mux *http.ServeMux) {
 			return
 		}
 		if !s.cancelWaiting(id) {
-			if err := s.command(id, "Cancel test, scan, backup or restore", proto.CmdJobCancel, nil, 30*time.Second); err != nil {
+			if err := s.command(r.Context(), id, "Cancel test, scan, backup or restore", proto.CmdJobCancel, nil, 30*time.Second); err != nil {
 				httpError(w, http.StatusConflict, err)
 				return
 			}
@@ -450,7 +493,7 @@ func (s *Server) handleDriveScan(w http.ResponseWriter, r *http.Request) {
 	run := ""
 	if err == nil {
 		x := Schedule{Engine: EngineClam, Thorough: in.Thorough, Targets: Targets{Clients: []int{id}}, OnlyDrives: in.Drives, SignedHours: 6}
-		run, err = s.startScan(x)
+		run, err = s.startScan(r.Context(), x)
 	}
 	if err != nil {
 		httpError(w, http.StatusConflict, err)

@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // The firmware and hardware check. The server uses it for its own machine too.
@@ -133,7 +133,7 @@ type fwupdJSON struct {
 func fwupdtool(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "fwupdtool", args...)
+	cmd := trace.Command(ctx, "fwupdtool", args...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "HOME=/root")
 	return cmd.Output()
 }

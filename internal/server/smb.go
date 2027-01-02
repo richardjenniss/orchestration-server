@@ -27,8 +27,9 @@ const smbUser = "orchbackup" // made by the image build
 type smbShares struct {
 	mu   sync.Mutex
 	open map[shareKey]shareUse
-	own  shareUse // by a job of the server itself, without Samba
-	host hostSMB  // folders that the server shares from its own drives
+	own  shareUse        // by a job of the server itself, without Samba
+	held map[string]bool // drives whose folders wait for a backup
+	host hostSMB         // folders that the server shares from its own drives
 }
 
 // shareKey tells what a share is for: a backup or restore of a client, or with
@@ -135,7 +136,7 @@ func (s *Server) reopenShare(client int, id string, write bool) {
 	s.shares.mu.Unlock()
 	if !known {
 		if _, err := s.openShare(client, id, write); err != nil {
-			s.events.add(client, "Open the backup storage again", err)
+			s.events.add(s.ctx, client, "Open the backup storage again", err)
 		}
 	}
 }
@@ -147,7 +148,7 @@ func (s *Server) closeShare(client int) {
 		s.shares.own = shareUse{}
 		if x := s.store.Get().storage(old.id); x != nil && old.write {
 			if err := s.storage.release(x); err != nil {
-				s.events.add(0, "Close the backup storage", err)
+				s.events.add(s.ctx, 0, "Close the backup storage", err)
 			}
 		}
 		s.storage.Kick()
@@ -159,7 +160,7 @@ func (s *Server) closeShare(client int) {
 	before := s.shares.uses()
 	delete(s.shares.open, shareKey{client: client})
 	if err := s.applyShares(s.store.Get(), before); err != nil {
-		s.events.add(0, "Close the backup storage", err)
+		s.events.add(s.ctx, 0, "Close the backup storage", err)
 	}
 	s.storage.Kick() // shows the new free space
 }
@@ -216,7 +217,7 @@ func (s *Server) applyShares(st *State, was shareUses) error {
 			return fmt.Errorf("smbpasswd: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
-	if err := s.writeSamba(st, uses, s.shares.host); err != nil {
+	if err := s.writeSamba(s.ctx, st, uses, s.shares.host); err != nil {
 		return err
 	}
 	for _, id := range before {

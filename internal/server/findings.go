@@ -118,7 +118,7 @@ func (s *Server) scanClient(ctx context.Context, x *Schedule, i *RunItem, save f
 			return free
 		}
 		rec := &JobRecord{JobStatus: proto.JobStatus{ID: in.ID, Kind: proto.JobScan, Drives: x.OnlyDrives}, Thorough: x.Thorough}
-		if err := s.startJob(i.Client, proto.CmdScan, "Start virus scan", in, rec); err != nil {
+		if err := s.startJob(ctx, i.Client, proto.CmdScan, "Virus scan", in, rec); err != nil {
 			return err
 		}
 		i.Job = in.ID
@@ -131,12 +131,12 @@ func (s *Server) scanClient(ctx context.Context, x *Schedule, i *RunItem, save f
 		if rec.Scan.Definitions != "" {
 			i.Detail += ", definitions of " + rec.Scan.Definitions
 		}
-		s.keepFindings(i, EngineClam, rec.Scan.Findings, rec.Scan.More)
+		s.keepFindings(ctx, i, EngineClam, rec.Scan.Findings, rec.Scan.More)
 	}
 	return err
 }
 
-func (s *Server) keepFindings(i *RunItem, engine string, l []proto.Finding, more int) {
+func (s *Server) keepFindings(ctx context.Context, i *RunItem, engine string, l []proto.Finding, more int) {
 	var got []*FoundFile
 	s.store.Update(func(st *State) error {
 		if c := st.client(i.Client); c != nil {
@@ -152,7 +152,7 @@ func (s *Server) keepFindings(i *RunItem, engine string, l []proto.Finding, more
 		i.Notes = append(i.Notes, fmt.Sprintf("%d more infected files were found, but only the first ones are listed", more))
 	}
 	if len(got) > 0 {
-		s.events.add(i.Client, "Virus scan", fmt.Errorf("%d infected files were found", len(got)+more))
+		s.events.add(ctx, i.Client, "Virus scan", fmt.Errorf("%d infected files were found", len(got)+more))
 	}
 }
 
@@ -180,6 +180,7 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 		}
 		i.Job = rec.Job.ID
 		save()
+		s.beginWinJob(ctx, i.Client, rec)
 		go s.pumpWindows(i.Client)
 	}
 	lost, asked := time.Now(), false
@@ -200,12 +201,12 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 		}
 		if ctx.Err() != nil && !asked {
 			asked = true
-			s.cancelWinJob(i.Client, i.Job)
+			s.cancelWinJob(s.ctx, i.Client, i.Job)
 		}
 		if s.windowsOnline(i.Client) {
 			lost = time.Now()
 		} else if time.Since(lost) > lostLimit {
-			s.cancelWinJob(i.Client, i.Job)
+			s.cancelWinJob(s.ctx, i.Client, i.Job)
 			return false, errors.New("the PC stopped answering")
 		}
 		return false, nil
@@ -217,7 +218,7 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 	if note != "" {
 		i.Notes = []string{note}
 	}
-	s.keepFindings(i, EngineDefender, found, 0)
+	s.keepFindings(ctx, i, EngineDefender, found, 0)
 	switch out.Status.State {
 	case proto.JobCanceled:
 		return errRunCanceled
@@ -345,7 +346,7 @@ func (s *Server) actItem(ctx context.Context, x *Schedule, i *RunItem) error {
 	if err == nil {
 		err = json.Unmarshal(b, &got)
 	}
-	s.events.add(i.Client, actNames[x.Act]+": "+f.Path, err)
+	s.events.add(ctx, i.Client, actNames[x.Act]+": "+f.Path, err)
 	if err != nil {
 		return err
 	}
@@ -392,12 +393,12 @@ func (s *State) scanReport(r *Run) string {
 // ---- web interface ----
 
 // startScan scans clients once. The result is in the run, in Client.Scan, and in State.Findings.
-func (s *Server) startScan(x Schedule) (string, error) {
+func (s *Server) startScan(ctx context.Context, x Schedule) (string, error) {
 	x.ID, x.Name, x.Kind, x.When, x.Parallel = "", "Virus scan", SchedScan, When{}, max(1, x.Parallel)
 	if err := x.validateScan(s.store.Get()); err != nil {
 		return "", err
 	}
-	return s.runOnce(&x, nil)
+	return s.runOnce(ctx, &x, nil)
 }
 
 func (s *Server) scanRoutes(mux *http.ServeMux) {
@@ -412,7 +413,7 @@ func (s *Server) scanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) {
 		var x Schedule
 		if readJSON(w, r, &x) {
-			id, err := s.startScan(x)
+			id, err := s.startScan(r.Context(), x)
 			done(w, id, err)
 		}
 	})
@@ -428,7 +429,7 @@ func (s *Server) scanRoutes(mux *http.ServeMux) {
 			st.VirusAction = in.Action
 			return nil
 		}) {
-			s.events.add(0, "When a virus is found: "+in.Action, nil)
+			s.events.add(r.Context(), 0, "When a virus is found: "+in.Action, nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -440,7 +441,7 @@ func (s *Server) scanRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		id, err := s.actOnFindings(in.IDs, in.Action)
+		id, err := s.actOnFindings(r.Context(), in.IDs, in.Action)
 		done(w, id, err)
 	})
 	mux.HandleFunc("POST /api/clamav/update", func(w http.ResponseWriter, r *http.Request) {
@@ -450,7 +451,7 @@ func (s *Server) scanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/clamav/{name}", s.uploadDefinitions)
 }
 
-func (s *Server) actOnFindings(ids []string, action string) (string, error) {
+func (s *Server) actOnFindings(ctx context.Context, ids []string, action string) (string, error) {
 	if len(ids) == 0 || len(ids) > maxFound {
 		return "", errors.New("choose at least one finding")
 	}
@@ -497,5 +498,5 @@ func (s *Server) actOnFindings(ids []string, action string) (string, error) {
 	}
 	slices.Sort(x.Targets.Clients)
 	x.Targets.Clients = slices.Compact(x.Targets.Clients)
-	return s.runOnce(x, l)
+	return s.runOnce(ctx, x, l)
 }

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/unattend"
 	"github.com/richardjenniss/orchestration-server/web"
 )
@@ -95,6 +96,7 @@ type Server struct {
 	healthMu   sync.Mutex
 	startMu    sync.Mutex
 	startingVM map[int]int    // VMs that are about to start, by client
+	ctUsers    sync.Map       // who started a container, by ctRef
 	startingCT map[string]int // the same for containers, by client and ID
 	vmShareMu  sync.Mutex
 	bulk       bulkState
@@ -131,7 +133,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
-		storage: newStorageManager(cfg.StorageDir, sys), events: &eventLog{}, auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
+		storage: newStorageManager(cfg.StorageDir, sys), events: newEventLog(filepath.Join(cfg.DataDir, "tasks")), auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
 		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, startingCT: map[string]int{}, mountISO: mountISO, waits: defaultBulkWaits,
 		pools: map[string]poolLive{}, exports: kernelExports{root: "/sys/kernel/config", load: func(modules ...string) error {
 			for _, m := range modules {
@@ -167,8 +169,9 @@ func New(cfg Config) (*Server, error) {
 	s.win.m = map[int]*winConn{}
 	s.online.kick, s.online.probes = make(chan struct{}, 1), realProbes
 	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
-	s.host, s.install = newHostMonitor(sys), &progress{}
+	s.host, s.install = newHostMonitor(sys), &progress{log: s.events}
 	s.host.found = s.updateHost
+	s.initTasks()
 	return s, err
 }
 
@@ -244,7 +247,7 @@ func (s *Server) changed() {
 	s.bootErr = errText(err)
 	s.applyMu.Unlock()
 	if err != nil && was != errText(err) {
-		s.events.add(0, "Write boot files", err)
+		s.events.add(s.ctx, 0, "Write boot files", err)
 	}
 	s.usb.look()
 	select {
@@ -275,15 +278,18 @@ func (s *Server) applyLoop() {
 				continue
 			}
 		}
-		err := s.sys.Apply(s.store.Get())
+		var ran []proto.TaskCommand // most of the time there is nothing to do
+		err := s.sys.with(trace.With(s.ctx, func(c proto.TaskCommand) { ran = append(ran, c) })).Apply(s.store.Get())
 		s.applyMu.Lock()
 		was := s.applyErr
 		s.applyErr = errText(err)
 		s.applyMu.Unlock()
-		if err != nil && was != errText(err) {
-			s.events.add(0, "Apply network services", err)
-		} else if err == nil && was != "" {
-			s.events.add(0, "Apply network services", nil)
+		if was != errText(err) || err == nil && len(ran) > 0 {
+			_, t := s.events.begin(s.ctx, 0, "Apply network services")
+			for _, c := range ran {
+				s.events.record(t.id, "", c)
+			}
+			t.end(err)
 		}
 		s.reachApplied()
 	}
@@ -298,11 +304,13 @@ func (s *Server) applyError() string {
 func (s *Server) Run(ctx context.Context) error {
 	s.ctx = ctx
 	s.changed()
+	go s.events.run(ctx)
+	go s.watchTasks()
 	go s.applyLoop()
 	go s.host.run(ctx)
 	if !s.cfg.Dev {
 		if err := s.startLocal(); err != nil {
-			s.events.add(0, "Prepare the server's own drives", err)
+			s.events.add(ctx, 0, "Prepare the server's own drives", err)
 		}
 	}
 	go s.storage.Run(ctx, s.store.Get)
@@ -341,7 +349,7 @@ func (s *Server) Run(ctx context.Context) error {
 	srv := func(h http.Handler) *http.Server {
 		return &http.Server{Handler: h, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: quiet}
 	}
-	local, web, plain := srv(s.localOnly(s.api())), srv(s.webHandler()), srv(s.plainHandler())
+	local, web, plain := srv(s.localOnly(s.asUser(s.api()))), srv(s.webHandler()), srv(s.plainHandler())
 	web.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"},
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return s.certificate() }}
 	go func() { errc <- local.Serve(ul) }()
@@ -377,7 +385,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
 	mux.HandleFunc("POST /linux/report", s.handleLinuxReport)
 	mux.HandleFunc("GET /winagent/files/{storage}/{path...}", s.handleWinFile)
-	mux.Handle("/api/", s.requireLogin(s.api()))
+	mux.Handle("/api/", s.requireLogin(s.asUser(s.api())))
 	sub, err := fs.Sub(web.Static, "static")
 	if err != nil {
 		panic(err)
@@ -432,41 +440,4 @@ func networkOf(cidr string) string {
 		return ""
 	}
 	return p.Masked().String()
-}
-
-// ---- events ----
-
-type Event struct {
-	Time   time.Time `json:"time"`
-	Client int       `json:"client"`
-	What   string    `json:"what"`
-	Error  string    `json:"error,omitempty"`
-}
-
-type eventLog struct {
-	mu sync.Mutex
-	l  []Event
-}
-
-func (e *eventLog) add(client int, what string, err error) {
-	if client == hostID {
-		client = 0 // the log calls the server so
-	}
-	ev := Event{Time: time.Now(), Client: client, What: what, Error: errText(err)}
-	e.mu.Lock()
-	e.l = append(e.l, ev)
-	if len(e.l) > 200 {
-		e.l = append([]Event{}, e.l[len(e.l)-200:]...)
-	}
-	e.mu.Unlock()
-	if err != nil {
-		what += ": " + ev.Error
-	}
-	log.Printf("client=%d %s", client, what)
-}
-
-func (e *eventLog) list() []Event {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return append([]Event{}, e.l...)
 }

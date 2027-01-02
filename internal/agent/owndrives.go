@@ -17,6 +17,7 @@ type Local struct {
 	changed chan struct{}
 	// Definitions puts ClamAV's files into a folder.
 	Definitions func(ctx context.Context, dir string) error
+	trace       func(*proto.Trace)
 }
 
 // LocalHooks are what the server does differently from a client.
@@ -26,7 +27,9 @@ type LocalHooks struct {
 	// already, or an empty one.
 	Mount func(p proto.Partition, write bool) (dir string, done func(), err error)
 	// Samba adds these sections to the server's own configuration.
-	Samba func(sections string, guests bool, closed []string) error
+	Samba func(ctx context.Context, sections string, guests bool, closed []string) error
+	// Trace gets the commands of jobs, for the task list.
+	Trace func(*proto.Trace)
 }
 
 func NewLocal(runDir string, h LocalHooks) (*Local, error) {
@@ -34,7 +37,7 @@ func NewLocal(runDir string, h LocalHooks) (*Local, error) {
 		return nil, err
 	}
 	a := newAgent(Boot{Mode: proto.ModeHypervisor}, runDir, filepath.Join(runDir, "no-screen"), http.DefaultClient)
-	l := &Local{a: a, changed: a.vm.changed, Definitions: h.Definitions}
+	l := &Local{a: a, changed: a.vm.changed, Definitions: h.Definitions, trace: h.Trace}
 	a.local = l
 	a.shares.mount, a.shares.samba = h.Mount, h.Samba
 	return l, nil
@@ -43,6 +46,7 @@ func NewLocal(runDir string, h LocalHooks) (*Local, error) {
 // Run keeps the shares going until ctx ends.
 func (l *Local) Run(ctx context.Context) {
 	l.a.shares.clearOld()
+	go reports.Run(ctx, func(t *proto.Trace) error { l.trace(t); return nil })
 	l.a.shares.loop(ctx)
 }
 

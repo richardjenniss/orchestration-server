@@ -304,7 +304,7 @@ func (s *Server) learnCerts(client int, id string, l map[string]string) {
 		return nil
 	})
 	if err == nil {
-		s.events.add(client, "Certificate of "+strings.Join(added, ", ")+" saved", nil)
+		s.events.add(s.ctx, client, "Certificate of "+strings.Join(added, ", ")+" saved", nil)
 		s.sendDesktops()
 	}
 }
@@ -363,7 +363,7 @@ func (s *Server) sendDesktop(id int, a *agentConn) {
 	defer cancel()
 	if err := a.call(ctx, proto.CmdRDPHome, home); err != nil {
 		if home != nil {
-			s.events.add(id, "Show remote desktop "+home.Name, err)
+			s.events.add(ctx, id, "Show remote desktop "+home.Name, err)
 		}
 		return
 	}
@@ -382,13 +382,13 @@ func (s *Server) sendDesktops() {
 }
 
 // startDesktop shows a remote desktop now, as it was chosen in the menu.
-func (s *Server) startDesktop(id int, choice string) error {
+func (s *Server) startDesktop(ctx context.Context, id int, choice string) error {
 	st := s.store.Get()
 	c, d := st.client(id), st.desktop(choice)
 	if c == nil || d == nil || c.desktop(choice) == nil {
 		return errors.New("that remote desktop is not available for this client any more")
 	}
-	return s.command(id, "Show remote desktop "+d.Name, proto.CmdRDPStart, d.forClient(c), 20*time.Second)
+	return s.command(ctx, id, "Show remote desktop "+d.Name, proto.CmdRDPStart, d.forClient(c), 20*time.Second)
 }
 
 func (s *Server) desktopBusy(id int) error {
@@ -496,7 +496,7 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 			return
 		}
 		if s.save(w, func(st *State) error { return st.putDesktop(d) }) {
-			s.events.add(0, "Remote desktop "+d.Name+" saved", nil)
+			s.events.add(r.Context(), 0, "Remote desktop "+d.Name+" saved", nil)
 			s.menuChanged(0)
 			writeJSON(w, map[string]string{"id": d.ID})
 		}
@@ -514,7 +514,7 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 			st.Desktops = slices.DeleteFunc(st.Desktops, func(x *Desktop) bool { return x == d })
 			return nil
 		}) {
-			s.events.add(0, "Remote desktop "+name+" deleted", nil)
+			s.events.add(r.Context(), 0, "Remote desktop "+name+" deleted", nil)
 			s.menuChanged(0)
 			writeJSON(w, ok)
 		}
@@ -530,7 +530,7 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 			name, d.Certs = d.Name, nil
 			return nil
 		}) {
-			s.events.add(0, "Certificates of the remote desktop "+name+" forgotten", nil)
+			s.events.add(r.Context(), 0, "Certificates of the remote desktop "+name+" forgotten", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -548,7 +548,7 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 			c.Display = in
 			return nil
 		}) {
-			s.events.add(id, "Picture of remote desktops changed", nil)
+			s.events.add(r.Context(), id, "Picture of remote desktops changed", nil)
 			writeJSON(w, ok)
 		}
 	})

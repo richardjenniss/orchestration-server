@@ -922,6 +922,29 @@ what an entry can have.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
 
+## The task list
+
+Everything that somebody or the server does is a task, with its steps and the exact commands. `internal/server/tasks.go` keeps
+them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
+
+- The context says who does something and which task it belongs to. `s.events.begin(ctx, client, name)` starts a task, or a
+  step when `ctx` belongs to a task that runs. `plan` names steps that are still to come, `hide` keeps secrets out, `stopWith`
+  allows the Stop button, `end(err)` says how it went. `s.events.add` is for what is over at once.
+- `trace.Command(ctx, ...)` takes the place of `exec.CommandContext` and records the command line, output, result and time.
+  `s.sys.with(ctx).run` does the same. Commands that only look at something every now and then have no task and aren't kept.
+- What a request runs before its task has a name goes to that task. A request that changed settings and named no task gets
+  one, and the first task of a request lists what changed from and to.
+- Work that outlives a request uses `values(s.ctx, r.Context())`. What a client or an installer does goes on without us:
+  `follow("job:<ID>")`, `deploy:`, `win:` or `run:` ties it to the task, also after a restart of the server.
+- Agents send their commands as `proto.Trace` messages, with the key of the server's command, job or installation. They keep up
+  to 500 of them while the connection is gone. An agent of an earlier version sends none.
+- Debian's installer doesn't tell what it runs, so its own steps and log lines stand in for commands.
+- Secrets are replaced by dots before anything is saved: all secrets in the settings, by the names of their fields
+  (`isSecretKey` in `taskchanges.go`), those given to `hide`, and everything that looks like a password, a key or a token.
+- Tasks are in the save area, in `tasks/`: one file with lines for each day and a compressed file for the details of a task.
+  They are kept for 90 days and 200 MB unless set otherwise, and never use more than a fifth of the drive. A task that runs is
+  saved every 20 seconds at most, to spare a USB drive.
+
 ## Security limits
 
 - Whoever is at the server can install, erase, change the password and shut down in its text menu, without a password.

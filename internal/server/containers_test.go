@@ -179,7 +179,7 @@ func TestTemplateDownload(t *testing.T) {
 	}
 	for _, e := range l {
 		before := len(s.store.Get().Templates)
-		if err := s.downloadTemplate(fromLXC, e, "s1", e.Name); err != nil {
+		if err := s.downloadTemplate(t.Context(), fromLXC, e, "s1", e.Name); err != nil {
 			t.Fatal(err)
 		}
 		var d linuxDownload
@@ -314,7 +314,7 @@ func TestContainerRuns(t *testing.T) {
 	})
 	pc := connectClient(t, s, ts.URL, false, false)
 	started := make(chan error, 1)
-	go func() { started <- s.startContainer(100, "c00000000") }()
+	go func() { started <- s.startContainer(t.Context(), 100, "c00000000") }()
 	var in proto.StartCT
 	if n := pc.command(&in); n != proto.CmdCTStart {
 		t.Fatal(n)
