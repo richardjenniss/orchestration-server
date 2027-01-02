@@ -9,7 +9,11 @@ rm -f /etc/systemd/network/*.network /etc/netplan/*.yaml /run/systemd/network/*n
 echo "$HOST" | put 0644 root:root /etc/hostname
 printf '127.0.0.1 localhost\n%s %s.%s %s\n::1 localhost ip6-localhost ip6-loopback\n' "$ADDRESS" "$HOST" "$DOMAIN" "$HOST" | put 0644 root:root /etc/hosts
 hostname "$HOST"
-systemctl restart systemd-networkd.service
+# An address that DHCP gave it before must go. Otherwise it asks the server from
+# that one, and gets no packages.
+systemctl stop systemd-networkd.socket systemd-networkd.service >/dev/null 2>&1 || :
+ip -4 addr flush dev eth0 scope global
+systemctl start systemd-networkd.service
 i=0
 until ip -4 addr show eth0 | grep -q " $ADDRESS/"; do i=$((i + 1)); [ $i -lt 40 ] || fail "the address was not set"; sleep 0.5; done
 rm -f /etc/resolv.conf
