@@ -149,7 +149,7 @@ func (s *Server) confirm(w http.ResponseWriter, r *http.Request, password string
 
 // readOnlyRE are the addresses that somebody in the group Read only can use.
 // What holds passwords or keys, and every console and terminal, is not in it.
-var readOnlyRE = regexp.MustCompile(`^/api/(state|session|tasks(/[^/]+(/file)?)?|clients/[0-9]+/(history|backups|windows/jobs/[^/]+)|clients/-?[0-9]+/usage|drives|usb-drives|keyboards|images/[^/]+/[0-9]+/backups|template-backups/[^/]+|templates/catalog/[^/]+|nettests(/[^/]+)?|network/(history|leases|map)|screens/[^/]+|server/history|storages/[^/]+/files|printer-models|reports/[^/]+|windows/(catalog|drivers|images)|services|services/ca|service-backups|directory)$`)
+var readOnlyRE = regexp.MustCompile(`^/api/(state|session|tasks(/[^/]+(/file)?)?|clients/[0-9]+/(history|backups|windows/jobs/[^/]+)|clients/-?[0-9]+/usage|drives|usb-drives|keyboards|images/[^/]+/[0-9]+/backups|template-backups/[^/]+|templates/catalog/[^/]+|nettests(/[^/]+)?|network/(history|leases|map)|screens/[^/]+|server/history|storages/[^/]+/files|printer-models|reports/[^/]+|windows/(catalog|drivers|images)|services|services/ca|service-backups|zabbix/[^/]+(/[0-9]+)?|directory)$`)
 
 func readOnlyRoute(r *http.Request) bool {
 	if r.URL.Path == "/api/logout" {

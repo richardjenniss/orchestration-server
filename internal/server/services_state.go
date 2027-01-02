@@ -34,6 +34,7 @@ const (
 	svcMQTT    = "mqtt"
 	svcNodeRED = "nodered"
 	svcHome    = "home"
+	svcZabbix  = "zabbix"
 )
 
 // serviceKind is what the common parts need to know about a kind.
@@ -63,7 +64,8 @@ var serviceKinds = map[string]serviceKind{
 	svcMQTT:    {Name: "MQTT broker", Host: "mqtt", Ports: mqttTLS, Keep: "", Cores: 1, MemoryMB: 512, DiskGB: 10, LDAP: true, System: debian},
 	svcNodeRED: {Name: "Node-RED", Host: "node-red", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 1024, DiskGB: 20, HTTPS: true, LDAP: true, System: debian, Profiles: nodeProfiles, Rights: nodeRights},
 	// Port 5353 is for finding devices in the network.
-	svcHome: {Name: "Home Assistant", Host: "home", Ports: "80 443 udp/5353", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: homeProfiles, Rights: homeRights},
+	svcHome:   {Name: "Home Assistant", Host: "home", Ports: "80 443 udp/5353", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: homeProfiles, Rights: homeRights},
+	svcZabbix: {Name: "Zabbix", Host: "zabbix", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 4096, DiskGB: 80, HTTPS: true, LDAP: true, System: debian, Profiles: zabbixProfiles, Rights: zabbixRights},
 	// For up to 25 agents, as its guide says. It supports no Debian.
 	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
@@ -112,13 +114,14 @@ type Service struct {
 	// Bind is the password of its account in the LDAP server.
 	Bind []byte `json:"bindPassword,omitempty"`
 
-	LDAP  *ldapService  `json:"ldap,omitempty"`
-	GLPI  *glpiService  `json:"glpi,omitempty"`
-	Wiki  *wikiService  `json:"wiki,omitempty"`
-	Wazuh *wazuhService `json:"wazuh,omitempty"`
-	Flow  *flowService  `json:"netflow,omitempty"`
-	MQTT  *mqttService  `json:"mqtt,omitempty"`
-	Node  *nodeService  `json:"nodered,omitempty"`
+	LDAP   *ldapService   `json:"ldap,omitempty"`
+	GLPI   *glpiService   `json:"glpi,omitempty"`
+	Wiki   *wikiService   `json:"wiki,omitempty"`
+	Wazuh  *wazuhService  `json:"wazuh,omitempty"`
+	Flow   *flowService   `json:"netflow,omitempty"`
+	Zabbix *zabbixService `json:"zabbix,omitempty"`
+	MQTT   *mqttService   `json:"mqtt,omitempty"`
+	Node   *nodeService   `json:"nodered,omitempty"`
 
 	Home *homeService `json:"home,omitempty"`
 
@@ -195,6 +198,8 @@ func (v *Service) rights() *[]groupRight {
 		return &v.Wazuh.Rights
 	case v.Kind == svcFlow && v.Flow != nil:
 		return &v.Flow.Rights
+	case v.Kind == svcZabbix && v.Zabbix != nil:
+		return &v.Zabbix.Rights
 	case v.Kind == svcNodeRED && v.Node != nil:
 		return &v.Node.Rights
 	case v.Kind == svcHome && v.Home != nil:
@@ -279,6 +284,9 @@ func (s *State) serviceSecrets(v *Service) (out []string) {
 	if v.GLPI != nil {
 		l = append(l, v.GLPI.Password, v.GLPI.Token)
 	}
+	if v.Zabbix != nil {
+		l = append(l, v.Zabbix.Password)
+	}
 	if v.MQTT != nil {
 		l = slices.AppendSeq(l, maps.Values(v.MQTT.Keys))
 		for _, d := range v.MQTT.Devices {
@@ -312,6 +320,9 @@ func (s *State) fillSecrets(v *Service) error {
 	}
 	if v.GLPI != nil {
 		err = errors.Join(err, need(&v.GLPI.Password, newPassword), need(&v.GLPI.Token, func() string { return randomHex(20) }))
+	}
+	if v.Zabbix != nil {
+		err = errors.Join(err, need(&v.Zabbix.Password, newPassword))
 	}
 	if v.MQTT != nil {
 		q := *v.MQTT
@@ -503,7 +514,7 @@ func (s *State) checkServices() error {
 		if _, err := parseV4("the address of a service", v.Address); err != nil {
 			return err
 		}
-		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || len(v.kind().Profiles) > 0 && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil || v.Kind == svcMQTT && v.MQTT.check() != nil || v.Kind == svcHome && v.Home.check() != nil {
+		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || len(v.kind().Profiles) > 0 && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil || v.Kind == svcMQTT && v.MQTT.check() != nil || v.Kind == svcHome && v.Home.check() != nil || v.Kind == svcZabbix && v.Zabbix.check() != nil {
 			return bad
 		}
 		seen[v.ID], seen[v.Kind] = true, true
@@ -546,6 +557,11 @@ func (s *State) forgetServices(now *State) {
 			v.State, v.Error = svcFailed, "the settings of this server were restored from a backup in the meantime"
 		}
 		v.Applied = nil
+		if v.Zabbix != nil { // what is in Zabbix may be newer
+			z := *v.Zabbix
+			z.Hosts = nil
+			v.Zabbix = &z
+		}
 		s.fillSecrets(v)
 	}
 }
@@ -564,6 +580,11 @@ func (s *State) withoutServiceSecrets() {
 			g := *v.GLPI
 			g.Password, g.Token = nil, nil
 			x.GLPI = &g
+		}
+		if v.Zabbix != nil {
+			z := *v.Zabbix
+			z.Password, z.Hosts = nil, nil
+			x.Zabbix = &z
 		}
 		if v.MQTT != nil {
 			x.MQTT = v.MQTT.withoutSecrets()

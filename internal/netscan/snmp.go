@@ -240,3 +240,25 @@ func clean(v value) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f || unicode.IsSpace(r) }), " ")
 }
+
+// Describe asks a device what it is: its description and the number of its
+// maker and model.
+func Describe(ctx context.Context, a Access) (descr, oid string, err error) {
+	c, err := dial(ctx, &a)
+	if err != nil {
+		return "", "", err
+	}
+	defer c.close()
+	d, err := c.get(mib2 + "1.1.0")
+	if err != nil {
+		return "", "", fmt.Errorf("it doesn't answer over SNMP: %w", err)
+	}
+	o, err := c.get(mib2 + "1.2.0")
+	if err != nil {
+		return "", "", err
+	}
+	if d == nil && o == nil {
+		return "", "", errors.New("it answers over SNMP, but doesn't say what it is")
+	}
+	return clean(d), clean(o), nil
+}

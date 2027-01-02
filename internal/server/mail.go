@@ -31,9 +31,10 @@ const (
 	AlertVirus    = "virus"    // a scan found something
 	AlertFirmware = "firmware" // the firmware or hardware of a machine needs attention
 	AlertInternet = "internet" // the internet or DNS stopped working, see reach.go
+	AlertZabbix   = "zabbix"   // Zabbix found a problem, or does not work itself
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertZabbix}
 
 // How the connection to the mail server is protected.
 const (

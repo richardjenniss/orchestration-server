@@ -1224,7 +1224,7 @@ Not possible: the client's real graphics chip in a container, because the client
 
 ## Services of the server
 
-The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki, Wazuh, a NetFlow server, an MQTT broker, Node-RED and Home Assistant. `internal/server/services_*.go` decide what has to be
+The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki, Wazuh, a NetFlow server, Zabbix, an MQTT broker, Node-RED and Home Assistant. `internal/server/services_*.go` decide what has to be
 done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
 
 **A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
@@ -1273,6 +1273,21 @@ fixes for damaged reports, so the image build makes all three from fixed commits
 - *Names.* Every minute `netflow-sources` gives nfsen-ng the list of senders, with the names of the clients and network devices that this server knows.
 - *Space.* Every hour `netflow-clean` deletes what is older than the chosen days, then the oldest until the rest fits into the chosen size.
 - *Routers.* `switches.FlowReporter` turns on Traffic Flow in a MikroTik router with the login from the network map. Other targets in the router stay.
+
+**Zabbix** (`zabbix.go`, `zabbixsync.go`, `zabbixdata.go`, `internal/zabbix`, `data/zabbix*.sh`) is the 7.0 LTS of Debian with PostgreSQL and Apache, so **Update** brings its fixes together with those of Debian.
+Zabbix keeps numbers. Events, such as a power cut, belong to this server.
+- *Parts.* The database listens only on its socket and knows the programs by their Linux users. Zabbix's own port is open only inside the container, so nothing but the web page on port 443 can be reached from outside.
+- *Accounts.* `zabbix-setup.sh` sets the passwords of `localadmin` and of this server's own account in the database. Everything else goes through the API (`setUpZabbix`): the sign-in with LDAP, where Zabbix makes an account at the
+  first sign-in and gives it the role of its group, and how long values are kept, which counts for all templates.
+- *Whose is what.* A host that this server made has the tag `orchestration` with its source, such as `net:n1a2b3c4` or `client:100`, and a technical name that never changes. Only those are changed. Templates, macros, tags and
+  items that somebody added to them in Zabbix stay.
+- *Network devices.* Each entry of the GLPI page and the network map becomes a host. This server first asks it over SNMP who made it (`templateFor`), and adds it only once it has answered. Communities and passwords are in
+  secret macros, which Zabbix never shows. A digest per host in `zabbixService.Hosts` says what was written last, so that nothing is written when nothing changed. A port without a link is no problem unless the settings say so, because PCs are turned off at night.
+- *Values from here.* Once a minute `zabbixRound` takes everything from `readings.go` and the load of clients and the server into a queue, and sends it with `history.push`, each value with its own time. The key
+  in Zabbix is `orch["<our key>"]`. Zabbix only knows a new item after some seconds, so a refused value is tried again in the next rounds. While Zabbix is away the queue is saved every 15 minutes. `zabbixHistory` reads values back: single ones, or hours when they are old or many.
+- *Alarms.* Each round reads the open problems. Those of the chosen severity go through `s.alert` with the kind `zabbix`, and end there when they end in Zabbix. Problems that another one explains are left out. Tickets in GLPI are opened once per
+  problem, and get a note when it is over. When Zabbix itself can't be reached for 10 minutes, that is an alarm too.
+- *Gone.* A device or client that was deleted here is turned off in Zabbix, and its values stay until somebody deletes them on the page.
 
 **The MQTT broker** (`mqtt.go`, `data/mqtt*.sh`) is Debian's Mosquitto. Its accounts belong to this server and are written as a whole into its password and rights files, which it reads again without a restart.
 - *Accounts.* Each device has its own, limited to the topics that are entered for it. Node-RED, Home Assistant and this server (`mqttBroker`) have one each, and the local login sees everything. LDAP accounts can't sign in: a device can't change its password every few months.
