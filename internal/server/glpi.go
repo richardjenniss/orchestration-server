@@ -388,6 +388,7 @@ func (s *Server) answerRecord(w http.ResponseWriter, r *http.Request, k machineK
 		httpError(w, http.StatusBadGateway, err)
 		return
 	}
+	noNulls(rec) // a network port without an address has none
 	cr := &clientRecord{id: randomHex(8), record: rec, guest: g}
 	s.glpi.mu.Lock()
 	if s.glpi.records == nil {
@@ -539,6 +540,7 @@ func (s *Server) answerScan(w http.ResponseWriter, r *http.Request, id string, r
 			return
 		}
 	}
+	noNulls(dev)
 	x := &deviceScan{id: randomHex(8), raw: raw, dev: dev}
 	s.glpi.mu.Lock()
 	if s.glpi.scans == nil {
