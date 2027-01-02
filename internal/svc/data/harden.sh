@@ -44,7 +44,13 @@ for p in prelink apport autofs avahi-daemon isc-dhcp-server kea-dhcp4-server kea
   cyrus-imapd nfs-kernel-server ypserv nis cups rpcbind rsync samba snmpd telnetd inetutils-telnetd tftpd-hpa squid apache2 nginx xinetd \
   rsh-client rsh-redone-client talk inetutils-talk telnet inetutils-telnet telnet-ssl ldap-utils ftp tnftp atftp inetutils-ftp ftp-ssl bluez systemd-timesyncd; do
   case " $KEEP " in *" $p "*) continue ;; esac
-  if installed "$p"; then remove="$remove $p"; fi
+  installed "$p" || continue
+  # Never take along what the service needs, as MariaDB needs rsync.
+  others=
+  for o in $(apt-get -s purge "$p" | sed -nE 's/^(Purg|Remv) ([^ :]+).*/\2/p'); do
+    case " $p$remove " in *" $o "*) ;; *) others="$others $o" ;; esac
+  done
+  if [ -n "$others" ]; then echo "NOTE $p stays, because these packages need it:$others"; else remove="$remove $p"; fi
 done
 [ -z "$remove" ] || apt purge $remove || fail "a package could not be removed:$remove"
 

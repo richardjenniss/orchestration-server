@@ -44,7 +44,7 @@ type serviceKind struct {
 
 var serviceKinds = map[string]serviceKind{
 	svcLDAP: {Name: "LDAP server", Host: "ldap", Ports: "636", Keep: "slapd ldap-utils", Cores: 1, MemoryMB: 1024, DiskGB: 10},
-	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true},
+	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true},
 }
 
 // States of a service.
