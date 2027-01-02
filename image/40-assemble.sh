@@ -22,6 +22,7 @@ rootfs() { # name binary
   echo "$VERSION" > "$r/etc/orchestration-version"
   if [ "$1" = server ]; then install -D -m 644 "$A/orch-agent.exe" "$r/usr/local/share/orchestration/orch-agent.exe"; fi
   if [ "$1" = server ]; then install -D -m 644 "$A/orch-linuxagent" "$r/usr/local/share/orchestration/orch-linux-agent"; fi
+  if [ "$1" = server ]; then install -D -m 644 "$WORK/nfsen-ng/nfsen-ng.tar.gz" "$r/usr/local/share/orchestration/nfsen-ng.tar.gz"; fi
   sh "$HERE/rootfs-$1.setup" "$r"
   mkdir -p "$A/$1-boot"
   cp "$r"/boot/vmlinuz-* "$A/$1-boot/vmlinuz"

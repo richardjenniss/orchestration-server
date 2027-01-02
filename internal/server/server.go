@@ -46,6 +46,7 @@ type Config struct {
 	Dev        bool
 	WinAgent   string // the agent for PCs that run Windows
 	LinuxAgent string // and for Linux that this server installed
+	NFSen      string // archive with nfsen-ng, for the NetFlow server
 }
 
 type Server struct {

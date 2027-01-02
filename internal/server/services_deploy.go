@@ -73,6 +73,7 @@ const (
 	doTry       = "Test GLPI and fill in the GLPI page"
 	doTryWazuh  = "Test the sign-in to Wazuh"
 	doAgents    = "Get the Wazuh agents for Windows and Linux"
+	doTryFlow   = "Test the sign-in and the collector"
 	doTryWiki   = "Test the sign-in and write a test page"
 )
 
@@ -104,7 +105,7 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 			steps = append(steps, partStep("app"))
 		}
 		steps = append(steps, doSeal, doRestart)
-		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcWazuh: doTryWazuh}[v.Kind])
+		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh}[v.Kind])
 		t.plan(steps...)
 		err := s.deploySteps(ctx, id)
 		if err != nil {
@@ -186,6 +187,14 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		defer os.Remove(archive.Name())
 		defer archive.Close()
 	}
+	if v.Kind == svcFlow {
+		f, err := s.flowArchive()
+		if err != nil {
+			return err
+		}
+		archive = f
+		defer archive.Close()
+	}
 	if err := do(doContainer, func(ctx context.Context, t *work) error {
 		// What an earlier try left is not worth to go on with.
 		if err := s.dropDisk(v); err != nil {
@@ -255,6 +264,8 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		return do(doPerson, func(ctx context.Context, t *work) error { return s.addFirst(id) })
 	case svcWazuh:
 		return do(doTryWazuh, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
+	case svcFlow:
+		return do(doTryFlow, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcWiki:
 		return do(doTryWiki, func(ctx context.Context, t *work) error { return s.tryWiki(ctx, id) })
 	}
@@ -503,6 +514,19 @@ func (s *Server) installProgram(ctx context.Context, st *State, v *Service, arch
 		vars := svc.WikiFiles()
 		vars["NAME"], vars["PROXY"] = st.fqdn(v), s.proxyURL(st)
 		return s.inService(ctx, v, vars, "wiki")
+	case svcFlow:
+		at := ""
+		if archive != nil {
+			h, err := s.svc.containers()
+			if err != nil {
+				return err
+			}
+			at = "/root/nfsen-ng.tar.gz"
+			if err := h.Put(ctx, v.ID, at, archive); err != nil {
+				return fmt.Errorf("the archive could not be copied into the container: %w", err)
+			}
+		}
+		return s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": at, "PROXY": s.proxyURL(st)}, "netflow")
 	case svcGLPI:
 		at := ""
 		if archive != nil {
@@ -592,6 +616,9 @@ func (s *Server) ping(ctx context.Context, id string) error {
 	}
 	if v.Kind == svcWiki {
 		return st.pingWiki(ctx, v)
+	}
+	if v.Kind == svcFlow {
+		return s.pingFlow(ctx, st, v)
 	}
 	l, err := st.glpiLogin(v)
 	if err != nil {
@@ -759,7 +786,19 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 				return err
 			}
 		}
-		if v.Kind == svcWiki || v.Kind == svcWazuh {
+		if v.Kind == svcFlow { // its version is the one that came with this server
+			if err := do(doProgram, func(ctx context.Context, t *work) error {
+				archive, err := s.flowArchive()
+				if err != nil {
+					return err
+				}
+				defer archive.Close()
+				return s.installProgram(ctx, st, v, archive)
+			}); err != nil {
+				return err
+			}
+		}
+		if v.Kind == svcWiki || v.Kind == svcWazuh || v.Kind == svcFlow {
 			if err := s.applyPart(ctx, id, "app"); err != nil {
 				return err
 			}

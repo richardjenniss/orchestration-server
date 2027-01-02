@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,10 @@ type testerPC struct {
 	done []string
 	st   proto.Status
 	fail string
+
+	flow   *proto.NetFlow
+	flows  int
+	refuse string
 }
 
 func (m *testerPC) Do(_ context.Context, name string, data json.RawMessage) (json.RawMessage, error) {
@@ -37,6 +42,14 @@ func (m *testerPC) Do(_ context.Context, name string, data json.RawMessage) (jso
 		}
 		m.got[name] = t
 		m.st.NetTest = &proto.NetTestStatus{ID: t.ID, Kind: t.Kind, State: proto.JobRunning, Percent: 50}
+	case proto.CmdNetFlow:
+		m.flow = &proto.NetFlow{}
+		m.flows++
+		return nil, json.Unmarshal(data, m.flow)
+	case proto.CmdNetFlowTry:
+		if m.refuse != "" {
+			return nil, errors.New(m.refuse)
+		}
 	default:
 		m.done = append(m.done, name)
 	}

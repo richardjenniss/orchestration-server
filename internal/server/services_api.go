@@ -47,6 +47,7 @@ type serviceView struct {
 	Base     string       `json:"base,omitempty"`
 	Rights   []groupRight `json:"rights,omitempty"`
 	Wiki     *wikiService `json:"wiki,omitempty"`
+	Flow     *flowView    `json:"netflow,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -159,6 +160,9 @@ func (s *Server) servicesView() servicesView {
 			x.Agents = st.wazuhView(v)
 		}
 		x.Wiki = v.Wiki
+		if v.Flow != nil {
+			x.Flow = st.flowView(v)
+		}
 		for _, c := range status {
 			if c.ID == v.ID {
 				x.Status = &c
@@ -189,6 +193,8 @@ func newService(kind string) *Service {
 		v.Wazuh = &wazuhService{Rights: slices.Clone(k.Rights), Services: true}
 	case svcWiki:
 		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
+	case svcFlow:
+		v.Flow = &flowService{Days: 30, GB: 20, Rights: slices.Clone(k.Rights)}
 	}
 	return v
 }
@@ -280,6 +286,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Rights                       []groupRight
 			Services                     *bool // Wazuh: the other services get its agent
 			Wiki                         *wikiService
+			NetFlow                      *flowService
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -304,6 +311,10 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if err == nil && in.Wiki != nil && v.Wiki != nil {
 			v.Wiki.Title, v.Wiki.Open = in.Wiki.Title, in.Wiki.Open
 			err = v.Wiki.check()
+		}
+		if err == nil && in.NetFlow != nil && v.Flow != nil {
+			v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
+			err = v.Flow.check(v.DiskGB)
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -364,6 +375,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Rights          []groupRight
 			Services        *bool
 			Wiki            *wikiService
+			NetFlow         *flowService
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -403,6 +415,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			if v.Wiki != nil && in.Wiki != nil {
 				v.Wiki.Title, v.Wiki.Open = in.Wiki.Title, in.Wiki.Open
 				if err := v.Wiki.check(); err != nil {
+					return err
+				}
+			}
+			if v.Flow != nil && in.NetFlow != nil {
+				v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
+				if err := v.Flow.check(v.DiskGB); err != nil {
 					return err
 				}
 			}

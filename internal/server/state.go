@@ -187,6 +187,8 @@ type Client struct {
 	Backups map[string]LastBackup `json:"backups,omitempty"` // the last of each drive, by its path
 	Shares  []*Share              `json:"shares,omitempty"`  // folders and drives that other computers can use
 
+	NetFlow *ClientFlow `json:"netFlow,omitempty"` // see netflow.go
+
 	USB []proto.USBRef `json:"usb,omitempty"` // drives of other machines that its own Linux uses, see usbconnect.go
 }
 

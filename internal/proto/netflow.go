@@ -12,6 +12,10 @@ import (
 // docs/DESIGN.md "NetFlow". It gets a NetFlow.
 const CmdNetFlow = "netflow.set"
 
+// CmdNetFlowTry sends something to all servers. The error has a line for each one
+// that refuses it, with its address first.
+const CmdNetFlowTry = "netflow.try"
+
 const (
 	FlowV5    = 5
 	FlowV9    = 9
