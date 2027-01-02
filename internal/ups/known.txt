@@ -1,0 +1,122 @@
+03f0:0001 usbhid-ups Hewlett Packard
+03f0:1f01 bcmxcp_usb Hewlett Packard
+03f0:1f02 bcmxcp_usb Hewlett Packard
+03f0:1f06 usbhid-ups Hewlett Packard
+03f0:1f08 usbhid-ups Hewlett Packard
+03f0:1f09 usbhid-ups Hewlett Packard
+03f0:1f0a usbhid-ups Hewlett Packard
+03f0:1fe0 usbhid-ups Hewlett Packard
+03f0:1fe1 usbhid-ups Hewlett Packard
+03f0:1fe2 usbhid-ups Hewlett Packard
+03f0:1fe3 usbhid-ups Hewlett Packard
+03f0:1fe5 usbhid-ups Hewlett Packard
+03f0:1fe6 usbhid-ups Hewlett Packard
+03f0:1fe7 usbhid-ups Hewlett Packard
+03f0:1fe8 usbhid-ups Hewlett Packard
+0463:0001 usbhid-ups Eaton
+0463:ffff usbhid-ups Eaton
+047c:ffff usbhid-ups Dell
+0483:0035 nutdrv_qx ST Microelectronics
+0483:a113 usbhid-ups ST Microelectronics
+04b3:0001 usbhid-ups IBM
+04b4:5500 riello_usb Riello (Cypress Semiconductor Corp.)
+04d8:d004 usbhid-ups Minibox
+04d8:d005 usbhid-ups Minibox
+050d:0375 usbhid-ups Belkin
+050d:0551 usbhid-ups Belkin
+050d:0750 usbhid-ups Belkin
+050d:0751 usbhid-ups Belkin
+050d:0900 usbhid-ups Belkin
+050d:0910 usbhid-ups Belkin
+050d:0912 usbhid-ups Belkin
+050d:0980 usbhid-ups Belkin
+050d:0f51 usbhid-ups Belkin
+050d:1100 usbhid-ups Belkin
+051d:0000 usbhid-ups APC
+051d:0002 usbhid-ups APC
+051d:0004 usbhid-ups APC
+0592:0002 bcmxcp_usb Powerware
+0592:0004 usbhid-ups Powerware
+05b8:0000 nutdrv_qx Powerware
+05dd:041b usbhid-ups Delta UPS
+05dd:a011 usbhid-ups Delta UPS
+05dd:a0a0 usbhid-ups Delta UPS
+0665:5161 nutdrv_qx Delta UPS
+06da:0002 nutdrv_qx Phoenixtec Power Co., Ltd
+06da:0003 nutdrv_qx Phoenixtec Power Co., Ltd
+06da:0004 nutdrv_qx Phoenixtec Power Co., Ltd
+06da:0005 nutdrv_qx Phoenixtec Power Co., Ltd
+06da:0201 nutdrv_qx Phoenixtec Power Co., Ltd
+06da:0601 nutdrv_qx Phoenixtec Power Co., Ltd
+06da:ffff usbhid-ups Phoenixtec Power Co., Ltd
+075d:0300 usbhid-ups iDowell
+0764:0005 usbhid-ups Cyber Power Systems
+0764:0501 usbhid-ups Cyber Power Systems
+0764:0601 usbhid-ups Cyber Power Systems
+0925:1234 richcomm_usb Cyber Power Systems
+09ae:0001 tripplite_usb TrippLite
+09ae:1003 usbhid-ups TrippLite
+09ae:1007 usbhid-ups TrippLite
+09ae:1008 usbhid-ups TrippLite
+09ae:1009 usbhid-ups TrippLite
+09ae:1010 usbhid-ups TrippLite
+09ae:1330 usbhid-ups TrippLite
+09ae:2005 usbhid-ups TrippLite
+09ae:2007 usbhid-ups TrippLite
+09ae:2008 usbhid-ups TrippLite
+09ae:2009 usbhid-ups TrippLite
+09ae:2010 usbhid-ups TrippLite
+09ae:2011 usbhid-ups TrippLite
+09ae:2012 usbhid-ups TrippLite
+09ae:2013 usbhid-ups TrippLite
+09ae:2014 usbhid-ups TrippLite
+09ae:3008 usbhid-ups TrippLite
+09ae:3009 usbhid-ups TrippLite
+09ae:3010 usbhid-ups TrippLite
+09ae:3011 usbhid-ups TrippLite
+09ae:3012 usbhid-ups TrippLite
+09ae:3013 usbhid-ups TrippLite
+09ae:3014 usbhid-ups TrippLite
+09ae:3015 usbhid-ups TrippLite
+09ae:3016 usbhid-ups TrippLite
+09ae:3024 usbhid-ups TrippLite
+09ae:4001 usbhid-ups TrippLite
+09ae:4002 usbhid-ups TrippLite
+09ae:4003 usbhid-ups TrippLite
+09ae:4004 usbhid-ups TrippLite
+09ae:4005 usbhid-ups TrippLite
+09ae:4006 usbhid-ups TrippLite
+09ae:4007 usbhid-ups TrippLite
+09ae:4008 usbhid-ups TrippLite
+0d9f:0001 usbhid-ups PowerCOM
+0d9f:0004 usbhid-ups PowerCOM
+0d9f:00a2 usbhid-ups PowerCOM
+0d9f:00a3 usbhid-ups PowerCOM
+0d9f:00a4 usbhid-ups PowerCOM
+0d9f:00a5 usbhid-ups PowerCOM
+0d9f:00a6 usbhid-ups PowerCOM
+0f03:0001 nutdrv_qx PowerCOM
+10af:0001 usbhid-ups Liebert
+10af:0004 usbhid-ups Liebert
+10af:0008 usbhid-ups Liebert
+14f0:00c9 nutdrv_qx Liebert
+1cb0:0032 usbhid-ups Legrand
+1cb0:0035 nutdrv_qx Legrand
+1cb0:0038 usbhid-ups Legrand
+2341:0036 usbhid-ups Arduino
+2341:8036 usbhid-ups Arduino
+2a03:0036 usbhid-ups Arduino
+2a03:0040 usbhid-ups Arduino
+2a03:8036 usbhid-ups Arduino
+2a03:8040 usbhid-ups Arduino
+2b2d:ffff usbhid-ups AEG
+2e51:0000 usbhid-ups Ever
+2e51:ffff usbhid-ups Ever
+2e66:0101 usbhid-ups Salicru
+2e66:0201 usbhid-ups Salicru
+2e66:0202 usbhid-ups Salicru
+2e66:0203 usbhid-ups Salicru
+2e66:0300 usbhid-ups Salicru
+2e66:0302 usbhid-ups Salicru
+4234:0002 usbhid-ups Powervar
+ffff:0000 nutdrv_qx Powervar
