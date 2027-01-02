@@ -387,7 +387,7 @@ func (x *serviceHub) forget(id string) {
 var serviceParts = []struct{ key, what string }{
 	{"net", "Set the name and the address"}, {"zone", "Set the time zone"}, {"access", "Set the local login and the firewall"},
 	{"cert", "Install the certificate"}, {"ldap", "Connect the sign-in with LDAP"}, {"app", "Set up the program"},
-	{"wazuh", "Install or remove the Wazuh agent"},
+	{"mqtt", "Connect with the MQTT broker"}, {"wazuh", "Install or remove the Wazuh agent"},
 }
 
 // wanted says by a short digest what each part should be.
@@ -402,7 +402,7 @@ func (s *State) wanted(v *Service) map[string]string {
 	out := map[string]string{
 		"net":    sum(v.Address, prefixBits(c.Address), c.Router, c.IP(), c.Domain, v.Host),
 		"zone":   sum(s.zone().String()),
-		"access": sum(v.Linux.User, open(v.Linux.Password), v.kind().Ports),
+		"access": sum(v.Linux.User, open(v.Linux.Password), v.ports()),
 		"cert":   sum(v.Cert, open(v.CertKey), ca),
 	}
 	var conn any
@@ -425,6 +425,24 @@ func (s *State) wanted(v *Service) map[string]string {
 	if v.Kind == svcFlow {
 		out["app"] = sum(s.fqdn(v), open(v.App.Password), v.Flow.Days, v.Flow.GB, v.Flow.Rights, s.flowNames(), conn)
 	}
+	if v.Kind == svcMQTT {
+		in, err := s.mqttSetup(v)
+		out["app"] = sum(in, err != nil)
+	}
+	if v.Kind == svcNodeRED {
+		in, err := s.nodeSetup(v)
+		out["app"] = sum(in, err != nil, ca)
+	}
+	if v.Kind == svcHome {
+		in, err := s.homeSetup(v)
+		out["app"] = sum(in, err != nil, ca)
+	}
+	if u := v.mqttUser(); u != "" {
+		out["mqtt"] = "" // nothing to connect with
+		if l, err := s.mqttLogin(u); l != nil || err != nil {
+			out["mqtt"] = sum(l, err != nil, ca)
+		}
+	}
 	if v.Kind == svcZabbix {
 		out["app"] = sum(s.fqdn(v), open(v.App.Password), open(v.Zabbix.Password), v.Zabbix.Days, v.Zabbix.Years, v.Zabbix.Rights, conn)
 	}
@@ -444,6 +462,9 @@ func (s *Server) unsettled(st *State, v *Service) (out []string) {
 	for _, p := range serviceParts {
 		if w, ok := want[p.key]; ok && v.Applied[p.key] != w {
 			if l := st.ldap(); l != nil && v.Kind != svcLDAP && (p.key == "ldap" || p.key == "app") && !s.svc.running(l.ID) {
+				continue
+			}
+			if b := st.mqtt(); p.key == "mqtt" && w != "" && !s.svc.running(b.ID) {
 				continue
 			}
 			if x := st.wazuh(); p.key == "wazuh" && w != "" && (!s.svc.running(x.ID) || x.Wazuh.agent(false) == nil) {
@@ -498,13 +519,13 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		if err == nil && v.Kind == svcGLPI {
 			err = s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": "", "PROXY": ""}, "glpi")
 		}
-		if err == nil && (v.Kind == svcWiki || v.Kind == svcFlow || v.Kind == svcZabbix) {
+		if err == nil && (v.Kind == svcWiki || v.Kind == svcFlow || v.Kind == svcNodeRED || v.Kind == svcHome || v.Kind == svcZabbix) {
 			err = s.installProgram(ctx, st, v, nil)
 		}
 	case "zone":
 		err = s.inService(ctx, v, svc.Vars{"ZONE": st.zone().String()}, "zone")
 	case "access":
-		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": v.kind().Ports}); err == nil {
+		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": v.ports()}); err == nil {
 			err = s.inService(ctx, v, vars, "access")
 		}
 	case "cert":
@@ -557,6 +578,30 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 			}
 			break
 		}
+		if v.Kind == svcNodeRED {
+			if in, e := st.nodeSetup(v); e != nil {
+				err = e
+			} else {
+				err = s.inService(ctx, v, in, "nodered-setup")
+			}
+			break
+		}
+		if v.Kind == svcHome {
+			if in, e := st.homeSetup(v); e != nil {
+				err = e
+			} else {
+				err = s.inService(ctx, v, in, "home-talk", "home-setup")
+			}
+			break
+		}
+		if v.Kind == svcMQTT {
+			if in, e := st.mqttSetup(v); e != nil {
+				err = e
+			} else {
+				err = s.inService(ctx, v, in, "mqtt-setup")
+			}
+			break
+		}
 		if v.Kind == svcZabbix {
 			var vars svc.Vars
 			if vars, err = st.zabbixVars(v); err == nil {
@@ -574,6 +619,9 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		if err == nil && v.State == svcReady {
 			err = s.fillGLPI(ctx, id, false)
 		}
+	}
+	if key == "mqtt" && want != "" {
+		err = s.connectMQTT(ctx, st, v)
 	}
 	if key == "wazuh" {
 		err = s.agentPart(ctx, st, v, want != "")

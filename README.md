@@ -246,6 +246,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | NetFlow server | Deploys nfsen-ng with nfdump the same way. Clients find it by themselves, and a MikroTik router can be told to report to it. |
 | Zabbix on the server | Deploys Zabbix 7.0 the same way. It measures your network devices over SNMP, keeps the numbers of sensors, clients and this server for years, and its alarms go out through the notifications of this server. |
+| MQTT, Node-RED and Home Assistant | Deploys an MQTT broker for sensors and buttons, with a login for each device, and Node-RED and Home Assistant that are connected to it by themselves. People sign in with their LDAP accounts. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Memory | A new VM gets about half of the client's memory. A VM that leaves too little for the client itself gets a warning with a button that corrects it. |
 | Diagnostics | Text about the server, clients, Windows and Linux machines, to copy or save when something doesn't work. |
@@ -310,6 +311,16 @@ whether it opens a ticket in GLPI. Who gets the alarms is under **Notifications*
 
 Your own dashboards, hosts and alarms belong in Zabbix itself, behind **Open in Zabbix**. This server only changes the hosts that it has added. While Zabbix is off, this server keeps the values of
 sensors and clients, up to 100,000 of them, and hands them over later. What Zabbix asks by SNMP has a gap then.
+
+## Sensors, buttons and automations
+
+1. Under **Server services**, deploy the **LDAP server** if you have none yet, then the **MQTT broker**. After that, deploy **Node-RED**, **Home Assistant** or both. They find the broker by themselves, also when you deploy it later.
+2. Open the page **Devices** of the MQTT broker and press **Add a device**. Enter the server, port, user and password that it shows in the sensor. A device that announces itself under `homeassistant/`, as many do, then appears in Home Assistant.
+3. In Home Assistant, enter where you are under **Settings > System > General**, so that sunrise and weather are right.
+4. In Node-RED, drag **mqtt in** into a flow and choose **MQTT broker of the server**. The topic `#` shows every message.
+
+A Zigbee stick needs a program such as Zigbee2MQTT on another machine, which then reports to the broker. Give it a login with the topics `zigbee2mqtt/#` and `homeassistant/#`.
+Home Assistant needs the router under **Network** to load what many devices need, and about 700 MB for each new version.
 
 ## Clients in another network
 
