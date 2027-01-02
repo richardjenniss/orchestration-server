@@ -339,11 +339,6 @@ func (s *Server) pauseDrive(ctx context.Context, path string) (func(), error) {
 		return func() {}, nil
 	}
 	l, _ := d.holds()
-	for _, id := range l {
-		if err := s.storageUnused(st, id); err != nil {
-			return nil, err
-		}
-	}
 	if len(l) == 0 {
 		return func() {}, nil
 	}
@@ -371,7 +366,11 @@ func (s *Server) pauseDrive(ctx context.Context, path string) (func(), error) {
 			return nil, err
 		}
 	}
-	for _, id := range l {
+	for _, id := range l { // a folder that others may write to counts as in use
+		if err := s.storageUnused(st, id); err != nil {
+			back()
+			return nil, err
+		}
 		if !s.storage.pause(id, "the drive is being backed up") {
 			back()
 			return nil, errWriting
