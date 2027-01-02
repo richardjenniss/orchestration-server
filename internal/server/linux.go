@@ -259,7 +259,8 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.win.forget(id) // an agent of the old system has to introduce itself again
-	ctx, _ := s.beginDeploy(r.Context(), id)
+	ctx, t := s.beginDeploy(r.Context(), id)
+	t.hide(in.Password, in.GrubPassword)
 	if s.hub.get(id) != nil {
 		go s.command(ctx, id, "Restart client to start the Linux installer", proto.CmdReboot, nil, 20*time.Second)
 	}

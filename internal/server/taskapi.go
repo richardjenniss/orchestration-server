@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +28,42 @@ func (s *Server) asUser(h http.Handler) http.Handler {
 		ctx, done := s.events.drafted(context.WithValue(r.Context(), originKey{}, o))
 		defer done()
 		h.ServeHTTP(w, r.WithContext(ctx))
+		s.noteChanges(ctx, r.URL.Path)
 	})
+}
+
+// noteChanges makes a task for a request that changed settings and has none yet.
+func (s *Server) noteChanges(ctx context.Context, path string) {
+	o := originOf(ctx)
+	s.events.mu.Lock()
+	used := o.draft.used
+	s.events.mu.Unlock()
+	now := s.store.Get()
+	if used || o.before.st == now {
+		return
+	}
+	client := 0
+	if p, ok := strings.CutPrefix(path, "/api/clients/"); ok {
+		p, _, _ = strings.Cut(p, "/")
+		client, _ = strconv.Atoi(p)
+	}
+	l := (&changes{st: o.before.st}).since(now, client)
+	var names []string
+	for _, c := range l {
+		n := strings.TrimPrefix(c.What, "client › ")
+		if a, _, ok := strings.Cut(n, " › "); ok && len(l) > 3 {
+			n = a
+		}
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if len(names) > 4 {
+		names = append(names[:3], fmt.Sprintf("%d more", len(names)-3))
+	}
+	if len(names) > 0 {
+		s.events.add(ctx, client, "Change "+strings.Join(names, ", "), nil)
+	}
 }
 
 func (s *Server) initTasks() {
