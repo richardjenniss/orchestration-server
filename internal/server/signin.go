@@ -192,6 +192,9 @@ func (s *Server) directoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/directory", func(w http.ResponseWriter, r *http.Request) {
 		st := s.store.Get()
 		out := map[string]any{"ready": st.ldap() != nil, "signIn": st.LDAPSignIn, "people": []any{}, "groups": []any{}, "minPassword": svc.MinPassword}
+		if l := st.serviceOf(svcLDAP); l != nil {
+			out["service"] = l.ID
+		}
 		if l := st.ldap(); l != nil {
 			out["service"], out["base"], out["fqdn"], out["address"] = l.ID, l.LDAP.Base, st.fqdn(l), l.Address
 			d, err := st.directory()

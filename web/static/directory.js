@@ -52,6 +52,7 @@ export const directoryPage = {
     };
     const again = () => load(true);
     function draw() {
+      if (!d.ready && d.service) return swap(el, panel('Users and groups', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'The LDAP server is not finished yet. The users and groups are here once it is.')), button('Open the LDAP server', () => { location.hash = `server/services/${d.service}`; }, 'primary')));
       if (!d.ready) return swap(el, panel('Users and groups', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'With an LDAP server, everybody has one account for this server, GLPI and the other services. There is none yet.')), button('Deploy the LDAP server', () => { location.hash = 'server/services'; }, 'primary')));
       const person = u => d.people.find(p => p.user === u);
       swap(el,

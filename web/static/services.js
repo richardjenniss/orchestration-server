@@ -50,7 +50,7 @@ function deploy(kind, s, v, refresh) {
   const rights = ldap ? null : rightsTable(v.rights, v.profiles);
   const rows = [
     v.freeMb && v.freeMb < z.memoryMb ? h('div', { class: 'note warn' }, h('span', {}, `This server has only ${bytes(v.freeMb * 1048576)} of free memory. ${about[kind][0]} should have ${bytes(z.memoryMb * 1048576)}.`)) : null,
-    !ldap && !v.ldap ? h('div', { class: 'note' }, h('span', {}, 'There is no LDAP server yet. It is better to deploy it first, so that people sign in to GLPI with their own accounts. GLPI is also connected when you deploy it later.'),
+    !ldap && !v.ldap && v.services.some(x => x.kind === 'ldap') ? h('div', { class: 'note' }, h('span', {}, 'The LDAP server is not finished yet. GLPI is connected to it by itself once it is.')) : !ldap && !v.ldap ? h('div', { class: 'note' }, h('span', {}, 'There is no LDAP server yet. It is better to deploy it first, so that people sign in to GLPI with their own accounts. GLPI is also connected when you deploy it later.'),
       button('Deploy the LDAP server first', () => { d.close(); deploy('ldap', s, v, refresh); })) : null,
     !ldap && v.glpi ? h('div', { class: 'note warn' }, h('span', {}, 'The GLPI page of this server has the settings of another GLPI. They are replaced by those of the new one.')) : null,
     h('h3', {}, 'Network'), field('Name', h('div', {}, f.host, shown)), field('Address', f.address, 'A free address in the client network, outside of the range that DHCP hands out.'),
@@ -224,12 +224,12 @@ function detailPage(el, { swap, sub: [id] }, remove) {
       warnings(x, x.state === 'failed' && !busy ? [button('Try again', go('retry'), 'primary', { 'data-k': 'retry' }), button('Delete', del, 'danger', { 'data-k': 'delfailed' })] : null),
       x.restart ? h('div', { class: 'note' }, h('span', {}, 'The new memory and cores are used after a restart.'), button('Restart', go('restart'), '', { disabled: busy, 'data-k': 'restart2' })) : null,
       busy ? h('div', { class: 'note' }, h('span', {}, `${x.busy.what} is running.`), button('Show the steps', () => taskWindow(x.busy.task, now().s, swapNow), '', { 'data-k': 'steps' })) : null,
-      panel(x.name, h('div', {}, h('div', { class: 'in' }, list([
+      panel(x.name, h('div', { class: 'in' }, h('div', {}, list([
         ['State', stateEl(x)], x.url ? ['Web page', link(x.url)] : null, x.kind === 'ldap' ? ['LDAP address', h('span', { class: 'mono' }, `ldaps://${x.fqdn}`)] : null, x.base ? ['Base', h('span', { class: 'mono' }, x.base)] : null,
         ['Address', x.address], ['Version', x.version || '-'], run ? ['Running for', duration(st.uptimeSec)] : null,
         ['Sign-in', x.kind === 'ldap' ? h('span', {}, 'Local logins only. The accounts are on the page ', h('a', { href: '#server/users' }, 'Users and groups')) : x.ldap ? 'With the accounts of the LDAP server, and the local logins' : 'Local logins only, until there is an LDAP server'],
         x.updated ? ['Last update', when(x.updated)] : null])),
-      run ? h('div', { class: 'in' }, meter('Memory', `${bytes(st.memory)} of ${bytes(x.memoryMb * 1048576)}`, st.memory / (x.memoryMb * 1048576)), meter('Disk', `${bytes(st.diskUsed)} of ${bytes(st.diskSize)}`, st.diskUsed / (st.diskSize || 1)), meter('Processor', `${st.cpuPercent.toFixed(1)}%`, st.cpuPercent / 100)) : null),
+      run ? h('div', { style: 'margin-top:12px' }, meter('Memory', `${bytes(st.memory)} of ${bytes(x.memoryMb * 1048576)}`, st.memory / (x.memoryMb * 1048576)), meter('Disk', `${bytes(st.diskUsed)} of ${bytes(st.diskSize)}`, st.diskUsed / (st.diskSize || 1)), meter('Processor', `${st.cpuPercent.toFixed(1)}%`, st.cpuPercent / 100)) : null),
       ready ? [run ? button('Terminal', () => { location.hash = `server/services/${id}/terminal`; }, '', { 'data-k': 'term' }) : null,
         run ? button('Restart', go('restart'), '', { disabled: busy, 'data-k': 'restart' }) : null,
         run ? button('Stop', async () => { if (await confirmBox(`Stop ${x.name}`, x.kind === 'ldap' ? 'Nobody can sign in with an LDAP account until you start it again. Use the local logins meanwhile.' : 'Nobody can use it until you start it again.', 'Stop', true)) go('stop')(); }, '', { disabled: busy, 'data-k': 'stop' })
