@@ -22,6 +22,17 @@ type VLANName struct {
 	Name string `json:"name"`
 }
 
+// checkVLAN checks the VLAN of an adapter, and whether the switch follows it.
+func checkVLAN(id int, sw *string) error {
+	if id == 0 {
+		*sw = ""
+	}
+	if *sw != "" && *sw != proto.SwitchPort && *sw != proto.SwitchRouter {
+		return errors.New("unknown choice for the switch")
+	}
+	return vlan.Check(id)
+}
+
 func (s *State) checkVLANs() error {
 	seen := map[int]bool{}
 	for _, v := range s.VLANs {
@@ -108,6 +119,7 @@ func (c *Client) netOwners() []netOwner {
 // changeVLANs moves VMs and containers that run into the VLANs of their new
 // settings. before is the state without them.
 func (s *Server) changeVLANs(ctx context.Context, before *State) {
+	go s.followSwitches(values(s.ctx, ctx))
 	for _, c := range s.store.Get().Clients {
 		o, a := before.client(c.ID), s.hub.get(c.ID)
 		if o == nil || a == nil || a.version != Version {

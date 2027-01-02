@@ -1,5 +1,6 @@
 // Package netscan reads a network device over SNMP and finds out which kind of
-// socket each of its ports has. It only ever sends read requests.
+// socket each of its ports has. Only Writer, which is for internal/switches,
+// sends anything else than read requests.
 package netscan
 
 import (

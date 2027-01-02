@@ -106,7 +106,9 @@ type Server struct {
 	bulk       bulkState
 	waits      bulkWaits
 	shots      shots
+	transfers  transfers
 	net        netMap
+	sw         switchMap
 	online     reachState
 
 	usb      *usbManager
@@ -334,6 +336,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.keepDefinitions()
 	go s.watchHealth()
 	go s.watchNetwork()
+	go s.watchSwitches()
 	go s.watchReach()
 	go s.watchUSB()
 	go s.watchServices()

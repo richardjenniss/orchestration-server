@@ -4,6 +4,7 @@ import { chart } from './chart.js';
 import { editDevice } from './glpi.js';
 import { label, count } from './groups.js';
 import { reportButtons } from './paper.js';
+import { editSwitch, loginOf, unusedNote } from './switchports.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -12,7 +13,7 @@ const num = v => (v >= 100 ? v.toFixed(0) : v >= 0.05 ? v.toFixed(1) : '0');
 const mbps = ps => `${num(mb(ps))} Mbps`;
 const speed = n => (!n ? 'unknown speed' : n >= 1000 ? `${n / 1000} Gbps` : `${n} Mbps`);
 const levels = { ok: 'Normal', amber: 'Busy', red: 'Nearly full', down: 'Off', nodata: 'No data' };
-const sources = { server: 'This server', client: 'The client itself', agent: 'The agent on the PC', switch: 'The switch, over SNMP' };
+const sources = { server: 'This server', client: 'The client itself', agent: 'The agent on the PC', switch: 'The switch' };
 const CARD = 196, GAP = 46, HIGH = 62, ROW = 14, BAR = 46;
 
 const arrows = l => [h('span', { class: 'num' }, '↓ ', num(mb(l.toPs))), h('span', { class: 'num' }, '↑ ', num(mb(l.fromPs))), h('span', { class: 'muted' }, 'Mbps')];
@@ -57,6 +58,17 @@ export const networkPage = {
     async function put(id, body) { await api('PUT', '/network/devices/' + id, body); refresh(); load(); }
 
     function addSwitch() {
+      const again = () => { refresh(); load(); }, hidden = s.switches.logins.flatMap(l => l.found.filter(f => !f.onMap));
+      const row = (name, what, go, label = 'Add') => h('tr', {}, h('td', {}, h('strong', {}, name), h('div', { class: 'hint' }, what)), h('td', { class: 'num' }, button(label, () => { d.close(); go(); }, 'primary', { 'aria-label': `${label}: ${name}` })));
+      const d = modal('Add a switch or router', [table(['Kind', ''], [
+        row('Switch or router with SNMP', 'For most managed switches. Reading is enough for the map. To let this server set VLANs, open the switch on the map afterwards.', addSNMP),
+        row('MikroTik', 'Through its own API, for the map and for VLANs.', () => editSwitch({ kind: 'mikrotik' }, null, again)),
+        row('UniFi', 'Through the UniFi controller. All its switches appear by themselves.', () => editSwitch({ kind: 'unifi' }, null, again)),
+        ...hidden.map(f => row(f.name, `${f.model}, ${f.address}. It was removed from the map.`, () => put(f.id, { onMap: true }).catch(e => toast(e.message, true)), 'Show again'))]),
+      h('p', { class: 'muted' }, 'A switch without management has no VLANs to set, and can\'t tell which client is on which port.'), h('div', { class: 'actions' }, button('Cancel', () => d.close()))]);
+    }
+
+    function addSNMP() {
       const left = s.glpi.devices.filter(x => !map.devices.some(d => d.id === x.id));
       const fresh = () => editDevice(null, false, refresh, id => put(id, { onMap: true }).catch(e => toast(e.message, true)));
       if (!left.length) return fresh();
@@ -105,14 +117,16 @@ export const networkPage = {
     const machines = (p, most = 12) => p.macs.slice(0, most).map(machine).join(', ') + (p.machines > most ? ` and ${p.machines - most} more` : '');
 
     function openDevice(id) {
-      const d0 = device(id), box = h('div'), saved = s.glpi.devices.find(x => x.id === id);
+      const d0 = device(id), box = h('div'), saved = s.glpi.devices.find(x => x.id === id), login = loginOf(s, id), again = () => { refresh(); load(); };
+      const isTik = /mikrotik|routeros/i.test(`${d0.model} ${d0.name}`);
       const uplink = select(d0.uplink, [['', 'Not set'], ...d0.ports.map(p => [p.name, p.alias ? `${p.name} (${p.alias})` : p.name])], { onchange: async e => { try { await put(id, { uplink: e.target.value }); } catch (x) { toast(x.message, true); } } });
       if (d0.uplink && uplink.value !== d0.uplink) { uplink.append(h('option', { value: d0.uplink }, d0.uplink)); uplink.value = d0.uplink; }
       const tools = h('div', { class: 'actions' }, button('Remove from the map', async () => {
-        if (!await confirmBox('Remove from the map', `${d0.name} is no longer asked. It stays in the list of network devices on the GLPI page.`, 'Remove', true)) return;
+        if (!await confirmBox('Remove from the map', saved ? `${d0.name} is no longer asked. It stays in the list of network devices on the GLPI page.` : `${d0.name} is no longer shown, and the ports of its clients are not known any more. Add switch brings it back.`, 'Remove', true)) return;
         try { await put(id, { onMap: false }); dialog?.close(); } catch (e) { toast(e.message, true); }
-      }, 'danger'), h('span', { class: 'sp' }), button('Change access', () => { dialog?.close(); editDevice(saved, false, () => { refresh(); load(); }); }), button('Close', () => dialog?.close(), 'primary'));
-      show(d0.name, [h('form', { onsubmit: e => e.preventDefault() }, field('Port to the internet', uplink, 'The port that leads to your router or the internet. The map then shows that traffic on a line of its own.')), box, tools], { update() {
+      }, 'danger'), h('span', { class: 'sp' }), saved ? button('Change access', () => { dialog?.close(); editDevice(saved, false, again); }) : null,
+        button(!login ? 'Allow changes' : saved ? 'Access for changes' : 'Change access', () => { dialog?.close(); editSwitch(login || { kind: isTik ? 'mikrotik' : 'snmp' }, login?.kind === 'unifi' ? null : saved, again); }), button('Close', () => dialog?.close(), 'primary'));
+      show(d0.name, [h('form', { onsubmit: e => e.preventDefault() }, field('Port to the internet', uplink, 'The port that leads to your router or the internet. The map then shows that traffic on a line of its own.')), h('p', { class: 'muted' }, login ? 'This server may set VLANs on its ports, for VMs and containers with "Set up the switch".' : 'This server only reads. With "Allow changes" it can set the VLANs of VMs and containers on its ports.'), box, tools], { update() {
         const d = device(id);
         if (!d) return dialog.close();
         if (uplink.options.length < 2 && d.ports.length) uplink.append(...d.ports.map(p => h('option', { value: p.name }, p.name)));
@@ -173,7 +187,8 @@ export const networkPage = {
       info.replaceChildren(h('span', { class: 'lvdot lv-' + worst }), failed ? 'The server does not answer' : hot.length ? `Nearly full: ${hot.slice(0, 3).map(nameOf).join(', ')}${hot.length > 3 ? ` and ${hot.length - 3} more` : ''}` : busy.length ? `${count(busy.length, 'link')} busy` : 'No link is busy',
         slow.length ? h('span', { class: 'muted' }, `${count(slow.length, 'link')} slower than possible`) : '');
       full.textContent = document.fullscreenElement === wrap ? 'Leave full screen' : 'Full screen';
-      notes.replaceChildren(...map.devices.flatMap(deviceNotes), map.devices.length ? '' : h('p', { class: 'muted nethint' }, 'The traffic comes from the clients and from this server, so this works with every switch. A switch or router that answers SNMP adds its ports, other devices, errors and the internet traffic.'));
+      const odd = s.switches.logins.filter(l => l.error && (l.device || !l.found.length));
+      notes.replaceChildren(...map.devices.flatMap(deviceNotes), ...odd.map(l => h('div', { class: 'note bad' }, h('span', {}, `VLANs on ${l.address} can't be set now: ${l.error}.`), button('Change access', () => editSwitch(l, s.glpi.devices.find(x => x.id === l.device), () => { refresh(); load(); })))), unusedNote(s, refresh) || '', map.devices.length ? '' : h('p', { class: 'muted nethint' }, 'The traffic comes from the clients and from this server, so this works with every switch. A switch or router that answers SNMP adds its ports, other devices, errors and the internet traffic.'));
 
       // Order the switches like a tree, beginning where this server is.
       const server = all.find(l => l.kind === 'server'), cables = all.filter(l => l.kind === 'switch'), order = [], from = new Map();

@@ -3,6 +3,7 @@ import { h, button, select, text } from './ui.js';
 import { clientDot, clientState, nameOfVM, runningVMs } from './client.js';
 import { bulkDialog } from './bulk.js';
 import { ctRunning, ctFront } from './containers.js';
+import { openConsole } from './console.js';
 import { label, count, groupSelect, shownClients } from './groups.js';
 
 const EVERY = 3000, AFTER_ERROR = 10000, AT_ONCE = 6;
@@ -50,7 +51,7 @@ export const screensPage = {
     function tile(key, id) {
       const box = h('input', { type: 'checkbox', onchange: e => { if (e.target.checked) chosen.add(id); else chosen.delete(id); draw(); } });
       const t = { key, id, box, img: h('img', { alt: '' }), note: h('div', { class: 'card' }), cap: h('span', { class: 'st' }), next: 0, visible: false, loading: false, text: '' };
-      t.open = h('a', { class: 'shot' }, t.note, t.img);
+      t.open = h('a', { class: 'shot', onclick: e => { if (t.target && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); openConsole(s.clients.find(c => c.id === id), t.target, t.open.hash.slice(1)); } } }, t.note, t.img);
       t.el = h('div', { class: 'tile', 'data-key': key }, t.open, h('label', {}, box, t.cap));
       t.img.hidden = true;
       seen.observe(t.el);
@@ -94,7 +95,9 @@ export const screensPage = {
       const many = t.key !== String(c.id), what = many ? `${label(c)}: ${nameOfVM(c, vm.vmId || '')}` : label(c);
       t.screen = c.screen; t.vm = vm ? vm.vmId || '' : undefined;
       if (!c.screen) { t.text = ''; if (!t.img.hidden) wipe(t); }
-      t.open.href = `#client/${c.id}/${c.screen === 'vm' && vm ? 'vm/' + (vm.vmId || 'first') : c.screen === 'container' && ctFront(c) ? `containers/${ctFront(c)}/screen` : ctRunning(c).length ? 'containers' : 'summary'}`;
+      const ct = c.screen === 'container' && ctFront(c);
+      t.target = c.screen === 'vm' && vm ? 'vm/' + (vm.vmId || 'first') : ct ? `ct/${ct}/screen` : c.screen === 'agent' ? 'main' : '';
+      t.open.href = `#client/${c.id}/${t.target.startsWith('vm') ? t.target : ct ? `containers/${ct}/screen` : ctRunning(c).length ? 'containers' : 'summary'}`;
       t.open.setAttribute('aria-label', `${what}, ${clientState(c)}`);
       swap(t.note, t.text ? h('b', {}, t.text) : c.screen ? 'Loading the picture...' : card(c));
       swap(t.cap, clientDot(c), h('span', {}, what), vm?.state === 'paused' ? h('span', { class: 'muted' }, 'paused') : null);

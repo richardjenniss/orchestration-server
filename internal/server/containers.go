@@ -16,7 +16,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
-	"github.com/richardjenniss/orchestration-server/internal/vlan"
 )
 
 // Linux containers of the clients. A client can run several at once, also
@@ -160,8 +159,8 @@ func checkCT(st *State, c *Client, v, old *proto.CTConfig, password string) erro
 	if len(v.NICs) > 8 {
 		return errors.New("at most eight network adapters are supported")
 	}
-	for _, n := range v.NICs {
-		if err := vlan.Check(n.VLAN); err != nil {
+	for i := range v.NICs {
+		if err := checkVLAN(v.NICs[i].VLAN, &v.NICs[i].Switch); err != nil {
 			return err
 		}
 	}
@@ -241,7 +240,7 @@ func (c *Client) ctNICs() []proto.VMNIC {
 	var l []proto.VMNIC
 	for _, x := range c.Containers {
 		for _, n := range x.Config.NICs {
-			l = append(l, proto.VMNIC{Adapter: n.Adapter, MAC: n.MAC, VLAN: n.VLAN})
+			l = append(l, proto.VMNIC{Adapter: n.Adapter, MAC: n.MAC, VLAN: n.VLAN, Switch: n.Switch})
 		}
 	}
 	return l
