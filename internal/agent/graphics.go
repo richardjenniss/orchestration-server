@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // ---- monitors ----
@@ -153,7 +154,7 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 		go func() {
 			defer close(a.graphicsDone)
 			defer guard("graphics")
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			marker := filepath.Join(a.runDir, "graphics")
 			if b, err := os.ReadFile(marker); err == nil || len(a.vms.running()) > 0 { // the agent restarted
@@ -265,7 +266,11 @@ func (a *Agent) installGraphics(ctx context.Context, pack string) error {
 	if err := linkTree(dir, "/usr"); err != nil {
 		return err
 	}
-	return run(ctx, "depmod", "-a")
+	// Not with run, whose time is too short for a slow PC.
+	if out, err := trace.Command(ctx, "depmod", "-a").CombinedOutput(); err != nil {
+		return fmt.Errorf("depmod: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func linkTree(from, to string) error {

@@ -143,7 +143,7 @@ export function notes(c, refresh) {
   const res = reserved(c, refresh);
   if (res) out.push(res);
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'), restart()));
-  else if (c.oldVersion) out.push(h('div', { class: 'note warn' }, h('span', {}, `This client still runs version ${c.version}. Restart it, so that it gets the version of this server.`), restart()));
+  else if (c.oldVersion) out.push(h('div', { class: 'note warn' }, h('span', {}, `This client still runs ${c.version}. Restart it, so that it gets the version of this server.`), restart()));
   const job = jobOf(c);
   if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', backuptest: `The backup ${job.file} is being tested.`, firmware: 'Firmware is being installed. Don\'t turn the client off.', copy: 'A disk is being copied.' }[job.kind] || '', ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : job.drives?.length || job.kind === 'backuptest' ? 'VMs on other drives can run meanwhile.' : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
     button('Show', () => { location.hash = job.kind === 'scan' && !job.drives?.length ? 'server/virus' : job.kind === 'backuptest' ? 'server/schedules' : `client/${c.id}/${{ test: 'hardware/tests', firmware: 'hardware/health' }[job.kind] || 'hardware'}`; })));
