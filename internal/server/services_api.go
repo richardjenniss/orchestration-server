@@ -48,6 +48,7 @@ type serviceView struct {
 	Rights   []groupRight `json:"rights,omitempty"`
 	Wiki     *wikiService `json:"wiki,omitempty"`
 	Flow     *flowView    `json:"netflow,omitempty"`
+	Zabbix   *zabbixView  `json:"zabbix,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -163,6 +164,9 @@ func (s *Server) servicesView() servicesView {
 		if v.Flow != nil {
 			x.Flow = st.flowView(v)
 		}
+		if v.Zabbix != nil {
+			x.Zabbix = s.zabbixView(st, v)
+		}
 		for _, c := range status {
 			if c.ID == v.ID {
 				x.Status = &c
@@ -195,6 +199,8 @@ func newService(kind string) *Service {
 		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	case svcFlow:
 		v.Flow = &flowService{Days: 30, GB: 20, Rights: slices.Clone(k.Rights)}
+	case svcZabbix:
+		v.Zabbix = newZabbix()
 	}
 	return v
 }
@@ -287,6 +293,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services                     *bool // Wazuh: the other services get its agent
 			Wiki                         *wikiService
 			NetFlow                      *flowService
+			Zabbix                       *zabbixService
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -315,6 +322,10 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if err == nil && in.NetFlow != nil && v.Flow != nil {
 			v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
 			err = v.Flow.check(v.DiskGB)
+		}
+		if err == nil && in.Zabbix != nil && v.Zabbix != nil {
+			v.Zabbix = v.Zabbix.with(in.Zabbix)
+			err = v.Zabbix.check()
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -376,6 +387,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services        *bool
 			Wiki            *wikiService
 			NetFlow         *flowService
+			Zabbix          *zabbixService
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -421,6 +433,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			if v.Flow != nil && in.NetFlow != nil {
 				v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
 				if err := v.Flow.check(v.DiskGB); err != nil {
+					return err
+				}
+			}
+			if v.Zabbix != nil && in.Zabbix != nil {
+				v.Zabbix = v.Zabbix.with(in.Zabbix)
+				if err := v.Zabbix.check(); err != nil {
 					return err
 				}
 			}

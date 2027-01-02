@@ -25,11 +25,12 @@ import (
 
 // Kinds of services.
 const (
-	svcLDAP  = "ldap"
-	svcGLPI  = "glpi"
-	svcWiki  = "wiki"
-	svcWazuh = "wazuh"
-	svcFlow  = "netflow"
+	svcLDAP   = "ldap"
+	svcGLPI   = "glpi"
+	svcWiki   = "wiki"
+	svcWazuh  = "wazuh"
+	svcFlow   = "netflow"
+	svcZabbix = "zabbix"
 )
 
 // serviceKind is what the common parts need to know about a kind.
@@ -51,10 +52,11 @@ type serviceKind struct {
 }
 
 var serviceKinds = map[string]serviceKind{
-	svcLDAP: {Name: "LDAP server", Host: "ldap", Ports: "636", Keep: "slapd ldap-utils", Cores: 1, MemoryMB: 1024, DiskGB: 10, System: debian},
-	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: glpiProfiles, Rights: glpiRights},
-	svcWiki: {Name: "MediaWiki", Host: "wiki", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: wikiProfiles, Rights: wikiRights},
-	svcFlow: {Name: "NetFlow server", Host: "netflow", Ports: "80 443 udp/" + flowPort, Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: flowProfiles, Rights: flowRights},
+	svcLDAP:   {Name: "LDAP server", Host: "ldap", Ports: "636", Keep: "slapd ldap-utils", Cores: 1, MemoryMB: 1024, DiskGB: 10, System: debian},
+	svcGLPI:   {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: glpiProfiles, Rights: glpiRights},
+	svcWiki:   {Name: "MediaWiki", Host: "wiki", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: wikiProfiles, Rights: wikiRights},
+	svcFlow:   {Name: "NetFlow server", Host: "netflow", Ports: "80 443 udp/" + flowPort, Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: flowProfiles, Rights: flowRights},
+	svcZabbix: {Name: "Zabbix", Host: "zabbix", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 4096, DiskGB: 80, HTTPS: true, LDAP: true, System: debian, Profiles: zabbixProfiles, Rights: zabbixRights},
 	// For up to 25 agents, as its guide says. It supports no Debian.
 	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
@@ -103,11 +105,12 @@ type Service struct {
 	// Bind is the password of its account in the LDAP server.
 	Bind []byte `json:"bindPassword,omitempty"`
 
-	LDAP  *ldapService  `json:"ldap,omitempty"`
-	GLPI  *glpiService  `json:"glpi,omitempty"`
-	Wiki  *wikiService  `json:"wiki,omitempty"`
-	Wazuh *wazuhService `json:"wazuh,omitempty"`
-	Flow  *flowService  `json:"netflow,omitempty"`
+	LDAP   *ldapService   `json:"ldap,omitempty"`
+	GLPI   *glpiService   `json:"glpi,omitempty"`
+	Wiki   *wikiService   `json:"wiki,omitempty"`
+	Wazuh  *wazuhService  `json:"wazuh,omitempty"`
+	Flow   *flowService   `json:"netflow,omitempty"`
+	Zabbix *zabbixService `json:"zabbix,omitempty"`
 
 	// For the deployment, until it is over.
 	First   *firstPerson `json:"first,omitempty"`
@@ -173,6 +176,8 @@ func (v *Service) rights() *[]groupRight {
 		return &v.Wazuh.Rights
 	case v.Kind == svcFlow && v.Flow != nil:
 		return &v.Flow.Rights
+	case v.Kind == svcZabbix && v.Zabbix != nil:
+		return &v.Zabbix.Rights
 	}
 	return nil
 }
@@ -253,6 +258,9 @@ func (s *State) serviceSecrets(v *Service) (out []string) {
 	if v.GLPI != nil {
 		l = append(l, v.GLPI.Password, v.GLPI.Token)
 	}
+	if v.Zabbix != nil {
+		l = append(l, v.Zabbix.Password)
+	}
 	for _, b := range l {
 		if p, err := s.unseal(b); err == nil && p != "" {
 			out = append(out, p)
@@ -280,6 +288,9 @@ func (s *State) fillSecrets(v *Service) error {
 	}
 	if v.GLPI != nil {
 		err = errors.Join(err, need(&v.GLPI.Password, newPassword), need(&v.GLPI.Token, func() string { return randomHex(20) }))
+	}
+	if v.Zabbix != nil {
+		err = errors.Join(err, need(&v.Zabbix.Password, newPassword))
 	}
 	if _, kerr := s.unseal(v.CertKey); kerr != nil {
 		v.Cert, v.CertKey, v.OwnCert = "", nil, false
@@ -461,7 +472,7 @@ func (s *State) checkServices() error {
 		if _, err := parseV4("the address of a service", v.Address); err != nil {
 			return err
 		}
-		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.kind().LDAP && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil {
+		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.kind().LDAP && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil || v.Kind == svcZabbix && v.Zabbix.check() != nil {
 			return bad
 		}
 		seen[v.ID], seen[v.Kind] = true, true
@@ -504,6 +515,11 @@ func (s *State) forgetServices(now *State) {
 			v.State, v.Error = svcFailed, "the settings of this server were restored from a backup in the meantime"
 		}
 		v.Applied = nil
+		if v.Zabbix != nil { // what is in Zabbix may be newer
+			z := *v.Zabbix
+			z.Hosts = nil
+			v.Zabbix = &z
+		}
 		s.fillSecrets(v)
 	}
 }
@@ -522,6 +538,11 @@ func (s *State) withoutServiceSecrets() {
 			g := *v.GLPI
 			g.Password, g.Token = nil, nil
 			x.GLPI = &g
+		}
+		if v.Zabbix != nil {
+			z := *v.Zabbix
+			z.Password, z.Hosts = nil, nil
+			x.Zabbix = &z
 		}
 		l[i] = &x
 	}

@@ -56,6 +56,8 @@ type Server struct {
 	sys         *System
 	storage     *storageManager
 	events      *eventLog
+	readings    readings  // see readings.go
+	zabbix      zabbixHub // see zabbixsync.go
 	auth        *sessions
 	shares      smbShares
 	paper       paperManager
@@ -354,6 +356,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchUSB()
 	go s.watchUsage()
 	go s.watchServices()
+	go s.watchZabbix()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)
