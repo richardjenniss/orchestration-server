@@ -16,3 +16,6 @@ chroot "$r" systemctl --quiet mask clamav-freshclam.service clamav-freshclam-onc
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-setup orchd orch-console orch-fallback.timer tftpd-hpa nfs-server
 # For the browser on the server's own screen.
 chroot "$r" useradd --system --no-create-home --home-dir /run/orch-gui --shell /usr/sbin/nologin --groups video orchgui
+# The orchestration server runs its containers and connects them to the network.
+chroot "$r" systemctl --quiet mask lxc.service lxc-net.service lxc-monitord.service
+chroot "$r" systemctl --quiet enable lxcfs
