@@ -10,7 +10,7 @@ import { desktopsPage } from './rdp.js';
 import { containersPage } from './containers.js';
 import { usbPage } from './usb.js';
 import { imagesPage } from './images.js';
-import { mailPage } from './mail.js';
+import { notifyPage, waysPage } from './notify.js';
 import { printerPage } from './paper.js';
 import { schedulePage } from './schedule.js';
 import { virusPage } from './virus.js';
@@ -179,7 +179,7 @@ export const serverMenu = () => [
   { id: 'settings', name: 'Settings', kids: [
     { id: 'network', name: 'Network', ...network },
     { id: 'users', name: 'Users and groups', ...directoryPage },
-    { id: 'mail', name: 'Notifications', ...mailPage },
+    { id: 'mail', name: 'Notifications', ...notifyPage, kids: [{ id: 'mail/ways', name: 'Ways to send', ...waysPage }] },
     { id: 'printer', name: 'Printer', ...printerPage },
     { id: 'lamps', name: 'Status lamps', ...lampsPage },
     { id: 'glpi', name: 'GLPI', ...glpiPage },

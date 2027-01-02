@@ -66,6 +66,7 @@ type Agent struct {
 	picks  chan string // chosen in the menu, for the server
 	local  *Local      // set when this is the server itself
 	rdp    *rdpManager
+	watch  watch // of the server
 
 	graphicsOnce sync.Once
 	graphicsDone chan struct{} // closed when the drivers are loaded
@@ -204,6 +205,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	TakeBackUSB()
 	go a.vms.loop(ctx)
 	go a.san.loop()
+	go a.watch.run(ctx, 20*time.Second)
 	if a.boot.Mode == proto.ModeHypervisor {
 		a.ct.recover()
 		go a.ct.loop(ctx)
@@ -313,6 +315,8 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 	a.show(fmt.Sprintf("Client %d (%s), connected to %s.\n\n%s", w.ClientID, w.Name, a.boot.Server, what))
 	a.mon.setOnline(true)
 	defer a.mon.setOnline(false)
+	a.watch.seen(true)
+	defer a.watch.seen(false)
 	defer a.endUSB() // the server sets everything up again
 	go func() {
 		for {
@@ -480,6 +484,8 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 		data, err = a.readFolders(ctx, m.Data)
 	} else if m.Name == proto.CmdDiagnose {
 		data, err = a.diagnose(ctx)
+	} else if m.Name == proto.CmdGuard {
+		err = a.watch.set(m.Data)
 	} else if m.Name == proto.CmdUSBShare {
 		data, err = a.shareUSB(ctx, m.Data)
 	} else {

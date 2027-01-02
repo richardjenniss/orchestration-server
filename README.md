@@ -200,7 +200,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Hardening | Ready-made commands that check, apply and undo up to 270 Windows settings along the lines of CIS Level 1. |
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
 | GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. VMs and Linux containers become computers of their own and are listed at their client. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
-| Notifications | Email about failed scheduled backups, virus findings, failing drives, firmware problems, full storages, overloaded network links, and the internet or DNS being down. You choose which, under **Notifications**. The server needs a way to your mail server. |
+| Notifications | A text message, Telegram, Teams, a webhook, email or a printed page about failed scheduled backups, virus findings, failing drives, firmware problems, full storages, overloaded network links, and the internet or DNS being down. You choose which goes where, who is told first and who next, and quiet hours. Text messages go through a USB modem with a SIM card, which needs no internet, or Twilio. A client can tell you when the server itself is down. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
@@ -531,6 +531,21 @@ too. If a template is lost, press **Put back** beside it under **Server**, **LXC
 PCs are restarted only while nobody is signed in. Waking a client needs Wake-on-LAN in its BIOS setup. Choose your time
 zone at the bottom of the page first. Under **Notifications** the server can email you when a backup fails. **Run now** starts a
 schedule right away.
+
+## Alerts by text message and chat
+
+1. On the server, open **Settings**, **Notifications**, **Ways to send**. Turn on what you want to use and save:
+   - **A modem** for text messages: a USB cellular modem that Linux knows, with a SIM card whose plan has text messages. The page says whether the modem can be kept on 4G, which matters once 3G is switched off.
+   - **Twilio** for text messages without a modem, or for when the modem fails.
+   - **Telegram**, **Teams** or a **webhook**. The page says how to get the token or address.
+2. Under **Notifications**, add the people in the order in which they are to be told, and press **Test text** or **Test Telegram** beside each.
+3. Tick what goes where. Tick **Urgent** for what may wake somebody.
+
+Urgent alerts go to the next person when nobody has answered within 10 minutes. Answer a text message with **1** for "I've got it", or press the
+button in Telegram. **STATUS** gets a short summary. Only the people on the list get an answer, and nothing else can be done by message.
+
+Under **If this server fails**, choose a client that tells you when the server is down. It sends over the internet, so the server needs the
+**Router** setting, and a modem in the server is no help then.
 
 ## Installing the server on a local drive
 
