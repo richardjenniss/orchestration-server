@@ -282,11 +282,12 @@ func (s *Server) alert(kind, key string, client int, subject, text string) {
 		return
 	}
 	st := s.store.Get()
-	if !st.wantsMail(kind) {
-		return
-	}
 	if c := st.client(client); c != nil {
 		text = fmt.Sprintf("Client %d (%s)\n\n%s", c.ID, c.Name, text)
+	}
+	s.printEvent(kind, subject, text)
+	if !st.wantsMail(kind) {
+		return
 	}
 	s.email(subject, text)
 }
@@ -294,7 +295,10 @@ func (s *Server) alert(kind, key string, client int, subject, text string) {
 // alertSince is for a problem on the server that began earlier and is reported
 // when it ends too. Its email is not sent any more once it is over.
 func (s *Server) alertSince(kind, key string, since time.Time, subject, text string) {
-	if s.openAlert(kind, key, since) && s.store.Get().wantsMail(kind) {
+	if !s.openAlert(kind, key, since) {
+		return
+	}
+	if s.printEvent(kind, subject, text); s.store.Get().wantsMail(kind) {
 		s.emailWhile(subject, text, func() bool {
 			t, open := s.store.Get().Alerts[kind+":"+key]
 			return open && t.Equal(since)

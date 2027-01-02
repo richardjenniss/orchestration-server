@@ -453,9 +453,11 @@ func (s *Server) followOutage(key, name string, it reachItem, now time.Time) {
 		delete(r.outages, key)
 		s.alertOver(AlertInternet, key)
 		s.events.add(s.ctx, 0, name+" works again", nil)
+		const day = "2006-01-02 15:04"
+		text := fmt.Sprintf("%s works again for your clients.\n\nIt did not work from %s to %s, for %s.", name, o.since.In(zone).Format(day), now.In(zone).Format(day), lasted(now.Sub(o.since)))
+		s.printEvent(AlertInternet, name+" works again", text)
 		if s.store.Get().wantsMail(AlertInternet) {
-			const day = "2006-01-02 15:04"
-			s.email(name+" works again", fmt.Sprintf("%s works again for your clients.\n\nIt did not work from %s to %s, for %s.", name, o.since.In(zone).Format(day), now.In(zone).Format(day), lasted(now.Sub(o.since))))
+			s.email(name+" works again", text)
 		}
 	}
 }

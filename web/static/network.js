@@ -3,6 +3,7 @@ import { h, api, toast, sentence, button, list, table, field, number, select, fo
 import { chart } from './chart.js';
 import { editDevice } from './glpi.js';
 import { label, count } from './groups.js';
+import { reportButtons } from './paper.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -25,7 +26,7 @@ export const networkPage = {
     const info = h('span', { class: 'st', role: 'status' }), board = h('div', { class: 'netmap' }), notes = h('div');
     const full = button('Full screen', () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen?.()));
     const wrap = h('div', { class: 'conwrap wall' }, h('div', { class: 'conbar' }, info, h('span', { class: 'sp' }),
-      button('Limits', () => limits()), button('Add switch', () => addSwitch(), 'primary'), full), h('div', { class: 'netscroll' }, notes, board, h('div', { class: 'legend netkey' }, ['ok', 'amber', 'red', 'down', 'nodata'].map(k => h('span', {}, h('i', { class: 'lv-' + k }), levels[k])), h('span', {}, '↓ to the machine, ↑ from it. Click a line\'s box for its last hour, or a switch for its ports.'))));
+      reportButtons('network'), button('Limits', () => limits()), button('Add switch', () => addSwitch(), 'primary'), full), h('div', { class: 'netscroll' }, notes, board, h('div', { class: 'legend netkey' }, ['ok', 'amber', 'red', 'down', 'nodata'].map(k => h('span', {}, h('i', { class: 'lv-' + k }), levels[k])), h('span', {}, '↓ to the machine, ↑ from it. Click a line\'s box for its last hour, or a switch for its ports.'))));
     el.append(wrap);
 
     const client = id => s.clients.find(c => c.id === id);

@@ -58,6 +58,7 @@ type Server struct {
 	events      *eventLog
 	auth        *sessions
 	shares      smbShares
+	paper       paperManager
 	win         winHub
 	host        *hostMonitor
 	puttingBack sync.Map  // versions of root images, see startPutBack
@@ -173,6 +174,7 @@ func New(cfg Config) (*Server, error) {
 	s.host, s.install = newHostMonitor(sys), &progress{log: s.events}
 	s.host.found = s.updateHost
 	s.initTasks()
+	s.initPaper()
 	return s, err
 }
 
@@ -307,6 +309,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.changed()
 	go s.events.run(ctx)
 	go s.watchTasks()
+	go s.runPaper(ctx)
 	go s.watchLamps()
 	go s.applyLoop()
 	go s.host.run(ctx)
