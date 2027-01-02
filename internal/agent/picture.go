@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
 // framebuffer is the client's own monitor. It uses the driver of the graphics
@@ -130,6 +132,23 @@ func newScaler(sw, sh, w, h int) scaler {
 		s.dw, s.dh = sw, sh
 	}
 	s.ox, s.oy = (w-s.dw)/2, (h-s.dh)/2
+	return s
+}
+
+// fit places the picture on a monitor as its settings want it. A picture from
+// the firmware can have another shape than the monitor, which then stretches it.
+// If the size of the monitor was set by hand, that is evened out.
+func (fb *framebuffer) fit(sw, sh int, o proto.OwnScreen) scaler {
+	if o.Fill {
+		return scaler{sw: sw, sh: sh, dw: fb.w, dh: fb.h}
+	}
+	var w, h int
+	if n, _ := fmt.Sscanf(o.Size, "%dx%d", &w, &h); fb.kms != 0 || n != 2 || w < 1 || h < 1 {
+		return newScaler(sw, sh, fb.w, fb.h)
+	}
+	s := newScaler(sw, sh, w, h)
+	s.dw, s.dh = max(1, s.dw*fb.w/w), max(1, s.dh*fb.h/h)
+	s.ox, s.oy = (fb.w-s.dw)/2, (fb.h-s.dh)/2
 	return s
 }
 

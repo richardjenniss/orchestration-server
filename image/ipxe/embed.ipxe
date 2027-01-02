@@ -8,7 +8,7 @@ set orch-finder 1
 # The server gives no file to network boot to an iPXE that says this.
 set user-class orchestration
 echo
-echo Orchestration client: looking for the orchestration server...
+echo Starting from the network...
 :retry
 ifclose
 dhcp || goto wait

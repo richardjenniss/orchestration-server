@@ -77,7 +77,7 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 			if c == nil {
 				return errors.New("no such client")
 			}
-			in.Monitor = ""
+			in.Monitor, in.Own = "", proto.OwnScreen{}
 			c.Console = in
 			return nil
 		}) {

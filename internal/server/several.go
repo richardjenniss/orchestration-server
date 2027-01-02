@@ -67,8 +67,9 @@ func (s *Server) vmCommand(ctx context.Context, id int, vm, what, cmd string) er
 }
 
 // console is what the client gets: the settings, and the VM for its monitor.
-func (c *Client) console() proto.Console {
+func (s *State) console(c *Client) proto.Console {
 	x := c.Console
+	x.Own = s.ownScreen(c)
 	r := c.vmOf(c.MonitorVM)
 	if r == nil {
 		r = c.usualVM()
@@ -79,11 +80,12 @@ func (c *Client) console() proto.Console {
 
 // sendConsole tells the client about changed settings, if it runs the hypervisor.
 func (s *Server) sendConsole(ctx context.Context, id int) error {
-	c, a := s.store.Get().client(id), s.hub.get(id)
+	st, a := s.store.Get(), s.hub.get(id)
+	c := st.client(id)
 	if c == nil || a == nil || a.mode != proto.ModeHypervisor {
 		return nil
 	}
-	return s.command(ctx, id, "Apply console settings", proto.CmdConsole, c.console(), 20*time.Second)
+	return s.command(ctx, id, "Apply console settings", proto.CmdConsole, st.console(c), 20*time.Second)
 }
 
 // seen remembers the size of the client's monitor for starts when it is off.

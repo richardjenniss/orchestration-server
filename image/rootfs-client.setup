@@ -24,3 +24,5 @@ k=$(dirname "$0")/secure-boot ms=77fa9abd-0359-4d32-bd60-28f4e78f784b v=$r/usr/s
 virt-fw-vars -l ERROR -i "$v" -o "$v.new" --add-kek $ms "$k/MicrosoftCorporationKEK2KCA2023.pem" \
   --add-db $ms "$k/WindowsUEFICA2023.pem" --add-db $ms "$k/MicrosoftUEFICA2023.pem"
 mv "$v.new" "$v"
+# The firmware of VMs shows no logo, so that people at the client don't see that it is a VM.
+"$(dirname "$0")/quiet-firmware.py" "$r/usr/share/OVMF/OVMF_CODE_4M.fd" "$r/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -159,9 +160,10 @@ func (s *localScreen) show(ctx context.Context, tty *os.File, in *localInput) er
 	}
 	scale := func() {
 		if fb != nil && sc.sw > 0 {
-			sc = newScaler(sc.sw, sc.sh, fb.w, fb.h)
+			sc = fb.fit(sc.sw, sc.sh, ownScreen())
 		}
 	}
+	held := false // what QEMU says itself is kept from the monitor
 	size := func(w, h int) {
 		src, sc = make([]uint32, w*h), scaler{sw: w, sh: h}
 		scale()
@@ -204,7 +206,7 @@ func (s *localScreen) show(ctx context.Context, tty *os.File, in *localInput) er
 			scale()
 		}
 		fb.clear()
-		if visible {
+		if held = hold(src, sc.sw, sc.sh); visible && !held {
 			sc.draw(fb, src, 0, 0, sc.sw, sc.sh, row, buf)
 		}
 		changed()
@@ -263,18 +265,43 @@ func (s *localScreen) show(ctx context.Context, tty *os.File, in *localInput) er
 					d[j] = binary.LittleEndian.Uint32(points[(i*w+j)*4:]) & 0xffffff
 				}
 			}
-			if visible {
-				sc.draw(fb, src, x, y, w, h, row, buf)
-				changed()
+			was := held
+			if held = hold(src, sc.sw, sc.sh); !visible || was && held {
+				return
 			}
+			if held {
+				fb.clear()
+			} else if was {
+				sc.draw(fb, src, 0, 0, sc.sw, sc.sh, row, buf)
+			} else {
+				sc.draw(fb, src, x, y, w, h, row, buf)
+			}
+			changed()
 		},
 		leds: in.setLEDs,
 	})
 }
 
-// pluggedIn changes when another monitor is connected.
+// hold recognizes QEMU's own notes, such as "Guest has not initialized the
+// display (yet)": one line in the middle of a black picture of 640x480. They
+// would tell that this is a VM.
+func hold(src []uint32, w, h int) bool {
+	if w != 640 || h != 480 || len(src) < w*h || ownScreen().ShowStart {
+		return false
+	}
+	for i, p := range src[:w*h] {
+		if y := i / w; p != 0 && (y < 224 || y >= 256) {
+			return false
+		}
+	}
+	return true
+}
+
+// pluggedIn changes when another monitor is connected, or is to be used in another way.
 func pluggedIn() string {
 	var b strings.Builder
+	o := ownScreen()
+	fmt.Fprintln(&b, o.Size, o.Fill)
 	for _, m := range monitorsIn(drmDir, "") {
 		b.WriteString(m.Port + " " + m.Name + " " + m.Size() + "\n")
 	}

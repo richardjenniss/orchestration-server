@@ -41,6 +41,8 @@ type WinWelcome struct {
 	Token    string `json:"token,omitempty"` // the PC's own key, when it had none
 	Domain   string `json:"domain"`          // the server is also found as server.<domain>
 	SHA256   string `json:"sha256"`          // of the agent that the server has. The PC updates itself to it
+	// Screen is the size of the VM's monitor when Windows runs in our VM, such as 1920x1080.
+	Screen string `json:"screen,omitempty"`
 }
 
 type WinStatus struct {

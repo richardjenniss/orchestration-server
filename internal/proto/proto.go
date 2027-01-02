@@ -19,6 +19,7 @@ const (
 	MsgHello   = "hello"   // agent -> server, first message
 	MsgWelcome = "welcome" // server -> agent, answer to hello
 	MsgStatus  = "status"  // agent -> server, periodic
+	MsgVMOff   = "vmoff"   // agent -> server, VMOff
 	MsgNVRAM   = "nvram"   // agent -> server, UEFI variables changed. Only from agents up to version 1.9
 	MsgVMStore = "vmstore" // agent -> server, what a VM keeps outside of its disks changed (VMStore)
 	MsgCommand = "command" // server -> agent
@@ -100,6 +101,8 @@ type Welcome struct {
 	DNS      DNS    `json:"dns"`
 	// Display says whether the client may use the driver of its graphics chip.
 	Display Display `json:"display"`
+	// Own is what the client shows on its own monitor.
+	Own OwnScreen `json:"own"`
 	// Cards are the graphics cards that VMs of this client want.
 	Cards []GPURef `json:"cards,omitempty"`
 	// Token is the key of a client that was not known before. Its boot file
@@ -126,6 +129,9 @@ type Inventory struct {
 	Cards []GraphicsCard `json:"cards,omitempty"`
 	// Monitors are those that are connected now. The first one shows the VMs.
 	Monitors []Monitor `json:"monitors,omitempty"`
+	// GraphicsProblem says why the client only has the picture that its firmware
+	// set up, and no driver. Empty when all is well.
+	GraphicsProblem string `json:"graphicsProblem,omitempty"`
 
 	// The rest is only shown, so that the administrator sees everything.
 	Board   string         `json:"board"`
@@ -342,6 +348,7 @@ type Menu struct {
 	Default string      `json:"default"`           // an entry's ID
 	Seconds int         `json:"seconds,omitempty"` // until the default is taken, 0 for no countdown
 	Note    string      `json:"note,omitempty"`    // such as why the last choice failed
+	Hidden  bool        `json:"hidden,omitempty"`  // it only comes up when somebody presses F12
 }
 
 // MenuEntry is one line. The client only sends back its ID.
@@ -369,6 +376,18 @@ type Console struct {
 	// Monitor is the VM for the client's own monitor when several run. If it
 	// does not run, the one that runs longest is shown.
 	Monitor string `json:"monitor,omitempty"`
+	// Own comes with it. The server keeps it apart.
+	Own OwnScreen `json:"own,omitzero"`
+}
+
+// OwnScreen is how a client uses its own monitor.
+type OwnScreen struct {
+	ShowStart bool   `json:"showStart"` // the text of the start and of this client, otherwise they stay hidden
+	PowerOff  bool   `json:"powerOff"`  // turn the client off when the system in its VM was shut down
+	Fill      bool   `json:"fill"`      // the picture fills the monitor, also where that changes its shape
+	Size      string `json:"size"`      // of the monitor, when it is not found or not the right one. Such as 1920x1080
+	// Picture names the picture that is shown while everything starts. Empty for none.
+	Picture string `json:"picture,omitempty"`
 }
 
 // VMAction is what a command for a VM needs to know: which one.
@@ -675,8 +694,9 @@ type VMStatus struct {
 	NetTxPS    float64    `json:"netTxPs"`
 	Config     *VMConfig  `json:"config,omitempty"` // what the running VM was started with
 
-	Width  int `json:"width,omitempty"` // of the VM's picture now, 0 when unknown
-	Height int `json:"height,omitempty"`
+	Width  int    `json:"width,omitempty"` // of the VM's picture now, 0 when unknown
+	Height int    `json:"height,omitempty"`
+	Best   string `json:"best,omitempty"` // size that the VM's own monitor asks for, such as 1920x1080
 
 	USB    []string `json:"usb,omitempty"` // IDs of the client's USB devices that the VM has
 	Typing *Typing  `json:"typing,omitempty"`
@@ -695,6 +715,12 @@ const (
 	ScreenNone   = "none"   // Linux has no picture on this client, only text
 	ScreenCard   = "card"   // the VM has a graphics card, so its picture is on the monitor at that
 )
+
+// VMOff tells that the system in a VM turned it off by itself, so not after a
+// command of the server.
+type VMOff struct {
+	VM string `json:"vm"`
+}
 
 type Typing struct {
 	Done  int `json:"done"`

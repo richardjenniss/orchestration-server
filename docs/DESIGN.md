@@ -213,6 +213,44 @@ monitor, and the server turns them into a size at each start:
   exactly four. `full` doesn't halve.
 - `auto` is the default for new VMs and profiles. Those from before keep their size.
 - A VM or container from a profile can have its own size on one client (`ClientVM.Screen`, `ClientCT.Screen`).
+- `Client.Own.Size` is set by hand and comes before all of that, for a monitor whose size can't be found. The client also
+  sets its graphics chip to it where the monitor has such a mode.
+
+Windows remembers the size of its desktop and doesn't follow a new one by itself. So the server tells the agent in the VM
+the size of the VM's monitor (`WinWelcome.Screen`), and the agent sets the desktop to it, as the person at the console
+(`internal/winagent/resolution.go`). It does so once for each new size, so a size that somebody picks later stays. It
+also turns off Fast Startup in VMs. With that, Windows goes on after a start with the rows of the old size, and the
+picture is scrambled.
+
+Without a driver for the graphics chip, the client only has the picture of its firmware, often 800 x 600, and the
+monitor stretches it. `Inventory.GraphicsProblem` says so on the Hardware page. `Own.Fill` lets the picture fill the
+monitor then. When `Own.Size` is set, the client knows how much the monitor stretches and evens it out.
+`image/check-drivers.sh` stops the build when a module that a graphics or sound driver needs is not in the image,
+because nothing else tells before a real PC does.
+
+## A start that nobody sees
+
+`internal/server/ownmonitor.go`, `internal/agent/own.go`, `menu.go`. Whoever sits at a client should only see the system in the
+VM, so the start is hidden unless `Client.Own.ShowStart` is on.
+
+- The client's boot file makes iPXE write black on black. If our Linux can't be loaded, the colors come back first. The
+  kernel and the start of the system write to the third terminal (Ctrl+Alt+F3). `orch.quiet=1` tells the agent.
+- The agent leaves the screen empty while no VM runs. F12 shows its text and the menu, and hides them again. Text also
+  appears when the server doesn't answer for 45 seconds, after Ctrl+Alt+F12, and for the sign-in to a remote desktop. During
+  jobs, and after a minute in which nothing runs, one neutral line says so.
+- `LocalMenu.Hidden` keeps the menu back until F12. Its countdown goes on meanwhile.
+- One start picture for all clients (`State.StartPicture`, at most 1920 x 1080, JPEG) can take the place of the black
+  screen. The client gets it with its own key and shows it from the moment its graphics driver is ready until
+  something else wants the monitor.
+- `image/quiet-firmware.py` changes the VMs' UEFI firmware in the image: the logo is black, and the lines about loading and
+  starting a boot entry are empty. Error messages stay. The firmware's boot menu and its bar are off (`-boot menu=off`).
+  Notes that QEMU puts into the picture while the VM draws nothing are kept from the monitor (`hold` in `screen.go`).
+- The logo of the PC's own firmware, and what iPXE writes before it has the client's boot file, can't be hidden. A VM with BIOS still shows the text of SeaBIOS.
+
+`Own.PowerOff` turns the client off once the system in its VM was shut down there. QEMU says who ended a VM: the guest
+itself, or a command. The agent passes on only the first (`MsgVMOff`), and not after the server asked the VM to shut
+down. The server leaves the client on while anything else needs it: other VMs, containers, jobs, shares, or a root image
+that is being made.
 
 ## The console window
 

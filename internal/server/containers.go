@@ -462,7 +462,7 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 	}
 	p := diskPlan{use: &use, source: &proto.DiskSource{Label: t.Name, File: t.File, ReadOnly: true}}
 	s.complete(st, &p)
-	return &proto.StartCT{ID: x.ID, Name: x.Name, Host: ctHost(c, x.Name), Config: x.Config, Template: p.source, Source: src[x.Config.Disk.ID], Layout: c.Console.Layout, Monitor: c.LastMonitor}, nil
+	return &proto.StartCT{ID: x.ID, Name: x.Name, Host: ctHost(c, x.Name), Config: x.Config, Template: p.source, Source: src[x.Config.Disk.ID], Layout: c.Console.Layout, Monitor: cmp.Or(c.Own.Size, c.LastMonitor)}, nil
 }
 
 func (s *Server) startContainer(ctx context.Context, id int, ct string) error {
