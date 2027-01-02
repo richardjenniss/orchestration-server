@@ -75,7 +75,7 @@ func (s *Server) notices(st *State) []Notice {
 	if n > 0 {
 		out = append(out, Notice{NoticeBad, fmt.Sprintf("Virus scans found %d infected files that are still there.", n), "#server/virus"})
 	}
-	return append(out, s.healthNotices(st)...)
+	return append(append(out, s.vulnNotices()...), s.healthNotices(st)...)
 }
 
 // services lists the units whose state the Summary shows.

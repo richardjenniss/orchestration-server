@@ -494,6 +494,9 @@ what it did. One that fails doesn't stop the others.
 
 ### A server's settings as a template
 
+The tool that reads the settings also lists the hardware: computer, board, firmware, processors, memory, drives, cards and TPM. That is for the
+inventory. Another server never gets it, and it is no difference in a comparison.
+
 `internal/wintemplate` has the format, the script that reads a server (`data/read.ps1`), and the comparison.
 `internal/winserver/data/template.ps1` gives the settings to another server. `internal/server/srvtemplates.go` keeps the templates.
 
@@ -805,6 +808,42 @@ They are signed by ClamAV, and `clamd` checks that.
 - An update is installed only when somebody presses **Install**. The server loads the file, compares its checksum with the
   signed list, and the client does the same. fwupd checks the file again before it writes it.
 - A BIOS version that changed without an installation from here is reported until the next **Check again**.
+
+## Known vulnerabilities and ends of support
+
+`internal/vulns` has the lists and the comparison, `vulndata.go` loads the lists, and `vulncheck.go` reads the machines and saves the results.
+Only versions are compared. No machine is attacked or scanned for open ports.
+
+**Sources.** Everything is compared on the server, so a source learns only that somebody loads its list. Cisco is asked about the model
+numbers of Cisco devices, and only with the customer's own access.
+
+| List | From | Terms |
+|---|---|---|
+| Known vulnerabilities | NVD's yearly files and its list of changes | Public domain. The web page and the reports have the notice that NVD asks for |
+| Flaws used in attacks | CISA's KEV list, or its copy on GitHub | Public domain (CC0) |
+| Packages of Linux distributions | OSV.dev, with the data of Debian, Ubuntu, Alpine, Red Hat, Rocky, AlmaLinux and openSUSE | Debian, Red Hat and openSUSE CC BY 4.0, Ubuntu and Alpine CC BY-SA 4.0, AlmaLinux MIT, Rocky BSD |
+| Ends of support | endoflife.date | MIT |
+| Hardware of Cisco | EoX API, with the customer's access | Cisco's terms for its customers |
+
+- The lists are turned into short lines that fit on a USB drive (45 MB instead of more than 1 GB). `info.json` keeps how new each file is.
+  Every day only NVD's changes are loaded, and they count more than the files of the years. After a break of a week, or every two months, the
+  years that have another checksum are loaded again. Of a distribution's zip file only the parts that matter are read, by HTTP range.
+- **Windows** is compared by its build with the builds that Microsoft names for each flaw. **Linux packages** are compared with the
+  distribution's own data, because distributions fix old versions: the version of the maker says nothing there. Packages are found by
+  their source package where the distribution lists it that way. **Other programs** are found with a catalogue of names
+  (`catalogue.go`), or by a guess that counts only as Possible. **Network devices** are compared by the operating system and version in
+  their SNMP description.
+- Ubuntu and the distributions with RPM packages list only flaws that have a fix. Debian and Alpine also list those without.
+- All machines are compared in one pass over the lists: about two seconds for 14 machines.
+- A machine has a file in `vulns/results` with its hardware, systems, programs, findings, ends of support and the counts of each day. A later
+  assessment of a whole network can be made from these files. Product keys and owners are left out. The files are not in the settings
+  backup, because the next check makes them again. What was known stays when a machine can't be read.
+- After new lists came, saved machines are compared again without being asked, so a flaw that becomes known today is reported for a PC
+  that is off.
+- Urgent is a confirmed flaw that is used in attacks, or that is critical and has a fix. `Told` in the file makes sure that each is
+  reported once. Ends of support are reported 90 days before and when they are over.
+- Reading Linux from a client's own drives uses a read-only loop device, so that a file system with an open journal is not changed. LVM and
+  LUKS are not opened, and a note says so.
 
 ## Notifications and the clock
 

@@ -42,21 +42,23 @@ func (a *Agent) record(ctx context.Context, in *proto.ReadRecord) (*proto.Record
 	a.gate.Lock()
 	defer a.gate.Unlock()
 	if a.vms.off() != nil {
-		r.Notes = append(r.Notes, "A VM is running, so Windows was not read from the drives. Shut down all VMs to include it.")
+		r.Notes = append(r.Notes, "A VM is running, so Windows and Linux were not read from the drives. Shut down all VMs to include it.")
 		return r, nil
 	}
 	if a.jobs.busy() != nil {
-		r.Notes = append(r.Notes, "A hardware test, a backup or a restore is running, so Windows was not read from the drives.")
+		r.Notes = append(r.Notes, "A hardware test, a backup or a restore is running, so Windows and Linux were not read from the drives.")
 		return r, nil
 	}
 	if a.san.busy() != nil {
-		r.Notes = append(r.Notes, "The drives are exported over iSCSI, so Windows was not read from them.")
+		r.Notes = append(r.Notes, "The drives are exported over iSCSI, so Windows and Linux were not read from them.")
 		return r, nil
 	}
 	r.DrivesRead = true
-	readDrives(ctx, r, recordBlocks(ctx), in.Keys, winread.Read)
+	blocks := recordBlocks(ctx)
+	readDrives(ctx, r, blocks, in.Keys, winread.Read)
+	readLinuxDrives(ctx, r, blocks)
 	if len(r.Windows) == 0 && len(r.Notes) == 0 {
-		r.Notes = append(r.Notes, "No Windows installation was found. If this machine uses Intel RST or RAID, Linux may not see its drives.")
+		r.Notes = append(r.Notes, "No Windows and no Linux was found. If this machine uses Intel RST or RAID, Linux may not see its drives.")
 	}
 	return r, ctx.Err()
 }

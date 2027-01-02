@@ -469,3 +469,7 @@ textarea.words { font-family: inherit; } .withunit { display: flex; align-items:
 fieldset.choices legend ~ legend { padding-top: 12px; } .dot.inline { display: inline-block; margin-right: 6px; } td.answers { min-width: 100px; max-width: 260px; }
 td .address { overflow-wrap: anywhere; }
 .logs details { margin: 0; } .logs th, .logs td { padding: 5px 10px; vertical-align: top; } .logs td { font-size: 13px; } .logs td:not(.msg) { white-space: nowrap; } .logs .msg { width: 100%; overflow-wrap: anywhere; min-width: 260px; } .logs summary { cursor: pointer; list-style: none; } .logs summary::-webkit-details-marker { display: none; } .logs details > .mono { margin-top: 4px; color: var(--muted); }
+
+.vuln { border-top: 1px solid var(--line-soft); padding: 8px 0; margin: 0; } .vuln:first-of-type { border-top: 0; } .vuln summary { cursor: pointer; } .vuln td { vertical-align: top; } .vuln td:nth-child(3) { overflow-wrap: anywhere; }
+.vline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0 0 18px; font-size: 13px; } .vtag { padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; } .vtag.bad { border-color: var(--bad); color: var(--bad); } .vtag.high { border-color: var(--warn); color: var(--warn); }
+td .warning { color: var(--warn); }

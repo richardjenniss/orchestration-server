@@ -27,7 +27,7 @@ const (
 )
 
 // RPMQuery makes rpm list its packages the way that Read understands.
-var RPMQuery = []string{"rpm", "-qa", "--qf", `%{NAME}\t%{VERSION}-%{RELEASE}\n`}
+var RPMQuery = []string{"rpm", "-qa", "--qf", `%{NAME}\t%{VERSION}-%{RELEASE}\t%{EPOCHNUM}\t%{SOURCERPM}\n`}
 
 // Read describes the Linux in fsys. rpm runs RPMQuery in it, because no other
 // program can read that list. It is nil when nothing can run there.
@@ -37,7 +37,8 @@ func Read(fsys fs.FS, rpm func() ([]byte, error)) (w proto.Windows, notes []stri
 		return w, nil, errors.New("no Linux was found")
 	}
 	w = proto.Windows{Linux: true, Hostname: clean(read(fsys, "etc/hostname")), Product: cmp.Or(release["NAME"], "Linux"),
-		Release: cmp.Or(release["VERSION"], release["VERSION_ID"], release["BUILD_ID"]), Keys: []proto.ProductKey{}, Software: []proto.Software{}}
+		Release: cmp.Or(release["VERSION"], release["VERSION_ID"], release["BUILD_ID"]), Keys: []proto.ProductKey{}, Software: []proto.Software{},
+		Distro: strings.ToLower(release["ID"]), DistroVersion: release["VERSION_ID"]}
 	var l []proto.Software
 	switch {
 	case exists(fsys, "var/lib/dpkg/status"):
@@ -66,6 +67,7 @@ func Read(fsys fs.FS, rpm func() ([]byte, error)) (w proto.Windows, notes []stri
 	for _, p := range l {
 		if p.Name, p.Version = clean(p.Name), clean(p.Version); p.Name != "" && !seen[p] {
 			seen[p] = true
+			p.Source, p.SourceVersion = clean(p.Source), clean(p.SourceVersion)
 			w.Software = append(w.Software, p)
 		}
 	}
@@ -123,6 +125,8 @@ func dpkg(s string) (out []proto.Software) {
 				p.Name = v
 			case "Version":
 				p.Version = v
+			case "Source": // openssl, or gcc-defaults (1.220)
+				p.Source, p.SourceVersion, _ = strings.Cut(strings.TrimSuffix(v, ")"), " (")
 			case "Status":
 				installed = strings.HasSuffix(strings.TrimSpace(v), " installed")
 			}
@@ -142,6 +146,8 @@ func apk(s string) (out []proto.Software) {
 				p.Name = v
 			} else if v, ok := strings.CutPrefix(l, "V:"); ok {
 				p.Version = v
+			} else if v, ok := strings.CutPrefix(l, "o:"); ok && v != p.Name {
+				p.Source = v
 			}
 		}
 		out = append(out, p)
@@ -172,9 +178,27 @@ func pacman(fsys fs.FS) (out []proto.Software) {
 func lines(b []byte) (out []proto.Software) {
 	s := bufio.NewScanner(bytes.NewReader(b))
 	for s.Scan() {
-		if n, v, ok := strings.Cut(s.Text(), "\t"); ok && n != "gpg-pubkey" { // a key, not a program
-			out = append(out, proto.Software{Name: n, Version: v})
+		f := strings.Split(s.Text(), "\t")
+		if len(f) < 2 || f[0] == "gpg-pubkey" { // a key, not a program
+			continue
 		}
+		p := proto.Software{Name: f[0], Version: f[1]}
+		if len(f) == 4 {
+			if f[2] != "0" && f[2] != "(none)" { // it counts more than the version
+				p.SourceVersion = f[2] + ":" + f[1]
+			}
+			// openssl-3.2.2-6.el9.src.rpm
+			n := strings.TrimSuffix(f[3], ".src.rpm")
+			for range 2 {
+				if i := strings.LastIndexByte(n, '-'); i > 0 {
+					n = n[:i]
+				}
+			}
+			if n != "(none)" && n != p.Name {
+				p.Source = n
+			}
+		}
+		out = append(out, p)
 	}
 	return out
 }

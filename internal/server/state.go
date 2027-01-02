@@ -61,6 +61,7 @@ type State struct {
 	StartPicture []byte `json:"startPicture,omitempty"`
 
 	GLPI       *GLPISettings  `json:"glpi,omitempty"`
+	Vulns      *VulnSettings  `json:"vulns,omitempty"`      // see vulndata.go
 	NetDevices []*NetDevice   `json:"netDevices,omitempty"` // to scan over SNMP
 	NetLimits  *NetLimits     `json:"netLimits,omitempty"`
 	Switches   []*SwitchLogin `json:"switches,omitempty"`  // whose ports this server may change, see switches.go

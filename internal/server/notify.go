@@ -655,6 +655,7 @@ var alarmTexts = map[string][2]string{ // one and several
 	AlertSensor:      {"A sensor needs attention", "%d sensors need attention"},
 	AlertMaintenance: {"Maintenance is late or found a problem", "Maintenance is late or found a problem %d times"},
 	AlertLogs:        {"A device sends no log messages any more", "%d devices send no log messages any more"},
+	AlertVuln:        {"A machine has an urgent vulnerability, or its support ends", "%d messages about urgent vulnerabilities"},
 	AlertPower:       {"A power cut, or a UPS that needs attention", "%d messages about the power or a UPS"},
 	AlertClimate:     {"A temperature or another measured value is outside its limits", "%d measured values are outside their limits"},
 	AlertSmoke:       {"Smoke, gas or water was detected", "%d sensors detect smoke, gas or water"},

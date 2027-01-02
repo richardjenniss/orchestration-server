@@ -17,6 +17,7 @@ const sample = "\ufeff" + `{"kind":"source","data":{"host":"FILES","os":"Windows
 {"kind":"zone","name":"old.example.com","data":{"type":"Primary","ad":false,"update":"None","records":[{"name":"www","type":"A","data":"10.77.0.20","ttl":3600}]}}
 {"kind":"radius","name":"AP","data":{"address":"10.77.0.30"}}
 {"kind":"program","name":"7-Zip","data":{"version":"24.09","publisher":"Igor Pavlov"}}
+{"kind":"hardware","name":"Computer","data":{"maker":"Dell Inc.","model":"PowerEdge R650","serial":"ABC123","version":"","date":"","size":"64 GB","detail":"UUID 1"}}
 {"kind":"end"}
 `
 
@@ -42,12 +43,16 @@ func item(t *testing.T, x *Template, key string) *Item {
 
 func TestParse(t *testing.T) {
 	x := read(t, sample)
-	if x.Source.Host != "FILES" || len(x.Items) != 8 || len(x.Notes) < 1 {
+	if x.Source.Host != "FILES" || len(x.Items) != 9 || len(x.Notes) < 1 {
 		t.Fatalf("%+v", x)
 	}
 	// What others need comes first.
-	if x.Items[0].Kind != "feature" || x.Items[len(x.Items)-1].Kind != "program" {
+	if x.Items[0].Kind != "feature" || x.Items[len(x.Items)-1].Kind != "hardware" {
 		t.Error("wrong order")
+	}
+	// The hardware is in the list, but no other server gets it or differs by it.
+	if i := item(t, x, "hardware/computer"); i.Replays() || len(i.Facts()) != 5 || len(Compare(x, read(t, strings.Replace(sample, "R650", "R750", 1)), all)) != 0 {
+		t.Errorf("%+v", i.Facts())
 	}
 	b, err := x.Pack()
 	if err != nil {
@@ -79,7 +84,7 @@ func TestParseRefuses(t *testing.T) {
 	}
 	// A bad item is left out, and the rest stays.
 	x := read(t, strings.Replace(sample, `"start":"192.168.50.100"`, `"start":"'; Remove-Item C:"`, 1))
-	if slices.ContainsFunc(x.Items, func(i *Item) bool { return i.Kind == "scope" }) || len(x.Items) != 7 {
+	if slices.ContainsFunc(x.Items, func(i *Item) bool { return i.Kind == "scope" }) || len(x.Items) != 8 {
 		t.Error("a bad range was taken")
 	}
 }

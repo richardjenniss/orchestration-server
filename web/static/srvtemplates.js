@@ -4,9 +4,9 @@ import { count } from './groups.js';
 import { domainFields, secretFields } from './winserver.js';
 import { systemsOf, systemName, systemPage, ofVM } from './winagent.js';
 
-const order = ['windows', 'features', 'domain', 'accounts', 'shares', 'dns', 'dhcp', 'web', 'tasks', 'firewall', 'print', 'radius', 'programs'];
-const names = { windows: 'Windows', features: 'Roles and features', domain: 'Active Directory', accounts: 'Accounts', shares: 'Shared folders', dns: 'DNS', dhcp: 'DHCP', web: 'Websites', tasks: 'Tasks', firewall: 'Firewall rules', print: 'Printers', radius: 'RADIUS clients', programs: 'Programs' };
-const what = t => order.filter(p => t.counts[p] && p !== 'programs').map(p => `${names[p]} (${t.counts[p]})`).join(', ') || 'Nothing is ticked';
+const order = ['hardware', 'windows', 'features', 'domain', 'accounts', 'shares', 'dns', 'dhcp', 'web', 'tasks', 'firewall', 'print', 'radius', 'programs'];
+const names = { hardware: 'Hardware', windows: 'Windows', features: 'Roles and features', domain: 'Active Directory', accounts: 'Accounts', shares: 'Shared folders', dns: 'DNS', dhcp: 'DHCP', web: 'Websites', tasks: 'Tasks', firewall: 'Firewall rules', print: 'Printers', radius: 'RADIUS clients', programs: 'Programs' };
+const what = t => order.filter(p => t.counts[p] && p !== 'programs' && p !== 'hardware').map(p => `${names[p]} (${t.counts[p]})`).join(', ') || 'Nothing is ticked';
 const run = (f, done, refresh) => async () => { try { await f(); toast(done); } catch (e) { toast(e.message, true); } refresh(); };
 const note = (...x) => h('div', { class: 'note' }, h('span', {}, ...x));
 const warn = (...x) => h('div', { class: 'note warn' }, h('span', {}, ...x));
@@ -38,7 +38,7 @@ async function review(s, t, refresh) {
     });
     const all = on => () => { for (const [b, k] of boxes) { b.checked = on; if (on) off.delete(k); else off.add(k); } show(); };
     show();
-    return h('details', { class: 'tplpart' }, h('summary', {}, h('b', {}, p.name), num), listed ? h('p', { class: 'muted' }, 'A new server doesn\'t get these. Install them with a package list.') : h('div', { class: 'chips' }, button('All', all(true)), button('None', all(false))), rows);
+    return h('details', { class: 'tplpart' }, h('summary', {}, h('b', {}, p.name), num), listed ? h('p', { class: 'muted' }, p.id === 'hardware' ? 'The hardware of the server that was read, for your inventory. A new server keeps its own.' : 'A new server doesn\'t get these. Install them with a package list.') : h('div', { class: 'chips' }, button('All', all(true)), button('None', all(false))), rows);
   });
   const w = modal(`Template ${t.name}`, form([
     h('p', { class: 'muted' }, `${t.source.os}, from ${t.source.host}, read ${when(t.updated)}. A new server gets what is ticked. ${left}`),

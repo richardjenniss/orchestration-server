@@ -76,3 +76,18 @@ func TestHostileFiles(t *testing.T) {
 		t.Fatal("a pipe holds it up")
 	}
 }
+
+// The lists of a distribution are about what a package was built from.
+func TestSource(t *testing.T) {
+	l := dpkg("Package: libssl3\nStatus: install ok installed\nSource: openssl\nVersion: 3.0-1\n\nPackage: gcc\nStatus: install ok installed\nSource: gcc-defaults (1.220)\nVersion: 4:14.2.0-1\n")
+	if len(l) != 2 || l[0].Source != "openssl" || l[0].SourceVersion != "" || l[1].Source != "gcc-defaults" || l[1].SourceVersion != "1.220" {
+		t.Errorf("%+v", l)
+	}
+	if l = apk("P:libcrypto3\nV:3.3.1-r0\no:openssl\n\nP:busybox\nV:1-r0\no:busybox\n"); l[0].Source != "openssl" || l[1].Source != "" {
+		t.Errorf("%+v", l)
+	}
+	l = lines([]byte("openssl-libs\t3.0.7-27.el9\t1\topenssl-3.0.7-27.el9.src.rpm\nbash\t5.1.8-9.el9\t0\tbash-5.1.8-9.el9.src.rpm\ngpg-pubkey\t1-2\t0\t(none)\n"))
+	if len(l) != 2 || l[0].Source != "openssl" || l[0].SourceVersion != "1:3.0.7-27.el9" || l[0].Version != "3.0.7-27.el9" || l[1].Source+l[1].SourceVersion != "" {
+		t.Errorf("%+v", l)
+	}
+}

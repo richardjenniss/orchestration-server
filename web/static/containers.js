@@ -1,5 +1,6 @@
 // Linux containers: those of a client with their terminals and desktops, and
 // the profiles and templates on the server.
+import { machinePage } from './vulns.js';
 import { vmDrivesPanel } from './drives.js';
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { addDrive, diskText, diskKind } from './disks.js';
@@ -204,6 +205,7 @@ export function containerPages(c, { id, config }) {
     { id: at + '/settings', name: 'Options', ...ctPage(id, (s, c2, x, latest, refresh) => ctParts(s, c2, x, refresh, latest).options()) },
     { id: at + '/backup', name: 'Backup', ...ctPage(id, (s, c2, x, latest, refresh) => vmDrivesPanel(s, c2, { ...x, ct: true }, () => [latest().state, latest().client], refresh)
       || h('div', { class: 'note' }, x.config.disk.kind ? 'Its disk can be backed up after the client was on once.' : 'This container has no disk, so there is nothing to back up.')) },
+    { id: at + '/vulns', name: 'Vulnerabilities', ...machinePage(() => `${c.id}-ct-${id}`) },
     { id: at + '/history', name: 'Task history', ...taskHistory(c.id, 'ct:' + id) },
   ].filter(Boolean);
 }

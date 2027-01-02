@@ -83,6 +83,7 @@ type Server struct {
 	win         winHub
 	leaving     sync.Map // of vmKey: restarts that wait for VMs, see power.go
 	host        *hostMonitor
+	vuln        vulnData  // known vulnerabilities, see vulndata.go
 	puttingBack sync.Map  // versions of root images, see startPutBack
 	install     *progress // an installation or an update of the server itself
 	relMu       sync.Mutex
@@ -214,6 +215,7 @@ func New(cfg Config) (*Server, error) {
 	s.initNotify()
 	s.initSensors()
 	s.initMaintenance()
+	s.initVulns()
 	return s, err
 }
 
@@ -370,6 +372,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.holdClients()
 	go s.runSchedules()
 	go s.keepDefinitions()
+	go s.keepVulns()
 	go s.watchHealth()
 	go s.watchNetwork()
 	go s.watchSwitches()

@@ -295,7 +295,7 @@ func askRecord(ctx context.Context, a *agentConn, name string, in any) (*proto.R
 
 // askSystem asks our agent in a running VM.
 func (s *Server) askSystem(st *State, c *Client, r *ClientVM) (*proto.Record, error) {
-	const how = "the VM is running. Install our agent in it, or shut it down and read again if it has Windows"
+	const how = "the VM is running. Install our agent in it, or shut it down and read again"
 	h, hv := st.origin(c, r.ID) // the agent of a guest stays with its own client
 	a := s.win.get(sysID{h.ID, hv})
 	switch {
@@ -325,7 +325,7 @@ func (s *Server) readable(c *Client) (*agentConn, error) {
 	return a, a.occupied()
 }
 
-// readVMDisks looks for Windows on the disks of a VM that is off. Nothing can
+// readVMDisks looks for Windows and Linux on the disks of a VM that is off. Nothing can
 // start it meanwhile.
 func (s *Server) readVMDisks(c *Client, r *ClientVM, keys []string) (*proto.Record, error) {
 	var rec *proto.Record
@@ -338,7 +338,7 @@ func (s *Server) readVMDisks(c *Client, r *ClientVM, keys []string) (*proto.Reco
 		return err
 	})
 	if err == nil && len(rec.Windows) == 0 && len(rec.Notes) == 0 && !slices.ContainsFunc(rec.Volumes, func(v proto.WinVolume) bool { return v.Locked }) {
-		rec.Notes = append(rec.Notes, "No Windows was found on the disks of the VM. If it has Linux, install our agent in it and read it while it runs.")
+		rec.Notes = append(rec.Notes, "No Windows and no Linux was found on the disks of the VM. Install our agent in it and read it while it runs.")
 	}
 	return rec, err
 }

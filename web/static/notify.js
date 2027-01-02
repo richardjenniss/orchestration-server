@@ -8,6 +8,7 @@ const kinds = [
   ['internet', 'The internet or DNS stops working for three minutes'], ['power', 'A power cut, or a UPS needs attention'],
   ['smoke', 'A sensor detects smoke, gas or water'], ['climate', 'A temperature or another measured value is outside its limits'],
   ['server', 'A Windows Server differs from its template'],
+  ['vulns', 'A machine has an urgent vulnerability, or its support ends'],
   ['zabbix', 'Zabbix finds a problem, or can\'t be reached'],
   ['door', 'A sensor at a door or window asks for a notice'], ['motion', 'A motion or presence sensor asks for a notice'], ['button', 'A button asks for a notice'], ['badge', 'A reader for badges asks for a notice'], ['sensor', 'A sensor is gone, or its battery is low'], ['maintenance', 'Maintenance is late, or found something that needs attention'], ['logs', 'A device stopped sending to the syslog server'],
 ];
