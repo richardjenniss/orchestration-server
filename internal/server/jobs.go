@@ -19,6 +19,7 @@ type JobRecord struct {
 	At        time.Time `json:"at"` // by the server's clock
 	Thorough  bool      `json:"thorough,omitempty"`
 	Drive     string    `json:"drive,omitempty"`  // backup and restore: name of the drive
+	Path      string    `json:"path,omitempty"`   // and how requests call it
 	Target    string    `json:"target,omitempty"` // and of the place where the backup is
 	File      string    `json:"file,omitempty"`
 	Method    string    `json:"method,omitempty"`
@@ -72,7 +73,11 @@ func (c *Client) copiesCT(id string) bool {
 
 // busy says why a client should not be restarted now.
 func (s *Server) busy(id int) error {
-	return cmp.Or(s.busyWith(id, true), s.desktopBusy(id))
+	err := cmp.Or(s.busyWith(id, true), s.desktopBusy(id))
+	if err == nil && len(s.hub.get(id).shareUsers("")) > 0 {
+		err = errors.New("other computers are connected to the drives that this client shares")
+	}
+	return err
 }
 
 func (s *Server) busyWith(id int, vm bool) error {
@@ -143,6 +148,9 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 		} else {
 			// The client started again and knows nothing of it.
 			end.State, end.Error, end.Untouched = proto.JobFailed, "the client restarted before this was finished", false
+			if id == hostID {
+				end.Error = "the server restarted before this was finished"
+			}
 			for i := range end.Tests {
 				t := &end.Tests[i]
 				switch t.State {
@@ -156,6 +164,9 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 		err := s.store.Update(func(st *State) error {
 			if c := st.client(id); c != nil {
 				*c.job(kind) = &end
+				if kind == proto.JobBackup && end.State == proto.JobPassed {
+					c.backedUp(&end)
+				}
 				c.restoreTPM(&end)
 			}
 			return nil
@@ -177,6 +188,34 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 		} else if (kind == proto.JobBackup || kind == proto.JobRestore) && !s.held(id) {
 			go s.goBack(id, &end)
 		}
+	}
+}
+
+// LastBackup is the newest good backup of one drive.
+type LastBackup struct {
+	At     time.Time `json:"at"`
+	Target string    `json:"target"`
+	File   string    `json:"file"`
+}
+
+const maxLastBackups = 50
+
+func (c *Client) backedUp(r *JobRecord) {
+	if r.Path == "" {
+		return
+	}
+	if c.Backups == nil {
+		c.Backups = map[string]LastBackup{}
+	}
+	c.Backups[r.Path] = LastBackup{r.At, r.Target, r.File}
+	for len(c.Backups) > maxLastBackups { // drives that are long gone
+		old := r.Path
+		for p, b := range c.Backups {
+			if b.At.Before(c.Backups[old].At) {
+				old = p
+			}
+		}
+		delete(c.Backups, old)
 	}
 }
 
@@ -270,6 +309,21 @@ func (s *Server) handleTest(w http.ResponseWriter, r *http.Request) {
 	}
 	req := proto.StartTest{ID: randomHex(8), Tests: in.Tests, Thorough: in.Thorough}
 	rec := &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobTest}, Thorough: in.Thorough}
+	for _, t := range in.Tests {
+		if p, ok := strings.CutPrefix(t, "disk:"); ok {
+			rec.Drives = append(rec.Drives, p)
+		}
+	}
+	if req.Beside = len(rec.Drives) == len(in.Tests); !req.Beside {
+		rec.Drives = nil
+		if id == hostID {
+			httpError(w, http.StatusBadRequest, errors.New("only the drives of the server can be tested while it runs"))
+			return
+		}
+	} else if err := s.drivesBusy(id, rec.Drives); err != nil {
+		httpError(w, http.StatusConflict, err)
+		return
+	}
 	if err := s.startJob(r.Context(), id, proto.CmdTest, "Hardware test", req, rec); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return

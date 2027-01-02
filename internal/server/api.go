@@ -206,22 +206,31 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// checkAdmin asks for the password again, for what a signed-in browser alone is not
+// enough. The answer's code belongs to the error.
+func (s *Server) checkAdmin(r *http.Request, password string) (int, error) {
+	if isLocal(r) {
+		return 0, nil
+	}
+	if s.auth.throttled() {
+		return http.StatusTooManyRequests, errors.New("too many attempts. Wait a few seconds and try again")
+	}
+	ok := bcrypt.CompareHashAndPassword([]byte(s.store.Get().AdminHash), []byte(password)) == nil
+	s.auth.result(ok)
+	if !ok {
+		return http.StatusForbidden, errors.New("the password is wrong")
+	}
+	return 0, nil
+}
+
 func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Current, New string }
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if !isLocal(r) {
-		if s.auth.throttled() {
-			httpError(w, http.StatusTooManyRequests, errors.New("too many attempts. Wait a few seconds and try again"))
-			return
-		}
-		ok := bcrypt.CompareHashAndPassword([]byte(s.store.Get().AdminHash), []byte(in.Current)) == nil
-		s.auth.result(ok)
-		if !ok {
-			httpError(w, http.StatusForbidden, errors.New("the current password is wrong"))
-			return
-		}
+	if code, err := s.checkAdmin(r, in.Current); err != nil {
+		httpError(w, code, err)
+		return
 	}
 	if err := checkPassword(in.New); err != nil {
 		httpError(w, http.StatusBadRequest, err)
@@ -297,6 +306,10 @@ type clientView struct {
 	BitLockerKeys []BitLockerKeyView `json:"bitLockerKeys"`
 	Console       proto.Console      `json:"console"`
 	WindowsKey    *windowsKeyView    `json:"windowsKey"` // built into the PC
+
+	// Of its own drives.
+	Shares  []shareView           `json:"shares"`
+	Backups map[string]LastBackup `json:"backups"`
 }
 
 // windowsKeyView is what the web interface gets without asking for the key.
@@ -343,6 +356,8 @@ type hostView struct {
 	Services    []ServiceState   `json:"services"`
 	Inventory   *proto.Inventory `json:"inventory"`
 	InventoryAt time.Time        `json:"inventoryAt"`
+	Own         clientView       `json:"own"`    // what it does with its own drives
+	Drives      []ServerDrive    `json:"drives"` // and what they are used for
 	Notices     []Notice         `json:"notices"`
 	System      systemView       `json:"system"`
 	StartGUI    bool             `json:"startGui"`
@@ -358,6 +373,8 @@ type stateView struct {
 	Storages   []storageView    `json:"storages"`
 	Tasks      []taskView       `json:"tasks"` // the last ones
 	TaskLimits TaskLimits       `json:"taskLimits"`
+	Lamps      map[string]Lamp  `json:"lamps"`
+	LampRules  LampRules        `json:"lampRules"`
 	Answers    []answerView     `json:"answers"`
 	Software   Software         `json:"software"`
 	Builtins   []BuiltinCommand `json:"builtinCommands"`
@@ -389,6 +406,7 @@ type stateView struct {
 	USB         []usbView        `json:"usb"`
 	USBNotes    []usbNote        `json:"usbNotes"`
 	Printers    []printerView    `json:"printers"`
+	Paper       paperView        `json:"paper"`
 	Reach       reachView        `json:"reach"` // the internet and DNS
 }
 
@@ -439,18 +457,20 @@ func (s *Server) hostInfo() hostView {
 	s.host.fill(&h)
 	h.System, h.StartGUI = s.systemView(), s.store.Get().StartGUI
 	h.Notices = s.notices(s.store.Get())
+	h.Own, h.Drives = s.hostClientView(s.store.Get()), s.hostDrives()
 	return h
 }
 
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Lamps: s.lamps(), LampRules: st.lampRules(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	recent, _ := s.events.find(taskQuery{Client: -1, Limit: taskPage})
 	v.Tasks = s.taskViews(recent)
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
+	v.Paper = s.paperView(st)
 	v.Reach = s.reachView(st.Settings)
 	v.VLANs = append([]VLANName{}, st.VLANs...)
 	s.applyMu.Lock()
@@ -466,7 +486,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
 			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, Shares: c.shareViews(), Backups: c.Backups}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
 		cv.Several, cv.MonitorVM, cv.LastMonitor = c.Several, c.MonitorVM, c.LastMonitor
@@ -511,7 +531,7 @@ func (s *Server) view() stateView {
 
 func (s *Server) pathClient(w http.ResponseWriter, r *http.Request) (int, bool) {
 	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || s.store.Get().client(id) == nil {
+	if err != nil || s.store.Get().client(id) == nil || id == hostID && !hostPatterns[r.Pattern] {
 		httpError(w, http.StatusNotFound, errors.New("no such client"))
 		return 0, false
 	}
@@ -658,6 +678,7 @@ func (s *Server) api() http.Handler {
 		writeJSON(w, map[string]string{"key": inv.WindowsKey})
 	})
 	s.taskRoutes(mux)
+	s.lampRoutes(mux)
 	s.windowsRoutes(mux)
 	s.softwareRoutes(mux)
 	s.linuxRoutes(mux)
@@ -673,6 +694,7 @@ func (s *Server) api() http.Handler {
 	s.templateRoutes(mux)
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
+	s.paperRoutes(mux)
 	s.imageRoutes(mux)
 	s.vlanRoutes(mux)
 	s.poolRoutes(mux)
@@ -685,6 +707,8 @@ func (s *Server) api() http.Handler {
 	s.consoleRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
+	s.shareRoutes(mux)
+	s.hostDriveRoutes(mux)
 	s.mailRoutes(mux)
 	s.scheduleRoutes(mux)
 	s.scanRoutes(mux)
@@ -752,6 +776,10 @@ func (s *Server) api() http.Handler {
 		id := r.PathValue("id")
 		if s.shareOpen(id) {
 			httpError(w, http.StatusConflict, errWriting)
+			return
+		}
+		if n := s.sharedFrom(s.store.Get(), id); n != "" {
+			httpError(w, http.StatusConflict, fmt.Errorf("the folder %s on this storage is shared over the network. Stop sharing it first", n))
 			return
 		}
 		if s.save(w, func(st *State) error {
@@ -971,7 +999,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"rdp-end":  {"Disconnect remote desktop", proto.CmdRDPEnd},
 	}
 	var err error
-	if in.Action == "start" {
+	if in.Action == "rdp-retry" {
+		err = s.retryDesktop(r.Context(), id)
+	} else if in.Action == "start" {
 		if in.VM == nil {
 			vm := s.store.Get().client(id).usualVM().ID
 			in.VM = &vm
@@ -1038,6 +1068,9 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		in.AdminHash = st.AdminHash
 		if in.WinKey == "" {
 			in.WinKey = st.WinKey
+		}
+		if in.Host == nil {
+			in.Host = newHost()
 		}
 		restoreWindows(in)
 		for _, c := range in.Clients { // what runs now, not what ran at the time of the backup
@@ -1147,6 +1180,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkContainers(); err != nil {
+		return err
+	}
+	if err := s.checkReportPrinters(); err != nil {
 		return err
 	}
 	if err := s.checkPrinters(); err != nil {

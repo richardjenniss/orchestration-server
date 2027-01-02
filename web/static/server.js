@@ -11,12 +11,14 @@ import { containersPage } from './containers.js';
 import { usbPage } from './usb.js';
 import { imagesPage } from './images.js';
 import { mailPage } from './mail.js';
+import { printerPage } from './paper.js';
 import { schedulePage } from './schedule.js';
 import { virusPage } from './virus.js';
 import { serverHealth } from './health.js';
 import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
 import { updatePanel, screenPanel } from './system.js';
+import { lampsPage } from './topbar.js';
 import { vlanPanel } from './security.js';
 import { servicesPage } from './services.js';
 import { directoryPage } from './directory.js';
@@ -181,6 +183,8 @@ export const serverMenu = () => [
     { id: 'network', name: 'Network', ...network },
     { id: 'users', name: 'Users and groups', ...directoryPage },
     { id: 'mail', name: 'Notifications', ...mailPage },
+    { id: 'printer', name: 'Printer', ...printerPage },
+    { id: 'lamps', name: 'Status lamps', ...lampsPage },
     { id: 'glpi', name: 'GLPI', ...glpiPage },
     { id: 'admin', name: 'Administration', ...admin }] },
 ];

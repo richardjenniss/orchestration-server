@@ -1,13 +1,14 @@
 // USB devices that VMs and containers on other clients use, and shared printers.
 import { h, api, toast, sentence, bytes, when, button, panel, field, text, select, form, modal, table, confirmBox } from './ui.js';
 import { runningVM } from './client.js';
+import { openShare, shareRows, shareHeads } from './drives.js';
 
 const nameOf = (s, id) => id === 0 ? 'The server' : s.clients.find(c => c.id === id)?.name || 'A deleted client';
 // The same rule is in internal/proto.
-const same = (a, b) => a.from === b.from && a.kind === b.kind && (a.serial || '') === (b.serial || '') && (!!a.serial || a.port === b.port);
-const ref = d => ({ from: d.from, kind: d.kind, serial: d.serial || '', port: d.port, name: d.name });
-const isPrinter = d => /Printer/.test(d.class);
-const line = (s, d) => `${d.name}, ${d.from === 0 ? 'on the server' : `on ${nameOf(s, d.from)}`}${d.serial ? '' : ` (port ${d.port})`}`;
+export const same = (a, b) => a.from === b.from && a.kind === b.kind && (a.serial || '') === (b.serial || '') && (!!a.serial || a.port === b.port);
+export const ref = d => ({ from: d.from, kind: d.kind, serial: d.serial || '', port: d.port, name: d.name });
+export const isPrinter = d => /Printer/.test(d.class);
+export const line = (s, d) => `${d.name}, ${d.from === 0 ? 'on the server' : `on ${nameOf(s, d.from)}`}${d.serial ? '' : ` (port ${d.port})`}`;
 
 // pickUSB offers the devices of all machines. It resolves to one, or to null.
 function pickUSB(s, used, what) {
@@ -75,15 +76,35 @@ function usedBy(s, d) {
 }
 
 // clientUSB is the list of USB devices on a client's Hardware page. state returns the latest state.
-export function clientUSB(c, state, refresh) {
-  const s = state(), dev = (port, f) => () => { const x = state().usb.find(y => y.from === c.id && y.port === port); if (x) f(x); };
-  return panel('USB devices', h('div', {}, table(['Device', 'Kind', 'Driver', 'Position', 'Used by', ''], c.inventory.devices.filter(x => x.bus === 'usb').map(x => {
-    const d = s.usb.find(y => y.from === c.id && y.port === x.id), key = k => ({ 'data-k': `${k}-${x.id}` });
+export const clientUSB = (c, state, refresh) => machineUSB(c.id, c.inventory, state, refresh, c.online && c.mode === 'hypervisor' ? '' : 'Devices can be shared while the client runs the QEMU hypervisor.');
+
+// machineUSB is the same for any machine. The server has the number 0.
+export function machineUSB(from, inv, state, refresh, why) {
+  const s = state(), dev = (port, f) => () => { const x = state().usb.find(y => y.from === from && y.port === port); if (x) f(x); };
+  return panel('USB devices', h('div', {}, table(['Device', 'Kind', 'Driver', 'Position', 'Used by', ''], inv.devices.filter(x => x.bus === 'usb').map(x => {
+    const d = s.usb.find(y => y.from === from && y.port === x.id), key = k => ({ 'data-k': `${k}-${x.id}` }), p = d?.printer && s.printers.find(y => y.id === d.printer);
     return h('tr', {}, h('td', {}, x.name || 'Unknown'), h('td', {}, x.class || 'Other'), h('td', {}, x.driver || h('span', { class: 'muted' }, 'None')), h('td', { class: 'mono' }, x.id), h('td', {}, d ? usedBy(s, d) : ''),
-      h('td', {}, h('div', { class: 'actions tight' }, !d || d.printer ? null : d.client ? button('Take away', dev(x.id, y => takeOff(state(), y, refresh)), 'danger', key('ut'))
-        : [button('Share', dev(x.id, y => useIn(state(), y, refresh)), '', { ...key('uu'), title: 'Use it in a VM or container of this client or another one' }), isPrinter(d) ? button('Share as printer', dev(x.id, y => sharePrinter(state(), y, null, refresh)), '', { ...key('up'), title: 'Everybody on the client network can print on it' }) : null])));
-  }), 'No USB devices found.'),
-  c.online && c.mode === 'hypervisor' ? null : h('p', { class: 'muted', style: 'padding:0 14px' }, 'Devices can be shared while the client runs the QEMU hypervisor.')));
+      h('td', {}, h('div', { class: 'actions tight' }, !d ? null : p ? [button('How to print', () => howTo(p), '', key('uh')), button('Stop sharing', () => unshare(p, refresh), 'danger', key('us'))] : d.client ? button('Take away', dev(x.id, y => takeOff(state(), y, refresh)), 'danger', key('ut'))
+        : [button('Share', dev(x.id, y => shareDevice(state(), y, refresh)), '', { ...key('uu'), title: 'Use it on another machine' }), isPrinter(d) ? button('Share this printer', dev(x.id, y => sharePrinter(state(), y, null, refresh)), '', { ...key('up'), title: 'Everybody on the client network can print on it' }) : null])));
+  }), 'No USB devices found.'), why ? h('p', { class: 'muted', style: 'padding:0 14px' }, why) : null));
+}
+
+// driveOf finds the drive that a USB device is, by its serial number or because there is only one.
+function driveOf(s, d) {
+  const c = d.from === 0 ? s.host.own : s.clients.find(x => x.id === d.from), l = (c?.inventory?.disks || []).filter(x => x.transport === 'usb');
+  if (!/Storage/.test(d.class)) return null;
+  const only = s.usb.filter(x => x.from === d.from && /Storage/.test(x.class)).length === 1 && l.length === 1 ? l[0] : null;
+  const disk = l.find(x => d.serial && x.serial && (x.serial.includes(d.serial) || d.serial.includes(x.serial))) || only;
+  return disk ? { c, disk } : null;
+}
+
+// shareDevice asks for a USB drive whether it goes over the network or to one VM.
+function shareDevice(s, d, refresh) {
+  const f = driveOf(s, d);
+  if (!f) { useIn(s, d, refresh); return; }
+  const m = modal(`Share ${d.name}`, [h('div', { class: 'picks' },
+    button('Files or the whole drive, over the network', () => { m.close(); openShare(s, f.c, f.disk, refresh); }, '', { disabled: f.disk.bootDrive }),
+    button('The USB device, for one VM or container', () => { m.close(); useIn(s, d, refresh); })), h('div', { class: 'actions' }, button('Cancel', () => m.close()))]);
 }
 
 function useIn(s, d, refresh) {
@@ -170,7 +191,7 @@ export const usbPage = {
       update(s) {
         last = s;
         const off = s.clients.filter(c => !s.usb.some(d => d.from === c.id) && !c.online);
-        swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'A USB device that is plugged into one client, or into this server, can be used in a VM or container of another client. A printer can also be shared with everybody.'),
+        swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'A USB device that is plugged into one client, or into this server, can be used in a VM or container of another client. A printer can also be shared with everybody. To print reports of this server on one, set it up under ', h('a', { href: '#server/printer' }, 'Settings, Printer'), '.'),
           panel('USB devices', table(['Device', 'Kind', 'Plugged into', 'Used by', ''], s.usb.map(d => h('tr', {},
             h('td', {}, h('strong', {}, d.name), h('div', { class: 'muted' }, d.serial ? `Serial number ${d.serial}` : `Port ${d.port}`)), h('td', {}, d.class || 'Other'), h('td', {}, nameOf(s, d.from)),
             h('td', {}, usedBy(s, d)),
@@ -182,7 +203,8 @@ export const usbPage = {
           panel('Shared printers', table(['Printer', 'Address', 'Plugged into', 'Last document', ''], s.printers.map(p => h('tr', {},
             h('td', {}, h('strong', {}, p.name), p.problem ? h('div', { class: 'fail' }, sentence(p.problem)) : null), h('td', { class: 'mono', style: 'white-space:nowrap' }, `${p.address}:${p.tcp}`), h('td', {}, nameOf(s, p.device.from)), h('td', {}, lastJob(p.last)),
             h('td', {}, h('div', { class: 'actions tight' }, button('How to print', prn(p, howTo), 'primary', { 'data-k': 'ph-' + p.id }), button('Change', prn(p, x => sharePrinter(last, null, x, refresh)), '', { 'data-k': 'pc-' + p.id }), button('Stop sharing', prn(p, x => unshare(x, refresh)), 'danger', { 'data-k': 'ps-' + p.id })))))
-            , 'No printer is shared. Plug one in, and press Share this printer above.')));
+            , 'No printer is shared. Plug one in, and press Share this printer above.')),
+          panel('Shared drives', table(['Machine', ...shareHeads], [s.host.own, ...s.clients].flatMap(c => shareRows(s, c, x => [last, x.id === -1 ? last.host.own : last.clients.find(y => y.id === x.id)], refresh, true)), 'No drive is shared. Press Share beside a drive, on the Hardware page of the server or of a client.')));
       },
     };
   },

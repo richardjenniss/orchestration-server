@@ -1,10 +1,14 @@
 // The server's own machine: the Summary and Hardware pages.
-import { h, api, toast, bytes, speed, pct, duration, when, button, panel, list, table, meter } from './ui.js';
+import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter } from './ui.js';
 import { runningVMs } from './client.js';
+import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
+import { bitLockerPanel } from './bitlocker.js';
+import { machineUSB } from './usb.js';
 import { chart } from './chart.js';
 import { reachRows } from './reach.js';
 import { sendServer } from './glpi.js';
-import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
+import { machinePanel, processorPanel, devicePanels } from './machine.js';
+import { reportButtons } from './paper.js';
 
 const speedText = m => m > 0 ? m >= 1000 ? `${m / 1000} Gb/s` : `${m} Mb/s` : '';
 const glpiButton = (s, refresh) => button('Send to GLPI', () => sendServer(s, refresh), '', { disabled: !s.host.inventory, 'data-k': 'host-glpi' });
@@ -77,33 +81,26 @@ export const hostSummary = {
 
 export const hostHardware = {
   open(el, { refresh, swap }) {
-    let drives = [], at = 0, last = null, closed = false;
+    let last = null;
+    const latest = () => [last, last.host.own];
     const usedBy = (s, d) => {
-      const own = drives.find(x => x.device === d.name), names = (own?.parts || []).map(p => s.storages.find(t => t.id === p.storageId)?.name).filter(Boolean);
-      const l = [d.name === s.host.drive?.name ? 'This server\'s system' : d.bootDrive ? 'iPXE drive for clients' : '', ...names.map(n => `Storage ${n}`)].filter(Boolean);
-      return l.length ? l.join(', ') : h('span', { class: 'muted' }, 'Nothing');
-    };
-    const draw = s => {
-      const i = s.host.inventory;
-      swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Everything found in this server'), i ? h('span', { class: 'muted' }, `Updated ${when(s.host.inventoryAt)}`) : null, h('span', { class: 'sp' }), refreshButton(refresh), glpiButton(s, refresh)),
-        !i ? h('p', { class: 'muted' }, 'Looking at the hardware...') : [
-          h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves.'),
-          h('div', { class: 'cols' }, machinePanel(i), processorPanel(i)),
-          panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, driveType(d)), h('td', { class: 'num' }, bytes(d.sizeBytes)),
-            h('td', {}, partitionText(d)), h('td', {}, usedBy(s, d)))), 'No drives found.')),
-          panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used for'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.carrier ? speedText(n.speedMb) : ''),
-            h('td', {}, role(s, n.mac) || h('span', { class: 'muted' }, 'Nothing')))), 'None')),
-          devicePanels(i)]);
+      const own = s.host.drives?.find(x => x.device === d.name), names = (own?.parts || []).map(p => s.storages.find(t => t.id === p.storageId)?.name).filter(Boolean);
+      const l = [d.name === s.host.drive?.name || own?.system ? 'This server\'s system' : own?.blocked ? sentence(own.blocked) : '', ...names.map(n => h('a', { href: '#server/storage' }, `Storage ${n}`))].filter(Boolean);
+      return l.length ? l.map(x => h('div', {}, x)) : h('span', { class: 'muted' }, 'Nothing');
     };
     return {
-      close() { closed = true; },
       update(s) {
         last = s;
-        draw(s);
-        if (Date.now() - at > 9000) {
-          at = Date.now();
-          api('GET', '/drives').then(l => { if (!closed) { drives = l; draw(last); } }).catch(() => {});
-        }
+        const c = s.host.own, i = s.host.inventory;
+        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Everything found in this server'), i ? h('span', { class: 'muted' }, `Updated ${when(s.host.inventoryAt)}`) : null, h('span', { class: 'sp' }), i ? reportButtons('hardware') : null, refreshButton(refresh), glpiButton(s, refresh)),
+          !i ? h('p', { class: 'muted' }, 'Looking at the hardware...') : [
+            jobsPanel(c, refresh),
+            h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves.'),
+            h('div', { class: 'cols' }, machinePanel(i), processorPanel(i)),
+            c.inventory ? drivesPanel(s, c, latest, refresh, d => usedBy(s, d)) : null, lastPanel(c, refresh), bitLockerPanel(c, refresh),
+            panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used for'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.carrier ? speedText(n.speedMb) : ''),
+              h('td', {}, role(s, n.mac) || h('span', { class: 'muted' }, 'Nothing')))), 'None')),
+            devicePanels(i, machineUSB(0, i, () => last, refresh))]);
       },
     };
   },

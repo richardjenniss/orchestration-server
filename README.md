@@ -109,6 +109,27 @@ PC first. They leave out Secure Boot, BitLocker, TPM and what would stop the age
 sign-in rules (passwords of 14 characters, lockout, screen lock) are a command of their own. They are not made or checked
 by the Center for Internet Security, and are no proof of compliance.
 
+### Drives of clients and of the server
+
+The **Hardware** page of each client, and the one of the server, has buttons beside every drive: **Back up**, **Restore**,
+**Virus scan**, **Test** and **Share**, and **BitLocker** for a locked drive. A grey button says what uses the drive now. A VM
+may keep running if it uses another drive.
+
+**Share** gives a drive to other computers on the network:
+
+| What | How | Protected by |
+|---|---|---|
+| Files of a partition or folder | Windows share (SMB) | User name and password |
+| Files of a partition or folder | NFS | Allowed addresses |
+| The whole drive | iSCSI or NVMe over TCP | Name and password or key |
+| The whole drive | NBD | Allowed addresses |
+
+It is read only unless you choose otherwise. **How to connect** shows the address and the commands. With **Use on this server**
+a client's share becomes a storage for ISO files or backups. Nothing that is shared is encrypted on its way.
+
+The drive that the server runs from can only be tested and scanned. To share a whole drive that is in use under **Storage**, remove it
+there first. Its files can be shared without that.
+
 ### Sharing USB devices and printers
 
 The **Hardware** page of a client shows its USB devices and what uses them. **Share** there gives a device to a VM or
@@ -118,8 +139,15 @@ gets it as soon as it is plugged in. **USB and printers** on the server shows ev
 device has to run our Linux, and so does the one with the VM. Webcams and sound devices usually don't work over the network. USB drives and network adapters work
 only in VMs, not in containers.
 
-To share a printer, press **Share** beside it under **USB and printers**. **How to print** shows the address and the commands for
+To share a printer, press **Share** beside it on the **Hardware** page or under **USB and printers**. **How to print** shows the address and the commands for
 Windows and Linux. The computers need the printer maker's driver. Everyone on the client network can print.
+
+### Printing reports
+
+**Settings**, **Printer** sets up printers for the server itself: a USB printer on the server or a client, or one in the network. Choose the model if
+the printer needs a driver, and print a test page. **Print** and **PDF** are on the pages for hardware, health, tests, virus scan, schedules and the
+network map. Under **Notifications**, tick **Print** beside each problem that should come out on paper, and under **Printer** set up a regular
+summary. If the printer is off, the documents wait for it. The same printer can also be shared with everyone.
 
 ## What it does
 
@@ -144,7 +172,7 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
 | Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |
 | iSCSI storage | Exports a client's drives to other computers, one target per drive, with a password. One computer at a time per drive, unless you allow more. Set it up with **Setup iSCSI** in the boot menu. |
-| BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it, and typed in for you when a VM starts Windows from that drive. |
+| BitLocker | The recovery key of each encrypted drive, tested on the drive when you save it, shown again only with your password, and typed in for you when a VM starts Windows from that drive. |
 | Windows | A wizard makes an answer file (`autounattend.xml`), and the server installs Windows with it on a client's own drive, without questions. |
 | Linux | The server installs Debian Server 13 with CIS Level 1 hardening on a client's own drive over the network, without questions, with an agent for restart, shut down, usage, updates, packages and commands. Profiles keep the answers for the next client. |
 | Windows agent | Restart, shut down, usage, software, updates and commands for PCs that run Windows. Installed by the wizard, or set up on existing PCs. |
@@ -159,7 +187,9 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
+| Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
+| Reports | Hardware, health, tests, virus findings, backups, the network map and a summary, printed by the server or saved as a PDF. Problems and a regular summary can be printed automatically. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | TPM and Secure Boot | A virtual TPM 2.0 and Secure Boot for VMs that start with UEFI, as Windows 11 wants them. On by default for new Windows 11 and Windows Server VMs. Each VM and each copy of a root image has a TPM of its own. Or, as an experiment, the client's own TPM. |
 | VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. |
@@ -335,7 +365,7 @@ The PC where you ran sysprep starts as a new Windows the next time. Keep a copy 
 
 ## Backing up and restoring drives
 
-Open **Backup** on the client. The VM must be stopped, except for a disk of the VM that is a file or on a SAN: that one
+Press **Back up** or **Restore** beside the drive on the **Hardware** page of the client, the VM or the server. A VM that uses the drive must be stopped, except for a disk of the VM that is a file or on a SAN: that one
 can be backed up while the VM runs, and the copy is like the disk after a power cut. The disk of a container only needs that container to be stopped, for a backup
 and for a restore.
 

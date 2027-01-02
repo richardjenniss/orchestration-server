@@ -67,6 +67,7 @@ type State struct {
 	Schedules []*Schedule `json:"schedules,omitempty"`
 	Runs      []*Run      `json:"runs,omitempty"` // oldest first
 
+	Host         *Client       `json:"host,omitempty"`         // for jobs and shares with this server's own drives, see hostdrives.go
 	HostHealth   *HealthRecord `json:"hostHealth,omitempty"`   // this server's own machine
 	HostFirmware *JobRecord    `json:"hostFirmware,omitempty"` // the last firmware that was installed on it
 
@@ -77,6 +78,7 @@ type State struct {
 	VLANs  []VLANName `json:"vlans,omitempty"` // that have a name, by number
 
 	TaskLimits *TaskLimits `json:"taskLimits,omitempty"` // of the task list, see tasks.go
+	LampRules  *LampRules  `json:"lampRules,omitempty"`  // of the top bar, see lamps.go
 
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
@@ -96,6 +98,9 @@ type State struct {
 	LDAPSignIn bool `json:"ldapSignIn,omitempty"`
 	// NewClients is the VM profile that every new client gets and starts.
 	NewClients string `json:"newClients,omitempty"`
+
+	ReportPrinters []*ReportPrinter `json:"reportPrinters,omitempty"` // that this server prints on, see paper.go
+	Paper          *PaperRules      `json:"paper,omitempty"`
 }
 
 type Settings struct {
@@ -170,6 +175,10 @@ type Client struct {
 	LastMonitor   string           `json:"lastMonitor,omitempty"` // best size of the monitor that was connected last
 	Desktops      []DesktopRef     `json:"desktops,omitempty"`    // that it may use, see followDesktops
 	Display       proto.Display    `json:"display"`               // for remote desktops
+
+	// What is known about its drives, see shares.go and jobs.go.
+	Backups map[string]LastBackup `json:"backups,omitempty"` // the last of each drive, by its path
+	Shares  []*Share              `json:"shares,omitempty"`  // folders and drives that other computers can use
 }
 
 type Storage struct {
@@ -204,6 +213,9 @@ func defaultSettings() Settings {
 }
 
 func (s *State) client(id int) *Client {
+	if id == hostID {
+		return s.Host
+	}
 	for _, c := range s.Clients {
 		if c.ID == id {
 			return c
@@ -362,6 +374,7 @@ type Store struct {
 	cur  atomic.Pointer[State]
 
 	closed error // why nothing is saved any more
+	failed error // why the last save didn't work
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -443,7 +456,8 @@ func (s *Store) Update(fn func(*State) error) error {
 	if b, err = json.Marshal(next); err != nil {
 		return err
 	}
-	if err := writeAtomic(s.path, b, 0o600); err != nil {
+	if s.failed = writeAtomic(s.path, b, 0o600); s.failed != nil {
+		err := s.failed
 		return fmt.Errorf("could not save the settings: %w", err)
 	}
 	s.cur.Store(next)

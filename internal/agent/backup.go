@@ -295,7 +295,7 @@ func (a *Agent) listBackups(ctx context.Context, data []byte) (json.RawMessage, 
 	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if err := a.vms.off(); err != nil {
+	if err := a.drivesOff([]string{in.Device}); err != nil && ownMount(in.Device) == "" {
 		return nil, err
 	}
 	if err := a.jobs.busy(); err != nil {
@@ -304,6 +304,11 @@ func (a *Agent) listBackups(ctx context.Context, data []byte) (json.RawMessage, 
 	if err := a.san.busy(); err != nil {
 		return nil, err
 	}
+	back, err := a.shares.hold(ctx, []string{in.Device})
+	if err != nil {
+		return nil, err
+	}
+	defer back()
 	const dir = "/mnt/orch-look"
 	if err := openStore(ctx, nil, in.Device, dir, "ro"); err != nil {
 		return nil, err
@@ -444,6 +449,9 @@ func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode st
 			return fmt.Errorf("the client could not open the drive with the backups. If it came from a Windows machine, shut that down fully first: %w", err)
 		}
 		return nil
+	}
+	if share.Kind == proto.SourceLocal {
+		return run(ctx, "mount", "--bind", "--", share.Path, dir)
 	}
 	cmd, done, err := proto.MountCommand(ctx, *share, dir, mode, false)
 	if err != nil {

@@ -650,6 +650,11 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 			if c == nil {
 				return errors.New("no such client")
 			}
+			if showsDesktop(in.Choice) { // choosing it allows it
+				if err := st.addDesktop(c, in.Choice); err != nil {
+					return err
+				}
+			}
 			name = c.choiceName(in.Choice)
 			onlyVM := false
 			if in.AutoStart != nil {
@@ -665,12 +670,17 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 				}
 			}
 			if in.Once {
-				return c.setNext(in.Choice)
+				if err := c.setNext(in.Choice); err != nil {
+					return err
+				}
+				st.keepDesktops(c)
+				return nil
 			}
 			if err := c.checkChoice(in.Choice); err != nil {
 				return err
 			}
 			c.Orchestration = in.Choice
+			st.keepDesktops(c)
 			if !onlyVM { // who only changes that box wants to keep the choice for the next start
 				c.Next = nil
 			}

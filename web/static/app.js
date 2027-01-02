@@ -6,6 +6,7 @@ import { clientMenu, clientAddress, clientBar, clientDot } from './client.js';
 import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
 import { tasksPanel } from './tasks.js';
+import { topBar } from './topbar.js';
 
 // Pages over all clients, without a menu of their own.
 const pages = { screens: screensPage, 'network-map': networkPage };
@@ -53,10 +54,10 @@ function buildShell(info) {
   const showMenu = on => { s.tabs.classList.toggle('show', on); s.where.setAttribute('aria-expanded', String(on)); };
   s.where = h('button', { type: 'button', class: 'where', 'aria-expanded': 'false', onclick: () => showMenu(!s.tabs.classList.contains('show')) }); // on small screens
   s.closeMenu = () => showMenu(false);
+  s.top = topBar(() => s.root.classList.toggle('open'), () => s.root.classList.remove('open'), async () => { await api('POST', '/logout').catch(() => {}); start(); },
+    (info.user || '') + (info.readOnly ? ' (read only)' : ''));
   s.root = h('div', { class: 'shell' },
-    h('header', { class: 'top' }, button('Menu', () => s.root.classList.toggle('open'), 'menu'), h('img', { src: 'icon.svg', alt: '' }),
-      h('h1', {}, 'Orchestration Server'), h('span', { class: 'sp' }), h('span', { class: 'me' }, info.user || '', info.readOnly ? ' (read only)' : ''),
-      button('Sign out', async () => { await api('POST', '/logout').catch(() => {}); start(); })),
+    s.top.node,
     s.tree, h('main', { class: 'main' }, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.tasks.node);
   app.replaceChildren(s.root);
   return s;
@@ -98,6 +99,7 @@ function drawFrame() {
   swap(shell.bar, client ? clientBar(client, refresh, entry.vm) : whole ? h('h2', {}, whole.name) : h('h2', {}, 'Server ' + state.serverIp));
   swap(shell.tabs, drawMenu(r.kind, menu, page, goHere, drawFrame));
   shell.tasks.update(state);
+  shell.top.update(state);
 
   if (fresh) {
     view?.close?.();
@@ -120,6 +122,7 @@ async function refresh() {
     if (e.status === 401) return start();
     if (!e.offline) { console.error(e); if (!e.status) throw e; }
     if (shell && !shell.lost) {
+      shell.top.lost();
       shell.lost = h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The server does not answer. This page keeps trying. If you changed the server\'s address, open the new one.'));
       shell.view.before(shell.lost);
       shell.root.querySelector('.main').prepend(shell.lost);

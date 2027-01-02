@@ -3,6 +3,7 @@ import { h, api, toast, sentence, bytes, duration, when, button, panel, list, ta
 import { targetPicker, count } from './groups.js';
 import { clockPanel } from './mail.js';
 import { jobOf } from './client.js';
+import { reportButtons } from './paper.js';
 
 const kinds = { drives: 'Back up drives of clients', settings: 'Back up the settings of this server', images: 'Back up root images and container templates', services: 'Back up the services of this server', scan: 'Virus scan of clients' };
 const creates = { drives: 'New drive backup', settings: 'New settings backup', images: 'New image and template backup', services: 'New service backup', scan: 'New virus scan' };
@@ -13,13 +14,13 @@ const grid = (heads, rows, empty) => table(heads, rows.map(r => h('tr', {}, r.ma
 const inZone = (s, t) => new Date(t).toLocaleString([], { timeZone: s.timeZone || 'UTC', dateStyle: 'medium', timeStyle: 'short' });
 const word = x => h('span', { class: x.state === 'failed' ? 'fail' : x.state === 'passed' ? 'ok' : '' }, states[x.state] || x.state);
 
-const often = w => ({ day: 'Every day', week: `Every ${week.filter(d => w.days.includes(d)).map(d => days[d]).join(', ')}`, month: `Every month on day ${w.day}` })[w.every] + ` at ${w.at}`;
+export const often = w => ({ day: 'Every day', week: `Every ${week.filter(d => w.days.includes(d)).map(d => days[d]).join(', ')}`, month: `Every month on day ${w.day}` })[w.every] + ` at ${w.at}`;
 function targetText(s, x) {
   const t = x.targets;
   return [...(t.groups || []).map(id => s.groups.find(g => g.id === id)?.name).filter(Boolean), ...(t.clients || []).map(id => s.clients.find(c => c.id === id)?.name).filter(Boolean)].join(', ') || 'No clients';
 }
 
-function whenFields(w) {
+export function whenFields(w) {
   const every = select(w.every, [['day', 'Every day'], ['week', 'Every week'], ['month', 'Every month']]), at = h('input', { type: 'time', value: w.at, required: true });
   const boxes = week.map(d => { const c = check(days[d], w.days?.includes(d)); c.day0 = d; return c; }), day = number(w.day || 1, { min: 1, max: 31 });
   const onDays = field('On', h('div', { class: 'grid' }, boxes)), onDay = field('Day of the month', day, 'In shorter months it runs on the last day.');
@@ -44,9 +45,10 @@ export function scanFields(s, x) {
     get value() { return { targets: pick.value, engine: engine.value, thorough: !!deep.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) }; } };
 }
 
-function edit(s, x, kind, refresh) {
+// edit makes a schedule when x is empty, at first for these clients.
+export function edit(s, x, kind, refresh, clients) {
   const isNew = !x;
-  x ||= { kind, name: { settings: 'Settings', images: 'Root images', services: 'Server services', scan: 'Virus scan' }[kind] || '', engine: 'clamav', thorough: false, when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
+  x ||= { kind, name: { settings: 'Settings', images: 'Root images', services: 'Server services', scan: 'Virus scan' }[kind] || '', engine: 'clamav', thorough: false, when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: clients ? { clients } : {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
   const name = text(x.name, { maxlength: 60, required: true, placeholder: 'Weekly backup' }), on = check('Runs by itself', !x.off), w = whenFields(x.when);
   const stores = s.storages.filter(t => t.use !== 'files');
   const storage = select(x.storage || stores[0]?.id, stores.map(t => [t.id, t.name])), keep = number(x.keep, { min: 1, max: 1000 });
@@ -118,6 +120,7 @@ export const schedulePage = {
         swap(el,
           s.mail ? null : h('div', { class: 'note' }, h('span', {}, 'This server can email you when a backup fails. Set it up under ', h('a', { href: '#server/mail' }, 'Notifications'), '.')),
           runs.filter(r => r.state === 'running').map(r => runPanel(s, r, refresh)),
+          h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Backups and scans'), h('span', { class: 'sp' }), h('span', { class: 'muted' }, 'Report about the backups'), reportButtons('backups')),
           panel('Schedules', grid(['Name', 'What', 'When', 'Next time', 'Last result', ''], s.schedules.map(x => {
             const l = last(x);
             return [h('strong', {}, x.name), h('div', {}, kinds[x.kind], !['settings', 'images', 'services'].includes(x.kind) ? h('div', { class: 'muted' }, targetText(s, x)) : null), often(x.when), x.off ? 'Off' : inZone(s, x.due),

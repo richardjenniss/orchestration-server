@@ -253,22 +253,9 @@ func (m *sanManager) poll() {
 	for i, t := range cfg.Targets {
 		x := proto.SANTargetStatus{IQN: t.IQN, Disk: t.Disk, Error: prev[i].Error, Computers: []string{}}
 		tpg := m.iscsi(t.IQN) + "/tpgt_1"
-		for _, n := range strings.FieldsFunc(readFile(tpg+"/dynamic_sessions"), func(r rune) bool { return r == '\n' || r == 0 }) {
-			x.Computers = append(x.Computers, strings.TrimSpace(n))
-		}
+		x.Computers = append(x.Computers, sessions(tpg)...)
 		if !cfg.Shared && x.Error == "" {
-			// Without generated permissions the kernel refuses every new computer.
-			// The permission of the connected one has to end with its connection.
-			want := "1"
-			if len(x.Computers) > 0 {
-				want = "0"
-			}
-			if readFile(tpg+"/attrib/generate_node_acls") != want {
-				os.WriteFile(tpg+"/attrib/generate_node_acls", []byte(want), 0o644)
-				if want == "0" {
-					os.WriteFile(tpg+"/attrib/cache_dynamic_acls", []byte("0"), 0o644)
-				}
-			}
+			oneAtATime(tpg, len(x.Computers) > 0)
 		}
 		if dev, err := filepath.EvalSymlinks(t.Disk); err == nil {
 			f := strings.Fields(readFile("/sys/class/block/" + filepath.Base(dev) + "/stat"))
@@ -295,8 +282,36 @@ func (m *sanManager) poll() {
 	}
 }
 
-func peers() []string {
-	out, _ := exec.Command("ss", "-Htn", "state", "established", "sport", "=", ":3260").Output()
+// sessions are the names of the computers that are connected to a target.
+func sessions(tpg string) []string {
+	var l []string
+	for _, n := range strings.FieldsFunc(readFile(tpg+"/dynamic_sessions"), func(r rune) bool { return r == '\n' || r == 0 }) {
+		l = append(l, strings.TrimSpace(n))
+	}
+	return l
+}
+
+// oneAtATime lets nobody else in while a computer is connected. Without generated
+// permissions the kernel refuses every new computer. The permission of the
+// connected one has to end with its connection.
+func oneAtATime(tpg string, taken bool) {
+	want := "1"
+	if taken {
+		want = "0"
+	}
+	if readFile(tpg+"/attrib/generate_node_acls") != want {
+		os.WriteFile(tpg+"/attrib/generate_node_acls", []byte(want), 0o644)
+		if want == "0" {
+			os.WriteFile(tpg+"/attrib/cache_dynamic_acls", []byte("0"), 0o644)
+		}
+	}
+}
+
+func peers() []string { return peersOf(3260) }
+
+// peersOf lists the addresses that are connected to a port of this machine.
+func peersOf(port int) []string {
+	out, _ := exec.Command("ss", "-Htn", "state", "established", "sport", "=", fmt.Sprintf(":%d", port)).Output()
 	l := []string{}
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)

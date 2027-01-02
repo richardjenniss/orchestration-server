@@ -40,6 +40,9 @@ system is copied, the boot file leads to the installation and the choice can't b
 the server makes that drive the choice by itself (`installReport`, `linuxDone`), so that the installation goes on after each
 restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` follow this from the request to the end.
 
+The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
+allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
+
 ## iSCSI storage
 
 The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the
@@ -72,6 +75,31 @@ server's certificate and a key for the client.
 
 QEMU runs in its own systemd unit. It survives a restart of the agent, the server or the connection.
 
+## Sharing drives
+
+**Share** in a drive's row is for a client's drives and for those in the server. `shares.go` keeps the shares: on the client, or in
+`State.Host` for the server. The agent's `shareManager` (`internal/agent/share.go`) gets the whole list and makes it so, so
+the shares come back after a restart. A drive is shared either as files or whole, never both.
+
+- **Files**: one partition, or a folder on it, is mounted once and given out by Samba, NFS or both. Every share has its own
+  Samba account. NFS knows only addresses. The root of our Linux is an overlay, which NFS can't export, so clients have to use
+  NFS version 3. A BitLocker partition is opened with its saved key.
+- **Whole drive**: iSCSI (LIO), NVMe over TCP (nvmet) or NBD. iSCSI has a password (CHAP). NVMe has a key and a host name that only
+  the right computer knows. NBD has neither, only the allowed addresses. Read only is enforced by the kernel's target.
+- The client that starts as iSCSI storage (above) is separate from this, and both use the same code for LIO.
+- A test or backup pauses the shares of its drive and is refused while somebody is connected. Afterwards they come back.
+- **Use on this server** makes a storage from a share, with its address and password filled in.
+
+## The server's own drives
+
+The server's Hardware page has the same buttons. For that, the server runs the agent's code inside itself as a client with the
+number -1 (`hostdrives.go`, `internal/agent/owndrives.go`). It has no connection and no VM, and isn't in the list of clients.
+
+- The drive that the server runs from can only be tested and scanned. A storage partition on it can be shared as files.
+- A drive in **Storage** can be shared as files. As a whole it can't, until it is removed there, and nothing is restored to it.
+- While such a drive is backed up, its storage is unmounted (`storage.pause`), which is refused while something uses it.
+- Formatting is refused while a drive is shared or a job uses it.
+
 ## Hardware changes
 
 The agent listens to the kernel's device events and sends a new inventory a moment after something was plugged
@@ -80,7 +108,7 @@ announce themselves.
 
 ## Hardware tests
 
-Tests and VMs exclude each other. The processor and memory tests use stress-ng, or memtester for the thorough
+Tests and VMs exclude each other, except that a drive can be tested, scanned or backed up beside a VM that uses other drives. The processor and memory tests use stress-ng, or memtester for the thorough
 memory test. Drives are only read: their health report and self-test (smartctl), then samples across the
 drive or every sector. Network adapters are checked for a link, their own self-test, damaged packets and, on
 the client network, the download speed from the server. If a client crashes during a test, the server reports
@@ -89,7 +117,7 @@ that test as failed.
 ## Drive backups
 
 The agent mounts the target, runs the command from the web interface in a shell, and removes the incomplete
-backup if it fails or is canceled. It refuses to overwrite a file. The VM has to be stopped, because a copy of a
+backup if it fails or is canceled. It refuses to overwrite a file. VMs that use the drive have to be stopped, because a copy of a
 drive that is being written to would be damaged. The progress comes from the command's own output.
 
 The standard partclone command calls `drive-image`, which is the agent's program under another name. It makes a
@@ -140,7 +168,7 @@ restarts it.
 A client reads the IDs of a BitLocker drive's recovery keys with `cryptsetup`. A recovery key that you enter is
 tested on the drive first, then saved on the server under those IDs, so it is found again when the drive moves to
 another client. The list of clients in the web interface never contains a key, only a request for that one key
-returns it. The log doesn't contain any.
+returns it, after you enter the password of the web interface. The log says who looked at which key, but contains no key.
 
 When a VM starts from such a drive, the client gets the key with the start command and keeps it in memory-backed
 storage only, readable by root. For ten minutes after each start or restart of the VM, the agent takes a
@@ -622,6 +650,23 @@ can't be delivered is tried four more times within about three hours.
 The server runs in UTC. Schedules and emails use the time zone that was chosen in the web interface. With a way to the
 internet the clock follows `systemd-timesyncd`. Without one, the web interface compares it with the browser's and can set it.
 
+## Reports and the server's printer
+
+`reports.go` collects what a report says as a `Document`, a title and sections with facts, a table or text. `report.html` lays it out.
+Kinds: hardware, health, tests, virus, backups, network and summary. A report holds no passwords, keys or BitLocker keys, and no names of users.
+Chromium, which is there for the server's own screen, turns the page into a PDF. It runs as `orchgui`, without a network, and in a mount
+namespace that hides the policies of the server's own screen, because those forbid printing and opening files.
+
+`paper.go` prints. CUPS's service does not run, only its parts: `cups-driverd` and `driverless` give the PPD, `cupsfilter` turns the PDF into what
+the printer understands, and the `ipp` backend talks to network printers that need no driver. All of them run as `orchgui`. Other network printers
+get the data on port 9100. A USB printer goes the way of a shared one (see "Shared printers"), so it can be plugged into a client, and documents of
+everybody take turns.
+
+- The list of documents is `paper.json` in the data folder. A document waits while its printer is off or unplugged. Printed ones lose their contents.
+- `alert` in `mail.go` calls `printEvent` for the kinds in `PaperRules.Events`, also without a mail server. Events that come within two minutes, or while the page waits, share a document.
+- The HP LaserJet P1102w uses foo2zjs. It may show up as a CD drive first (03f0:002a). The udev rules of usb-modeswitch switch it.
+- To see what a page looks like without the printer, give the data to `zjsdecode -d`. `dummy_hcd` with the configfs function `printer` is a USB printer for Linux, and `ippeveprinter` one in the network.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual
@@ -975,6 +1020,15 @@ what an entry can have.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
 
+## The top bar and its lamps
+
+`web/static/topbar.js` draws the top bar as a drawer that slides away; the browser remembers it. While it is hidden, the handle
+shows the worst yellow or red lamp. `internal/server/lamps.go` works out the lamps for the internet, DNS, saving the settings and
+the storage. A check returns a `finding`, and `lampMemory` turns it into a color from what happened before: yellow for a fault
+that is new or was not long ago, red for one that lasts, or for something that has not worked once since the server started.
+Settings that can't be saved and a missing or failing drive are red at once, a network share only when the fault lasts. To add
+a lamp, call `set` in `lamps()` and add an icon to `kinds`.
+
 ## The task list
 
 Everything that somebody or the server does is a task, with its steps and the exact commands. `internal/server/tasks.go` keeps
@@ -1003,6 +1057,9 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - Whoever is at the server can install, erase, change the password and shut down in its text menu, without a password.
 - Everything rests on the client network being isolated. TFTP and the boot images are not encrypted, so
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
+- Shared drives are not encrypted on their way, whichever kind of sharing you choose. Their passwords are stored readable in the save area
+  and in backups without a password, and the web interface shows them to whoever is signed in. NFS and NBD have no password: they
+  trust the addresses that you allow.
 - iSCSI traffic is not encrypted. The password (CHAP) keeps other computers out but does not hide the data.
 - iSCSI, NVMe, Ceph, NFS and SMB traffic of VM drives is not encrypted either. Passwords of connections are stored readable
   in the save area and in backups without a password, and a client gets the one of its disk when its VM starts. The web

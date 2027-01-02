@@ -94,6 +94,8 @@ type hostMonitor struct {
 	drive    *SystemDrive
 	services []ServiceState
 	inv      *proto.Inventory
+	drives   []byte                 // what lsblk said at the same time
+	found    func(*proto.Inventory) // called after each look
 	invAt    time.Time
 }
 
@@ -186,9 +188,16 @@ func (m *hostMonitor) inventory() {
 	inv := agent.CollectInventory("")
 	inv.WindowsKey = "" // no use here, and nobody asked for it
 	d := systemDrive()
+	b, err := listBlocks()
+	if err != nil {
+		log.Print("lsblk: ", err)
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.inv, m.invAt, m.drive = &inv, time.Now(), d
+	m.inv, m.invAt, m.drive, m.drives = &inv, time.Now(), d, b
+	m.mu.Unlock()
+	if m.found != nil {
+		m.found(&inv)
+	}
 }
 
 func (m *hostMonitor) checkServices() {

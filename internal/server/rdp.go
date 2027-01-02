@@ -32,10 +32,13 @@ type Desktop struct {
 
 // DesktopRef is what a client knows of a connection that it may use.
 type DesktopRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Host string `json:"host"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Host  string `json:"host"`
+	Saved bool   `json:"saved,omitempty"` // with its password, so the client connects by itself
 }
+
+func (d *Desktop) ref() DesktopRef { return DesktopRef{d.ID, d.Name, d.Host, d.Password != ""} }
 
 // choiceRDP and the ID of a connection is a boot choice. The client runs the
 // same system as for VMs.
@@ -78,7 +81,7 @@ func (s *State) followDesktops() {
 	refs := map[int][]DesktopRef{}
 	for _, d := range s.Desktops {
 		for _, c := range s.targets(d.Targets) {
-			refs[c.ID] = append(refs[c.ID], DesktopRef{d.ID, d.Name, d.Host})
+			refs[c.ID] = append(refs[c.ID], d.ref())
 		}
 	}
 	for _, c := range s.Clients {
@@ -104,7 +107,7 @@ func (s *State) addDesktop(c *Client, choice string) error {
 		return errors.New("that remote desktop does not exist any more")
 	}
 	if c.desktop(choice) == nil {
-		c.Desktops = append(slices.Clone(c.Desktops), DesktopRef{d.ID, d.Name, d.Host})
+		c.Desktops = append(slices.Clone(c.Desktops), d.ref())
 	}
 	return nil
 }
@@ -375,7 +378,7 @@ func (s *Server) sendDesktops() {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	for id, a := range s.hub.conns {
-		if a.mode == proto.ModeHypervisor {
+		if a.mode == proto.ModeHypervisor && a.local == nil {
 			go s.sendDesktop(id, a)
 		}
 	}
@@ -389,6 +392,24 @@ func (s *Server) startDesktop(ctx context.Context, id int, choice string) error 
 		return errors.New("that remote desktop is not available for this client any more")
 	}
 	return s.command(ctx, id, "Show remote desktop "+d.Name, proto.CmdRDPStart, d.forClient(c), 20*time.Second)
+}
+
+// retryDesktop connects again after an error, without waiting for the client to.
+func (s *Server) retryDesktop(ctx context.Context, id int) error {
+	a := s.hub.get(id)
+	if a == nil {
+		return errOffline
+	}
+	a.mu.Lock()
+	choice, busy := "", false
+	if a.status != nil && a.status.RDP != nil {
+		choice, busy = choiceRDP+a.status.RDP.ID, a.status.RDP.Busy()
+	}
+	a.mu.Unlock()
+	if choice == "" || busy {
+		return errors.New("this client doesn't wait for a remote desktop")
+	}
+	return s.startDesktop(ctx, id, choice)
 }
 
 func (s *Server) desktopBusy(id int) error {

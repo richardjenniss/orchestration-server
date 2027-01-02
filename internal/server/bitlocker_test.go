@@ -48,7 +48,7 @@ func TestBitLockerKeysStayPrivate(t *testing.T) {
 	if v := do(t, la, "GET", "/api/state", "").Body.String(); has(v) || !strings.Contains(v, testKeyID) {
 		t.Error("the state must name the key ID, but not the key")
 	}
-	if v := do(t, la, "GET", "/api/bitlocker/"+testKeyID, "").Body.String(); !has(v) {
+	if v := do(t, la, "POST", "/api/bitlocker/"+testKeyID+"/show", "{}").Body.String(); !has(v) {
 		t.Error("the key can't be shown")
 	}
 	plain := do(t, la, "GET", "/api/backup", "").Body.String()

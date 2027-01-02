@@ -42,6 +42,8 @@ type Schedule struct {
 	Engine   string `json:"engine,omitempty"`
 	Thorough bool   `json:"thorough,omitempty"`
 	Act      string `json:"act,omitempty"` // schedAct: what to do
+	// OnlyDrives limits a scan to these drives, by Disk.Path. VMs without them go on.
+	OnlyDrives []string `json:"onlyDrives,omitempty"`
 
 	Due time.Time `json:"due"` // the next time
 }
@@ -720,8 +722,8 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 	if running := slices.ContainsFunc(r.Items, func(i *RunItem) bool { return i.Client == client && i.Job != "" && i.open() }); !running {
 		o := visitOptions{wake: x.Wake, signed: time.Duration(x.SignedHours) * time.Hour, note: note}
 		visit := s.arrive
-		if x.VMDisks {
-			visit = s.reach // the VM can run while its own disks are copied
+		if x.VMDisks || len(x.OnlyDrives) > 0 {
+			visit = s.reach // the VM can run while its own disks are copied, or beside other drives
 		}
 		if x.Engine == EngineDefender {
 			visit = s.wakeWindows
