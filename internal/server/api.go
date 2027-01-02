@@ -405,6 +405,7 @@ type stateView struct {
 	Findings    []*FoundFile     `json:"findings"`
 	Health      *healthView      `json:"health"` // of this server
 	LVFS        lvfsView         `json:"lvfs"`
+	Vulns       vulnState        `json:"vulns"`
 	Virus       virusView        `json:"virus"`
 	Groups      []*Group         `json:"groups"`
 	VLANs       []VLANName       `json:"vlans"`
@@ -551,6 +552,7 @@ func (s *Server) view() stateView {
 		v.Clients = append(v.Clients, cv)
 	}
 	v.Health, v.LVFS = s.healthView(st.HostHealth, 0), s.lvfs.view()
+	v.Vulns = s.vulnState()
 	v.Health.Job = st.HostFirmware
 	for _, x := range st.Storages {
 		sv := storageView{Storage: *x, HasPassword: x.Password != "", Live: s.storage.Live(x.ID)}
@@ -784,6 +786,7 @@ func (s *Server) api() http.Handler {
 	s.backupTestRoutes(mux)
 	s.scanRoutes(mux)
 	s.healthRoutes(mux)
+	s.vulnRoutes(mux)
 	s.netTestRoutes(mux)
 	s.sensorRoutes(mux)
 	s.maintenanceRoutes(mux)

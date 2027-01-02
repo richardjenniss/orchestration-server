@@ -44,7 +44,8 @@ const (
 	ReportBackups  = "backups"
 	ReportNetwork  = "network"
 	ReportSummary  = "summary"
-	ReportNetTest  = "nettest-" // and the ID of the test
+	ReportVulns    = "vulnerabilities" // also with a dash and the key of a machine, see vulnreport.go
+	ReportNetTest  = "nettest-"        // and the ID of the test
 )
 
 //go:embed report.html
@@ -109,6 +110,9 @@ func (s *Server) report(kind string, client int) (*Document, error) {
 	}
 	if id, ok := strings.CutPrefix(kind, ReportMaintenance); ok {
 		return s.maintenanceReport(st, id)
+	}
+	if strings.HasPrefix(kind, ReportVulns) {
+		return s.vulnReport(st, kind, day)
 	}
 	if id, ok := strings.CutPrefix(kind, incidentPrefix); ok {
 		x, err := s.incidents.get(id)

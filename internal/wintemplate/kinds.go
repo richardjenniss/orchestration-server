@@ -134,6 +134,28 @@ func (p *program) facts() []Fact {
 	return []Fact{{"Version", p.Version}, {"Made by", p.Publisher}}
 }
 
+// hardware is a part of the server that the settings were read from. It is for the
+// inventory, and no other server gets it.
+type hardware struct {
+	still
+	Maker   string `json:"maker"`
+	Model   string `json:"model"`
+	Serial  string `json:"serial"`
+	Version string `json:"version"`
+	Date    string `json:"date"`
+	Size    string `json:"size"`
+	Detail  string `json:"detail"`
+}
+
+const hardwareKind = "hardware"
+
+func (h *hardware) check() error {
+	return oneLine(h.Maker, h.Model, h.Serial, h.Version, h.Date, h.Size, h.Detail)
+}
+func (h *hardware) facts() []Fact {
+	return []Fact{{"Made by", h.Maker}, {"Model", h.Model}, {"Serial number", h.Serial}, {"Version", h.Version}, {"Date", h.Date}, {"Size", h.Size}, {"Details", h.Detail}}
+}
+
 // ---- accounts ----
 
 type localUser struct {

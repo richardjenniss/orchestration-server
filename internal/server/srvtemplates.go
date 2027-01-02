@@ -415,7 +415,7 @@ func (s *Server) handleJobData(w http.ResponseWriter, r *http.Request) {
 				domain = conn.last().Domain
 			}
 			err = t.Map(x.Template.mapping(t, domain, netbios, cmp.Or(x.Options.Address, sys.IP))).Write(&b, func(i *wintemplate.Item) bool {
-				return saved.keep(i) && i.Kind != "feature" && i.Kind != "printer" && i.Kind != "radius" && i.Kind != "program"
+				return saved.keep(i) && i.Replays() && i.Kind != "feature" && i.Kind != "printer" && i.Kind != "radius"
 			})
 		}
 	}

@@ -70,7 +70,7 @@ type Part struct {
 	Name string `json:"name"`
 }
 
-var Parts = []Part{{"windows", "Windows"}, {"features", "Roles and features"}, {"domain", "Active Directory"}, {"accounts", "Accounts on this server"}, {"shares", "Shared folders"}, {"dns", "DNS"}, {"dhcp", "DHCP"},
+var Parts = []Part{{"hardware", "Hardware"}, {"windows", "Windows"}, {"features", "Roles and features"}, {"domain", "Active Directory"}, {"accounts", "Accounts on this server"}, {"shares", "Shared folders"}, {"dns", "DNS"}, {"dhcp", "DHCP"},
 	{"web", "Websites"}, {"tasks", "Scheduled tasks"}, {"firewall", "Firewall rules"}, {"print", "Printers"}, {"radius", "RADIUS clients"}, {"programs", "Programs"}}
 
 type kind struct {
@@ -103,6 +103,7 @@ var kinds = []kind{
 	{"printer", "print", "Printer", func() thing { return &printer{} }, "Print-Server"},
 	{"radius", "radius", "RADIUS client", func() thing { return &radius{} }, "NPAS"},
 	{"program", "programs", "", func() thing { return &program{} }, ""},
+	{"hardware", "hardware", "", func() thing { return &hardware{} }, ""},
 }
 
 func kindOf(id string) (kind, int) {
@@ -309,8 +310,9 @@ func (i *Item) Careful() bool {
 	return (i.Kind == "feature" || i.Kind == "task" || i.Kind == "setting") && i.Warning() != ""
 }
 
-// Replays says whether a new server gets this by itself. Programs are only listed.
-func (i *Item) Replays() bool { return i.Kind != "program" }
+// Replays says whether a new server gets this by itself. Programs and the hardware
+// are only listed.
+func (i *Item) Replays() bool { return i.Kind != "program" && i.Kind != hardwareKind }
 
 // Mapping is what is different on the new server.
 type Mapping struct {
@@ -486,13 +488,15 @@ type Diff struct {
 // Compare lists what is different on a server. Items for which keep is false are not looked at.
 func Compare(want, have *Template, keep func(*Item) bool) []Diff {
 	out, now := []Diff{}, map[string]*Item{}
+	// Each server has hardware of its own, so that is no difference.
+	other := func(i *Item) bool { return i.Kind == hardwareKind }
 	for _, i := range have.Items {
 		now[i.Key()] = i
 	}
 	seen := map[string]bool{}
 	for _, i := range want.Items {
 		seen[i.Key()] = true
-		if keep != nil && !keep(i) {
+		if other(i) || keep != nil && !keep(i) {
 			continue
 		}
 		d := Diff{Part: i.Part(), Key: i.Key(), Title: i.Title()}
@@ -508,7 +512,7 @@ func Compare(want, have *Template, keep func(*Item) bool) []Diff {
 		}
 	}
 	for _, i := range have.Items {
-		if !seen[i.Key()] {
+		if !seen[i.Key()] && !other(i) {
 			out = append(out, Diff{Part: i.Part(), Key: i.Key(), Title: i.Title(), State: Extra})
 		}
 	}

@@ -149,20 +149,23 @@ type WinVolume struct {
 // Windows is an installed system. That can also be a Linux, which has no
 // edition, product ID, owner or keys.
 type Windows struct {
-	Linux     bool         `json:"linux,omitempty"`
-	Volume    string       `json:"volume"` // path of its WinVolume
-	Hostname  string       `json:"hostname"`
-	Product   string       `json:"product"`
-	Edition   string       `json:"edition"`
-	Release   string       `json:"release"` // 24H2
-	Build     string       `json:"build"`
-	Arch      string       `json:"arch"`
-	ProductID string       `json:"productId"`
-	Owner     string       `json:"owner"`
-	Company   string       `json:"company"`
-	Installed string       `json:"installed"` // 2025-01-31
-	Keys      []ProductKey `json:"keys"`
-	Software  []Software   `json:"software"`
+	Linux     bool   `json:"linux,omitempty"`
+	Volume    string `json:"volume"` // path of its WinVolume
+	Hostname  string `json:"hostname"`
+	Product   string `json:"product"`
+	Edition   string `json:"edition"`
+	Release   string `json:"release"` // 24H2
+	Build     string `json:"build"`
+	Arch      string `json:"arch"`
+	ProductID string `json:"productId"`
+	Owner     string `json:"owner"`
+	Company   string `json:"company"`
+	Installed string `json:"installed"` // 2025-01-31
+	// Only of a Linux: the ID and the number of its version in /etc/os-release, such as debian and 13.
+	Distro        string       `json:"distro,omitempty"`
+	DistroVersion string       `json:"distroVersion,omitempty"`
+	Keys          []ProductKey `json:"keys"`
+	Software      []Software   `json:"software"`
 }
 
 type ProductKey struct {
@@ -176,4 +179,8 @@ type Software struct {
 	Version   string `json:"version"`
 	Publisher string `json:"publisher"`
 	Date      string `json:"date"`
+	// Only of a Linux package: the one that it was built from, and the version of that,
+	// when they are not the same.
+	Source        string `json:"source,omitempty"`
+	SourceVersion string `json:"sourceVersion,omitempty"`
 }

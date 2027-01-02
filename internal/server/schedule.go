@@ -50,6 +50,9 @@ type Schedule struct {
 	Work   string `json:"work,omitempty"`   // BackupTarget.ID of its drive for that. Empty: on Storage
 	Count  int    `json:"count,omitempty"`  // how many in each run, 0 for all
 
+	// Machines are those of a single check for vulnerabilities, by vulnTarget.Key. Empty: all.
+	Machines []string `json:"machines,omitempty"`
+
 	Due time.Time `json:"due"` // the next time
 }
 
@@ -61,6 +64,7 @@ const (
 	SchedServices = "services" // backs up the services of this server (services_backup.go)
 	SchedServers  = "servers"  // compares Windows Servers with their templates (srvtemplates.go)
 	SchedScan     = "scan"     // looks for viruses
+	SchedVulns    = "vulns"    // looks for known vulnerabilities and ends of support (vulncheck.go)
 	SchedTest     = "test"     // restores backups and starts them (backuptest.go)
 	schedAct      = "act"      // does something with findings. Only once, never in a schedule
 )
@@ -219,7 +223,10 @@ func (x *Schedule) validate(st *State) error {
 		return x.validateScan(st)
 	case SchedTest:
 		return x.validateTest(st)
-	case SchedServers:
+	case SchedServers, SchedVulns:
+		if x.Kind == SchedVulns {
+			st.tellAbout(AlertVuln)
+		}
 		*x = Schedule{ID: x.ID, Name: x.Name, Kind: x.Kind, Off: x.Off, When: x.When}
 		return nil
 	default:
@@ -378,6 +385,17 @@ func (s *Server) failRun(x *Schedule, why error) {
 func (s *Server) runOnce(ctx context.Context, x *Schedule, findings []*FoundFile) (string, error) {
 	r := &Run{ID: randomHex(8), Name: x.Name, Kind: x.Kind, Manual: true, State: proto.JobRunning, Started: time.Now(), Items: []*RunItem{}, Visits: map[int]*Visit{}, Plan: x}
 	err := s.store.Update(func(st *State) error {
+		if x.Kind == SchedVulns {
+			if slices.ContainsFunc(st.Runs, func(o *Run) bool { return o.Kind == SchedVulns && o.State == proto.JobRunning }) {
+				return errors.New("a check for vulnerabilities is still running")
+			}
+			if r.Items = st.vulnRun(x.Machines); len(r.Items) == 1 {
+				return errors.New("choose at least one machine")
+			}
+			st.tellAbout(AlertVuln)
+			st.addRun(r)
+			return nil
+		}
 		for _, c := range st.targets(x.Targets) {
 			r.Visits[c.ID] = &Visit{}
 			if findings == nil {
@@ -433,6 +451,8 @@ func (s *Server) newRun(ctx context.Context, id string, manual bool) (string, er
 			if r.Items = st.compareItems(); len(r.Items) == 0 {
 				return errors.New("no server was saved as a template or set up from one yet")
 			}
+		} else if x.Kind == SchedVulns {
+			r.Items = st.vulnRun(nil)
 		} else if x.Kind == SchedTest {
 			if r.Items = tests; slices.ContainsFunc(tests, func(i *RunItem) bool { return i.Client != 0 }) {
 				r.Visits[x.Tester] = &Visit{}
@@ -562,6 +582,8 @@ func (s *Server) doRun(ctx context.Context, id string) {
 			wg.Go(func() { s.doItem(r.ID, n, func(i *RunItem) error { return s.compareScheduled(ctx, i) }) })
 		}
 		wg.Wait()
+	} else if x.Kind == SchedVulns {
+		s.runVulns(ctx, id, r.Items)
 	} else {
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, x.Parallel)

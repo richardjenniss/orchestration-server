@@ -51,6 +51,46 @@ function Name($sid) {
 Line 'source' '' ([ordered]@{ host = $me; os = ($wmi.Caption -replace '^Microsoft ', ''); build = "$($os.CurrentBuild).$($os.UBR)"; domain = $(if ($cs.PartOfDomain) { $cs.Domain } else { '' }); netbios = "$netbios"; dc = $dc
   address = "$main"; addresses = (Strings $addresses); read = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') })
 
+# For the inventory. Another server does not get any of it.
+Part 'Hardware' {
+  function Hw($name, $maker, $model, $serial, $version, $date, $size, $detail) {
+    $d = [ordered]@{}
+    $v = @{ maker = $maker; model = $model; serial = $serial; version = $version; date = $date; size = $size; detail = $detail }
+    # Makers leave texts such as "To be filled by O.E.M." where they have nothing to say.
+    foreach ($k in 'maker', 'model', 'serial', 'version', 'date', 'size', 'detail') {
+      $t = ("$($v[$k])" -replace '[\x00-\x1f\s]+', ' ').Trim()
+      $d[$k] = if ($t -match '^(to be filled by.*|default string|system (serial number|manufacturer|product name|version)|not (specified|available|applicable)|none|unknown|0+|x+)$') { '' } else { $t.Substring(0, [Math]::Min(200, $t.Length)) }
+    }
+    Item 'hardware' $name $d
+  }
+  function Day($d) { if ($d) { ([DateTime]$d).ToString('yyyy-MM-dd') } }
+  function Size($bytes) { if ([double]$bytes -ge 1TB) { '{0:0.##} TB' -f ($bytes / 1TB) } elseif ([double]$bytes -gt 0) { '{0:0.#} GB' -f ($bytes / 1GB) } }
+  # One kind of part that Windows has nothing about doesn't stop the others.
+  function Parts($class, $space = 'root/cimv2') { @(Get-CimInstance -Namespace $space -ClassName $class -ErrorAction SilentlyContinue) }
+
+  $product = Parts Win32_ComputerSystemProduct | Select-Object -First 1
+  Hw 'Computer' $cs.Manufacturer $cs.Model $product.IdentifyingNumber $product.Version '' (Size $cs.TotalPhysicalMemory) "UUID $($product.UUID)"
+  Parts Win32_BaseBoard | Select-Object -First 1 | ForEach-Object { Hw 'Mainboard' $_.Manufacturer $_.Product $_.SerialNumber $_.Version '' '' '' }
+  Parts Win32_BIOS | Select-Object -First 1 | ForEach-Object { Hw 'Firmware' $_.Manufacturer '' '' $_.SMBIOSBIOSVersion (Day $_.ReleaseDate) '' '' }
+  $n = 0
+  Parts Win32_Processor | ForEach-Object { $n++; Hw "Processor $n" $_.Manufacturer $_.Name '' '' '' '' "$($_.NumberOfCores) cores, $($_.NumberOfLogicalProcessors) threads, $($_.MaxClockSpeed) MHz" }
+  $n = 0
+  Parts Win32_PhysicalMemory | ForEach-Object { $n++; Hw "Memory $n" $_.Manufacturer $_.PartNumber $_.SerialNumber '' '' (Size $_.Capacity) "$($_.DeviceLocator)$(if ($_.Speed) { ", $($_.Speed) MT/s" })" }
+  $n = 0
+  Parts MSFT_PhysicalDisk 'root/Microsoft/Windows/Storage' | Sort-Object { [int]$_.DeviceId } | ForEach-Object {
+    $n++
+    $media = @{ 3 = 'HDD'; 4 = 'SSD'; 5 = 'SCM' }[[int]$_.MediaType]
+    $bus = @{ 1 = 'SCSI'; 3 = 'ATA'; 7 = 'USB'; 8 = 'RAID'; 9 = 'iSCSI'; 10 = 'SAS'; 11 = 'SATA'; 15 = 'virtual'; 17 = 'NVMe' }[[int]$_.BusType]
+    Hw "Drive $n" $_.Manufacturer $_.FriendlyName $_.SerialNumber $_.FirmwareVersion '' (Size $_.Size) (@($media, $bus | Where-Object { $_ }) -join ', ')
+  }
+  $n = 0
+  Parts Win32_VideoController | Where-Object { $_.PNPDeviceID -notlike 'ROOT\*' } | ForEach-Object { $n++; Hw "Graphics card $n" $_.AdapterCompatibility $_.Name '' $_.DriverVersion (Day $_.DriverDate) '' '' }
+  $n = 0
+  Parts Win32_NetworkAdapter | Where-Object { $_.PhysicalAdapter -and $_.MACAddress } | ForEach-Object { $n++; Hw "Network card $n" $_.Manufacturer $_.Name '' '' '' '' "MAC address $($_.MACAddress)" }
+  $n = 0
+  Parts Win32_Tpm 'root/cimv2/Security/MicrosoftTpm' | ForEach-Object { $n++; Hw "TPM $n" $_.ManufacturerIdTxt '' '' $_.ManufacturerVersion '' '' "Specification $(("$($_.SpecVersion)" -split ',')[0])" }
+}
+
 $features = @{}
 Part 'Roles and features' {
   Get-WindowsFeature | Where-Object Installed | ForEach-Object { $features[$_.Name] = $true; Item 'feature' $_.Name @{} }

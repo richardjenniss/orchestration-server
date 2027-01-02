@@ -193,7 +193,7 @@ func TestReports(t *testing.T) {
 		st.BitLocker = []*BitLockerKey{{Key: "SECRETkey"}}
 		return nil
 	})
-	for _, k := range []string{ReportHardware, ReportHealth, ReportTests, ReportVirus, ReportBackups, ReportNetwork, ReportSummary} {
+	for _, k := range []string{ReportHardware, ReportHealth, ReportTests, ReportVirus, ReportBackups, ReportNetwork, ReportSummary, ReportVulns} {
 		d, err := s.report(k, 100)
 		if err != nil {
 			t.Errorf("%s: %v", k, err)

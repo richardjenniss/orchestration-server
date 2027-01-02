@@ -45,9 +45,10 @@ const (
 
 	AlertMaintenance = "maintenance" // maintenance is late, or something is wrong there
 	AlertLogs        = "logs"        // a device sends no log messages any more
+	AlertVuln        = "vulns"       // a machine has a flaw that is urgent, or its system gets no updates any more
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertZabbix, AlertDoor, AlertMotion, AlertButton, AlertBadge, AlertSensor, AlertServer, AlertMaintenance, AlertLogs}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertZabbix, AlertDoor, AlertMotion, AlertButton, AlertBadge, AlertSensor, AlertServer, AlertMaintenance, AlertLogs, AlertVuln}
 
 // How the connection to the mail server is protected.
 const (

@@ -16,6 +16,7 @@ import { notifyPage, waysPage } from './notify.js';
 import { printerPage } from './paper.js';
 import { schedulePage } from './schedule.js';
 import { virusPage } from './virus.js';
+import { vulnsPage } from './vulns.js';
 import { serverHealth } from './health.js';
 import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
@@ -193,6 +194,7 @@ export const serverMenu = () => [
   { id: 'protection', name: 'Protection', kids: [
     { id: 'schedules', name: 'Schedules', ...schedulePage },
     { id: 'virus', name: 'Virus scan', ...virusPage },
+    { id: 'vulns', name: 'Vulnerabilities', ...vulnsPage },
     { id: 'health', name: 'Health', ...serverHealth }] },
   { id: 'settings', name: 'Settings', kids: [
     { id: 'network', name: 'Network', ...network },

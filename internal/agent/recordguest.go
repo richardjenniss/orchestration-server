@@ -102,6 +102,7 @@ func (a *Agent) readVMDisk(ctx context.Context, v *vmManager, r *proto.Record, d
 	r.Hardware.Disks = append(r.Hardware.Disks, proto.HWDisk{Name: d.ID, Slot: d.ID, MiB: int(blocks[0].Size >> 20)})
 	part := &proto.Record{}
 	readDrives(ctx, part, blocks, keys, winread.ReadGuest)
+	readLinuxDrives(ctx, part, blocks)
 	renameDisk(part, blocks, dev, d.ID)
 	r.Volumes, r.Windows, r.Notes = append(r.Volumes, part.Volumes...), append(r.Windows, part.Windows...), append(r.Notes, part.Notes...)
 	return nil

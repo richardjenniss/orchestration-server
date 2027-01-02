@@ -28,6 +28,7 @@ Go must be at least the version named in `go.mod`. After changing only the Go co
 | `internal/svc` | What runs in the containers of the server's own services (LDAP, GLPI, MediaWiki, Wazuh, NetFlow, MQTT, Node-RED, Home Assistant), certificates, LDAP directory |
 | `internal/nettest`, `internal/netflow`, `internal/rawnet` | Network tests, NetFlow reports, and reading frames from an adapter |
 | `internal/switches` | Sets VLANs on the ports of switches: SNMP, MikroTik, UniFi |
+| `internal/vulns` | The lists of known vulnerabilities and ends of support, and the comparison of a machine with them |
 | `internal/winread`, `internal/regf` | Read a Windows installation from its files |
 | `internal/unattend` | Makes `autounattend.xml` files |
 | `internal/proto` | Messages between the two |

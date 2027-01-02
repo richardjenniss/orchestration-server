@@ -205,6 +205,7 @@ GLPI then has **Take picture** under **Links**, also those that this server does
 | Schedules | Backs up the drives and the disks of VMs and containers of chosen clients or groups, the root images and container templates, or this server's settings, every day, week or month. Turns clients on for it and off again, checks every backup, and keeps as many as you choose. |
 | Virus scan | ClamAV checks the drives of clients from our Linux, where a virus can't hide, or Microsoft Defender checks them in the running Windows. At once or regularly. Infected files are reported, or put into quarantine or deleted by themselves if you choose that. |
 | Health | The server and each client are checked for known flaws in the firmware and processor, weak BIOS settings, failing drives, memory errors and heat: **Good**, **Needs attention** or **Act now**. Firmware updates from fwupd.org are shown and installed only when you press **Install**. |
+| Vulnerabilities | The systems and programs of clients, VMs, containers, network devices and this server are compared with the public lists of known vulnerabilities, and with the ends of support of software and hardware. At once or regularly, with a report, an alert and a ticket in GLPI. See [below](#known-vulnerabilities-and-ends-of-support). |
 | Boot menu | What a client starts, every time or only the next time: the hypervisor, one of its own drives, an entry of its UEFI firmware, a USB drive, or iSCSI storage. If its own system can't be started, the hypervisor starts instead. |
 | Network boot | BIOS and UEFI clients, without a USB drive. The iPXE USB drive works too. |
 | Wake-on-LAN | Turns a client on from the web interface, if its BIOS and network adapter allow it. |
@@ -693,6 +694,30 @@ file is deleted. **Tested backups** on the same page shows each result with a pi
 - When a test fails, you get a notice under **A scheduled backup failed**, and GLPI gets a ticket if it is set up. Look at the picture first: a system that is set to ignore
   its power button fails too.
 - A test can't tell whether your programs still work. Once or twice a year, restore one by hand and sign in. There is a ready-made routine for that under **Maintenance**.
+
+## Known vulnerabilities and ends of support
+
+Open **Protection > Vulnerabilities** on the server and press **Check all now**. The server reads which system and programs each
+machine has, and compares the versions with public lists. It never tries out a flaw, and nothing about your machines is sent to anybody.
+
+- **Clients:** through our agent while Windows or Linux runs, or from the drives while the client runs our Linux. Locked BitLocker
+  drives need their saved key. **VMs and containers** are read too, also when they are off. **Network devices** are those on the GLPI
+  page, read over SNMP.
+- **Programs to update now** have a flaw that is used in attacks, or a critical one with a fix. Click a machine to see them, with the
+  version that has the fixes. **Confirmed** means that the list names exactly this program and version. **Possible** means that the name
+  is similar, or that only some models or settings have the flaw.
+- **Updates** tells until when the system and its programs get updates. **Hardware support** is known for Cisco devices when you enter
+  your access to Cisco's list under **Settings**, and for everything whose date you enter under **End of support of hardware**. You can
+  paste the table from the maker's page. Everything else is shown as unknown, because there is no public list for all makers.
+- **Regularly:** under **Schedules**, press **New vulnerability check**. The lists are loaded every day, and machines are compared again
+  even when they are off. You are told once about each new urgent flaw, see **Notifications**. Under **Settings** you can have a ticket
+  in GLPI for each machine.
+
+**Without a way to the internet:** under **Lists of known vulnerabilities**, open **Without a way to the internet** and save the script. Run it
+on any Windows PC with internet, copy its folder to a USB drive, plug that into the server and choose **From a storage**. Or press **Save for
+another server** on an orchestration server with internet, and upload that file.
+
+A clean result is no proof that a machine is safe: flaws that nobody has published, settings, and programs without an installer are not seen.
 
 ## Maintenance: forms, routines and batteries
 

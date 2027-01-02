@@ -13,6 +13,7 @@ import { bitLockerPanel, keysMissing } from './bitlocker.js';
 import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
 import { windowsKeyPanel } from './windowskey.js';
 import { clientHealth } from './health.js';
+import { machinePage } from './vulns.js';
 import { terminalOf, terminalBusy, terminalState, terminalNotes, localDialog } from './terminals.js';
 import { reserved } from './disks.js';
 import { containersTab, containerPages, ctRunning, ctNames } from './containers.js';
@@ -385,7 +386,7 @@ const vmSystem = v => ({ open(el, ctx) {
 const vmPages = (c, v) => {
   const at = vmAddress(v), page = (id, name, p, more) => ({ id: `${at}/${id}`, name, vm: v.id, ...p, ...more });
   // The page of the system shows only while our agent in it is connected, but links to it always work.
-  return [page('summary', 'Summary', vmSummary, { unfold: true, kids: [page('system', osPlace(inVM(c, v)), vmSystem(v), { hidden: !v.windows?.online })] }), page('console', 'Console', vmScreen), page('hardware', 'Hardware', vmHardware), v.home ? null : page('boot', 'Boot menu', vmBoot), page('settings', 'Options', vmSettings), v.home ? null : page('backup', 'Backup', vmBackup), page('history', 'Task history', taskHistory(c.id, 'vm:' + v.id))].filter(Boolean);
+  return [page('summary', 'Summary', vmSummary, { unfold: true, kids: [page('system', osPlace(inVM(c, v)), vmSystem(v), { hidden: !v.windows?.online })] }), page('console', 'Console', vmScreen), page('hardware', 'Hardware', vmHardware), v.home ? null : page('boot', 'Boot menu', vmBoot), page('settings', 'Options', vmSettings), v.home ? null : page('backup', 'Backup', vmBackup), page('vulns', 'Vulnerabilities', machinePage(() => `${c.id}-vm-${v.id}`)), page('history', 'Task history', taskHistory(c.id, 'vm:' + v.id))].filter(Boolean);
 };
 
 // clientMenu lists the pages of a part of a client. See menu.js for what an entry can have.
@@ -401,7 +402,7 @@ export function clientMenu(s, { kind, c, v, x }) {
     { group: 'This PC' },
     { id: 'summary', name: 'Overview', ...summary },
     { id: 'hypervisor', name: 'Hypervisor', ...hypervisorPage, kids: [{ id: 'containers', name: 'Containers', ...containersTab }, { id: 'new-vm', name: 'Deploy new VM', ...newVMPage }] },
-    { id: 'hardware', name: 'Hardware', ...hardware, kids: [{ id: 'hardware/health', name: 'Health', ...clientHealth }, { id: 'hardware/tests', name: 'Tests', ...tests }] },
+    { id: 'hardware', name: 'Hardware', ...hardware, kids: [{ id: 'hardware/health', name: 'Health', ...clientHealth }, { id: 'hardware/vulns', name: 'Vulnerabilities', ...machinePage(x => String(x.id)) }, { id: 'hardware/tests', name: 'Tests', ...tests }] },
     { id: 'network', name: 'Network', ...clientNetwork, kids: [{ id: 'network/tests', name: 'Network tests', ...networkTests }, { id: 'network/netflow', name: 'NetFlow', ...clientFlows }] },
     { id: 'boot', name: 'Boot menu', ...bootMenu, kids: [
       { id: 'boot/windows', name: 'Install Windows', hidden: true, ...deployWindows },
