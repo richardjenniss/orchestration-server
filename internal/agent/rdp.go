@@ -307,6 +307,9 @@ func graphics(ctx context.Context, simple bool) bool {
 		cancel()
 		if found = found || err == nil; err != nil {
 			log.Printf("graphics driver: %s", strings.TrimSpace(string(out)))
+			if graphicsPacks[c.vendor] != "" { // others have none
+				driverError.Store(strings.TrimSpace(string(out)))
+			}
 		}
 	}
 	for range 20 {

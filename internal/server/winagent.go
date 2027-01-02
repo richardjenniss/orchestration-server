@@ -325,6 +325,9 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		ws.Close(websocket.StatusPolicyViolation, "refused")
 		return
 	}
+	if !hello.Linux {
+		wel.Screen = s.vmScreen(wel.ClientID, hello.UUID)
+	}
 	s.changed()
 	_, wel.SHA256, _ = s.agentProgram(hello.Linux)
 	b, _ := json.Marshal(wel)

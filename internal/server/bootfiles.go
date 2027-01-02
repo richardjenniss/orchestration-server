@@ -29,7 +29,6 @@ func usableUUID(u string) bool { return uuidRE.MatchString(u) && !placeholderUUI
 // machine that has neither is new and starts the default orchestration.
 const entryScript = `#!ipxe
 # Written by the orchestration server. Do not edit: it is regenerated.
-echo Orchestration server ${next-server} found.
 isset ${uuid} && chain --autofree tftp://${next-server}/clients/uuid-${uuid}.ipxe ||
 chain --autofree tftp://${next-server}/clients/mac-${netX/mac:hexhyp}.ipxe ||
 chain --autofree tftp://${next-server}/new-client.ipxe

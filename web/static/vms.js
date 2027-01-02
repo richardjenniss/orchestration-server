@@ -9,7 +9,7 @@ import { securityFields, securityText, vlanPicker, vlanNote, vlanText } from './
 import { switchPreview } from './switchports.js';
 
 // The same list is in internal/proto.
-const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080', '1920x1200', '2560x1080', '2560x1440', '3440x1440', '3840x2160'];
+export const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080', '1920x1200', '2560x1080', '2560x1440', '3440x1440', '3840x2160'];
 const nice = s => ({ auto: 'Automatic', full: 'Automatic (full 4K)' })[s] || s.replace('x', ' x ');
 export const monitorName = m => [m.name || 'Monitor', m.inches ? `${m.inches} inch` : ''].filter(Boolean).join(', ');
 
@@ -36,9 +36,9 @@ export function screenPicker(value, c, profile) {
   const mode = select(profile && !value ? 'profile' : fixed ? 'fixed' : value || 'auto', [...(profile ? [['profile', `As in the profile: ${nice(profile)}`]] : []), ['auto', 'Automatic (1920 x 1080 scaled up on 4K)'], ['full', 'Automatic (full 4K)'], ['fixed', 'Fixed size']], { 'aria-label': 'Screen size' });
   const sync = () => {
     slide.el.style.display = mode.value === 'fixed' ? '' : 'none';
-    const at = mode.value === 'profile' ? profile : mode.value, m = c?.inventory?.monitors?.[0];
+    const at = mode.value === 'profile' ? profile : mode.value, m = c?.inventory?.monitors?.[0], set = c?.own?.size;
     now.textContent = at !== 'auto' && at !== 'full' ? '' : !c ? 'Each client uses the size of its own monitor. Without one, it is the size of the last monitor, or 1280 x 1024.'
-      : `On this client that is ${nice(automatic(at, c.lastMonitor))}. ${m ? `Its monitor: ${monitorName(m)}, ${m.width} x ${m.height}.` : c.lastMonitor ? 'No monitor is connected now, so the last one counts.' : 'The size of its monitor is not known yet.'}`;
+      : `On this client that is ${nice(automatic(at, set || c.lastMonitor))}. ${set ? `The size of its monitor is set by hand to ${nice(set)}, under Boot menu.` : m ? `Its monitor: ${monitorName(m)}, ${m.width} x ${m.height}.` : c.lastMonitor ? 'No monitor is connected now, so the last one counts.' : 'The size of its monitor is not known yet.'}`;
   };
   mode.addEventListener('change', sync); sync();
   return { el: h('div', { class: 'screensize' }, mode, slide.el, now), get value() { return { profile: '', fixed: slide.value }[mode.value] ?? mode.value; } };

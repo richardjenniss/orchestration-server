@@ -183,6 +183,10 @@ func setKMS(f *os.File) (*framebuffer, error) {
 		if i := slices.IndexFunc(modes, func(m kmsMode) bool { return m.Type&kmsPreferredMode != 0 }); i >= 0 {
 			o.mode = modes[i]
 		}
+		// The one that was set by hand, if the monitor has it.
+		if i := slices.IndexFunc(modes, func(m kmsMode) bool { return fmt.Sprintf("%dx%d", m.W, m.H) == ownScreen().Size }); i >= 0 {
+			o.mode = modes[i]
+		}
 		for _, e := range encs {
 			x := kmsEncoder{ID: e}
 			if drmCall(f, kmsGetEncoder, &x) == nil {

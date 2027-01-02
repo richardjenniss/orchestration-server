@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -274,11 +275,12 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.changed()
-	cl := s.store.Get().client(reg.id)
+	st := s.store.Get()
+	cl := st.client(reg.id)
 	if cl == nil {
 		return
 	}
-	wel := proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Display: cl.Display, Cards: cl.wantedCards()}
+	wel := proto.Welcome{Own: st.ownScreen(cl), ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Display: cl.Display, Cards: cl.wantedCards()}
 	mode := hello.Mode
 	if reg.created && token != cl.Token {
 		wel.Token = cl.Token
@@ -435,6 +437,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal(in.Data, &x) == nil {
 				s.saveVMStore(cl.ID, &x)
 			}
+		case proto.MsgVMOff:
+			var x proto.VMOff
+			if json.Unmarshal(in.Data, &x) == nil {
+				go s.turnedOff(cl.ID, x.VM)
+			}
 		case proto.MsgMenu:
 			var m proto.MenuPick
 			if json.Unmarshal(in.Data, &m) == nil {
@@ -539,7 +546,7 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if a := s.hub.get(id); a != nil && a.version != Version {
 		return fail(fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version))
 	}
-	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: c.console(), Several: c.Several, Monitor: c.LastMonitor, Unlock: st.unlockKeys(c, ref.Config)}
+	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: st.console(c), Several: c.Several, Monitor: cmp.Or(c.Own.Size, c.LastMonitor), Unlock: st.unlockKeys(c, ref.Config)}
 	if ref.Config.Firmware == "uefi" {
 		req.NVRAM = *ref.vars(ref.Config.SecureBoot)
 	}
