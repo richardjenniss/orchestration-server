@@ -660,9 +660,9 @@ file is deleted. **Tested backups** on the same page shows each result with a pi
 **Server**, **Maintenance** keeps what people read off and do: fuel level and oil pressure of a generator, filters, batteries. GLPI holds the job, and this server the numbers.
 
 1. Press **Add equipment** and give it a name, a kind and a room. For batteries, enter the strings with their number of batteries.
-2. Add a routine: take one from the library and change it, or build your own form. Each reading has a name, a unit and limits. Choose how often it is due, by date or by running
+2. Open it and press **Add routine**: take one from the library and change it, or build your own form. Each reading has a name, a unit and limits. Choose how often it is due, by date or by running
    hours. With **ticket**, GLPI gets a ticket when it is due, with a link to the form.
-3. Print the labels with QR codes and stick them on. Scanning one with a phone opens the equipment and its forms, which show the last values.
+3. Press **Print labels** and stick the QR codes on. Scanning one with a phone opens the equipment and its forms, which show the last values.
 
 Saving a form solves its ticket. If a value is outside its limits, the ticket stays open and says so, and the next good check solves it. Entries are never deleted. A correction
 needs a reason and keeps the old value. Everything is on the timeline too, and a table can be downloaded or printed.
@@ -675,7 +675,7 @@ be locked meanwhile, and even a closed page sends it once it is opened again wit
 
 **Batteries**: enter conductance (siemens) or resistance (milliohms), voltage and temperature for each battery, or import the file of your tester (CSV). The first readings of a string are its reference.
 You are warned at 80% of it and told to replace at 60%, and both can be changed, as the limits of your batteries' maker come first. A warm battery together with a rising float current is a sign of
-thermal runaway and is reported at once. After **Replace**, a battery starts a new history. A UPS of this server can test its own battery each month with the routine for that.
+thermal runaway and is reported at once. After **Batteries replaced**, a battery starts a new history. A UPS of this server can test its own battery each month with the routine for that.
 
 ## Sensors and who is in a room
 
