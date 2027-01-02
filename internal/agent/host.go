@@ -121,6 +121,17 @@ func (h *Host) Put(ctx context.Context, id, name string, r io.Reader) error {
 	return nil
 }
 
+// Get reads a file as root from a running container. name is an absolute path.
+func (h *Host) Get(ctx context.Context, id, name string, w io.Writer) error {
+	c := h.m.get(id)
+	if c == nil || c.pid() == 0 {
+		return errNotRunning
+	}
+	cmd := c.attach(ctx, nil, "/bin/cat", "--", name)
+	cmd.Stdout = w
+	return cmd.Run()
+}
+
 // Shell opens a terminal as root, see container.shell.
 func (h *Host) Shell(id string) (net.Conn, error) {
 	c := h.m.get(id)

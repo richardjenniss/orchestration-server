@@ -68,7 +68,7 @@ export function edit(s, x, kind, refresh, clients) {
   } else if (x.kind === 'images') {
     rows.push(h('p', { class: 'muted' }, 'All finished root images and all container templates are included, also those you make later. They never change, so each is copied once. Later runs read that copy again and check it. Disks that VMs made from a root image are not in it: back those up with the clients.'));
   } else if (x.kind === 'services') {
-    rows.push(h('p', { class: 'muted' }, 'All services of this server are included, such as the LDAP server and GLPI. Each stops while its disk is copied, usually for a few minutes, and starts again by itself. The backups are not encrypted.'));
+    rows.push(h('p', { class: 'muted' }, 'All services of this server are included, such as the LDAP server, GLPI and the wiki. Each stops while its disk is copied, usually for a few minutes, and starts again by itself. The backups are not encrypted.'));
   } else {
     const pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: x.hasPassword ? 'Unchanged' : '' }), none = x.hasPassword ? check('Save without a password from now on', false) : null;
     rows.push(field('Password of the backup', h('div', {}, pass, none), 'With a password the file is encrypted, and it includes the saved BitLocker keys and the passwords of remote desktops. Without one it leaves them out.'));

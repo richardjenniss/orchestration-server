@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed data
+//go:embed data data/wiki
 var data embed.FS
 
 func file(name string) string {
@@ -59,6 +59,15 @@ var LeftOut = []Exception{
 	{"4.1: ufw", "nftables does the same job directly, because ufw needs kernel modules that it can't load here. Only the ports of the service and SSH are open."},
 	{"5.4.1: Expiry of the saved local login", "It is the way in when LDAP is down, so it must not expire."},
 	{"6.1.2: Log of the kernel", "It belongs to the server."},
+}
+
+// WikiFiles are the files of the wiki's own extension and its settings, for wiki.sh.
+func WikiFiles() Vars {
+	v := Vars{}
+	for k, n := range map[string]string{"EXTENSION": "extension.json", "MESSAGES": "en.json", "DIRECTORY": "Directory.php", "SIGNIN": "SignIn.php", "PAGES": "pages.php", "SETUP": "setup.php", "SYNC": "sync.php", "COPY": "copy.php", "SETTINGS": "settings.php"} {
+		v[k] = file("wiki/" + n)
+	}
+	return v
 }
 
 // GLPISetup is the program that sets up GLPI from the inside.

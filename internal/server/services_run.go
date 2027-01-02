@@ -32,6 +32,7 @@ type containerHost interface {
 	Ready(ctx context.Context, id string) error
 	Script(ctx context.Context, id, script string, line func(string)) error
 	Put(ctx context.Context, id, name string, r io.Reader) error
+	Get(ctx context.Context, id, name string, w io.Writer) error
 	Shell(id string) (net.Conn, error)
 }
 
@@ -404,7 +405,9 @@ func (s *State) wanted(v *Service) map[string]string {
 	case svcLDAP:
 		out["app"] = sum(open(v.App.Password))
 	case svcGLPI:
-		out["app"] = sum(s.fqdn(v), v.App.User, open(v.App.Password), open(v.GLPI.Password), open(v.GLPI.Token), v.GLPI.Rights, c.IP(), conn)
+		out["app"] = sum(s.fqdn(v), v.App.User, open(v.App.Password), open(v.GLPI.Password), open(v.GLPI.Token), v.GLPI.Rights, c.IP(), conn, s.wikiURL())
+	case svcWiki:
+		out["app"] = sum(s.wikiConfig(v), open(v.App.Password), s.wikiLinks(v), s.glpiURL())
 	}
 	return out
 }
@@ -467,6 +470,9 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		if err == nil && v.Kind == svcGLPI {
 			err = s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": "", "PROXY": ""}, "glpi")
 		}
+		if err == nil && v.Kind == svcWiki {
+			err = s.installProgram(ctx, st, v, nil)
+		}
 	case "zone":
 		err = s.inService(ctx, v, svc.Vars{"ZONE": st.zone().String()}, "zone")
 	case "access":
@@ -497,6 +503,14 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		if v.Kind == svcLDAP {
 			if pw := open(v.App.Password); err == nil {
 				err = s.inService(ctx, v, svc.Vars{"ADMIN_PASSWORD": pw}, "ldap-password")
+			}
+			break
+		}
+		if v.Kind == svcWiki {
+			if in, e := st.wikiSetup(v); e != nil {
+				err = e
+			} else {
+				err = s.inService(ctx, v, in, "wiki-setup")
 			}
 			break
 		}
@@ -584,7 +598,7 @@ func (s *State) glpiSetup(v *Service) ([]byte, error) {
 		"first": v.State == svcDeploying, "url": "https://" + s.fqdn(v),
 		"admin": m{"user": v.App.User, "password": open(v.App.Password)},
 		"api":   m{"user": apiUser, "password": open(v.GLPI.Password), "token": open(v.GLPI.Token), "address": s.Settings.IP()},
-		"ldap":  nil,
+		"ldap":  nil, "wiki": s.wikiURL(),
 	}
 	if l := s.ldap(); l != nil {
 		d, derr := s.directory()
@@ -593,7 +607,7 @@ func (s *State) glpiSetup(v *Service) ([]byte, error) {
 		}
 		rights := v.GLPI.Rights
 		if len(rights) == 0 {
-			rights = defaultRights
+			rights = glpiRights
 		}
 		in["ldap"] = m{"host": s.fqdn(l), "base": l.LDAP.Base, "user": d.Service(v.Kind), "password": open(v.Bind), "rights": rights}
 	}

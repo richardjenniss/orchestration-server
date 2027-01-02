@@ -46,6 +46,7 @@ type serviceView struct {
 	Updated  time.Time    `json:"updated,omitzero"`
 	Base     string       `json:"base,omitempty"`
 	Rights   []groupRight `json:"rights,omitempty"`
+	Wiki     *wikiService `json:"wiki,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	CertEnds time.Time    `json:"certEnds,omitzero"`
@@ -68,15 +69,15 @@ type servicesView struct {
 	MemoryMB uint64                    `json:"memoryMb"` // of the server
 	FreeMB   uint64                    `json:"freeMb"`
 	LeftOut  []svc.Exception           `json:"leftOut"`
-	Profiles []string                  `json:"profiles"`
-	Rights   []groupRight              `json:"rights"`
+	Profiles map[string][]string       `json:"profiles"` // by kind
+	Rights   map[string][]groupRight   `json:"rights"`
 }
 
 func (s *Server) servicesView() servicesView {
 	st := s.store.Get()
 	mi := memInfo()
 	out := servicesView{Services: []serviceView{}, SignIn: st.LDAPSignIn, GLPI: st.GLPI != nil, Address: st.freeAddress(), Hosts: map[string]string{}, Sizes: map[string]map[string]int{},
-		MemoryMB: mi["MemTotal"] >> 20, FreeMB: mi["MemAvailable"] >> 20, LeftOut: svc.LeftOut, Profiles: glpiProfiles, Rights: defaultRights}
+		MemoryMB: mi["MemTotal"] >> 20, FreeMB: mi["MemAvailable"] >> 20, LeftOut: svc.LeftOut, Profiles: map[string][]string{}, Rights: map[string][]groupRight{}}
 	if err := agent.CanRun(); err != nil && !s.cfg.Dev {
 		out.Problem = err.Error()
 	}
@@ -85,6 +86,9 @@ func (s *Server) servicesView() servicesView {
 	}
 	for k, x := range serviceKinds {
 		out.Hosts[k], out.Sizes[k] = x.Host, map[string]int{"cores": x.Cores, "memoryMb": x.MemoryMB, "diskGb": x.DiskGB}
+		if x.LDAP {
+			out.Profiles[k], out.Rights[k] = x.Profiles, x.Rights
+		}
 	}
 	var status []proto.CTStatus
 	if h, err := s.svc.containers(); err == nil {
@@ -99,9 +103,10 @@ func (s *Server) servicesView() servicesView {
 		if v.LDAP != nil {
 			x.Base = v.LDAP.Base
 		}
-		if v.GLPI != nil {
-			x.Rights = v.GLPI.Rights
+		if r := v.rights(); r != nil {
+			x.Rights = *r
 		}
+		x.Wiki = v.Wiki
 		for _, c := range status {
 			if c.ID == v.ID {
 				x.Status = &c
@@ -129,7 +134,9 @@ func newService(kind string) *Service {
 	case svcLDAP:
 		v.LDAP = &ldapService{}
 	case svcGLPI:
-		v.GLPI = &glpiService{Rights: slices.Clone(defaultRights)}
+		v.GLPI = &glpiService{Rights: slices.Clone(k.Rights)}
+	case svcWiki:
+		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	}
 	return v
 }
@@ -219,6 +226,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Password                     string // of the program's local login. Empty: a random one
 			Archive                      *fileRef
 			Rights                       []groupRight
+			Wiki                         *wikiService
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -234,8 +242,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if in.Password != "" {
 			err = svc.CheckPassword(in.Password)
 		}
-		if err == nil && len(in.Rights) > 0 && v.GLPI != nil {
-			v.GLPI.Rights, err = in.Rights, checkRights(in.Rights)
+		if err == nil && len(in.Rights) > 0 && v.rights() != nil {
+			*v.rights(), err = in.Rights, checkRights(v.Kind, in.Rights)
+		}
+		if err == nil && in.Wiki != nil && v.Wiki != nil {
+			v.Wiki.Title, v.Wiki.Open = in.Wiki.Title, in.Wiki.Open
+			err = v.Wiki.check()
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -294,6 +306,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Host, Address   string
 			Cores, MemoryMB int
 			Rights          []groupRight
+			Wiki            *wikiService
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -313,7 +326,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				return errors.New("wait until the deployment is over")
 			}
 			in.Host = strings.ToLower(strings.TrimSpace(in.Host))
-			if err := errors.Join(st.checkHost(v, in.Host), checkRights(in.Rights)); err != nil {
+			if err := errors.Join(st.checkHost(v, in.Host), checkRights(v.Kind, in.Rights)); err != nil {
 				return err
 			}
 			a, err := st.serviceAddress(v, in.Address)
@@ -324,8 +337,14 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				return errors.New("its own certificate is for the name it has now. Remove the certificate first")
 			}
 			v.Host, v.Address, v.Cores, v.MemoryMB = in.Host, a, in.Cores, in.MemoryMB
-			if v.GLPI != nil {
-				v.GLPI.Rights = in.Rights
+			if r := v.rights(); r != nil {
+				*r = in.Rights
+			}
+			if v.Wiki != nil && in.Wiki != nil {
+				v.Wiki.Title, v.Wiki.Open = in.Wiki.Title, in.Wiki.Open
+				if err := v.Wiki.check(); err != nil {
+					return err
+				}
 			}
 			if err := v.checkSize(); err != nil {
 				return err
@@ -420,6 +439,8 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				_, err := s.backupService(ctx, v.ID, in.Storage, nil)
 				return err
 			})
+		case "copy":
+			task, err = s.copyWiki(r.Context(), v)
 		default:
 			http.NotFound(w, r)
 			return
@@ -528,6 +549,11 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "application/x-x509-ca-cert")
 		w.Header().Set("Content-Disposition", `attachment; filename="orchestration-services-ca.crt"`)
 		w.Write([]byte(c.Cert))
+	})
+	mux.HandleFunc("GET /api/services/{id}/copy", func(w http.ResponseWriter, r *http.Request) {
+		if v := find(w, r); v != nil {
+			s.sendWikiCopy(w, r, v)
+		}
 	})
 	mux.HandleFunc("GET /api/services/{id}/terminal", func(w http.ResponseWriter, r *http.Request) {
 		v := find(w, r)

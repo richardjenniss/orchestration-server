@@ -65,6 +65,7 @@ const (
 	doRestart   = "Restart the container as a test"
 	doPerson    = "Add your account and test the sign-in"
 	doTry       = "Test GLPI and fill in the GLPI page"
+	doTryWiki   = "Test the sign-in and write a test page"
 )
 
 func partStep(key string) string {
@@ -87,15 +88,11 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 		if v.Kind != svcLDAP && st.ldap() != nil {
 			steps = append(steps, partStep("ldap"))
 		}
-		if v.Kind == svcGLPI {
+		if v.Kind != svcLDAP {
 			steps = append(steps, partStep("app"))
 		}
 		steps = append(steps, doSeal, doRestart)
-		if v.Kind == svcLDAP {
-			steps = append(steps, doPerson)
-		} else {
-			steps = append(steps, doTry)
-		}
+		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki}[v.Kind])
 		t.plan(steps...)
 		err := s.deploySteps(ctx, id)
 		if err != nil {
@@ -206,7 +203,7 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if v.Kind == svcGLPI {
+	if v.Kind != svcLDAP {
 		if err := part("zone"); err != nil { // for PHP, which was not there before
 			return err
 		}
@@ -230,8 +227,11 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 	}); err != nil {
 		return err
 	}
-	if v.Kind == svcLDAP {
+	switch v.Kind {
+	case svcLDAP:
 		return do(doPerson, func(ctx context.Context, t *work) error { return s.addFirst(id) })
+	case svcWiki:
+		return do(doTryWiki, func(ctx context.Context, t *work) error { return s.tryWiki(ctx, id) })
 	}
 	return do(doTry, func(ctx context.Context, t *work) error { return s.fillGLPI(ctx, id, true) })
 }
@@ -473,6 +473,10 @@ func (s *Server) installProgram(ctx context.Context, st *State, v *Service, arch
 			return err
 		}
 		return s.applyPart(ctx, v.ID, "app")
+	case svcWiki:
+		vars := svc.WikiFiles()
+		vars["NAME"], vars["PROXY"] = st.fqdn(v), s.proxyURL(st)
+		return s.inService(ctx, v, vars, "wiki")
 	case svcGLPI:
 		at := ""
 		if archive != nil {
@@ -546,6 +550,9 @@ func (s *Server) ping(ctx context.Context, id string) error {
 			return err
 		}
 		return d.Ping()
+	}
+	if v.Kind == svcWiki {
+		return st.pingWiki(ctx, v)
 	}
 	l, err := st.glpiLogin(v)
 	if err != nil {
@@ -696,7 +703,20 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 			}
 		}
 		if err := do("Install the updates of Debian", func(ctx context.Context, t *work) error {
-			return s.inService(ctx, v, svc.Vars{"PROXY": s.proxyURL(st)}, "update", "seal")
+			return s.inService(ctx, v, svc.Vars{"PROXY": s.proxyURL(st)}, "update")
+		}); err != nil {
+			return err
+		}
+		if v.Kind == svcWiki { // MediaWiki is one of these packages, and its database may have to follow
+			if err := do(doProgram, func(ctx context.Context, t *work) error { return s.installProgram(ctx, st, v, nil) }); err != nil {
+				return err
+			}
+			if err := s.applyPart(ctx, id, "app"); err != nil {
+				return err
+			}
+		}
+		if err := do(doSeal, func(ctx context.Context, t *work) error {
+			return s.inService(ctx, v, svc.Vars{"PROXY": s.proxyURL(st)}, "seal")
 		}); err != nil {
 			return err
 		}

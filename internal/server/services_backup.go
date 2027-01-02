@@ -46,6 +46,7 @@ type serviceCopy struct {
 	App      string       `json:"app"` // user of the program's local login
 	Base     string       `json:"base,omitempty"`
 	Rights   []groupRight `json:"rights,omitempty"`
+	Wiki     *wikiService `json:"wiki,omitempty"`
 	Template Template     `json:"template"`
 	Debian   string       `json:"debian"` // file with the copy of the template
 	Made     time.Time    `json:"made"`
@@ -69,7 +70,7 @@ type serviceBackupView struct {
 
 func (c *serviceCopy) check() error {
 	v := &Service{ID: c.Service, Kind: c.Kind, Host: c.Host, Address: c.Address, MAC: "52:54:00:00:00:01", Cores: c.Cores, MemoryMB: c.MemoryMB, DiskGB: c.DiskGB, File: "x", Template: c.Template.ID,
-		Linux: sealedLogin{User: svc.LocalUser}, LDAP: &ldapService{Base: c.Base}, GLPI: &glpiService{Rights: c.Rights}}
+		Linux: sealedLogin{User: svc.LocalUser}, LDAP: &ldapService{Base: c.Base}, GLPI: &glpiService{Rights: c.Rights}, Wiki: c.Wiki}
 	if c.Format != serviceFormat || c.Made.IsZero() || checkFilePath(c.Debian) != nil || checkFilePath(c.Template.File) != nil {
 		return errors.New("the description of this backup is damaged")
 	}
@@ -212,8 +213,13 @@ func (s *Server) backupService(ctx context.Context, id, storage string, x *Sched
 	if v.LDAP != nil {
 		c.Base = v.LDAP.Base
 	}
-	if v.GLPI != nil {
-		c.Rights = v.GLPI.Rights
+	if r := v.rights(); r != nil {
+		c.Rights = *r
+	}
+	if v.Wiki != nil {
+		w := *v.Wiki
+		w.Copied = time.Time{}
+		c.Wiki = &w
 	}
 	if x != nil {
 		c.Schedule = x.ID
@@ -314,8 +320,11 @@ func (s *Server) restoreService(from context.Context, in serviceRestore) (id, ta
 		if v.LDAP != nil {
 			v.LDAP.Base = c.Base
 		}
-		if v.GLPI != nil && len(c.Rights) > 0 {
-			v.GLPI.Rights = c.Rights
+		if v.Wiki != nil && c.Wiki != nil {
+			v.Wiki = c.Wiki
+		}
+		if r := v.rights(); r != nil && len(c.Rights) > 0 {
+			*r = c.Rights
 		}
 		if err := s.addService(v, cmp.Or(in.Host, c.Host), cmp.Or(in.Address, c.Address)); err != nil {
 			return "", "", err
@@ -400,6 +409,9 @@ func (s *Server) restoreSteps(ctx context.Context, id string, in serviceRestore,
 		v.Applied, v.Template, v.DiskGB, v.Version, v.On = nil, c.Template.ID, max(v.DiskGB, c.DiskGB), c.Version, true
 		if v.LDAP != nil {
 			v.LDAP.Base = c.Base
+		}
+		if v.Wiki != nil {
+			v.Wiki.Copied = time.Time{}
 		}
 		return nil
 	}); err != nil {
