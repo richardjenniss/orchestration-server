@@ -332,16 +332,34 @@ func (s *Server) readable(c *Client) (*agentConn, error) {
 // readVMDisks looks for Windows on the disks of a VM that is off. Nothing can
 // start it meanwhile.
 func (s *Server) readVMDisks(c *Client, r *vmRef, keys []string) (*proto.Record, error) {
+	var rec *proto.Record
+	err := s.withVMOff(c, r, "", func(a *agentConn, cfg *proto.VMConfig, src map[string]*proto.DiskSource) (err error) {
+		if len(cfg.Disks) == 0 {
+			rec = &proto.Record{DrivesRead: true, Notes: []string{"The VM has no disk with data on it yet."}}
+			return nil
+		}
+		rec, err = askRecord(s.ctx, a, proto.CmdVMRecord, proto.ReadVMRecord{VM: r.ID, Disks: cfg.Disks, Sources: src, Keys: keys})
+		return err
+	})
+	if err == nil && len(rec.Windows) == 0 && len(rec.Notes) == 0 && !slices.ContainsFunc(rec.Volumes, func(v proto.WinVolume) bool { return v.Locked }) {
+		rec.Notes = append(rec.Notes, "No Windows was found on the disks of the VM. If it has Linux, install our agent in it and read it while it runs.")
+	}
+	return rec, err
+}
+
+// withVMOff opens the disks of a VM that is off for reading, or only one of them.
+// Disks that don't exist yet are left out. Nothing can start the VM meanwhile.
+func (s *Server) withVMOff(c *Client, r *vmRef, only string, f func(a *agentConn, cfg *proto.VMConfig, src map[string]*proto.DiskSource) error) error {
 	a, err := s.readable(c)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.takeStart(s.ctx, c); err != nil {
-		return nil, err
+		return err
 	}
 	defer s.setStarting(c.ID, false)
 	if a.runs(r.ID) != nil {
-		return nil, errors.New("the VM was just started. Read it again")
+		return errors.New("the VM was just started. Read it again")
 	}
 	st := s.store.Get()
 	cfg := *r.Config
@@ -351,27 +369,23 @@ func (s *Server) readVMDisks(c *Client, r *vmRef, keys []string) (*proto.Record,
 			k := st.copyOf(c.ID, r.ID, d.ID)
 			return k == nil || k.State != imageReady
 		}
-		return d.CDROM || d.Kind == "" || !c.hasDisk(&d)
+		return only != "" && d.ID != only || d.CDROM || d.Kind == "" || !c.hasDisk(&d)
 	})
 	if len(cfg.Disks) == 0 {
-		return &proto.Record{DrivesRead: true, Notes: []string{"The VM has no disk with data on it yet."}}, nil
+		return f(a, &cfg, nil)
 	}
 	if err := c.drivesFree(a.running(), r.ID, &cfg); err != nil {
-		return nil, err
+		return err
 	}
 	defer s.releaseUses(c.ID, cfg.UUID)
 	src, err := s.openDisks(c.ID, r.ID, &cfg)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, x := range src {
 		x.ReadOnly, x.Create, x.Prepare = true, 0, nil
 	}
-	rec, err := askRecord(s.ctx, a, proto.CmdVMRecord, proto.ReadVMRecord{VM: r.ID, Disks: cfg.Disks, Sources: src, Keys: keys})
-	if err == nil && len(rec.Windows) == 0 && len(rec.Notes) == 0 && !slices.ContainsFunc(rec.Volumes, func(v proto.WinVolume) bool { return v.Locked }) {
-		rec.Notes = append(rec.Notes, "No Windows was found on the disks of the VM. If it has Linux, install our agent in it and read it while it runs.")
-	}
-	return rec, err
+	return f(a, &cfg, src)
 }
 
 // readCT reads the Linux in a container, whether it runs or not.

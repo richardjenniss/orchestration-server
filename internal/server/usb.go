@@ -65,11 +65,13 @@ type usbManager struct {
 	// given are the client's own devices that its running VM got from here. When
 	// somebody takes one back in the console, it stays out until the VM's next start.
 	given  map[int]map[string]usbGiven
-	giving map[string]bool // containers that get their list of devices now
+	giving map[string]bool             // containers that get their list of devices now
+	temp   map[usbOwner][]proto.USBRef // only until the VM or container stops
+	first  map[usbPort]usbTurn         // who was chosen when several want the same device
 }
 
 func newUSBManager() *usbManager {
-	return &usbManager{kick: make(chan struct{}, 1), links: map[usbPort]*usbLink{}, tries: map[string]*usbTry{}, given: map[int]map[string]usbGiven{}, giving: map[string]bool{}}
+	return &usbManager{kick: make(chan struct{}, 1), links: map[usbPort]*usbLink{}, tries: map[string]*usbTry{}, given: map[int]map[string]usbGiven{}, giving: map[string]bool{}, temp: map[usbOwner][]proto.USBRef{}, first: map[usbPort]usbTurn{}}
 }
 
 func (u *usbManager) look() {
@@ -109,7 +111,7 @@ func validateUSB(l []proto.USBRef) error {
 }
 
 func (s *State) machineName(id int) string {
-	if id == 0 {
+	if id == 0 || id == hostID {
 		return "the server"
 	}
 	if c := s.client(id); c != nil {
@@ -120,6 +122,9 @@ func (s *State) machineName(id int) string {
 
 // usbUser names a VM or container of a client that has a device, for a message.
 func (s *State) usbUser(client int, vm string) string {
+	if vm == ownUser {
+		return s.machineName(client)
+	}
 	if isCTOwner(vm) {
 		name := "a container"
 		if x := s.client(client).container(strings.TrimPrefix(vm, choiceCT)); x != nil {
@@ -215,7 +220,7 @@ func (s *Server) syncUSB() {
 	}
 	inCT, forCT := map[ctKey][]proto.USBPort{}, map[ctKey][]proto.USBPort{} // what a container has, and should have
 	runs := map[int][]string{}                                              // the VMs
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		a := s.hub.get(c.ID)
 		if a == nil || a.mode != proto.ModeHypervisor {
 			continue
@@ -245,6 +250,10 @@ func (s *Server) syncUSB() {
 				refs[ctOwner(x.ID)] = r.Config.USB
 			}
 		}
+		if !c.Deploy.active() {
+			refs[ownUser] = c.USB
+		}
+		u.addTemp(c.ID, a, refs)
 		if a.version != Version {
 			clear(refs)
 		}
@@ -273,6 +282,7 @@ func (s *Server) syncUSB() {
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.chosenFirst(wants, now)
 	// What has to end: nobody wants it any more, or one of the machines is gone.
 	for _, l := range u.links {
 		if !slices.ContainsFunc(wants, func(w usbWant) bool {
@@ -467,7 +477,9 @@ func (u *usbManager) failed(key string, err error) {
 func (s *Server) runUSBLink(ctx context.Context, l *usbLink, key string) {
 	name := l.ref.Name + " of " + s.store.Get().machineName(l.at.From)
 	to := "the VM"
-	if isCTOwner(l.vm) {
+	if l.vm == ownUser {
+		to = s.store.Get().machineName(l.client)
+	} else if isCTOwner(l.vm) {
 		to = "the container " + s.store.Get().client(l.client).usbUserName(l.vm)
 	}
 	s.usb.mu.Lock()
@@ -533,10 +545,15 @@ func (s *Server) usbConnect(ctx context.Context, l *usbLink, connected func()) e
 		}
 	}
 	defer dev.Close()
+	if l.client == hostID {
+		return s.useOnServer(ctx, l, info, dev, connected)
+	}
 	vm, answer, err := s.openTunnel(tctx, l.b, proto.CmdUSBUse, func(t string) any {
 		use := proto.USBUse{Link: l.id, Tunnel: t, Info: info}
 		if isCTOwner(l.vm) {
 			use.CT = strings.TrimPrefix(l.vm, choiceCT)
+		} else if l.vm == ownUser {
+			use.Own = true
 		} else {
 			use.VM = l.vm
 		}
@@ -675,13 +692,17 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		add := func(vm string, l []proto.USBRef) {
-			for _, ref := range l {
+			for _, ref := range slices.Concat(l, u.temp[usbOwner{c.ID, vm}]) {
 				if t := u.tries[usbTryKey(c.ID, vm, ref)]; t != nil && t.text != "" {
 					notes = append(notes, usbNote{c.ID, vm, ref, t.text, t.bad})
 				}
 			}
+		}
+		add(ownUser, c.USB)
+		if c.ID == hostID {
+			continue
 		}
 		for _, r := range c.vms() {
 			add(r.ID, r.Config.USB)

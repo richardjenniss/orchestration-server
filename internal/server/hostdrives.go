@@ -30,6 +30,7 @@ var hostPatterns = map[string]bool{
 	"POST /api/clients/{id}/test": true, "POST /api/clients/{id}/scan": true,
 	"POST /api/clients/{id}/backup": true, "GET /api/clients/{id}/backups": true, "POST /api/clients/{id}/restore": true,
 	"POST /api/clients/{id}/shares": true, "DELETE /api/clients/{id}/shares/{share}": true,
+	"GET /api/clients/{id}/usage": true, "POST /api/clients/{id}/folders": true,
 	"PUT /api/clients/{id}/bitlocker": true, "POST /api/clients/{id}/cancel": true,
 }
 
@@ -429,7 +430,7 @@ func (s *Server) hostClientView(st *State) clientView {
 		h = newHost()
 	}
 	v := clientView{ID: hostID, Name: "This server", Test: h.Test, Backup: h.Backup, Restore: h.Restore, Scan: h.Scan, BackupPlan: h.BackupPlan, InventoryAt: h.InventoryAt,
-		Inventory: h.Inventory, BackupTargets: s.backupTargets(st, h), BitLockerKeys: st.bitLockerKeys(h), VMDisks: []vmDiskView{}, VMs: []vmView{}, Containers: []ctView{}, Uses: []DiskUse{}, IP: st.Settings.IP(), Shares: h.shareViews(), Backups: h.Backups}
+		Inventory: h.Inventory, BackupTargets: s.backupTargets(st, h), BitLockerKeys: st.bitLockerKeys(h), VMDisks: []vmDiskView{}, VMs: []vmView{}, Containers: []ctView{}, Uses: []DiskUse{}, IP: st.Settings.IP(), USB: h.USB, Shares: h.shareViews(), Backups: h.Backups}
 	if a := s.hub.get(hostID); a != nil {
 		v.Online, v.Mode = true, a.mode
 		a.mu.Lock()

@@ -100,6 +100,24 @@ number -1 (`hostdrives.go`, `internal/agent/owndrives.go`). It has no connection
 - While such a drive is backed up, its storage is unmounted (`storage.pause`), which is refused while something uses it.
 - Formatting is refused while a drive is shared or a job uses it.
 
+## What is on a drive
+
+The **Used** column and the **Partitions** window only look (`internal/agent/layout.go`, `internal/server/usage.go`). Nothing there
+changes a drive.
+
+- The order of the partitions and the gaps between them come from `lsblk`. Gaps under 2 MB are left out.
+- A mounted file system says how full it is. All others are read from their own tables (`internal/fsusage`) without mounting them:
+  ext2 to ext4, NTFS, FAT, exFAT, XFS and Btrfs. So nothing is written, and no journal is replayed.
+- A BitLocker partition is opened read-only with its saved key. Without one the window says so.
+- While a VM uses a drive, the numbers are what it has written so far. A VM's virtual drive is read through QEMU while the VM
+  runs (an NBD export, read only), and through `qemu-nbd` while it's off.
+- While a PC runs its own system, its agent tells how full the partitions are. They are matched to the last known layout.
+- LVM volumes are shown on the server, which makes them for VMs. Thin volumes show what was really written.
+- The server keeps an answer for five minutes, and one reading a day for 400 days in `usage.json`. From that comes how much
+  a partition grew since a month ago.
+- **Biggest folders** mounts the partition read-only and adds up every file, three folders deep. It ends after nine minutes
+  and then says that the numbers are too low.
+
 ## Hardware changes
 
 The agent listens to the kernel's device events and sends a new inventory a moment after something was plugged
@@ -277,6 +295,11 @@ without a device that is missing, and gets it when it appears. The VM that asks 
 After a refusal the server waits 20 seconds before the next try. A client's own device that somebody takes back in the
 console stays out until the VM's next start.
 
+**Connect shared USB** (`usbconnect.go`, `web/static/usbconnect.js`) is the same window in the console and on the Hardware pages. It
+adds a device to the settings, or only to a list in memory that is dropped when the VM or container stops. Taking over first
+removes the device from whoever has it, settings included, and for a minute the one who was chosen comes before the others
+who wait. A device that belongs to a profile is taken away only in the profile.
+
 ### From another machine
 
 This uses USB/IP of the Linux kernel, without its tools. The agent binds the device to `usbip-host` on one client and
@@ -285,6 +308,11 @@ end through a tunnel that it opened to the server, which joins both. So no clien
 between each client and the server, and only machines with a client key take part. A device on the server itself skips
 the first tunnel. On the client with the VM the device then looks like a local one, and QEMU takes it with `usb-host`.
 Drives, adapters and devices that arrive this way are left out of that client's hardware list.
+
+A drive can also go to a machine's own Linux, a client's or the server's (`Client.USB`, `internal/agent/usbdrive.go`). It is then listed
+with that machine's drives, marked as borrowed, so that backups, shares, VMs and the server's storages can have it. It can't be lent on, and nothing
+is installed on it. It connects again after a restart. Disconnecting is refused while something there uses it. If the
+network breaks, that is like pulling the drive out while it is in use.
 
 When a tunnel ends, the lending client binds the device to its usual driver again. `usbip-host` gives up a device that
 is pulled out, and takes it again when it returns to the same port, so the agent watches the port and releases it.

@@ -3,6 +3,7 @@ import { h, api, toast, sentence, bytes, button, panel, field, text, number, sel
 import { runningVM } from './client.js';
 import { pickFile, uploadButton } from './storage.js';
 import { cloneFields, readyImages } from './images.js';
+import { openPartitions } from './partitions.js';
 
 const GB = 2 ** 30, MB = 2 ** 20;
 const diskTypes = ['.qcow2', '.vhdx', '.raw', '.img'];
@@ -151,6 +152,7 @@ export function diskEditor(c, state, mark, refresh, vm) {
     h('div', { class: 'what' }, h('div', {}, diskText(state(), c, d)), h('div', { class: 'muted' }, [diskKind(d), d.format && d.format.toUpperCase(), d.bytes && `${bytes(d.bytes)}, made at the first start`, d.computer && `computer name ${d.computer}`].filter(Boolean).join(', '))),
     d.cdrom ? [button(d.kind ? 'Change disc' : 'Insert disc', async () => { const x = await discDialog(state(), c, 'Insert a disc'); if (x) setDisc(d, x); }), d.kind ? button('Eject', () => setDisc(d, {})) : null]
       : vm.fixed ? null : select(d.bus, [['sata', 'SATA'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Connected as', onchange: e => { d.bus = e.target.value; mark(); } }),
+    saved(d) && !d.cdrom ? button('Partitions', () => openPartitions(c, d.kind === 'drive' ? d.path : `vm:${vm.id ? vm.id + '/' : ''}${d.id}`, `Partitions of ${diskText(state(), c, d)}`), '', { title: 'What is on it, and how full it is' }) : null,
     vm.fixed ? null : [button('Up', () => change(() => disks.splice(i - 1, 0, ...disks.splice(i, 1))), '', { disabled: i === 0, 'aria-label': 'Start from this earlier' }),
     button('Down', () => change(() => disks.splice(i + 1, 0, ...disks.splice(i, 1))), '', { disabled: i === disks.length - 1, 'aria-label': 'Start from this later' }),
     button('Remove', () => change(() => disks.splice(i, 1)), 'danger')])) : [h('p', { class: 'muted' }, 'The VM has no drives.')]));
@@ -159,7 +161,7 @@ export function diskEditor(c, state, mark, refresh, vm) {
     const d = modal('Add hardware', [h('div', { class: 'picks' },
       button('Hard disk', async () => { d.close(); const x = await addDrive(state(), c, [...disks, ...(c?.vms || []).flatMap(v => v.config.disks.filter(x => x.kind !== 'drive'))], fileName); if (x) change(() => disks.push(x)); }, '', { title: 'A drive, a file or block storage' }),
       button('CD/DVD drive', async () => { d.close(); const x = await discDialog(state(), c, 'Insert a disc into the new drive'); change(() => disks.push({ cdrom: true, ...x })); }),
-      vm.usb ? button('USB device', () => { d.close(); vm.usb.add(); }, '', { title: 'Plugged into this client, another client or the server' }) : null),
+      vm.usb ? button('Connect shared USB', () => { d.close(); vm.usb.add(); }, '', { title: 'Plugged into this client, another client or the server' }) : null),
     h('div', { class: 'actions' }, button('Cancel', () => d.close()))]);
   });
   return {

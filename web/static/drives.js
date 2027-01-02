@@ -3,6 +3,7 @@
 import { h, api, toast, sentence, bytes, duration, when, button, panel, table, meter, field, text, select, check, form, modal, confirmBox } from './ui.js';
 import { jobOf, runsOn, hasDrive, runningVM, nameOfVM, testPanel, cancelButton, lost, result } from './client.js';
 import { driveType, partitionText } from './machine.js';
+import { usageOf, usageCell, openPartitions } from './partitions.js';
 import { winOnly } from './winagent.js';
 import { jobPanel, saveForm, restoreForm, vmDrives, driveLabel } from './backup.js';
 import { bitLockerButton, keysMissing, missingNote } from './bitlocker.js';
@@ -52,19 +53,21 @@ function sharable(s, c, d) {
 // drive, as the page that shows it knows.
 export function drivesPanel(s, c, latest, refresh, used) {
   const act = (d, f) => () => { const [s2, c2] = latest(), x = c2.inventory?.disks.find(y => y.path === d.path); if (x) f(s2, c2, x, refresh); };
+  const usage = usageOf(c.id, c.inventory.disks, refresh).drives;
   const rows = c.inventory.disks.flatMap(d => {
     const why = whyNot(s, c, d), shares = c.shares.filter(x => x.drive === d.path), last = c.backups?.[d.path], key = k => `dr-${k}-${d.name}`;
     const b = (id, label, f, cls = '') => button(label, act(d, f), cls, { disabled: !!why[id], title: why[id] ? sentence(why[id][0]) : null, 'data-k': key(id) });
     const reasons = [...new Map(Object.values(why).map(x => [x[0], x])).values()], off = !isHost(c) && d.bootDrive;
     return [h('tr', { class: 'drive' }, h('td', {}, h('strong', {}, d.name)), h('td', {}, d.model || 'Unknown', d.serial ? h('div', { class: 'mono muted' }, d.serial) : null), h('td', {}, driveType(d)), h('td', { class: 'num' }, bytes(d.sizeBytes)),
-      h('td', {}, partitionText(d)), h('td', {}, used(d), shares.map(x => h('div', {}, 'Shared: ', x.what === 'files' ? x.name : viaName[x.via])))),
-    off ? null : h('tr', { class: 'driveacts' }, h('td', {}), h('td', { colspan: 5 }, h('div', { class: 'actions tight', style: 'flex-wrap:wrap;justify-content:flex-start' },
-      b('backup', 'Back up', openBackup), b('restore', 'Restore', openRestore), b('scan', 'Virus scan', openScan), b('test', 'Test', openTest), b('share', 'Share', openShare),
+      h('td', {}, usageCell(d, usage[d.path])), h('td', {}, partitionText(d)), h('td', {}, used(d), shares.map(x => h('div', {}, 'Shared: ', x.what === 'files' ? x.name : viaName[x.via])))),
+    h('tr', { class: 'driveacts' }, h('td', {}), h('td', { colspan: 6 }, h('div', { class: 'actions tight', style: 'flex-wrap:wrap;justify-content:flex-start' },
+      button('Partitions', act(d, (s2, c2, x) => openPartitions(c2, x.path, `Partitions of ${driveLabel(x)}`)), '', { 'data-k': key('parts') }),
+      off ? null : [b('backup', 'Back up', openBackup), b('restore', 'Restore', openRestore), b('scan', 'Virus scan', openScan), b('test', 'Test', openTest), b('share', 'Share', openShare),
       bitLockerButton(c, d, () => latest()[1], refresh),
-      h('span', { class: 'muted' }, last ? `Last backup ${when(last.at)} on ${last.target}` : 'No backup yet')),
-    reasons.length ? h('div', { class: 'hint' }, 'Greyed out: ', reasons.map((x, i) => [i ? ', ' : '', x[1] ? h('a', { href: x[1] }, x[0]) : x[0]])) : null))].filter(Boolean);
+      h('span', { class: 'muted' }, last ? `Last backup ${when(last.at)} on ${last.target}` : 'No backup yet')]),
+    reasons.length && !off ? h('div', { class: 'hint' }, 'Greyed out: ', reasons.map((x, i) => [i ? ', ' : '', x[1] ? h('a', { href: x[1] }, x[0]) : x[0]])) : null))];
   });
-  return [panel('Drives', table(['Name', 'Model and serial number', 'Type', '#Size', 'Partitions', 'Used by'], rows, 'No drives found.')), sharesPanel(s, c, latest, refresh)];
+  return [panel('Drives', table(['Name', 'Model and serial number', 'Type', '#Size', 'Used', 'Partitions', 'Used by'], rows, 'No drives found.')), sharesPanel(s, c, latest, refresh)];
 }
 
 // jobsPanel shows what runs on the drives now and how the last of each ended.

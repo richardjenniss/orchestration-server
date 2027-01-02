@@ -367,3 +367,15 @@ optgroup { font-style: normal; }
 .link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-align: left; font: inherit; } .link.folder::before { content: ""; display: inline-block; width: 13px; height: 10px; margin-right: 7px; border-radius: 1px 3px 2px 2px; background: currentColor; opacity: .6; }
 ol li { margin: 8px 0; }
 .conbar[hidden] { display: none; } .condrawer .inner > .muted { white-space: nowrap; font-size: 13px; }
+
+/* How full a drive is. */
+.fill { height: 8px; border-radius: 4px; background: var(--line-soft); overflow: hidden; margin: 4px 0 3px; min-width: 110px; }
+.fill > div { height: 100%; background: var(--s1); border-radius: 0 4px 4px 0; } .fill > .warn, .parts .used.warn { background: var(--warn); } .fill > .bad, .parts .used.bad { background: var(--bad); }
+.usage { min-width: 130px; } .usage .num, .partwin td .num { white-space: nowrap; font-size: 13px; }
+.level { font-size: 13px; } .level.warn { color: var(--warn); } .level.bad { color: var(--bad); }
+.parts { display: flex; gap: 2px; height: 52px; margin: 2px 0 14px; }
+.part { position: relative; min-width: 5px; background: var(--line-soft); border-radius: 4px; overflow: hidden; } .part.free { background: none; border: 1px dashed var(--line); }
+.part.on { outline: 2px solid var(--accent); } .partwin tr.on > td { background: var(--hover); }
+.parts .used { position: absolute; inset: auto auto 0 0; height: 12px; background: var(--s1); }
+.part span { position: absolute; inset: 9px 4px auto 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: clip; } .part.free span { color: var(--muted); }
+.partwin tr.sub > td:nth-child(2) { padding-left: 28px; }

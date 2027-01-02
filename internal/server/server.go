@@ -113,6 +113,7 @@ type Server struct {
 	online     reachState
 
 	usb      *usbManager
+	usage    usageManager
 	printers printerManager
 	poolMu   sync.Mutex
 	pools    map[string]poolLive
@@ -174,6 +175,7 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.svc = newServiceHub()
+	s.loadUsage()
 	s.win.m = map[int]*winConn{}
 	s.online.kick, s.online.probes = make(chan struct{}, 1), realProbes
 	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
@@ -341,6 +343,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchSwitches()
 	go s.watchReach()
 	go s.watchUSB()
+	go s.watchUsage()
 	go s.watchServices()
 
 	os.Remove(s.cfg.Socket)

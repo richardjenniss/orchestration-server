@@ -340,6 +340,9 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		if d.BootDrive {
 			return errors.New("Windows can't be installed on the client's iPXE drive")
 		}
+		if d.Borrowed {
+			return errors.New("this drive is plugged into another machine. Windows can't be installed on it")
+		}
 		if maxVMMemory(c.Inventory) < 2048 {
 			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
 		}

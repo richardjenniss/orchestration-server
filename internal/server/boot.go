@@ -73,7 +73,7 @@ func (c *Client) usbDrive() *proto.Disk {
 	var first *proto.Disk
 	for i := range c.Inventory.Disks {
 		d := &c.Inventory.Disks[i]
-		if d.Transport != "usb" || d.BootDrive {
+		if d.Transport != "usb" || d.BootDrive || d.Borrowed {
 			continue
 		}
 		if c.canStart(d) {
@@ -313,7 +313,7 @@ func (c *Client) bootChoices() []bootChoice {
 	if c.Inventory != nil {
 		for i := range c.Inventory.Disks {
 			d := &c.Inventory.Disks[i]
-			if d.BootDrive {
+			if d.BootDrive || d.Borrowed {
 				continue
 			}
 			hint := "Runs directly on the machine, without the hypervisor."
