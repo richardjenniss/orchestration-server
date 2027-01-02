@@ -38,6 +38,7 @@ type CTNIC struct {
 	Adapter string `json:"adapter"` // like VMNIC.Adapter
 	MAC     string `json:"mac"`
 	VLAN    int    `json:"vlan,omitempty"` // like VMNIC.VLAN
+	Switch  string `json:"switch,omitempty"`
 }
 
 type StartCT struct {
