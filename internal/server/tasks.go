@@ -62,6 +62,7 @@ type Task struct {
 	Ref     string    `json:"ref,omitempty"`    // what goes on without us, see follow
 	Parent  string    `json:"parent,omitempty"` // the task that started this one
 	Details bool      `json:"details,omitempty"`
+	Guest   string    `json:"guest,omitempty"` // the VM, container or service it is about: vm:, ct: or svc: and its ID
 }
 
 func (t *Task) running() bool { return t.State == proto.JobRunning }
@@ -146,6 +147,7 @@ type origin struct {
 	parent string   // of new tasks
 	before *changes // the settings before this request
 	draft  *draft
+	guest  string // Task.Guest
 }
 
 func originOf(ctx context.Context) origin {
@@ -265,7 +267,7 @@ func (l *eventLog) begin(ctx context.Context, client int, what string) (context.
 		e = &entry{Task: Task{ID: newTaskID(now), Start: now}, detail: &taskDetail{}}
 	}
 	e.dirty = true
-	e.Task = Task{ID: e.ID, Start: e.Start, Client: client, Node: l.name(client), User: o.user, What: what, State: proto.JobRunning, Parent: o.parent, Details: e.Details}
+	e.Task = Task{ID: e.ID, Start: e.Start, Client: client, Node: l.name(client), User: o.user, What: what, State: proto.JobRunning, Parent: o.parent, Details: e.Details, Guest: o.guest}
 	if c := o.before.since(l.state(), client); len(c) > 0 {
 		st := e.stepFor("", false, now)
 		st.State, st.End, st.Changes = proto.JobPassed, now, c
@@ -680,6 +682,7 @@ type taskQuery struct {
 	State  string
 	People bool // only what somebody started
 	Parent string
+	Guest  string
 	Before string // ID
 	Limit  int
 }
@@ -697,7 +700,7 @@ func (l *eventLog) find(q taskQuery) (out []Task, more bool) {
 			past = e.ID == q.Before
 			continue
 		}
-		if q.Client >= 0 && e.Client != q.Client || q.State != "" && e.State != q.State || q.People && e.User == userSystem || q.Parent != "" && e.Parent != q.Parent {
+		if q.Client >= 0 && e.Client != q.Client || q.State != "" && e.State != q.State || q.People && e.User == userSystem || q.Parent != "" && e.Parent != q.Parent || q.Guest != "" && e.Guest != q.Guest {
 			continue
 		}
 		if len(words) > 0 {

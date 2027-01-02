@@ -108,7 +108,7 @@ export const networkPage = {
         box.replaceChildren(...[list([['State', h('span', { class: 'st' }, h('span', { class: 'lvdot lv-' + l.level }), levels[l.level])], live && ['Now', `${mbps(l.toPs)} to it, ${mbps(l.fromPs)} from it`],
           live && ['Load', l.speedMb ? `${l.percent}% of ${speed(l.speedMb)}` : 'The speed of the link is not known'], d && ['Switch port', `${l.port || '?'} on ${d.name}${p?.alias ? ` (${p.alias})` : ''}`], l.peer && ['Other end', `${l.peerPort || 'unknown port'} on ${device(l.peer)?.name}`],
           l.source && ['Numbers from', sources[l.source]], d && ['Damaged packets', `${l.errors} since this server watches the port`], p && l.kind !== 'switch' && p.machines && ['Seen on the port', machines(p)]]),
-        l.slow ? h('div', { class: 'note warn', style: 'margin:12px 0 0' }, h('span', {}, l.slow)) : null, c ? h('p', {}, h('a', { href: `#client/${c.id}/summary`, onclick: () => dialog?.close() }, 'Open this client')) : h('p')].filter(Boolean));
+        l.slow ? h('div', { class: 'note warn', style: 'margin:12px 0 0' }, h('span', {}, l.slow)) : null, c ? h('p', {}, h('a', { href: `#client/${c.id}`, onclick: () => dialog?.close() }, 'Open this client')) : h('p')].filter(Boolean));
         g.update();
       } });
     }

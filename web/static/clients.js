@@ -8,7 +8,7 @@ export const clientsPage = {
   open(el, { refresh, swap }) {
     const box = h('div'), chosen = new Set();
     let group = '', s = null;
-    const open = id => { location.hash = `client/${id}/summary`; };
+    const open = id => { location.hash = `client/${id}`; };
     const draw = () => {
       if (group && group !== '-' && !s.groups.some(g => g.id === group)) group = '';
       const list = shownClients(s, group);
@@ -25,7 +25,7 @@ export const clientsPage = {
         ['Client', 'State', 'Boots', 'Address', 'Machine', '#Processors', '#Memory', ''].map(x => h('th', { class: x.startsWith('#') ? 'num' : '' }, x.replace('#', ''))));
       const rows = list.map(c => h('tr', { class: 'go', onclick: () => open(c.id) },
         h('td', { class: 'tick', onclick: e => e.stopPropagation() }, tick(chosen.has(c.id), `Choose ${label(c)}`, on => pick(c, on), 'c' + c.id)),
-        h('td', {}, h('a', { href: `#client/${c.id}/summary` }, label(c)), h('div', { class: 'hint' }, groupsOf(s, c).map(g => g.name).join(', '))), h('td', {}, h('span', { class: 'st' }, clientDot(c), clientState(c))),
+        h('td', {}, h('a', { href: `#client/${c.id}` }, label(c)), h('div', { class: 'hint' }, groupsOf(s, c).map(g => g.name).join(', '))), h('td', {}, h('span', { class: 'st' }, clientDot(c), clientState(c))),
         h('td', {}, c.boot.name), h('td', { class: 'num' }, c.ip), h('td', {}, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : ''),
         h('td', { class: 'num' }, c.inventory?.threads ?? ''), h('td', { class: 'num' }, c.inventory ? bytes(c.inventory.memoryBytes) : ''),
         h('td', {}, button('Delete', e => { e.stopPropagation(); deleteClient(c, refresh); }, 'danger', { 'data-k': 'del' + c.id }))));

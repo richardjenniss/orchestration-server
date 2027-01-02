@@ -16,7 +16,7 @@ const go = to => () => { location.hash = to; };
 // winOnly: the machine itself runs Windows, or Linux with our agent, and not in the client's VM.
 export const winOnly = c => !c.online && !!c.windows?.online;
 // osPlace names the page about the system with our agent.
-const osInVM = c => !winOnly(c) && (c.online || !c.boot.local);
+export const osInVM = c => !winOnly(c) && (c.online || !c.boot.local);
 export const osPlace = c => osInVM(c) ? 'OS in the main VM' : 'OS on this PC';
 const openJob = c => c.windows?.jobs.find(j => j.state === 'running');
 const doing = { software: 'Installing software', updates: 'Installing updates', command: 'Running a command' };
@@ -40,8 +40,6 @@ export async function windowsPower(c, restart, refresh) {
 }
 
 let last = null; // the newest state, for the dialogs
-export const windowsBar = (c, refresh) => [
-  button('Restart', () => windowsPower(c, true, refresh), '', { 'data-k': 'win-restart' }), button('Shut down', () => windowsPower(c, false, refresh), 'danger', { 'data-k': 'win-off' })];
 
 // ---- dialogs ----
 
@@ -435,7 +433,7 @@ export function agentPanels(s, c, refresh) {
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];
 }
 
-// winSummary is the Summary page while the machine runs Windows.
+// winSummary is the Summary page while the machine runs its own system.
 export const winSummary = {
   open(el, { refresh, swap, id }) {
     const top = h('div'), charts = [

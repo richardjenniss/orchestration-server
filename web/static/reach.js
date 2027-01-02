@@ -52,7 +52,7 @@ export function leasesWindow(state) {
   };
 
   function row(x) {
-    const link = x.client ? h('a', { href: `#client/${x.client}/summary`, onclick: () => d.close() }, x.kind === 'client' ? nameOf(x) : clientName(x.client)) : null;
+    const link = x.client ? h('a', { href: `#client/${x.client}`, onclick: () => d.close() }, x.kind === 'client' ? nameOf(x) : clientName(x.client)) : null;
     const name = x.kind === 'client' ? link : x.client ? [nameOf(x), h('div', { class: 'hint' }, x.kind === 'vm' ? 'VM of ' : 'Container of ', link)] : nameOf(x);
     const keep = h('input', { type: 'checkbox', checked: x.reserved, disabled: x.blocked, 'aria-label': `Always give ${x.address} to ${nameOf(x)}`, onchange: e => (e.target.checked
       ? act(e.target, 'PUT', '/network/reservations/' + x.mac, { address: x.address }, `${nameOf(x)} always gets ${x.address}`) : act(e.target, 'DELETE', '/network/reservations/' + x.mac, undefined, `${x.address} is no longer kept for ${nameOf(x)}`)) });

@@ -375,6 +375,7 @@ type stateView struct {
 	ServerIP   string           `json:"serverIp"`
 	ApplyError string           `json:"applyError"`
 	Host       hostView         `json:"host"`
+	Services   []serviceBrief   `json:"services"`
 	Clients    []clientView     `json:"clients"`
 	Storages   []storageView    `json:"storages"`
 	Tasks      []taskView       `json:"tasks"` // the last ones
@@ -472,7 +473,7 @@ func (s *Server) hostInfo() hostView {
 
 func (s *Server) view() stateView {
 	st := s.store.Get()
-	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
+	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(), Services: s.serviceBriefs(st),
 		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Lamps: s.lamps(), LampRules: st.lampRules(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), WazuhAgent: s.offeredAgent(st), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	recent, _ := s.events.find(taskQuery{Client: -1, Limit: taskPage})
@@ -982,7 +983,11 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, x := range what {
-		s.events.add(r.Context(), id, x, nil)
+		ctx := r.Context()
+		if x == "VM hardware changed" {
+			ctx = about(ctx, aboutVM(in.VMID))
+		}
+		s.events.add(ctx, id, x, nil)
 	}
 	if in.VM != nil {
 		s.changeVLANs(r.Context(), before)
@@ -1004,6 +1009,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		// VM is the one that is meant. Left out, it is the usual one for a start,
 		// and otherwise the one that is shown.
 		VM *string `json:"vm"`
+		// Orderly waits until VMs have shut down, see power.go. Force then
+		// only stops those that take too long.
+		Orderly bool `json:"orderly"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -1023,6 +1031,27 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"rdp-end":  {"Disconnect remote desktop", proto.CmdRDPEnd},
 	}
 	var err error
+	if in.Orderly {
+		var task string
+		switch in.Action {
+		case "restart":
+			vm := s.pickVM(id, r)
+			if in.VM != nil {
+				vm = *in.VM
+			}
+			task, err = s.restartVM(r.Context(), id, vm)
+		case "reboot", "poweroff":
+			task, err = s.powerClient(r.Context(), id, in.Action == "reboot", in.Force)
+		default:
+			err = errors.New("unknown action")
+		}
+		if err != nil {
+			httpError(w, http.StatusConflict, err)
+			return
+		}
+		writeJSON(w, map[string]string{"task": task})
+		return
+	}
 	if in.Action == "rdp-retry" {
 		err = s.retryDesktop(r.Context(), id)
 	} else if in.Action == "start" {

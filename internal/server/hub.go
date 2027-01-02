@@ -532,6 +532,7 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if c == nil {
 		return errors.New("no such client")
 	}
+	ctx = about(ctx, aboutVM(vm))
 	what, ref := c.vmTask("Start VM", vm), c.vm(vm)
 	fail := func(err error) error { s.events.add(ctx, id, what, err); return err }
 	if ref == nil {

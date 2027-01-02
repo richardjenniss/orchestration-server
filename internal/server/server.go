@@ -60,6 +60,7 @@ type Server struct {
 	paper       paperManager
 	labelling   labelState
 	win         winHub
+	leaving     sync.Map // of vmKey: restarts that wait for VMs, see power.go
 	host        *hostMonitor
 	puttingBack sync.Map  // versions of root images, see startPutBack
 	install     *progress // an installation or an update of the server itself

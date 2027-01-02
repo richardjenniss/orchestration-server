@@ -192,7 +192,7 @@ func (s *Server) stopper(t *Task) func(context.Context) error {
 func (s *Server) taskRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/tasks", func(w http.ResponseWriter, r *http.Request) {
 		v := r.URL.Query()
-		q := taskQuery{Text: v.Get("q"), Client: -1, State: v.Get("state"), People: v.Get("people") != "", Parent: v.Get("parent"), Before: v.Get("before"), Limit: taskPage}
+		q := taskQuery{Text: v.Get("q"), Client: -1, State: v.Get("state"), People: v.Get("people") != "", Parent: v.Get("parent"), Guest: v.Get("guest"), Before: v.Get("before"), Limit: taskPage}
 		if n, err := strconv.Atoi(v.Get("client")); err == nil {
 			q.Client = n
 		}

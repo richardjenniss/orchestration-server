@@ -255,18 +255,23 @@ function rootImage(s, c, v, path, on, latest, refresh) {
   return { act: button('Make root image', () => { const [s2, c2] = latest(), v2 = c2.vms.find(x => x.id === v.id); if (v2) makeImage(s2, c2, v2, refresh, id); }, '', { disabled: !!off, title: off || 'For copies of this drive on many clients', 'data-k': 'vi-' + path }) };
 }
 
-// vmDrivesPanel has the same buttons for the drives of one VM. Whole drives of the client are on its own Hardware page.
-export function vmDrivesPanel(s, c, v, latest, refresh) {
+// vmDrivesPanel has the same buttons for the drives of one VM: part 'backup' those for its backups, 'images' those for root images. Whole drives of the client are on its own Hardware page.
+export function vmDrivesPanel(s, c, v, latest, refresh, part = 'backup') {
   const files = vmDrives(c).filter(d => v.ct ? d.ct === v.id : !d.ct && d.vmId === v.id), real = v.ct ? [] : (c.inventory?.disks || []).filter(d => hasDrive(v, d)), on = !v.ct && !!runningVM(c, v.id), job = jobOf(c);
   if (!files.length && !real.length) return null;
   const act = (path, f) => () => { const [s2, c2] = latest(), d = [...vmDrives(c2), ...(c2.inventory?.disks || [])].find(y => y.path === path); if (d) f(s2, c2, d, refresh); };
   const off = !c.online ? 'The client is offline' : job ? 'A test, scan, backup or restore is running' : '';
+  const jobs = [c.backup, c.restore].filter(j => j?.state === 'running' && (j.vmDisk || j.container)).map(j => jobPanel(c, j, refresh));
+  const buttons = (...l) => h('td', {}, h('div', { class: 'actions tight', style: 'flex-wrap:wrap' }, l));
+  const whole = h('a', { href: `#client/${c.id}/hardware` }, 'Scan, test or share');
+  if (part === 'images') return panel('Drives and root images', table(['Drive', 'Root image', ''], [
+    ...files.map(d => { const x = rootImage(s, c, v, d.path, on, latest, refresh); return h('tr', {}, h('td', {}, d.model), h('td', {}, x.about || h('span', { class: 'muted' }, 'None')), buttons(x.act)); }),
+    ...real.map(d => h('tr', {}, h('td', {}, driveLabel(d)), h('td', { class: 'muted' }, 'A whole drive of the client'), buttons(whole)))], ''));
   const row = (d, name, backup, restore, more) => h('tr', {}, h('td', {}, name), h('td', {}, c.backups?.[d.path] ? `${when(c.backups[d.path].at)} on ${c.backups[d.path].target}` : h('span', { class: 'muted' }, 'None')),
     h('td', {}, h('div', { class: 'actions tight', style: 'flex-wrap:wrap' }, button('Back up', act(d.path, openBackup), '', { disabled: !!backup, title: backup ? sentence(backup) : null, 'data-k': 'vb-' + d.path }), button('Restore', act(d.path, openRestore), '', { disabled: !!restore, title: restore ? sentence(restore) : null, 'data-k': 'vr-' + d.path }), more),
       backup || restore ? h('div', { class: 'hint' }, `Greyed out: ${backup || restore}`) : null));
-  const ctOn = v.ct && c.status?.containers?.some(x => x.id === v.id && x.state !== 'stopped');
-  return [[c.backup, c.restore].filter(j => j?.state === 'running' && (j.vmDisk || j.container)).map(j => jobPanel(c, j, refresh)),
-    panel(v.ct ? 'Backups' : 'Backups and root images', table(['Drive', 'Last backup', ''], [
-      ...files.map(d => { const x = v.ct ? null : rootImage(s, c, v, d.path, on, latest, refresh); return row(d, x?.about ? [d.model, h('div', { class: 'muted' }, x.about)] : d.model, off || (ctOn ? 'The container runs' : ''), off || (ctOn ? 'The container runs' : on ? 'The VM runs' : ''), x?.act); }),
-      ...real.map(d => { const w = whyNot(s, c, d); return row(d, driveLabel(d), w.backup?.[0], w.restore?.[0], h('a', { href: `#client/${c.id}/hardware` }, 'Scan, test or share')); })], ''))];
+  const ctOn = v.ct && c.status?.containers?.some(x => x.id === v.id && x.state !== 'stopped') ? 'The container runs' : '';
+  return [jobs, panel('Backups', table(['Drive', 'Last backup', ''], [
+    ...files.map(d => row(d, d.model, off || ctOn, off || ctOn || (on ? 'The VM runs' : ''))),
+    ...real.map(d => { const w = whyNot(s, c, d); return row(d, driveLabel(d), w.backup?.[0], w.restore?.[0], whole); })], ''))];
 }
