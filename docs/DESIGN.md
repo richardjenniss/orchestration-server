@@ -810,6 +810,7 @@ finds the asset in GLPI and puts labels on the list of `paper.go`, where they wa
 - The PT-E550W cuts only if the data is compressed.
 - A label waits while the printer is off, open or without tape. Once data was sent, it is never printed a second time by itself.
 - The address on a label has GLPI's name and never an IP address (`labelBase`). That is `Login.Link`, or the address that was entered if it has a name. Our own GLPI service fills it in.
+- It never has a port either (`withoutPort`), so that GLPI can move to another server and port. Our own GLPI answers on 80 and 443. For another one on its own port, the connection test and the preview compare both addresses (`lostPort`) and show the redirect that is missing.
 - For another GLPI, `LinkDNS` adds the name to BIND: a record in our own domain, or a zone for just that one name (`glpiRecord`).
 - To test the USB part, `dummy_hcd` with the configfs function `printer` and the numbers 04f9:2060 is such a printer for Linux. It has to answer `ESC i S` with 32 bytes.
 
