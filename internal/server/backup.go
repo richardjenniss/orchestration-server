@@ -134,7 +134,7 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.startDriveJob(id, driveRequest{Backup: &in}); err != nil {
+	if err := s.startDriveJob(r.Context(), id, driveRequest{Backup: &in}); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
@@ -189,7 +189,7 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 	if r := c.tpmVM(in.Drive); r != nil {
 		req.TPM = *r.TPM
 	}
-	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Start backup of " + name, storage: t.storage, write: true,
+	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Backup of " + name, storage: t.storage, write: true,
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req },
 		plan: strings.ReplaceAll(strings.ReplaceAll(command, t.Dir+"/"+in.File, "{target}"), source, "{source}")}, nil
@@ -321,7 +321,7 @@ func (s *Server) handleRestoreDrive(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.startDriveJob(id, driveRequest{Restore: &in}); err != nil {
+	if err := s.startDriveJob(r.Context(), id, driveRequest{Restore: &in}); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
@@ -388,7 +388,7 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 		}
 		tpm = &tpmBack{req.ID, r.ID, b}
 	}
-	return &driveJob{tpm: tpm, cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Start restore of " + in.File + " to " + name, storage: t.storage,
+	return &driveJob{tpm: tpm, cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Restore of " + in.File + " to " + name, storage: t.storage,
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req }}, nil
 }

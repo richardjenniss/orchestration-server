@@ -16,7 +16,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -26,6 +25,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Templates are what Linux containers start from: the files of a system in one
@@ -359,7 +359,7 @@ func packTemplate(ctx context.Context, in io.Reader, head []byte, file string) e
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	tar, known := in, len(head) >= 262 && string(head[257:262]) == "ustar"
-	var unpack *exec.Cmd
+	var unpack *trace.Cmd
 	for _, u := range unpackers {
 		if !bytes.HasPrefix(head, []byte(u.magic)) {
 			continue
@@ -373,7 +373,7 @@ func packTemplate(ctx context.Context, in io.Reader, head []byte, file string) e
 			tar = z
 			continue
 		}
-		unpack = exec.CommandContext(ctx, u.cmd[0], u.cmd[1:]...)
+		unpack = trace.Command(ctx, u.cmd[0], u.cmd[1:]...)
 		unpack.Stdin = in
 		p, err := unpack.StdoutPipe()
 		if err != nil {
@@ -385,7 +385,7 @@ func packTemplate(ctx context.Context, in io.Reader, head []byte, file string) e
 		return errors.New("this is not a container template. It must be a .tar.gz, .tar.xz, .tar.zst, .tar or .squashfs file with the files of a Linux system")
 	}
 	var msg bytes.Buffer
-	pack := exec.CommandContext(ctx, "sqfstar", "-force", "-comp", "zstd", "-Xcompression-level", "6", "-no-progress", "-quiet", file)
+	pack := trace.Command(ctx, "sqfstar", "-force", "-comp", "zstd", "-Xcompression-level", "6", "-no-progress", "-quiet", file)
 	pack.Stdin, pack.Stderr = tar, &msg
 	if unpack != nil {
 		if err := unpack.Start(); err != nil {
@@ -413,7 +413,7 @@ func (t *Template) look(ctx context.Context, file string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	list := func(names ...string) string {
-		out, _ := exec.CommandContext(ctx, "unsquashfs", append([]string{"-l", "-d", "", file}, names...)...).Output()
+		out, _ := trace.Command(ctx, "unsquashfs", append([]string{"-l", "-d", "", file}, names...)...).Output()
 		return string(out)
 	}
 	if !strings.Contains(list("sbin/init", "usr/sbin/init", "usr/lib/systemd/systemd", "lib/systemd/systemd"), "/") {
@@ -423,7 +423,7 @@ func (t *Template) look(ctx context.Context, file string) error {
 		return errors.New("there is no complete Linux system in it, because /sbin/init is missing. Images for Docker don't work here")
 	}
 	for _, p := range []string{"usr/lib/os-release", "etc/os-release"} {
-		out, err := exec.CommandContext(ctx, "unsquashfs", "-cat", file, p).Output()
+		out, err := trace.Command(ctx, "unsquashfs", "-cat", file, p).Output()
 		if err != nil || len(out) == 0 || len(out) > 1<<16 {
 			continue
 		}
@@ -469,8 +469,8 @@ func (s *Server) counting(r io.Reader) io.Reader {
 	return io.TeeReader(r, counter(func(n int) { s.templateGet.set(func(d *linuxDownload) { d.Done += int64(n) }) }))
 }
 
-func (s *Server) downloadTemplate(source string, e catalogEntry, storage, name string) error {
-	return s.startDownload(&s.templateGet, linuxDownload{System: source, Storage: storage, File: name, Total: e.Size}, "Download the container template "+name, func(ctx context.Context) (string, error) {
+func (s *Server) downloadTemplate(ctx context.Context, source string, e catalogEntry, storage, name string) error {
+	return s.startDownload(ctx, &s.templateGet, linuxDownload{System: source, Storage: storage, File: name, Total: e.Size}, "Download the container template "+name, func(ctx context.Context) (string, error) {
 		base, from := lxcImages, "linuxcontainers.org"
 		if source == fromProxmox {
 			base, from = proxmoxImages, "Proxmox"
@@ -528,7 +528,7 @@ func (s *Server) templateRoutes(mux *http.ServeMux) {
 			err = s.store.Get().freeTemplateName("", in.Name)
 		}
 		if err == nil {
-			err = s.downloadTemplate(in.Source, l[i], in.Storage, in.Name)
+			err = s.downloadTemplate(r.Context(), in.Source, l[i], in.Storage, in.Name)
 		}
 		if err != nil {
 			fail(w, err)
@@ -548,7 +548,7 @@ func (s *Server) templateRoutes(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
-		s.events.add(0, "Container template "+t.Name+" uploaded", nil)
+		s.events.add(r.Context(), 0, "Container template "+t.Name+" uploaded", nil)
 		writeJSON(w, map[string]string{"id": t.ID})
 	})
 	mux.HandleFunc("PUT /api/templates/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -585,7 +585,7 @@ func (s *Server) templateRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		if err := s.putBackTemplate(r.PathValue("id"), in.Storage, in.File, in.Place); err != nil {
+		if err := s.putBackTemplate(r.Context(), r.PathValue("id"), in.Storage, in.File, in.Place); err != nil {
 			fail(w, err)
 			return
 		}
@@ -609,7 +609,7 @@ func (s *Server) templateRoutes(mux *http.ServeMux) {
 		if errors.Is(err, errNoFile) {
 			err = nil
 		}
-		s.events.add(0, "Container template "+t.Name+" deleted", err)
+		s.events.add(r.Context(), 0, "Container template "+t.Name+" deleted", err)
 		if err != nil {
 			fail(w, fmt.Errorf("the template is off the list, but its file %s is still there: %w", t.File, err))
 			return
@@ -627,7 +627,7 @@ type ctExport struct {
 }
 
 // saveContainer has the client send the files of a stopped container.
-func (s *Server) saveContainer(id int, ct, storage, name string) error {
+func (s *Server) saveContainer(ctx context.Context, id int, ct, storage, name string) error {
 	st := s.store.Get()
 	c := st.client(id)
 	x := c.container(ct)
@@ -653,7 +653,7 @@ func (s *Server) saveContainer(id int, ct, storage, name string) error {
 	if s.hub.get(id) == nil {
 		return errOffline
 	}
-	return s.startDownload(&s.templateGet, linuxDownload{System: "container", Storage: storage, File: name}, "Save the container "+x.Name+" as template "+name, func(ctx context.Context) (string, error) {
+	return s.startDownload(ctx, &s.templateGet, linuxDownload{System: "container", Storage: storage, File: name}, "Save the container "+x.Name+" as template "+name, func(ctx context.Context) (string, error) {
 		defer s.ctStarting(id, ct)()
 		req, err := s.openContainer(id, x)
 		if err != nil {
@@ -668,7 +668,7 @@ func (s *Server) saveContainer(id int, ct, storage, name string) error {
 		defer cancel()
 		sent := make(chan error, 1)
 		go func() {
-			sent <- s.command(id, "Send the files of container "+x.Name, proto.CmdCTExport, proto.CTExport{Start: *req, Path: "/agent/template/" + key}, 12*time.Hour)
+			sent <- s.command(ctx, id, "Send the files of container "+x.Name, proto.CmdCTExport, proto.CTExport{Start: *req, Path: "/agent/template/" + key}, 12*time.Hour)
 		}()
 		select {
 		case err := <-sent:

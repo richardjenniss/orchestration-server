@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 var errCanceled = errors.New("canceled")
@@ -43,6 +43,21 @@ func (j *job) status() *proto.JobStatus {
 		st.Seconds = int64(time.Since(j.begin).Seconds())
 	}
 	return &st
+}
+
+// reports has the commands for the task list of the server.
+var reports trace.Queue
+
+// stepName is the part of the job that runs now.
+func (j *job) stepName() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, t := range j.st.Tests {
+		if t.State == proto.JobRunning {
+			return t.Name
+		}
+	}
+	return j.st.Step
 }
 
 type jobManager struct {
@@ -87,6 +102,7 @@ func (m *jobManager) start(st proto.JobStatus, f func(context.Context, *job) err
 	ctx, cancel := context.WithCancel(context.Background())
 	st.State = proto.JobRunning
 	j := &job{cancel: cancel, begin: time.Now(), st: st}
+	ctx = reports.With(ctx, "job:"+st.ID, j.stepName)
 	m.mu.Lock()
 	m.cur = j
 	m.mu.Unlock()
@@ -124,7 +140,7 @@ func (m *jobManager) stop() error {
 // it comes; programs that redraw a line end it with \r or backspaces.
 // Canceling ends the program and everything it started.
 func tool(ctx context.Context, dir string, onLine func(string), name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+	cmd := trace.Plain(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "HOME=/root")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -134,6 +150,7 @@ func tool(ctx context.Context, dir string, onLine func(string), name string, arg
 	}
 	defer r.Close()
 	cmd.Stdout, cmd.Stderr = w, w
+	record := func(l string) { cmd.Trace().Line(l); onLine(l) }
 	if err := cmd.Start(); err != nil {
 		w.Close()
 		return err
@@ -144,7 +161,7 @@ func tool(ctx context.Context, dir string, onLine func(string), name string, arg
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		splitLines(r, onLine)
+		splitLines(r, record)
 	}()
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()

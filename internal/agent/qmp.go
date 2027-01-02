@@ -2,11 +2,15 @@ package agent
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // qmp is QEMU's control connection.
@@ -59,14 +63,19 @@ func dialQMP(path string, onEvent func(string)) (*qmp, error) {
 			}
 		}
 	}()
-	if _, err := q.call("qmp_capabilities", nil); err != nil {
+	if _, err := q.call(context.Background(), "qmp_capabilities", nil); err != nil {
 		c.Close()
 		return nil, err
 	}
 	return q, nil
 }
 
-func (q *qmp) call(cmd string, args any) (json.RawMessage, error) {
+func (q *qmp) call(ctx context.Context, cmd string, args any) (out json.RawMessage, err error) {
+	if trace.On(ctx) {
+		b, _ := json.Marshal(args)
+		r := trace.Begin(ctx, strings.TrimSuffix("QMP "+cmd+" "+string(b), " null"))
+		defer func() { r.Write(out); r.End(err) }()
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.id++

@@ -323,7 +323,7 @@ func (s *Server) leaseRoutes(mux *http.ServeMux) {
 		if err == nil && code == keaEmpty {
 			err = errors.New("nobody has this address any more")
 		}
-		s.events.add(0, "Release the address "+a.String(), err)
+		s.events.add(r.Context(), 0, "Release the address "+a.String(), err)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
@@ -378,7 +378,7 @@ func (s *Server) leaseRoutes(mux *http.ServeMux) {
 			st.Reservations = append(st.Reservations, &Reservation{MAC: mac, Address: in.Address, Name: name})
 			return nil
 		}) {
-			s.events.add(0, fmt.Sprintf("Always give %s to %s", in.Address, mac), nil)
+			s.events.add(r.Context(), 0, fmt.Sprintf("Always give %s to %s", in.Address, mac), nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -392,7 +392,7 @@ func (s *Server) leaseRoutes(mux *http.ServeMux) {
 			}
 			return nil
 		}) {
-			s.events.add(0, "No longer keep an address for "+mac, nil)
+			s.events.add(r.Context(), 0, "No longer keep an address for "+mac, nil)
 			writeJSON(w, ok)
 		}
 	})

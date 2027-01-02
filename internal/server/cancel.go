@@ -81,14 +81,15 @@ func (s *Server) handleCancelDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.changed()
-	s.events.add(id, d.system()+" installation canceled", nil)
+	s.events.add(r.Context(), id, d.system()+" installation canceled", nil)
+	s.endDeploy(id)
 	switch {
 	case d.At == DeployInstalling && !d.linux(), d.At == DeployStarting && d.InVM:
 		if s.hub.get(id) != nil { // otherwise stopCanceled does it later
-			go s.vmCommand(id, "", "Stop Windows Setup", proto.CmdVMStop)
+			go s.vmCommand(r.Context(), id, "", "Stop Windows Setup", proto.CmdVMStop)
 		}
 	case d.At == DeployStarting && s.windowsOnline(id):
-		go s.windowsPower(id, true, true)
+		go s.windowsPower(r.Context(), id, true, true)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -105,6 +106,6 @@ func (s *Server) stopCanceled(id int, in *proto.InstallStatus) {
 	}
 	go func() {
 		defer s.stopping.drop(id)
-		s.vmCommand(id, "", "Stop Windows Setup", proto.CmdVMStop)
+		s.vmCommand(s.ctx, id, "", "Stop Windows Setup", proto.CmdVMStop)
 	}()
 }

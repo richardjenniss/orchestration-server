@@ -1,10 +1,11 @@
-import { h, api, toast, sentence, button, form } from './ui.js';
+import { h, api, toast, button, form } from './ui.js';
 import { startKiosk } from './kiosk.js';
 import { findPage, showPage, drawMenu } from './menu.js';
 import { serverMenu } from './server.js';
 import { clientMenu, clientAddress, clientBar, clientDot } from './client.js';
 import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
+import { tasksPanel } from './tasks.js';
 
 // Pages over all clients, without a menu of their own.
 const pages = { screens: screensPage, 'network-map': networkPage };
@@ -39,7 +40,7 @@ function login(info) {
 function buildShell() {
   const s = {
     tree: h('nav', { class: 'tree', 'aria-label': 'Clients' }), bar: h('div', { class: 'bar' }),
-    tabs: h('nav', { class: 'tabs', 'aria-label': 'Pages' }), view: h('div', { class: 'view' }), log: h('div', { class: 'log', tabindex: 0, 'aria-label': 'Task log' }),
+    tabs: h('nav', { class: 'tabs', 'aria-label': 'Pages' }), view: h('div', { class: 'view' }), tasks: tasksPanel(swap),
   };
   const showMenu = on => { s.tabs.classList.toggle('show', on); s.where.setAttribute('aria-expanded', String(on)); };
   s.where = h('button', { type: 'button', class: 'where', 'aria-expanded': 'false', onclick: () => showMenu(!s.tabs.classList.contains('show')) }); // on small screens
@@ -48,7 +49,7 @@ function buildShell() {
     h('header', { class: 'top' }, button('Menu', () => s.root.classList.toggle('open'), 'menu'), h('img', { src: 'icon.svg', alt: '' }),
       h('h1', {}, 'Orchestration Server'), h('span', { class: 'sp' }),
       button('Sign out', async () => { await api('POST', '/logout').catch(() => {}); start(); })),
-    s.tree, h('main', { class: 'main' }, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.log);
+    s.tree, h('main', { class: 'main' }, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.tasks.node);
   app.replaceChildren(s.root);
   return s;
 }
@@ -88,12 +89,7 @@ function drawFrame() {
   shell.where.textContent = [...page.up, entry].map(n => n.name).join(', ');
   swap(shell.bar, client ? clientBar(client, refresh, entry.vm) : whole ? h('h2', {}, whole.name) : h('h2', {}, 'Server ' + state.serverIp));
   swap(shell.tabs, drawMenu(r.kind, menu, page, goHere, drawFrame));
-  swap(shell.log, h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'Client', 'Task', 'Result'].map(x => h('th', {}, x)))),
-    h('tbody', {}, [...state.events].reverse().slice(0, 100).map(e => {
-      const c = state.clients.find(x => x.id === e.client);
-      return h('tr', {}, h('td', { class: 'num' }, new Date(e.time).toLocaleString()), h('td', {}, c ? `${c.id} (${c.name})` : e.client || 'Server'),
-        h('td', {}, e.what), h('td', { class: e.error ? 'fail' : '' }, e.error ? 'Failed: ' + sentence(e.error) : 'OK'));
-    }))));
+  shell.tasks.update(state);
 
   if (fresh) {
     view?.close?.();

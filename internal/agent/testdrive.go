@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +15,7 @@ func sparePort() []string {
 }
 
 // testDrive adds a small empty VirtIO drive to the running VM, or takes it out.
-func (v *vmManager) testDrive(on bool) error {
+func (v *vmManager) testDrive(ctx context.Context, on bool) error {
 	q, err := v.conn()
 	if err != nil {
 		return err
@@ -23,7 +24,7 @@ func (v *vmManager) testDrive(on bool) error {
 	gone := func() error {
 		var err error
 		for range 40 { // Windows has to let go of it first
-			if _, err = q.call("blockdev-del", obj{"node-name": node}); err == nil {
+			if _, err = q.call(ctx, "blockdev-del", obj{"node-name": node}); err == nil {
 				os.Remove(v.file("testdrive.img"))
 				return nil
 			}
@@ -32,7 +33,7 @@ func (v *vmManager) testDrive(on bool) error {
 		return fmt.Errorf("Windows did not release the test drive. It is gone after the next start of the VM: %w", err)
 	}
 	if !on {
-		if _, err := q.call("device_del", obj{"id": dev}); err != nil {
+		if _, err := q.call(ctx, "device_del", obj{"id": dev}); err != nil {
 			return err
 		}
 		return gone()
@@ -44,7 +45,7 @@ func (v *vmManager) testDrive(on bool) error {
 	}
 	err = errors.Join(f.Truncate(64<<20), f.Close())
 	if err == nil {
-		_, err = q.call("blockdev-add", obj{"driver": "raw", "node-name": node, "file": obj{"driver": "file", "filename": p}})
+		_, err = q.call(ctx, "blockdev-add", obj{"driver": "raw", "node-name": node, "file": obj{"driver": "file", "filename": p}})
 	}
 	if err != nil {
 		os.Remove(p)
@@ -53,7 +54,7 @@ func (v *vmManager) testDrive(on bool) error {
 	// QEMU gives a drive in this place another device ID than the real drives,
 	// unless it is told to keep the old interface. Windows can only start from
 	// a kind of device that it has used before.
-	if _, err := q.call("device_add", obj{"driver": "virtio-blk-pci", "id": dev, "bus": "spare", "drive": node, "disable-legacy": "off"}); err != nil {
+	if _, err := q.call(ctx, "device_add", obj{"driver": "virtio-blk-pci", "id": dev, "bus": "spare", "drive": node, "disable-legacy": "off"}); err != nil {
 		gone()
 		return fmt.Errorf("the test drive could not be added. Shut the VM down, start it again, and try once more: %w", err)
 	}

@@ -285,6 +285,7 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 			nics, domain = x.NICs, x.Domain
 		}
 	}
+	var added []*WinRecord
 	if !s.save(w, func(st *State) error {
 		c := st.client(id)
 		if c == nil || !c.Windows.isServer() {
@@ -313,12 +314,15 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 		c.Windows.Setup = x
 		for _, j := range append(first, rest...) {
 			c.Windows.add(j)
+			added = append(added, j)
 		}
 		return nil
 	}) {
 		return
 	}
-	s.events.add(id, "Roles and features requested", nil)
+	for _, j := range added {
+		s.beginWinJob(r.Context(), id, j)
+	}
 	go s.pumpWindows(id)
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -349,7 +353,7 @@ func (s *Server) domainRoutes(mux *http.ServeMux) {
 			return nil
 		}) {
 			s.changed()
-			s.events.add(0, "DNS questions about "+in.Domain+" go to "+in.Address, nil)
+			s.events.add(r.Context(), 0, "DNS questions about "+in.Domain+" go to "+in.Address, nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -360,7 +364,7 @@ func (s *Server) domainRoutes(mux *http.ServeMux) {
 			return nil
 		}) {
 			s.changed()
-			s.events.add(0, "DNS questions about "+d+" don't go to "+a+" any more", nil)
+			s.events.add(r.Context(), 0, "DNS questions about "+d+" don't go to "+a+" any more", nil)
 			writeJSON(w, ok)
 		}
 	})

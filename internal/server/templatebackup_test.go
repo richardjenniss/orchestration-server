@@ -31,7 +31,7 @@ func TestTemplateBackup(t *testing.T) {
 	})
 	s.storage.sync(s.store.Get())
 	backup := func() *Run {
-		run, err := s.newRun("x0000000a", true)
+		run, err := s.newRun(t.Context(), "x0000000a", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,10 +105,10 @@ func TestScheduledContainers(t *testing.T) {
 	}
 	report(true, nil)
 	until(t, "not running", func() bool { return s.runsCT(100, "c00000000") })
-	if err := s.startDriveJob(100, driveRequest{Backup: &backupRequest{Drive: "ct:c00000000", Target: "storage:s00000001", File: "a.img.zst", Method: image.DD, Command: "x"}}); err == nil || !strings.Contains(err.Error(), "Stop it first") {
+	if err := s.startDriveJob(t.Context(), 100, driveRequest{Backup: &backupRequest{Drive: "ct:c00000000", Target: "storage:s00000001", File: "a.img.zst", Method: image.DD, Command: "x"}}); err == nil || !strings.Contains(err.Error(), "Stop it first") {
 		t.Error(err)
 	}
-	run, err := s.newRun(id, true)
+	run, err := s.newRun(t.Context(), id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestScheduledContainers(t *testing.T) {
 	if n := len(s.store.Get().client(100).Uses); n != 1 {
 		t.Errorf("%d uses, the disk is not reserved", n)
 	}
-	if err := s.runContainer(100, "c00000000"); err == nil {
+	if err := s.runContainer(t.Context(), 100, "c00000000"); err == nil {
 		t.Error("it was started during its backup")
 	}
 	if c := caller(t, s)("DELETE", "/api/clients/100/containers/c00000000", nil, nil); c == 200 {

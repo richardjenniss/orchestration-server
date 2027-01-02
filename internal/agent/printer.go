@@ -39,7 +39,7 @@ func OpenPrinter(port, kind string) (net.Conn, error) {
 	return a, nil
 }
 
-func (a *Agent) print(in *proto.USBPrint) error {
+func (a *Agent) print(ctx context.Context, in *proto.USBPrint) error {
 	fd, err := openPrinter(in.Port, in.Kind)
 	if err != nil {
 		return err

@@ -8,12 +8,13 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // The clients get what ClamAV knows about viruses from this server, which
@@ -145,7 +146,7 @@ func (s *Server) freshclam(ctx context.Context) error {
 	if err := os.WriteFile(conf, []byte("DatabaseDirectory "+dir+"\nDatabaseOwner root\nDatabaseMirror "+clamHost+"\nDNSDatabaseInfo current.cvd.clamav.net\nConnectTimeout 30\nReceiveTimeout 0\nMaxAttempts 2\nTestDatabases no\nBytecode yes\n"), 0o644); err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(ctx, "freshclam", "--config-file="+conf, "--stdout", "--foreground").CombinedOutput()
+	out, err := trace.Command(ctx, "freshclam", "--config-file="+conf, "--stdout", "--foreground").CombinedOutput()
 	if err == nil && complete(s.definitionFiles()) {
 		return nil
 	}
@@ -245,7 +246,7 @@ func (s *Server) uploadDefinitions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	os.Remove(filepath.Join(dir, base+".cld"))
-	s.events.add(0, "Virus definitions uploaded: "+name, nil)
+	s.events.add(r.Context(), 0, "Virus definitions uploaded: "+name, nil)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

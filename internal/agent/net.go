@@ -140,7 +140,7 @@ func (v *vmManager) changeNet(ctx context.Context, vlans map[string]int) error {
 			continue
 		}
 		link := func(up bool) error {
-			_, err := q.call("set_link", obj{"name": fmt.Sprintf("net%d", i), "up": up})
+			_, err := q.call(ctx, "set_link", obj{"name": fmt.Sprintf("net%d", i), "up": up})
 			return err
 		}
 		err := link(false)

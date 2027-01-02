@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -68,7 +69,7 @@ func (s *Server) planDriveJob(id int, r driveRequest) (*driveJob, error) {
 	return nil, errors.New("nothing to do")
 }
 
-func (s *Server) startDriveJob(id int, r driveRequest) error {
+func (s *Server) startDriveJob(ctx context.Context, id int, r driveRequest) error {
 	if s.held(id) {
 		return errHeld
 	}
@@ -77,13 +78,13 @@ func (s *Server) startDriveJob(id int, r driveRequest) error {
 		return err
 	}
 	if s.hub.get(id) == nil && s.windowsOnline(id) {
-		return s.throughRestart(id, j, r)
+		return s.throughRestart(ctx, id, j, r)
 	}
-	return s.runDriveJob(id, j, r)
+	return s.runDriveJob(ctx, id, j, r)
 }
 
 // runDriveJob hands the job to the client, which runs the hypervisor.
-func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
+func (s *Server) runDriveJob(ctx context.Context, id int, j *driveJob, r driveRequest) error {
 	if s.hub.get(id) == nil {
 		return errOffline
 	}
@@ -149,7 +150,7 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 			return err
 		}
 	}
-	if err := s.startJob(id, j.cmd, j.what, j.data(share), j.rec); err != nil {
+	if err := s.startJob(ctx, id, j.cmd, j.what, j.data(share), j.rec); err != nil {
 		s.closeShare(id)
 		return err
 	}
@@ -206,7 +207,7 @@ func (c *Client) wayBack() string {
 	return ""
 }
 
-func (s *Server) throughRestart(id int, j *driveJob, r driveRequest) error {
+func (s *Server) throughRestart(ctx context.Context, id int, j *driveJob, r driveRequest) error {
 	if w := s.win.get(id); w != nil {
 		if st := w.last(); st != nil && st.Setup {
 			return errors.New(s.runs(id) + " is still being set up on this PC")
@@ -245,7 +246,7 @@ func (s *Server) throughRestart(id int, j *driveJob, r driveRequest) error {
 		return err
 	}
 	s.changed()
-	if err := s.windowsPower(id, true, false); err != nil {
+	if err := s.windowsPower(ctx, id, true, false); err != nil {
 		s.store.Update(func(st *State) error {
 			if c := st.client(id); c != nil && c.Waiting != nil && c.Waiting.ID == w.ID {
 				c.Waiting, c.Next, c.Back = nil, before.Next, before.Back
@@ -457,7 +458,7 @@ func (s *Server) runWaiting(id int, w *WaitingJob, mode string) {
 	}) != nil {
 		return
 	}
-	if err := s.runDriveJob(id, j, w.driveRequest); err != nil {
+	if err := s.runDriveJob(s.ctx, id, j, w.driveRequest); err != nil {
 		j.rec.State, j.rec.Error = proto.JobFailed, err.Error()
 		s.store.Update(func(st *State) error {
 			if c := st.client(id); c != nil {
@@ -479,7 +480,7 @@ func (s *Server) goBack(id int, r *JobRecord) {
 	restored := r != nil && r.Kind == proto.JobRestore
 	if restored && r.State == proto.JobPassed {
 		// The boot file names the partitions, which are new.
-		s.command(id, "Refresh hardware", proto.CmdRefresh, nil, 90*time.Second)
+		s.command(s.ctx, id, "Refresh hardware", proto.CmdRefresh, nil, 90*time.Second)
 	}
 	busy := s.busy(id)
 	name, stay := "", ""
@@ -519,8 +520,8 @@ func (s *Server) goBack(id int, r *JobRecord) {
 	}
 	s.changed()
 	if stay != "" {
-		s.events.add(id, "Restart into "+name, errors.New("the client stays in the hypervisor: "+stay))
+		s.events.add(s.ctx, id, "Restart into "+name, errors.New("the client stays in the hypervisor: "+stay))
 		return
 	}
-	s.command(id, "Restart into "+name, proto.CmdReboot, nil, 30*time.Second)
+	s.command(s.ctx, id, "Restart into "+name, proto.CmdReboot, nil, 30*time.Second)
 }

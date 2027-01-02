@@ -76,6 +76,8 @@ type State struct {
 	Groups []*Group   `json:"groups,omitempty"`
 	VLANs  []VLANName `json:"vlans,omitempty"` // that have a name, by number
 
+	TaskLimits *TaskLimits `json:"taskLimits,omitempty"` // of the task list, see tasks.go
+
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
 	Printers    []*Printer    `json:"printers,omitempty"`    // USB printers that everybody can use
@@ -129,7 +131,7 @@ type Client struct {
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
 	SecureNVRAM   []byte           `json:"secureNvram,omitempty"` // the same with Secure Boot, which has its own
-	TPM           []byte           `json:"tpm,omitempty"`         // encrypted
+	TPM           []byte           `json:"tpmData,omitempty"`     // encrypted
 	TPMBack       *tpmBack         `json:"tpmBack,omitempty"`
 	VMName        string           `json:"vmName,omitempty"`
 	MoreVMs       []*ClientVM      `json:"moreVms,omitempty"` // besides VM, see profiles.go

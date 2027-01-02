@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"reflect"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/keyboard"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // A remote desktop makes the client a thin client. FreeRDP shows it on an X
@@ -303,7 +303,7 @@ func graphics(ctx context.Context, simple bool) bool {
 	found := false
 	for _, c := range displayChips() {
 		mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		out, err := exec.CommandContext(mctx, "modprobe", "-b", c.modalias).CombinedOutput()
+		out, err := trace.Command(mctx, "modprobe", "-b", c.modalias).CombinedOutput()
 		cancel()
 		if found = found || err == nil; err != nil {
 			log.Printf("graphics driver: %s", strings.TrimSpace(string(out)))
@@ -346,7 +346,7 @@ func (r *rdpManager) startX(ctx context.Context, kms bool) (string, func(), erro
 	defer ready.Close()
 	logFile := filepath.Join(r.dir, "xorg.log")
 	// It listens on a local socket only, and nobody else is on this machine.
-	cmd := exec.Command("/usr/lib/xorg/Xorg", "-displayfd", "3", "vt7", "-config", conf, "-logfile", logFile, "-nolisten", "tcp", "-ac", "-noreset", "-br")
+	cmd := trace.Plain(ctx, "/usr/lib/xorg/Xorg", "-displayfd", "3", "vt7", "-config", conf, "-logfile", logFile, "-nolisten", "tcp", "-ac", "-noreset", "-br")
 	cmd.ExtraFiles = []*os.File{w}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	err = cmd.Start()
@@ -572,11 +572,11 @@ func (r *rdpManager) session(ctx context.Context, c *proto.RDP, step func(string
 	}
 	defer stopX()
 	env = append(env, "DISPLAY="+display, "HOME="+home, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "XDG_RUNTIME_DIR="+home)
-	list := exec.CommandContext(ctx, "xrandr")
+	list := trace.Command(ctx, "xrandr")
 	list.Env = env
 	if out, err := list.Output(); err == nil {
 		if l := layoutArgs(string(out), c.Monitors, c.Display.Reversed); len(l) > 0 {
-			set := exec.CommandContext(ctx, "xrandr", l...)
+			set := trace.Command(ctx, "xrandr", l...)
 			set.Env = env
 			if out, err := set.CombinedOutput(); err != nil {
 				log.Printf("monitors: %v: %s", err, out)
@@ -589,7 +589,7 @@ func (r *rdpManager) session(ctx context.Context, c *proto.RDP, step func(string
 		return fail(err)
 	}
 	// Line by line, because what it writes tells when it is connected.
-	cmd := exec.Command("/usr/bin/stdbuf", "-oL", "/usr/bin/xfreerdp3", "/args-from:fd:3")
+	cmd := trace.Plain(ctx, "/usr/bin/stdbuf", "-oL", "/usr/bin/xfreerdp3", "/args-from:fd:3")
 	cmd.Dir, cmd.Env, cmd.ExtraFiles = home, env, []*os.File{in}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
 	out, err := cmd.StdoutPipe()
@@ -709,7 +709,7 @@ func shareUSB(dir string, cred *syscall.Credential) (stop func()) {
 		for n, to := range mounted {
 			if _, ok := parts[n]; !ok {
 				if to != "-" {
-					closeStore(to)
+					closeStore(context.Background(), to)
 				}
 				delete(mounted, n)
 			}
@@ -757,7 +757,7 @@ func shareUSB(dir string, cred *syscall.Credential) (stop func()) {
 		<-done
 		for _, to := range mounted {
 			if to != "-" {
-				closeStore(to)
+				closeStore(context.Background(), to)
 			}
 		}
 	}
@@ -790,7 +790,7 @@ exec cat "${6:--}" > "$to"
 // They get the data as the driver on the remote computer made it.
 func (r *rdpManager) startCUPS(ctx context.Context) (names []string, socket string, stop func()) {
 	stop = func() {}
-	exec.CommandContext(ctx, "modprobe", "usblp").Run()
+	trace.Command(ctx, "modprobe", "usblp").Run()
 	l, _ := filepath.Glob("/dev/usb/lp*")
 	if len(l) == 0 {
 		return
@@ -820,7 +820,7 @@ func (r *rdpManager) startCUPS(ctx context.Context) (names []string, socket stri
 			return nil, "", stop
 		}
 	}
-	cmd := exec.Command("/usr/sbin/cupsd", "-f", "-c", filepath.Join(dir, "cupsd.conf"), "-s", filepath.Join(dir, "cups-files.conf"))
+	cmd := trace.Plain(ctx, "/usr/sbin/cupsd", "-f", "-c", filepath.Join(dir, "cupsd.conf"), "-s", filepath.Join(dir, "cups-files.conf"))
 	if err := cmd.Start(); err != nil {
 		log.Print("printers: ", err)
 		return nil, "", stop

@@ -273,7 +273,7 @@ func (s *Server) hostRoutes(mux *http.ServeMux) {
 			agent.Rescan(ctx)
 		}
 		s.host.inventory()
-		s.events.add(0, "Refresh the server's hardware", nil)
+		s.events.add(r.Context(), 0, "Refresh the server's hardware", nil)
 		writeJSON(w, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/server/record", func(w http.ResponseWriter, r *http.Request) {
@@ -288,7 +288,7 @@ func (s *Server) hostRoutes(mux *http.ServeMux) {
 		if ctx.Err() != nil {
 			err = errors.New("reading the hardware took too long")
 		}
-		s.events.add(0, "Read the server's hardware for GLPI", err)
+		s.events.add(ctx, 0, "Read the server's hardware for GLPI", err)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return

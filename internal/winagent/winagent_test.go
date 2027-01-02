@@ -130,7 +130,7 @@ func (f *fake) tempDir() string { return f.dir }
 
 type powerFake struct{ *fake }
 
-func (f powerFake) power(restart bool, d time.Duration, _ string) error {
+func (f powerFake) power(_ context.Context, restart bool, d time.Duration, _ string) error {
 	if !restart {
 		return errors.New("turned off")
 	}

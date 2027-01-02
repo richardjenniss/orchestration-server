@@ -111,7 +111,7 @@ func (s *Server) reopenShare(client int, id string, write bool) {
 	s.shares.mu.Unlock()
 	if !known {
 		if _, err := s.openShare(client, id, write); err != nil {
-			s.events.add(client, "Open the backup storage again", err)
+			s.events.add(s.ctx, client, "Open the backup storage again", err)
 		}
 	}
 }
@@ -125,7 +125,7 @@ func (s *Server) closeShare(client int) {
 	before := s.shares.uses()
 	delete(s.shares.open, shareKey{client: client})
 	if err := s.applyShares(s.store.Get(), before); err != nil {
-		s.events.add(0, "Close the backup storage", err)
+		s.events.add(s.ctx, 0, "Close the backup storage", err)
 	}
 	s.storage.Kick() // shows the new free space
 }

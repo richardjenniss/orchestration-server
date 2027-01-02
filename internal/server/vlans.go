@@ -62,7 +62,7 @@ func (s *Server) vlanRoutes(mux *http.ServeMux) {
 			slices.SortFunc(st.VLANs, func(a, b VLANName) int { return a.ID - b.ID })
 			return nil
 		}) {
-			s.events.add(0, "Name of VLAN "+strconv.Itoa(id)+" saved", nil)
+			s.events.add(r.Context(), 0, "Name of VLAN "+strconv.Itoa(id)+" saved", nil)
 			writeJSON(w, map[string]bool{"ok": true})
 		}
 	})
@@ -73,7 +73,7 @@ func (s *Server) vlanRoutes(mux *http.ServeMux) {
 			st.VLANs = slices.DeleteFunc(st.VLANs, func(v VLANName) bool { return v.ID == id })
 			return nil
 		}) {
-			s.events.add(0, "Name of VLAN "+strconv.Itoa(id)+" deleted", nil)
+			s.events.add(r.Context(), 0, "Name of VLAN "+strconv.Itoa(id)+" deleted", nil)
 			writeJSON(w, map[string]bool{"ok": true})
 		}
 	})
@@ -107,7 +107,7 @@ func (c *Client) netOwners() []netOwner {
 
 // changeVLANs moves VMs and containers that run into the VLANs of their new
 // settings. before is the state without them.
-func (s *Server) changeVLANs(before *State) {
+func (s *Server) changeVLANs(ctx context.Context, before *State) {
 	for _, c := range s.store.Get().Clients {
 		o, a := before.client(c.ID), s.hub.get(c.ID)
 		if o == nil || a == nil || a.version != Version {
@@ -124,7 +124,7 @@ func (s *Server) changeVLANs(before *State) {
 				}
 			}
 			if len(x.vlans) > 0 && (x.cmd == proto.CmdVMNet && a.runs(x.id) != nil || x.cmd == proto.CmdCTNet && a.ctRuns(x.id)) {
-				go s.command(c.ID, x.what, x.cmd, proto.NetChange{ID: x.id, VLANs: x.vlans}, time.Minute)
+				go s.command(ctx, c.ID, x.what, x.cmd, proto.NetChange{ID: x.id, VLANs: x.vlans}, time.Minute)
 			}
 		}
 	}

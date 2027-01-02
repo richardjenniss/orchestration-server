@@ -208,7 +208,7 @@ func (s *Server) handlePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.clear()
-	s.events.add(0, "Administrator password changed", nil)
+	s.events.add(r.Context(), 0, "Administrator password changed", nil)
 	s.changed()
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -328,7 +328,8 @@ type stateView struct {
 	Host       hostView         `json:"host"`
 	Clients    []clientView     `json:"clients"`
 	Storages   []storageView    `json:"storages"`
-	Events     []Event          `json:"events"`
+	Tasks      []taskView       `json:"tasks"` // the last ones
+	TaskLimits TaskLimits       `json:"taskLimits"`
 	Answers    []answerView     `json:"answers"`
 	Software   Software         `json:"software"`
 	Builtins   []BuiltinCommand `json:"builtinCommands"`
@@ -416,8 +417,10 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, Events: s.events.list(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
+	recent, _ := s.events.find(taskQuery{Client: -1, Limit: taskPage})
+	v.Tasks = s.taskViews(recent)
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	v.Reach = s.reachView(st.Settings)
@@ -543,7 +546,7 @@ func (s *Server) api() http.Handler {
 		}
 		s.reachSaved()
 		if s.save(w, func(st *State) error { st.Settings = in; return nil }) {
-			s.events.add(0, "Network settings changed", nil)
+			s.events.add(r.Context(), 0, "Network settings changed", nil)
 			s.storage.Kick()
 			writeJSON(w, ok)
 		} else {
@@ -571,7 +574,7 @@ func (s *Server) api() http.Handler {
 		if s.hub.get(id) != nil {
 			// With a restart, the machine comes back as a new client that starts fresh.
 			if r.URL.Query().Get("restart") != "" {
-				if err := s.command(id, "Restart client", proto.CmdReboot, nil, 20*time.Second); err != nil {
+				if err := s.command(r.Context(), id, "Restart client", proto.CmdReboot, nil, 20*time.Second); err != nil {
 					httpError(w, http.StatusConflict, err)
 					return
 				}
@@ -597,7 +600,7 @@ func (s *Server) api() http.Handler {
 			s.win.forget(id)
 			s.closeShare(id)
 			s.syncVMShares()
-			s.events.add(id, "Client deleted", nil)
+			s.events.add(r.Context(), id, "Client deleted", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -614,6 +617,7 @@ func (s *Server) api() http.Handler {
 		}
 		writeJSON(w, map[string]string{"key": inv.WindowsKey})
 	})
+	s.taskRoutes(mux)
 	s.windowsRoutes(mux)
 	s.softwareRoutes(mux)
 	s.linuxRoutes(mux)
@@ -674,7 +678,7 @@ func (s *Server) api() http.Handler {
 				httpError(w, http.StatusBadRequest, err)
 				return
 			}
-			s.events.add(0, "Storage "+in.Name+" saved", nil)
+			s.events.add(r.Context(), 0, "Storage "+in.Name+" saved", nil)
 			writeJSON(w, map[string]string{"id": in.ID})
 			return
 		}
@@ -697,7 +701,7 @@ func (s *Server) api() http.Handler {
 		}
 		s.sys.run("umount", "-l", s.cfg.StorageDir+"/"+in.ID) // mounted again with the new settings
 		s.storage.Kick()
-		s.events.add(0, "Storage "+in.Name+" saved", nil)
+		s.events.add(r.Context(), 0, "Storage "+in.Name+" saved", nil)
 		writeJSON(w, map[string]string{"id": in.ID})
 	}
 	mux.HandleFunc("POST /api/storages", putStorage)
@@ -737,7 +741,7 @@ func (s *Server) api() http.Handler {
 			return nil
 		}) {
 			s.storage.Kick()
-			s.events.add(0, "Storage removed", nil)
+			s.events.add(r.Context(), 0, "Storage removed", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -784,7 +788,7 @@ func (s *Server) api() http.Handler {
 			httpError(w, http.StatusConflict, fmt.Errorf("the server is working on this: %s. Wait until it is done, or cancel it", t.What))
 			return
 		}
-		s.events.add(0, "Server "+a, nil)
+		s.events.add(r.Context(), 0, "Server "+a, nil)
 		writeJSON(w, ok)
 		go func() { time.Sleep(500 * time.Millisecond); s.sys.run("systemctl", a) }()
 	})
@@ -878,13 +882,13 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, x := range what {
-		s.events.add(id, x, nil)
+		s.events.add(r.Context(), id, x, nil)
 	}
 	if in.VM != nil {
-		s.changeVLANs(before)
+		s.changeVLANs(r.Context(), before)
 	}
 	if in.DNS != nil && s.hub.get(id) != nil {
-		go s.command(id, "Apply DNS on the client", proto.CmdSetDNS, *in.DNS, 20*time.Second)
+		go s.command(r.Context(), id, "Apply DNS on the client", proto.CmdSetDNS, *in.DNS, 20*time.Second)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -924,7 +928,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			vm := s.store.Get().client(id).usualVM().ID
 			in.VM = &vm
 		}
-		err = s.startVMAnyway(id, *in.VM, in.Force)
+		err = s.startVMAnyway(r.Context(), id, *in.VM, in.Force)
 		if errors.As(err, new(memoryError)) { // the page asks whether to start it anyway
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
@@ -932,7 +936,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
-		err = s.windowsPower(id, in.Action == "reboot", in.Force)
+		err = s.windowsPower(r.Context(), id, in.Action == "reboot", in.Force)
 	} else if in.Action == "cancel" && s.cancelWaiting(id) {
 		// It had not reached the client yet.
 	} else if c, known := cmds[in.Action]; known {
@@ -943,11 +947,11 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !strings.HasPrefix(c.name, "vm.") && c.name != proto.CmdUnlock {
-			err = s.command(id, c.what, c.name, nil, 30*time.Second)
+			err = s.command(r.Context(), id, c.what, c.name, nil, 30*time.Second)
 		} else if in.VM != nil {
-			err = s.vmCommand(id, *in.VM, c.what, c.name)
+			err = s.vmCommand(r.Context(), id, *in.VM, c.what, c.name)
 		} else {
-			err = s.vmCommand(id, s.pickVM(id, r), c.what, c.name)
+			err = s.vmCommand(r.Context(), id, s.pickVM(id, r), c.what, c.name)
 		}
 	} else {
 		err = errors.New("unknown action")
@@ -1021,7 +1025,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 	s.hub.dropAll() // clients introduce themselves again
 	s.win.dropAll()
 	s.storage.Kick()
-	s.events.add(0, "Backup restored", nil)
+	s.events.add(r.Context(), 0, "Backup restored", nil)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

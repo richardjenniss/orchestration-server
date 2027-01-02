@@ -11,7 +11,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/unzip"
 )
 
@@ -150,8 +150,8 @@ func (a *Agent) fetchDrivers(query string) error {
 var errDriverRoom = errors.New("the chosen drivers are too large for this client's memory. Choose fewer")
 
 // makeAnswers writes the CD with the answer file and what goes with it.
-func (v *vmManager) makeAnswers(name string) error {
-	if err := run(context.Background(), "genisoimage", "-quiet", "-J", "-joliet-long", "-r", "-V", "ANSWERS", "-o", v.file(name), v.file("answer")); err != nil {
+func (v *vmManager) makeAnswers(ctx context.Context, name string) error {
+	if err := run(ctx, "genisoimage", "-quiet", "-J", "-joliet-long", "-r", "-V", "ANSWERS", "-o", v.file(name), v.file("answer")); err != nil {
 		return err
 	}
 	return os.Chmod(v.file(name), 0o600)
@@ -159,7 +159,7 @@ func (v *vmManager) makeAnswers(name string) error {
 
 // continueInstall ends the pause before the drive is erased. Setup waits for a
 // file on the CD, which also has the drivers that were chosen meanwhile.
-func (v *vmManager) continueInstall(in *proto.InstallContinue) error {
+func (v *vmManager) continueInstall(ctx context.Context, in *proto.InstallContinue) error {
 	v.op.Lock()
 	defer v.op.Unlock()
 	v.mu.Lock()
@@ -192,7 +192,7 @@ func (v *vmManager) continueInstall(in *proto.InstallContinue) error {
 	if err := os.WriteFile(filepath.Join(dir, proto.ContinueFile), []byte("go\r\n"), 0o600); err != nil {
 		return err
 	}
-	if err := v.makeAnswers("answer2.iso"); err != nil {
+	if err := v.makeAnswers(ctx, "answer2.iso"); err != nil {
 		return err
 	}
 	for _, c := range []struct {
@@ -205,11 +205,11 @@ func (v *vmManager) continueInstall(in *proto.InstallContinue) error {
 		{"blockdev-insert-medium", obj{"id": answersID, "node-name": answersID + "m"}},
 		{"blockdev-close-tray", obj{"id": answersID}},
 	} {
-		if _, err := q.call(c.name, c.args); err != nil {
+		if _, err := q.call(ctx, c.name, c.args); err != nil {
 			return fmt.Errorf("the CD could not be changed: %w", err)
 		}
 	}
-	q.call("blockdev-del", obj{"node-name": answersID + "n"})
+	q.call(ctx, "blockdev-del", obj{"node-name": answersID + "n"})
 	os.RemoveAll(dir)
 	os.Remove(v.file("answer.iso"))
 	return nil
@@ -219,7 +219,7 @@ func vmdError(id string) error {
 	return fmt.Errorf("this drive is behind Intel VMD (also called RST or RAID mode, device 8086:%s), and the chosen drivers don't include one for it. Add Intel's RST or VMD driver, or turn VMD off in the BIOS setup of the client and restart it", id)
 }
 
-func (v *vmManager) prepareInstall(in *proto.StartVM) error {
+func (v *vmManager) prepareInstall(ctx context.Context, in *proto.StartVM) error {
 	i := slices.IndexFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.Kind == proto.DiskDrive })
 	if i < 0 || !slices.ContainsFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.CDROM && !d.Empty() }) {
 		return errors.New("an installation needs one drive and an ISO")
@@ -262,13 +262,13 @@ func (v *vmManager) prepareInstall(in *proto.StartVM) error {
 			return err
 		}
 	}
-	if err := v.makeAnswers("answer.iso"); err != nil {
+	if err := v.makeAnswers(ctx, "answer.iso"); err != nil {
 		return err
 	}
 	n := &installation{Disk: d.Path, Firmware: in.Config.Firmware, VMD: vmd}
 	n.ID, n.State = in.Install.ID, proto.InstallRunning
 	if n.Firmware == "bios" {
-		n.BIOSDrive = biosDrive(real, sys)
+		n.BIOSDrive = biosDrive(ctx, real, sys)
 	}
 	v.setInstall(n)
 	return nil
@@ -287,8 +287,8 @@ func behindVMD(sys string) string {
 
 // biosDrive finds the number that the BIOS gave a drive when the client
 // started. iPXE needs it to start that drive later. Empty when it is not clear.
-func biosDrive(dev, sys string) string {
-	exec.Command("modprobe", "edd").Run()
+func biosDrive(ctx context.Context, dev, sys string) string {
+	trace.Plain(ctx, "modprobe", "edd").Run()
 	f, err := os.Open(dev)
 	if err != nil {
 		return ""
@@ -331,6 +331,7 @@ func withAnswers(in *proto.StartVM, file string) ([]proto.VMDisk, map[string]*pr
 // as the VM reads more from the CD than the part that asks. From then on a
 // restart means that Setup has finished here. Before that, it can be the firmware.
 func (v *vmManager) pressKey() {
+	ctx := v.installTrace()
 	for {
 		time.Sleep(time.Second)
 		if st := v.installStatus(); st == nil || st.State != proto.InstallRunning {
@@ -349,19 +350,30 @@ func (v *vmManager) pressKey() {
 		}
 		v.mu.Unlock()
 		if read > 24<<20 {
-			if _, err := q.call("set-action", map[string]any{"reboot": "shutdown"}); err != nil {
+			if _, err := q.call(ctx, "set-action", map[string]any{"reboot": "shutdown"}); err != nil {
 				log.Print("install: ", err)
 				continue
 			}
 			return
 		}
-		q.call("send-key", map[string]any{"keys": []any{map[string]any{"type": "qcode", "data": "ret"}}})
+		q.call(ctx, "send-key", map[string]any{"keys": []any{map[string]any{"type": "qcode", "data": "ret"}}})
 	}
+}
+
+// installTrace records commands for the installation, for the time when no
+// command of the server waits for them.
+func (v *vmManager) installTrace() context.Context {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.inst == nil {
+		return context.Background()
+	}
+	return reports.With(context.Background(), "deploy:"+v.inst.ID, nil)
 }
 
 // endInstall runs when QEMU has ended. What is on the drive decides whether
 // the installation worked, not how QEMU ended.
-func (v *vmManager) endInstall() {
+func (v *vmManager) endInstall(ctx context.Context) {
 	v.mu.Lock()
 	i := v.inst
 	v.mu.Unlock()
@@ -370,13 +382,13 @@ func (v *vmManager) endInstall() {
 	}
 	v.removeAnswers()
 	next := *i
-	esp, err := checkInstalled(&next, v.file("target"))
+	esp, err := checkInstalled(ctx, &next, v.file("target"))
 	if err != nil {
 		next.State, next.Error = proto.InstallFailed, err.Error()
 	} else {
 		next.State, next.ESP = proto.InstallDone, esp
 		if i.Firmware == "uefi" {
-			if err := addBootEntry(i.Disk, esp); err != nil {
+			if err := addBootEntry(ctx, i.Disk, esp); err != nil {
 				log.Print("efibootmgr: ", err) // iPXE starts Windows without it
 			}
 		}
@@ -396,8 +408,8 @@ type partition struct {
 
 const espType = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 
-func partitions(disk string) ([]partition, error) {
-	out, err := exec.Command("lsblk", "-J", "-o", "NAME,FSTYPE,PARTTYPE,PARTUUID,PARTN", disk).Output()
+func partitions(ctx context.Context, disk string) ([]partition, error) {
+	out, err := trace.Plain(ctx, "lsblk", "-J", "-o", "NAME,FSTYPE,PARTTYPE,PARTUUID,PARTN", disk).Output()
 	if err != nil {
 		return nil, err
 	}
@@ -410,15 +422,14 @@ func partitions(disk string) ([]partition, error) {
 	return d.Blockdevices[0].Children, nil
 }
 
-func checkInstalled(i *installation, dir string) (string, error) {
-	ctx := context.Background()
+func checkInstalled(ctx context.Context, i *installation, dir string) (string, error) {
 	disk, err := filepath.EvalSymlinks(i.Disk)
 	if err != nil {
 		return "", errors.New("the drive is not in this client any more")
 	}
 	run(ctx, "blockdev", "--rereadpt", disk)
 	run(ctx, "udevadm", "settle")
-	parts, err := partitions(disk)
+	parts, err := partitions(ctx, disk)
 	if err != nil {
 		return "", err
 	}
@@ -470,16 +481,16 @@ var (
 
 // addBootEntry makes the new Windows known to the firmware, as the last
 // choice. The iPXE drive must stay first, or the server would lose the client.
-func addBootEntry(disk, esp string) error {
+func addBootEntry(ctx context.Context, disk, esp string) error {
 	if _, err := os.Stat("/sys/firmware/efi/efivars"); err != nil {
 		return nil
 	}
-	exec.Command("mount", "-t", "efivarfs", "efivarfs", "/sys/firmware/efi/efivars").Run() // usually is already
+	trace.Plain(ctx, "mount", "-t", "efivarfs", "efivarfs", "/sys/firmware/efi/efivars").Run() // usually is already
 	real, err := filepath.EvalSymlinks(disk)
 	if err != nil {
 		return err
 	}
-	parts, err := partitions(real)
+	parts, err := partitions(ctx, real)
 	if err != nil {
 		return err
 	}
@@ -489,11 +500,11 @@ func addBootEntry(disk, esp string) error {
 			num = p.Number.String()
 		}
 	}
-	before, err := exec.Command("efibootmgr").Output()
+	before, err := trace.Plain(ctx, "efibootmgr").Output()
 	if err != nil {
 		return err
 	}
-	out, err := exec.Command("efibootmgr", "--create-only", "--disk", real, "--part", num, "--label", "Windows Boot Manager",
+	out, err := trace.Plain(ctx, "efibootmgr", "--create-only", "--disk", real, "--part", num, "--label", "Windows Boot Manager",
 		"--loader", `\EFI\Microsoft\Boot\bootmgfw.efi`).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, out)
@@ -506,7 +517,7 @@ func addBootEntry(disk, esp string) error {
 	if m := bootOrderRE.FindStringSubmatch(string(before)); m != nil {
 		order = m[1] + "," + n
 	}
-	return run(context.Background(), "efibootmgr", "--quiet", "--bootorder", order)
+	return run(ctx, "efibootmgr", "--quiet", "--bootorder", order)
 }
 
 func newBootEntry(before, after string) string {

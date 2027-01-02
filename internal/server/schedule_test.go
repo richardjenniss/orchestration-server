@@ -90,22 +90,22 @@ func TestScheduledBackup(t *testing.T) {
 		return nil
 	})
 	win := startWindows(t, s, url) // Ann is signed in
-	run, err := s.newRun(id, true)
+	run, err := s.newRun(t.Context(), id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.newRun(id, true); err == nil {
+	if _, err := s.newRun(t.Context(), id, true); err == nil {
 		t.Error("it runs twice")
 	}
 	item := func() *RunItem { return s.store.Get().run(run).Items[0] }
 	until(t, "does not wait for Ann", func() bool { return strings.Contains(item().Note, "Ann") })
-	if err := s.startDriveJob(100, driveRequest{}); err != errHeld {
+	if err := s.startDriveJob(t.Context(), 100, driveRequest{}); err != errHeld {
 		t.Error(err)
 	}
 	s.cancelRun(run)
 	until(t, "not canceled", func() bool { return s.store.Get().run(run).State == proto.JobCanceled })
 	s.store.Update(func(st *State) error { st.schedule(id).SignedHours = 0; st.schedule(id).Method = image.DD; return nil })
-	run, _ = s.newRun(id, true)
+	run, _ = s.newRun(t.Context(), id, true)
 	until(t, "no failure", func() bool { return s.store.Get().run(run).State == proto.JobFailed })
 	s.store.Update(func(st *State) error { st.schedule(id).SignedHours = 1; return nil })
 	if s.held(100) || s.store.Get().client(100).Next != nil || len(s.store.Get().failedBackups()) != 1 {
@@ -114,7 +114,7 @@ func TestScheduledBackup(t *testing.T) {
 
 	win.status(proto.WinStatus{UptimeSec: 3610})
 	until(t, "Ann is still there", func() bool { return len(s.signedIn(100)) == 0 })
-	if run, err = s.newRun(id, false); err != nil {
+	if run, err = s.newRun(t.Context(), id, false); err != nil {
 		t.Fatal(err)
 	}
 	var pw proto.WinPower
@@ -215,7 +215,7 @@ func TestSettingsSchedule(t *testing.T) {
 	})
 	old := "orchestration-settings-00000002-20200101-000000.json"
 	os.WriteFile(filepath.Join(dir, old), nil, 0o644)
-	run, err := s.newRun("t00000002", true)
+	run, err := s.newRun(t.Context(), "t00000002", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestScheduledVMDisks(t *testing.T) {
 	}
 	report(proto.VMRunning, &proto.JobStatus{})
 	until(t, "not running", func() bool { return s.hub.get(100).vmRuns() })
-	run, err := s.newRun(id, true)
+	run, err := s.newRun(t.Context(), id, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,12 +309,12 @@ func TestVMDiskReserved(t *testing.T) {
 		t.Fatalf("%+v", views)
 	}
 	r := driveRequest{Restore: &restoreRequest{From: "storage:s00000001", File: "a.vhdx", Method: image.QemuImg, Drive: "vm:disk0", DriveModel: "another", Command: "x"}}
-	if err := s.startDriveJob(100, r); err == nil {
+	if err := s.startDriveJob(t.Context(), 100, r); err == nil {
 		t.Error("restored to another disk")
 	}
 	r.Restore.DriveModel = views[0].Label
 	done := make(chan error, 1)
-	go func() { done <- s.startDriveJob(100, r) }()
+	go func() { done <- s.startDriveJob(t.Context(), 100, r) }()
 	var in proto.StartRestore
 	if n := pc.command(&in); n != proto.CmdRestore || in.VMDisk == nil || in.VMDisk.Source == nil || in.Target != proto.VMDiskDevice {
 		t.Fatalf("%s %+v", n, in)
@@ -358,7 +358,7 @@ func TestBackupOfOtherVM(t *testing.T) {
 		t.Fatalf("%+v", views)
 	}
 	in := backupRequest{Drive: views[0].Path, Target: "storage:s00000001", File: "a.img.zst", Method: image.DD, Command: "x"}
-	go s.startDriveJob(100, driveRequest{Backup: &in})
+	go s.startDriveJob(t.Context(), 100, driveRequest{Backup: &in})
 	var got proto.StartBackup
 	if n := pc.command(&got); n != proto.CmdBackup || got.VMDisk.Drive != in.Drive || got.VMDisk.VM != "p00000001" || got.VMDisk.Source != nil || got.VMDisk.Disk.File != "b.qcow2" {
 		t.Fatalf("%s %+v", n, got)
@@ -366,7 +366,7 @@ func TestBackupOfOtherVM(t *testing.T) {
 
 	// A visit starts the VM again that it shut down, and nobody else does before.
 	s.visits.take(100, "run")
-	if err := s.startVMByID(100, "p00000001"); err != errHeld {
+	if err := s.startVMByID(t.Context(), 100, "p00000001"); err != errHeld {
 		t.Error(err)
 	}
 	var v Visit
@@ -380,7 +380,7 @@ func TestBackupOfOtherVM(t *testing.T) {
 	if err := <-done; err != nil || !slices.Equal(v.VMs, []string{"p00000001"}) {
 		t.Fatalf("%v %+v", err, v)
 	}
-	go s.giveBack(100, &v, func() {})
+	go s.giveBack(t.Context(), 100, &v, func() {})
 	var start proto.StartVM
 	if n := pc.command(&start); n != proto.CmdVMStart || start.VMID != "p00000001" {
 		t.Errorf("%s %q", n, start.VMID)
@@ -410,7 +410,7 @@ func TestScheduleOfManyVMs(t *testing.T) {
 	}
 	report(proto.VMRunning, &proto.JobStatus{})
 	until(t, "not running", func() bool { return s.hub.get(100).vmRuns() })
-	run, err := s.newRun(id, true)
+	run, err := s.newRun(t.Context(), id, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -391,7 +391,7 @@ func (s *Server) syncUSB() {
 	}
 	for _, w := range give {
 		go func() {
-			err := s.command(w.client, "Give USB device to the VM: "+w.ref.Name, proto.CmdUSB, proto.USBAction{VM: w.vm, ID: w.at.Port, Attach: true}, 30*time.Second)
+			err := s.command(s.ctx, w.client, "Give USB device to the VM: "+w.ref.Name, proto.CmdUSB, proto.USBAction{VM: w.vm, ID: w.at.Port, Attach: true}, 30*time.Second)
 			if err != nil {
 				u.failed(w.key, err)
 				u.mu.Lock()
@@ -401,7 +401,7 @@ func (s *Server) syncUSB() {
 		}()
 	}
 	for _, w := range take {
-		go s.command(w.client, "Take USB device back from the VM: "+w.ref.Name, proto.CmdUSB, proto.USBAction{VM: w.vm, ID: w.at.Port}, 30*time.Second)
+		go s.command(s.ctx, w.client, "Take USB device back from the VM: "+w.ref.Name, proto.CmdUSB, proto.USBAction{VM: w.vm, ID: w.at.Port}, 30*time.Second)
 	}
 }
 
@@ -445,7 +445,7 @@ func (s *Server) giveCT(client int, id string, list []proto.USBPort) {
 		}
 	}
 	if !known {
-		s.events.add(client, "Change the USB devices of the container "+c.usbUserName(ctOwner(id)), err)
+		s.events.add(ctx, client, "Change the USB devices of the container "+c.usbUserName(ctOwner(id)), err)
 	}
 }
 
@@ -482,7 +482,7 @@ func (s *Server) runUSBLink(ctx context.Context, l *usbLink, key string) {
 		l.up = true
 		delete(s.usb.tries, key)
 		s.usb.mu.Unlock()
-		s.events.add(l.client, "USB device connected to "+to+": "+name, nil)
+		s.events.add(ctx, l.client, "USB device connected to "+to+": "+name, nil)
 	})
 	s.usb.mu.Lock()
 	up := l.up
@@ -492,11 +492,11 @@ func (s *Server) runUSBLink(ctx context.Context, l *usbLink, key string) {
 		if ctx.Err() == nil && time.Since(since) < time.Minute { // don't try again at once, and again, and again
 			s.usb.failed(key, errors.New("the connection was lost"))
 		}
-		s.events.add(l.client, "USB device disconnected from "+to+": "+name, nil)
+		s.events.add(ctx, l.client, "USB device disconnected from "+to+": "+name, nil)
 	} else if err != nil && s.ctx.Err() == nil && ctx.Err() == nil {
 		s.usb.failed(key, err)
 		if err.Error() != before { // it is tried again and again
-			s.events.add(l.client, "Connect USB device to "+to+": "+name, err)
+			s.events.add(ctx, l.client, "Connect USB device to "+to+": "+name, err)
 		}
 	}
 	l.cancel()

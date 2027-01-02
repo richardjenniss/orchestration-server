@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/image"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 var (
@@ -60,7 +60,7 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 			os.Remove(file + ".json")
 		}
 		a.step(j, "Writing the last data")
-		if cerr := closeStore(in.Dir); err == nil && cerr != nil {
+		if cerr := closeStore(ctx, in.Dir); err == nil && cerr != nil {
 			err = errors.New("the target could not be closed cleanly, so the backup may be incomplete")
 		}
 	}()
@@ -74,7 +74,7 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 		}
 	}
 	// After mounting, so that a drive is never backed up to itself.
-	if err := checkFree(in.Source); err != nil {
+	if err := checkFree(ctx, in.Source); err != nil {
 		return err
 	}
 
@@ -210,7 +210,7 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 	var disk *diskDevice
 	defer func() {
 		disk.Close()
-		closeStore(in.Dir)
+		closeStore(ctx, in.Dir)
 		if err != nil && started && !errors.Is(err, errCanceled) {
 			err = fmt.Errorf("%w. The drive holds only part of the backup now", err)
 		}
@@ -229,7 +229,7 @@ func (a *Agent) restore(ctx context.Context, j *job, in *proto.StartRestore) (er
 		in.TargetLen = disk.size
 	}
 	// After mounting, so that this also finds a backup on the drive itself.
-	if err := checkFree(in.Target); err != nil {
+	if err := checkFree(ctx, in.Target); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(in.Dir)
@@ -308,7 +308,7 @@ func (a *Agent) listBackups(ctx context.Context, data []byte) (json.RawMessage, 
 	if err := openStore(ctx, nil, in.Device, dir, "ro"); err != nil {
 		return nil, err
 	}
-	defer closeStore(dir)
+	defer closeStore(ctx, dir)
 	l, err := image.List(dir)
 	if err != nil {
 		return nil, err
@@ -437,7 +437,7 @@ func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode st
 			}
 			return run(ctx, "mount", "--bind", old, dir)
 		}
-		if err := checkFree(device); err != nil {
+		if err := checkFree(ctx, device); err != nil {
 			return err
 		}
 		if err := mountDevice(ctx, device, dir, mode); err != nil {
@@ -450,7 +450,7 @@ func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode st
 		return err
 	}
 	defer done()
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := trace.Wrap(ctx, cmd).CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("the client can't reach %s", share.Server)
 		}
@@ -462,7 +462,7 @@ func openStore(ctx context.Context, share *proto.ISOSource, device, dir, mode st
 // mountDevice mounts a file system on one of the client's own drives.
 func mountDevice(ctx context.Context, device, dir, mode string) error {
 	opts := mode + ",nosuid,nodev,noexec,noatime"
-	if t, _ := exec.CommandContext(ctx, "blkid", "-o", "value", "-s", "TYPE", device).Output(); mode == "rw" && strings.TrimSpace(string(t)) == "ntfs" {
+	if t, _ := trace.Command(ctx, "blkid", "-o", "value", "-s", "TYPE", device).Output(); mode == "rw" && strings.TrimSpace(string(t)) == "ntfs" {
 		// The default is ntfs-3g, which gives every growing file the sparse
 		// flag, and Windows refuses to attach a VHDX file that has it. The
 		// kernel's own driver, which -i chooses, can do without.
@@ -475,13 +475,14 @@ func mountDevice(ctx context.Context, device, dir, mode string) error {
 
 // closeStore returns when everything is on the target, which takes a while on
 // a slow drive.
-func closeStore(dir string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+func closeStore(ctx context.Context, dir string) error {
+	all := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(all, 20*time.Minute)
 	defer cancel()
 	// If a VM has files there too, umount alone doesn't wait for the data.
-	err := errors.Join(exec.CommandContext(ctx, "sync", "-f", dir).Run(), exec.CommandContext(ctx, "umount", dir).Run())
+	err := errors.Join(trace.Command(ctx, "sync", "-f", dir).Run(), trace.Command(ctx, "umount", dir).Run())
 	if err != nil && isMounted(dir) {
-		run(context.Background(), "umount", "-l", dir)
+		run(all, "umount", "-l", dir)
 	} else {
 		err = nil
 	}

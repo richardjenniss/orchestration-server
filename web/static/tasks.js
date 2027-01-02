@@ -1,0 +1,219 @@
+// The task list below every page, and the window with what a task did.
+import { h, api, toast, sentence, button, modal, table, list, when, duration, select, check, number, field, form } from './ui.js';
+
+const words = { running: 'Running', passed: 'OK', failed: 'Failed', canceled: 'Canceled', skipped: 'Skipped', waiting: 'Waiting' };
+const mark = state => h('i', { class: 'mark ' + state, role: 'img', 'aria-label': words[state] || state });
+const ended = t => t && !t.startsWith('0001');
+const took = (a, b) => { const s = (new Date(b) - new Date(a)) / 1000; return s < 10 ? `${s.toFixed(1)} s` : s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : duration(s); };
+const nodeName = (t, state) => {
+  if (!t.client) return 'Server';
+  const name = state?.clients.find(c => c.id === t.client)?.name || t.node;
+  return name ? `${t.client} (${name})` : String(t.client);
+};
+const result = t => t.state === 'failed' ? 'Failed: ' + sentence(t.error || 'unknown reason') : words[t.state] || t.state;
+const progress = t => h('div', { class: 'going' },
+  t.percent ? h('span', { class: 'num' }, `${Math.floor(t.percent)}%`) : null,
+  h('span', { class: 't', role: 'progressbar', 'aria-valuenow': t.percent ? Math.floor(t.percent) : undefined, 'aria-label': 'Progress' }, h('span', { class: 'f' + (t.percent ? '' : ' any'), style: t.percent ? `width:${t.percent}%` : '' })),
+  t.step ? h('span', { class: 'at', title: t.step }, t.step) : null);
+
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+
+const columns = [
+  ['Start time', t => t.start, true], ['End time', t => ended(t.end) ? t.end : '~', true], ['Node', t => t.client], ['User name', t => t.user.toLowerCase()],
+  ['Description', t => t.what.toLowerCase()], ['Result', t => ['running', 'failed', 'canceled', 'passed'].indexOf(t.state)],
+];
+
+// tasksPanel is the list at the bottom. swap is the one of app.js.
+export function tasksPanel(swap) {
+  let state = null, sort = { by: 0, down: true }, found = null, older = [], more = null, asked = 0, known = '', timer = 0;
+  const search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search the tasks', oninput: () => { clearTimeout(timer); timer = setTimeout(filter, 250); } });
+  const who = h('select', { 'aria-label': 'Node', onchange: () => filter() });
+  const how = select('', [['', 'Any result'], ['running', 'Running'], ['failed', 'Failed'], ['passed', 'OK'], ['canceled', 'Canceled']], { 'aria-label': 'Result', onchange: () => filter() });
+  const people = check('Hide what the server does by itself', false, { onchange: () => filter() });
+  const size = button('', () => { store.set('orch-tasks', root.classList.contains('tall') ? '' : 'tall'); grow(); }, 'small');
+  const rows = h('div', { class: 'rows', tabindex: 0, 'aria-label': 'Task list' });
+  const root = h('section', { class: 'log', 'aria-label': 'Tasks' },
+    h('div', { class: 'logbar' }, h('h2', {}, 'Tasks'), search, who, how, people, h('span', { class: 'sp' }), button('Keep for...', () => limits(state), 'small'), size), rows);
+  const grow = () => { const tall = store.get('orch-tasks') === 'tall'; root.classList.toggle('tall', tall); size.textContent = tall ? 'Smaller' : 'Larger'; };
+  grow();
+
+  const query = () => {
+    const q = new URLSearchParams();
+    if (search.value.trim()) q.set('q', search.value.trim());
+    if (who.value) q.set('client', who.value);
+    if (how.value) q.set('state', how.value);
+    if (people.input.checked) q.set('people', '1');
+    return q;
+  };
+  async function load() {
+    const q = query(), n = ++asked;
+    if (![...q].length) { found = null; return; }
+    const d = await api('GET', '/tasks?' + q).catch(() => null);
+    if (d && n === asked) { found = d; draw(); }
+  }
+  function filter() { older = []; more = null; found = null; load(); draw(); }
+  async function loadOlder() {
+    const l = all().filter(t => t.state !== 'running'), q = query();
+    const last = l.reduce((a, t) => !a || t.start < a.start ? t : a, null);
+    if (last) q.set('before', last.id);
+    try {
+      const d = await api('GET', '/tasks?' + q);
+      older = [...older, ...d.tasks]; more = d.more; draw();
+    } catch (e) { toast(e.message, true); }
+  }
+  const first = () => [...query()].length ? found?.tasks || [] : state.tasks;
+  // A new task pushes the last one off the first page, so it is kept with the older ones.
+  let page = [];
+  function all() {
+    const now = first(), ids = new Set(now.map(t => t.id));
+    if (older.length) older = [...page.filter(t => !ids.has(t.id) && !older.some(o => o.id === t.id) && t.state !== 'running'), ...older];
+    page = now;
+    return [...now, ...older.filter(t => !ids.has(t.id))];
+  }
+  const sortBy = i => { sort = { by: i, down: sort.by === i ? !sort.down : !!columns[i][2] }; draw(); };
+
+  function draw() {
+    if (!state) return;
+    let l = all();
+    const key = columns[sort.by][1];
+    if (sort.by || !sort.down) l = l.toSorted((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : a.start < b.start ? 1 : -1) * (sort.down ? -1 : 1); });
+    const rest = more ?? ([...query()].length ? !!found?.more : first().filter(t => t.state !== 'running').length >= 100);
+    swap(rows, h('table', {}, h('thead', {}, h('tr', {}, columns.map(([name], i) => h('th', { 'aria-sort': sort.by === i ? (sort.down ? 'descending' : 'ascending') : undefined },
+      h('button', { type: 'button', class: 'sort', 'data-k': 'sort' + i, onclick: () => sortBy(i) }, name, sort.by === i ? h('span', { 'aria-hidden': 'true' }, sort.down ? ' ▾' : ' ▴') : null))))),
+    h('tbody', {}, l.length ? l.map(t => h('tr', { class: 'go', onclick: () => taskWindow(t.id, state, swap) },
+      h('td', { class: 'num' }, when(t.start)), h('td', { class: 'num' }, t.state === 'running' ? progress(t) : when(t.end)), h('td', { class: 'node' }, nodeName(t, state)), h('td', {}, t.user),
+      h('td', {}, h('button', { type: 'button', class: 'lnk', 'data-k': t.id, 'aria-haspopup': 'dialog' }, t.what)),
+      h('td', { class: t.state === 'failed' ? 'fail' : '' }, h('span', { class: 'st' + (t.state === 'failed' ? ' fail' : '') }, mark(t.state), h('span', { class: 'why' }, result(t))))))
+      : h('tr', {}, h('td', { colspan: 6, class: 'muted' }, [...query()].length ? (found ? 'No task matches.' : 'Searching...') : 'Nothing has been done yet.')))),
+    rest && l.length ? h('div', { class: 'older' }, button('Load older tasks', loadOlder, 'small', { 'data-k': 'older' })) : null);
+  }
+  return {
+    node: root,
+    update(s) {
+      state = s;
+      const names = JSON.stringify(s.clients.map(c => [c.id, c.name]));
+      if (names !== known) {
+        const v = who.value;
+        known = names;
+        who.replaceChildren(h('option', { value: '' }, 'All nodes'), h('option', { value: '0' }, 'Server'), ...s.clients.map(c => h('option', { value: c.id }, `${c.id} (${c.name})`)));
+        who.value = v;
+        if (who.selectedIndex < 0) who.value = '';
+      }
+      if ([...query()].length) load();
+      draw();
+    },
+  };
+}
+
+function limits(state) {
+  const l = state?.taskLimits || { days: 90, mb: 200 };
+  const days = number(l.days, { min: 1, max: 3650, required: true }), mb = number(l.mb, { min: 10, max: 100000, required: true });
+  const d = modal('How long tasks are kept', form([
+    field('Days', days), field('At most (MB)', mb, 'When the space is used up, the oldest days are deleted first. On a small drive the server keeps less, so that the settings always have room.'),
+  ], async () => { await api('PUT', '/task-limits', { days: Number(days.value), mb: Number(mb.value) }); toast('Saved'); d.close(); }));
+}
+
+// Without https a browser has no clipboard for pages, so there is the old way too.
+async function copy(s, near) {
+  try { await navigator.clipboard.writeText(s); }
+  catch {
+    const t = h('textarea', { style: 'position:fixed;opacity:0' });
+    t.value = s;
+    near.append(t); t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    if (!ok) { toast('The browser did not allow copying', true); return; }
+  }
+  toast('Copied');
+}
+
+// taskWindow shows the details of a task, and follows one that runs.
+export function taskWindow(id, state, swap) {
+  const open = new Map(), parts = []; // what the user opened or closed, and one element for each step
+  let data = null, timer = 0, shown = false;
+  const head = h('div'), body = h('div', { class: 'did' }), kids = h('div'), foot = h('div', { class: 'actions' });
+  const d = modal('Task', [head, body, kids, foot]);
+  d.classList.add('task');
+  d.addEventListener('close', () => clearTimeout(timer));
+  const title = d.querySelector('h2');
+
+  const fold = (key, normal) => ({ is: open.get(key) ?? normal, flip: () => { open.set(key, !(open.get(key) ?? normal)); draw(); } });
+  const command = (c, i, step) => {
+    const bad = c.done && c.error, k = c.id, f = fold(k, !!bad || !c.done || step.commands.length === 1);
+    return h('li', { class: 'cmd' + (bad ? ' bad' : ''), 'data-cmd': k },
+      h('div', { class: 'line1' }, mark(!c.done ? 'running' : bad ? 'failed' : 'passed'), h('code', {}, c.line),
+        h('button', { type: 'button', class: 'btn small', 'data-k': 'copy' + k, onclick: () => copy(c.line, d) }, 'Copy')),
+      h('div', { class: 'meta' }, new Date(c.at).toLocaleTimeString(), ' · ', c.where || 'Server', c.done ? ` · ${took(0, c.ms)}` : '',
+        c.output ? [' · ', h('button', { type: 'button', class: 'lnk', 'data-k': 'out' + k, 'aria-expanded': String(f.is), onclick: f.flip }, f.is ? 'Hide output' : 'Show output')] : c.done && !bad ? ' · no output' : ''),
+      bad ? h('div', { class: 'fail' }, sentence(c.error)) : null,
+      c.output && f.is ? h('pre', { class: 'out' }, c.output) : null);
+  };
+  const stepBody = s => [
+    s.error && s.error !== data.task.error ? h('div', { class: 'fail' }, sentence(s.error)) : null,
+    s.note ? h('pre', { class: 'out' }, s.note) : null,
+    s.changes?.length ? table(['Setting', 'From', 'To'], s.changes.map(c => h('tr', {}, h('td', {}, c.what.replace(/^client › /, '')), h('td', { class: 'muted' }, c.from || '-'), h('td', {}, c.to || '-')))) : null,
+    s.commands?.length ? h('ol', { class: 'cmds' }, s.commands.map((c, i) => command(c, i, s))) : null,
+  ];
+  function step(s, i) {
+    const inside = s.note || s.changes?.length || s.commands?.length || s.error, named = data.steps.filter(x => x.name).length;
+    if (!s.name) return inside ? h('section', { class: 'step0' }, stepBody(s)) : h('span');
+    const f = fold('step' + i, s.state === 'failed' || s.state === 'running' || named === 1);
+    const n = s.commands?.length || 0;
+    return h('section', { class: 'step ' + s.state },
+      h('button', { type: 'button', class: 'stephead', 'data-k': 'step' + i, 'aria-expanded': inside ? String(f.is) : undefined, disabled: !inside, onclick: f.flip },
+        mark(s.state), h('span', { class: 'name' }, s.name), h('span', { class: 'muted' }, n ? `${n} ${n === 1 ? 'command' : 'commands'}` : '', n && ended(s.start) && ended(s.end) ? ', ' : '',
+          ended(s.start) && ended(s.end) ? took(s.start, s.end) : s.state === 'skipped' || s.state === 'waiting' ? words[s.state] : '')),
+      inside && f.is ? h('div', { class: 'stepin' }, stepBody(s)) : null);
+  }
+  const commands = () => data.steps.flatMap(s => s.commands || []);
+
+  function draw() {
+    const t = data.task, on = t.state === 'running';
+    title.textContent = t.what;
+    const link = t.ref?.startsWith('deploy:') && on ? h('a', { href: `#client/${t.client}/summary`, onclick: () => d.close() }, 'To cancel, open the client') : null;
+    swap(head, list([
+      ['Status', h('span', { class: 'st' + (t.state === 'failed' ? ' fail' : '') }, mark(t.state), h('span', {}, result(t)))],
+      on ? ['Progress', progress(t)] : null,
+      ['Node', nodeName(t, state)], ['User name', t.user], ['Started', when(t.start)], on ? ['Runs for', took(t.start, new Date())] : ['Ended', `${when(t.end)}, after ${took(t.start, t.end)}`],
+      t.parent ? ['Part of', h('button', { type: 'button', class: 'lnk', 'data-k': 'parent', onclick: () => { d.close(); taskWindow(t.parent, state, swap); } }, 'Open the task that started this one')] : null,
+    ]));
+    if (!data.steps.some(s => s.name || s.commands?.length || s.changes?.length || s.note)) swap(body, h('p', { class: 'muted' }, on ? 'No command has run yet.' : 'This needed no commands.'));
+    else {
+      if (!parts.length) body.replaceChildren();
+      data.steps.forEach((s, i) => {
+        if (!parts[i]) body.append(parts[i] = h('div'));
+        swap(parts[i], step(s, i));
+      });
+      while (parts.length > data.steps.length) parts.pop().remove();
+    }
+    swap(kids, data.children.length ? h('div', {}, h('h3', {}, 'Started by this task'), table(['Node', 'Description', 'Result'], data.children.map(c => h('tr', { class: 'go', onclick: () => { d.close(); taskWindow(c.id, state, swap); } },
+      h('td', {}, nodeName(c, state)), h('td', {}, h('button', { type: 'button', class: 'lnk', 'data-k': c.id }, c.what)), h('td', {}, h('span', { class: 'st' + (c.state === 'failed' ? ' fail' : '') }, mark(c.state), h('span', {}, c.state === 'running' && c.percent ? `${Math.floor(c.percent)}%` : result(c)))))))) : null);
+    const n = commands().length;
+    swap(foot, link, t.canStop ? button('Stop', stop, 'danger', { 'data-k': 'stop' }) : null,
+      n ? button(n === 1 ? 'Copy the command' : `Copy all ${n} commands`, () => copy(commands().map(c => c.line).join('\n') + '\n', d), '', { 'data-k': 'all' }) : null,
+      h('a', { class: 'btn', href: `api/tasks/${t.id}/file`, download: `task-${t.id}.txt`, 'data-k': 'file' }, 'Save as file'));
+  }
+  async function stop() {
+    try { await api('POST', `/tasks/${id}/stop`); toast('Stopping'); } catch (e) { toast(e.message, true); }
+    load();
+  }
+  async function load() {
+    clearTimeout(timer);
+    try {
+      data = await api('GET', '/tasks/' + id);
+      if (!d.isConnected) return;
+      draw();
+      if (!shown && data.task.state === 'failed') {
+        const s = data.steps.findLast(x => x.state === 'failed' && x.commands?.length) || data.steps.findLast(x => x.commands?.some(c => c.error));
+        const c = s?.commands.findLast(x => x.error);
+        if (c) { open.set('step' + data.steps.indexOf(s), true); draw(); d.querySelector(`[data-cmd="${c.id}"]`)?.scrollIntoView({ block: 'center' }); }
+      }
+      shown = true;
+      if (data.task.state !== 'running' && !data.children.some(c => c.state === 'running')) return;
+    } catch (e) {
+      if (e.status) { swap(head, h('p', { class: 'fail' }, sentence(e.message))); return; }
+    }
+    if (d.isConnected) timer = setTimeout(load, 1000);
+  }
+  load();
+}

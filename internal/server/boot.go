@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -578,7 +579,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	if last.Once {
 		what += ", for this start only"
 	}
-	s.events.add(cid, what, nil)
+	s.events.add(r.Context(), cid, what, nil)
 	w.Header().Set("Content-Type", "text/plain")
 	fmt.Fprint(w, script)
 }
@@ -592,7 +593,7 @@ func (s *Server) startFailed(id int) {
 		}
 		return nil
 	})
-	s.events.add(id, "Start "+name, errors.New("nothing could be started there, so the QEMU hypervisor started instead"))
+	s.events.add(s.ctx, id, "Start "+name, errors.New("nothing could be started there, so the QEMU hypervisor started instead"))
 }
 
 // ---- changes ----
@@ -607,7 +608,7 @@ func (c *Client) setNext(choice string) error {
 }
 
 // bootOnce is setNext for other parts of the server. The caller restarts the client.
-func (s *Server) bootOnce(id int, choice string) error {
+func (s *Server) bootOnce(ctx context.Context, id int, choice string) error {
 	name := ""
 	err := s.store.Update(func(st *State) error {
 		c := st.client(id)
@@ -619,7 +620,7 @@ func (s *Server) bootOnce(id int, choice string) error {
 	})
 	if err == nil {
 		s.changed()
-		s.events.add(id, "Next start set to "+name, nil)
+		s.events.add(ctx, id, "Next start set to "+name, nil)
 	}
 	return err
 }
@@ -681,7 +682,7 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 		if in.Once {
 			what = "Next start set to " + name
 		}
-		s.events.add(id, what, nil)
+		s.events.add(r.Context(), id, what, nil)
 		s.menuChanged(id)
 		writeJSON(w, ok)
 	})
@@ -693,7 +694,7 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 			}
 			return nil
 		}) {
-			s.events.add(id, "Choice for the next start removed", nil)
+			s.events.add(r.Context(), id, "Choice for the next start removed", nil)
 			writeJSON(w, ok)
 		}
 	})

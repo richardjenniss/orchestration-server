@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // A volume is a disk that this server makes: a QCOW2 file on a storage, a
@@ -156,7 +156,7 @@ func (s *Server) linkVolume(place, base, file string) error {
 		ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
 		defer cancel()
 		// Relative to the new file, because clients see the storage in another folder.
-		cmd := exec.CommandContext(ctx, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", up, filepath.Join(w.root.Name(), w.tmp))
+		cmd := trace.Command(ctx, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", up, filepath.Join(w.root.Name(), w.tmp))
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("the copy could not be made: %s", strings.TrimSpace(string(out)))
 		}
@@ -225,7 +225,7 @@ func (s *Server) rbd(x *Connection, args ...string) (string, error) {
 	defer done()
 	ctx, cancel := context.WithTimeout(s.ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "rbd", append(a, args...)...)
+	cmd := trace.Command(ctx, "rbd", append(a, args...)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -323,7 +323,7 @@ func (s *Server) volumeBytes(place, file string) uint64 {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, "qemu-img", "info", "-U", "--output=json", filepath.Join(s.cfg.StorageDir, place, file)).Output()
+	out, _ := trace.Command(ctx, "qemu-img", "info", "-U", "--output=json", filepath.Join(s.cfg.StorageDir, place, file)).Output()
 	var in struct {
 		Actual uint64 `json:"actual-size"`
 	}
