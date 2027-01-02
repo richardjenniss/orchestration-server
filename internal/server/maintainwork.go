@@ -50,6 +50,7 @@ type logTodo struct {
 	Text    string    `json:"text"`
 	Solve   bool      `json:"solve,omitempty"`
 	Keep    bool      `json:"keep,omitempty"` // the new ticket is the one that stays open
+	Picture string    `json:"picture,omitempty"`
 	Tried   time.Time `json:"tried,omitzero"`
 	Error   string    `json:"error,omitempty"`
 }
@@ -262,6 +263,8 @@ func (s *Server) tellGLPI(now time.Time) {
 			switch {
 			case x.Title != "" && !open:
 				id, url, err = c.OpenTicket(ctx, x.Title, x.Text, 4)
+			case x.Picture != "":
+				err = s.ticketPicture(ctx, c, x)
 			case x.Solve:
 				err = c.Solve(ctx, x.Ticket, x.Text)
 			default:
@@ -292,6 +295,9 @@ func (s *Server) tellGLPI(now time.Time) {
 				y := *e
 				y.Ticket, y.Link = id, url
 				s.maint.log.put(&y)
+				for _, p := range y.Pictures { // those that came before the ticket
+					s.addLogTodo(&logTodo{Ticket: id, Picture: p.File, Text: p.What})
+				}
 			}
 			s.maint.save.Unlock()
 		}

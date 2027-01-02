@@ -48,6 +48,7 @@ type LogEntry struct {
 	Found     []string      `json:"found,omitempty"` // what is wrong, as sentences without a period
 	Ticket    int           `json:"ticket,omitempty"`
 	Link      string        `json:"link,omitempty"`
+	Pictures  []LogPicture  `json:"pictures,omitempty"`
 	Was       []LogChange   `json:"was,omitempty"` // earlier versions, the first one first
 }
 

@@ -172,8 +172,8 @@ var readOnlyRE = regexp.MustCompile(`^/api/(state|session|tasks(/[^/]+(/file)?)?
 // technicianRE are the addresses for the group Technicians, and technicianWrites those
 // that change something.
 var (
-	technicianRE     = regexp.MustCompile(`^/api/(session|maintenance(/equipment/[^/]+/(entries|csv))?|reports/maintenance-[^/]+)$`)
-	technicianWrites = regexp.MustCompile(`^/api/maintenance/(entries(/[^/]+)?|equipment/[^/]+/strings/[^/]+/replace)$`)
+	technicianRE     = regexp.MustCompile(`^/api/(session|maintenance(/equipment/[^/]+/(entries|csv)|/pictures/[^/]+)?|reports/maintenance-[^/]+)$`)
+	technicianWrites = regexp.MustCompile(`^/api/maintenance/(entries(/[^/]+(/pictures)?)?|equipment/[^/]+/strings/[^/]+/replace)$`)
 )
 
 func technicianRoute(r *http.Request) bool {

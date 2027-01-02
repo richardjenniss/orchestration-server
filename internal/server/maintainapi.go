@@ -185,6 +185,7 @@ func (in *entryIn) entry() *LogEntry {
 }
 
 func (s *Server) maintenanceRoutes(mux *http.ServeMux) {
+	s.logPictureRoutes(mux)
 	ok := map[string]bool{"ok": true}
 	mux.HandleFunc("GET /api/maintenance", func(w http.ResponseWriter, r *http.Request) {
 		v, a := s.maintenanceView(), s.auth.account(r)

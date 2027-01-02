@@ -64,3 +64,9 @@ func gone(_ int, err error) error {
 	}
 	return err
 }
+
+// TicketPicture attaches a JPEG to a ticket.
+func (c *Client) TicketPicture(ctx context.Context, ticket int, name, file string, jpeg []byte) error {
+	_, err := c.attach(ctx, c.entity, name, "", file, jpeg, []Item{{"Ticket", ticket}})
+	return err
+}
