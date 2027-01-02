@@ -170,7 +170,7 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 			}
 			for _, c := range displayChips() {
 				pack := graphicsPacks[c.vendor]
-				if pack == "" || exec.Command("modprobe", "-n", "-q", "-b", c.modalias).Run() == nil {
+				if out, _ := exec.Command("modprobe", "-R", c.modalias).Output(); pack == "" || hasDriver(string(out)) {
 					continue
 				}
 				if err := a.installGraphics(ctx, pack); err != nil {
@@ -213,6 +213,12 @@ func graphicsProblem() string {
 		why = "The driver of the graphics chip could not be loaded: " + strings.TrimSuffix(e, ".") + "."
 	}
 	return why + fmt.Sprintf(" So the client keeps the picture that its BIOS set up, %d x %d, and can't find out the size of its monitor.", l[0].Width, l[0].Height)
+}
+
+// hasDriver is whether one of the modules for a chip can set up monitors. The old
+// framebuffer drivers, such as radeonfb, can't, and Debian doesn't load them.
+func hasDriver(modules string) bool {
+	return slices.ContainsFunc(strings.Fields(modules), func(m string) bool { return !strings.HasSuffix(m, "fb") })
 }
 
 // driverFailed keeps the first reason, which the others follow from.

@@ -27,3 +27,11 @@ func TestDriverFailed(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+func TestHasDriver(t *testing.T) {
+	for l, want := range map[string]bool{"": false, "radeonfb\n": false, "radeonfb\nradeon\namdgpu\n": true, "i915\n": true} {
+		if hasDriver(l) != want {
+			t.Error(l)
+		}
+	}
+}
