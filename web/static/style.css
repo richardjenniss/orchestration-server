@@ -34,7 +34,16 @@ a { color: var(--accent); }
 .btn.danger { color: var(--bad); }
 
 .shell { display: grid; height: 100%; grid-template: auto minmax(0, 1fr) auto / 250px minmax(0, 1fr); }
-.top { grid-column: 1 / -1; background: var(--head); color: var(--head-text); display: flex; align-items: center; gap: 10px; padding: 8px 14px; }
+.drawer { grid-column: 1 / -1; position: relative; z-index: 12; display: grid; grid-template-rows: 1fr; transition: grid-template-rows .22s ease; } .drawer.shut { grid-template-rows: 0fr; }
+.drawer > .slide { min-height: 0; } .drawer.shut > .slide, .drawer.moving > .slide { overflow: hidden; } .drawer.shut:not(.moving) .top { visibility: hidden; }
+.top { background: var(--head); color: var(--head-text); display: flex; align-items: center; gap: 10px; padding: 8px 14px; }
+.handle { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 6px; height: 13px; min-width: 58px; padding: 0 10px; border: 0; border-radius: 0 0 8px 8px; background: var(--head); color: var(--head-text); opacity: .55; cursor: pointer; } .handle:hover, .handle:focus-visible, .handle.alarm { opacity: 1; }
+.handle::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 1.5px 0 0 1.5px; transform: translateY(2px) rotate(45deg); } .shut .handle::before { transform: translateY(-2px) rotate(225deg); } .handle::after { content: ""; position: absolute; inset: 0 -8px -6px; }
+.lamps { display: flex; align-items: center; gap: 2px; margin-left: 14px; } .lamp { position: relative; display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; } .lamp:hover { background: #ffffff1c; } .lamp:focus-visible, .handle:focus-visible { outline-color: #fff; }
+.lamp svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; } .lamp.net svg { width: 12px; height: 15px; } .lamp.net .num { font-size: 13px; min-width: 3.4ch; text-align: left; } .lamp.net .unit { font-size: 12px; opacity: .8; }
+.led { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #8fa0aa; } .led.green { background: #41c465; } .led.yellow { background: #ffc636; border-radius: 1px; transform: rotate(45deg) scale(.92); } .led.red { background: #ff5d55; box-shadow: 0 0 0 2px #ff5d5559; } .stale .led { background: #8fa0aa; box-shadow: none; } .stale .lamp { opacity: .6; } .in .led { margin-top: 1px; }
+.lamptip { position: absolute; top: calc(100% + 8px); left: 0; width: max-content; max-width: 300px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); text-align: left; font-size: 13px; line-height: 1.45; box-shadow: 0 4px 14px #0004; visibility: hidden; opacity: 0; transition: opacity .12s .15s; pointer-events: none; z-index: 1; } .lamp:hover .lamptip, .lamp:focus-visible .lamptip { visibility: visible; opacity: 1; } .lamptip b { display: block; } .lamptip .muted { display: block; }
+@media (prefers-reduced-motion: reduce) { .drawer { transition: none; } }
 .top img { width: 24px; height: 24px; }
 .top h1 { font-size: 15px; }
 .top .sp { flex: 1; }
@@ -181,8 +190,8 @@ dialog form .row { grid-template-columns: 140px minmax(0, 1fr); }
 
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .top .menu { display: block; }
-  .tree { display: none; position: fixed; inset: 47px 25% 0 0; z-index: 10; }
+  .top .menu { display: block; } .top { flex-wrap: wrap; } .lamps { order: 9; width: 100%; margin: 0; justify-content: space-between; } .lamp { padding: 0 4px; } .lamptip { position: fixed; top: 96px; left: 12px; right: 12px; width: auto; max-width: none; }
+  .tree { display: none; position: fixed; inset: 88px 25% 0 0; z-index: 10; }
   .shell.open .tree { display: block; }
   .body { flex-direction: column; }
   .where { display: flex; justify-content: space-between; border: 0; border-bottom: 1px solid var(--line); background: var(--panel); padding: 9px 16px; text-align: left; font-weight: 600; cursor: pointer; }

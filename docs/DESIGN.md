@@ -897,6 +897,15 @@ what an entry can have.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
 
+## The top bar and its lamps
+
+`web/static/topbar.js` draws the top bar as a drawer that slides away; the browser remembers it. While it is hidden, the handle
+shows the worst yellow or red lamp. `internal/server/lamps.go` works out the lamps for the internet, DNS, saving the settings and
+the storage. A check returns a `finding`, and `lampMemory` turns it into a color from what happened before: yellow for a fault
+that is new or was not long ago, red for one that lasts, or for something that has not worked once since the server started.
+Settings that can't be saved and a missing or failing drive are red at once, a network share only when the fault lasts. To add
+a lamp, call `set` in `lamps()` and add an icon to `kinds`.
+
 ## The task list
 
 Everything that somebody or the server does is a task, with its steps and the exact commands. `internal/server/tasks.go` keeps

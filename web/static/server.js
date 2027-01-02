@@ -17,6 +17,7 @@ import { serverHealth } from './health.js';
 import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
 import { updatePanel, screenPanel } from './system.js';
+import { lampsPage } from './topbar.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
@@ -175,6 +176,7 @@ export const serverMenu = () => [
   { id: 'settings', name: 'Settings', kids: [
     { id: 'network', name: 'Network', ...network },
     { id: 'mail', name: 'Notifications', ...mailPage },
+    { id: 'lamps', name: 'Status lamps', ...lampsPage },
     { id: 'glpi', name: 'GLPI', ...glpiPage },
     { id: 'admin', name: 'Administration', ...admin }] },
 ];

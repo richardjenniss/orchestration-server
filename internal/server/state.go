@@ -75,6 +75,7 @@ type State struct {
 	Groups []*Group `json:"groups,omitempty"`
 
 	TaskLimits *TaskLimits `json:"taskLimits,omitempty"` // of the task list, see tasks.go
+	LampRules  *LampRules  `json:"lampRules,omitempty"`  // of the top bar, see lamps.go
 
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
@@ -349,6 +350,7 @@ type Store struct {
 	cur  atomic.Pointer[State]
 
 	closed error // why nothing is saved any more
+	failed error // why the last save didn't work
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -430,7 +432,8 @@ func (s *Store) Update(fn func(*State) error) error {
 	if b, err = json.Marshal(next); err != nil {
 		return err
 	}
-	if err := writeAtomic(s.path, b, 0o600); err != nil {
+	if s.failed = writeAtomic(s.path, b, 0o600); s.failed != nil {
+		err := s.failed
 		return fmt.Errorf("could not save the settings: %w", err)
 	}
 	s.cur.Store(next)
