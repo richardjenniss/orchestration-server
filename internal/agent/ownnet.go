@@ -408,15 +408,34 @@ func parseLease(s string, given time.Time) *proto.NetLease {
 		l.Router = r[0]
 	}
 	l.MTU, _ = strconv.Atoi(v["MTU"])
-	life, _ := strconv.Atoi(v["LIFETIME"])
-	half, err := strconv.Atoi(v["T1"])
-	if err != nil {
+	life, half := timeSpan(v["LIFETIME"]), timeSpan(v["T1"])
+	if half == 0 {
 		half = life / 2
 	}
 	if life > 0 && !given.IsZero() {
-		l.Renew, l.Expires = given.Add(time.Duration(half)*time.Second), given.Add(time.Duration(life)*time.Second)
+		l.Renew, l.Expires = given.Add(half), given.Add(life)
 	}
 	return l
+}
+
+var spanUnits = map[string]time.Duration{"y": 31557600 * time.Second, "month": 2629800 * time.Second, "w": 7 * 24 * time.Hour, "d": 24 * time.Hour, "h": time.Hour, "min": time.Minute, "s": time.Second, "": time.Second}
+
+// timeSpan reads the way in which systemd writes one, such as "1d 2h 30min".
+// Older versions wrote only seconds.
+func timeSpan(s string) (sum time.Duration) {
+	for _, f := range strings.Fields(s) {
+		i := strings.IndexFunc(f, func(r rune) bool { return r < '0' || r > '9' })
+		if i < 0 {
+			i = len(f)
+		}
+		n, err := strconv.Atoi(f[:i])
+		u, ok := spanUnits[f[i:]]
+		if err != nil || !ok {
+			return 0
+		}
+		sum += time.Duration(n) * u
+	}
+	return sum
 }
 
 // ---- what of the server can be reached ----

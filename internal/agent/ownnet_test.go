@@ -34,9 +34,12 @@ func TestStaticFromBootFile(t *testing.T) {
 
 func TestParseLease(t *testing.T) {
 	at := time.Unix(1000, 0)
-	l := parseLease("# This is private data. Do not parse.\nADDRESS=10.80.0.100\nNETMASK=255.255.255.0\nROUTER=10.80.0.1\nSERVER_ADDRESS=10.77.0.1\nNEXT_SERVER=10.77.0.1\nLIFETIME=43200\nDNS=10.77.0.1 9.9.9.9\nDOMAINNAME=orch.lan\n", at)
+	l := parseLease("# This is private data. Do not parse.\nADDRESS=10.80.0.100\nNETMASK=255.255.255.0\nROUTER=10.80.0.1\nSERVER_ADDRESS=10.77.0.1\nNEXT_SERVER=10.77.0.1\nLIFETIME=12h\nDNS=10.77.0.1 9.9.9.9\nDOMAINNAME=orch.lan\n", at)
 	if l == nil || l.Server != "10.77.0.1" || l.Router != "10.80.0.1" || len(l.DNS) != 2 || l.Expires.Sub(at) != 12*time.Hour || l.Renew.Sub(at) != 6*time.Hour {
 		t.Errorf("%+v", l)
+	}
+	if timeSpan("1d 2h 3min 4s") != 26*time.Hour+184*time.Second || timeSpan("43200") != 12*time.Hour || timeSpan("infinity") != 0 {
+		t.Error("time spans")
 	}
 	if parseLease("", at) != nil {
 		t.Error("a lease out of nothing")
