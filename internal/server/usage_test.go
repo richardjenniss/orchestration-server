@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -92,7 +93,9 @@ type layoutPC struct {
 func (p layoutPC) Status() proto.Status { return proto.Status{} }
 func (p layoutPC) Do(_ context.Context, name string, data json.RawMessage) (json.RawMessage, error) {
 	var in proto.ReadLayout
-	json.Unmarshal(data, &in)
+	if json.Unmarshal(data, &in); len(in.Paths) == 0 {
+		return nil, errors.New("not asked for its drives") // the server also sets the VLANs when a client connects
+	}
 	return json.Marshal(p.f(in))
 }
 

@@ -793,6 +793,7 @@ func (s *Server) api() http.Handler {
 	s.timelineRoutes(mux)
 	s.incidentRoutes(mux)
 	s.flowRoutes(mux)
+	s.syslogRoutes(mux)
 	s.mqttRoutes(mux)
 	s.zabbixRoutes(mux)
 

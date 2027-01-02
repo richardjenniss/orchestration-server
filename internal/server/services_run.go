@@ -245,6 +245,7 @@ func (s *Server) watchServices() {
 	defer t.Stop()
 	for {
 		s.followFlows(s.store.Get())
+		s.watchLogs(s.store.Get(), time.Now())
 		s.lookAtServices()
 		select {
 		case <-s.ctx.Done():
@@ -387,7 +388,8 @@ func (x *serviceHub) forget(id string) {
 var serviceParts = []struct{ key, what string }{
 	{"net", "Set the name and the address"}, {"zone", "Set the time zone"}, {"access", "Set the local login and the firewall"},
 	{"cert", "Install the certificate"}, {"ldap", "Connect the sign-in with LDAP"}, {"app", "Set up the program"},
-	{"mqtt", "Connect with the MQTT broker"}, {"wazuh", "Install or remove the Wazuh agent"},
+	{"mqtt", "Connect with the MQTT broker"}, {"syslog", "Connect with the syslog server"}, {"wazuh", "Install or remove the Wazuh agent"},
+	{"cef", "Teach Wazuh the messages of UniFi and MikroTik"},
 }
 
 // wanted says by a short digest what each part should be.
@@ -402,7 +404,7 @@ func (s *State) wanted(v *Service) map[string]string {
 	out := map[string]string{
 		"net":    sum(v.Address, prefixBits(c.Address), c.Router, c.IP(), c.Domain, v.Host),
 		"zone":   sum(s.zone().String()),
-		"access": sum(v.Linux.User, open(v.Linux.Password), v.ports()),
+		"access": sum(v.Linux.User, open(v.Linux.Password), s.openPorts(v)),
 		"cert":   sum(v.Cert, open(v.CertKey), ca),
 	}
 	var conn any
@@ -446,11 +448,22 @@ func (s *State) wanted(v *Service) map[string]string {
 	if v.Kind == svcZabbix {
 		out["app"] = sum(s.fqdn(v), open(v.App.Password), open(v.Zabbix.Password), v.Zabbix.Days, v.Zabbix.Years, v.Zabbix.Rights, conn)
 	}
+	if v.Kind == svcSyslog {
+		out["app"] = sum(s.syslogSetup(v))
+	} else {
+		out["syslog"] = "" // not connected, which is how a service begins
+		if in := s.logClient(v); in != nil {
+			out["syslog"] = sum(in)
+		}
+	}
 	if v.Kind != svcWazuh {
 		out["wazuh"] = "" // not there, which is how a service begins
-		if w := s.wazuh(); w != nil && w.Wazuh.Services {
+		// The one of the syslog server also reads what other devices sent.
+		if w := s.wazuh(); w != nil && (w.Wazuh.Services || v.Kind == svcSyslog) {
 			out["wazuh"] = sum(w.ID, w.Created, s.fqdn(w), w.Version)
 		}
+	} else if s.syslog() != nil {
+		out["cef"] = sum(svc.WazuhCEF())
 	}
 	return out
 }
@@ -465,6 +478,9 @@ func (s *Server) unsettled(st *State, v *Service) (out []string) {
 				continue
 			}
 			if b := st.mqtt(); p.key == "mqtt" && w != "" && !s.svc.running(b.ID) {
+				continue
+			}
+			if l := st.syslog(); p.key == "syslog" && w != "" && !s.svc.running(l.ID) {
 				continue
 			}
 			if x := st.wazuh(); p.key == "wazuh" && w != "" && (!s.svc.running(x.ID) || x.Wazuh.agent(false) == nil) {
@@ -525,7 +541,7 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 	case "zone":
 		err = s.inService(ctx, v, svc.Vars{"ZONE": st.zone().String()}, "zone")
 	case "access":
-		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": v.ports()}); err == nil {
+		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": st.openPorts(v)}); err == nil {
 			err = s.inService(ctx, v, vars, "access")
 		}
 	case "cert":
@@ -594,6 +610,10 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 			}
 			break
 		}
+		if v.Kind == svcSyslog {
+			err = s.inService(ctx, v, st.syslogSetup(v), "syslog-setup")
+			break
+		}
 		if v.Kind == svcMQTT {
 			if in, e := st.mqttSetup(v); e != nil {
 				err = e
@@ -622,6 +642,12 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 	}
 	if key == "mqtt" && want != "" {
 		err = s.connectMQTT(ctx, st, v)
+	}
+	if key == "syslog" {
+		err = s.connectSyslog(ctx, st, v)
+	}
+	if key == "cef" {
+		err = s.inService(ctx, v, svc.Vars{"PROGRAM": svc.WazuhCEF()}, "wazuh-syslog")
 	}
 	if key == "wazuh" {
 		err = s.agentPart(ctx, st, v, want != "")

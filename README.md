@@ -265,6 +265,7 @@ GLPI then has **Take picture** under **Links**, also those that this server does
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | NetFlow server | Deploys nfsen-ng with nfdump the same way. Clients find it by themselves, and a MikroTik router can be told to report to it. |
 | Zabbix on the server | Deploys Zabbix 7.0 the same way. It measures your network devices over SNMP, keeps the numbers of sensors, clients and this server for years, and its alarms go out through the notifications of this server. |
+| Syslog server | Deploys rsyslog the same way. Switches, routers, access points and all services of this server send their logs to it. You search them in the web interface, get an alert when a device falls silent, and Wazuh gets what the devices send, with decoders for the CEF format of UniFi and MikroTik. |
 | MQTT, Node-RED and Home Assistant | Deploys an MQTT broker for sensors and buttons, with a login for each device, and Node-RED and Home Assistant that are connected to it by themselves. People sign in with their LDAP accounts. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Power | Reads UPSs by USB, on the server or a client, and by network card (SNMP). In a long power cut it shuts the clients and itself down in order, and starts the clients when the power is back. |
@@ -321,6 +322,22 @@ Tick two earlier tests of the same kind and press **Compare** to see what a new 
 
 A client only sees its own traffic and that of its VMs. To see the whole network, either let the router report (on the page **Who reports** of the NetFlow server, with one click for a MikroTik
 router that is on the network map), or mirror the router's port of the switch to a second adapter of a client and tick **Only listens** there. A hEX reports what it routes, not what its switch chip moves from port to port.
+
+## All logs in one place
+
+1. Deploy the **Syslog server** under **Server services**. It needs 1 GB of memory and up to 60 GB on the storage. Choose how many days and how many GB of messages it keeps, and which networks may send to it.
+2. The other services of this server send their logs to it by themselves, also those that you deploy later. While the syslog server is off they keep up to 500 MB each, and send it afterwards.
+3. Open **Devices** on its page and set up what else should send:
+   - **MikroTik:** one click for a router whose login is on the **Network map**, otherwise the commands for its terminal.
+   - **UniFi:** in UniFi Network, **Settings**, **Control Plane**, **Integrations**, **Activity Logging**, **SIEM Server**, with the address of the syslog server and port 514.
+   - **Everything else:** port 514 with UDP or TCP, or port 6514 with TLS for devices that can encrypt. Those need the certificate of this server, from **Server services**.
+4. Search under **Logs**: by time, device, severity and words. A click on a message shows it as it came, and **Download** gives up to 100,000 of them as a file.
+
+A device that sends nothing for 24 hours raises the alert "A device stopped sending to the syslog server". Change the time under **Options**, or tick **It may be silent for a long time** for a single device. Who is told is under **Notifications**.
+
+With **Wazuh** on this server, both find each other, in any order. Wazuh then gets the messages of all devices, and decoders for the CEF format of UniFi and MikroTik, so its own rules report failed logins, blocked attacks and
+changed settings. Services with the Wazuh agent report there by themselves, so the syslog server keeps their messages but doesn't hand them on a second time. Wazuh shows only messages that it understands. All of them stay on the syslog server.
+If you have unpublished changes of your own in Wazuh's decoders, publish or discard them first. Until then the decoders can't be added, and the page of Wazuh says so.
 
 ## Measuring over years
 
