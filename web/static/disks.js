@@ -17,13 +17,14 @@ const vmOn = (c, id) => !!c && !!runningVM(c, id);
 export function diskText(s, c, d) {
   const inv = c?.inventory;
   if (!d.kind) return 'Empty';
+  if (d.kind === 'lent') return c?.vms.map(v => v.diskNames[d.id]).find(Boolean) || 'A drive of another client';
   if (d.kind === 'drive') { const x = inv?.disks.find(y => y.path === d.path); return x ? `${x.model || x.name}, ${bytes(x.sizeBytes)}` : `Missing: ${d.path}`; }
   if (d.kind === 'file') return `${d.file} on ${s.storages.find(t => t.id === d.storage)?.name || 'a missing storage'}`;
   if (d.kind === 'local') return `${d.file} on ${inv && localParts(inv).find(p => p[0] === d.path)?.[1].split(',')[0] || 'a missing drive'}`;
   if (d.kind === 'clone') return `Copy of ${s.images.find(x => x.id === d.image)?.name || 'a missing root image'}`;
   return s.connections.find(x => x.id === d.connection)?.name || 'Missing connection';
 }
-const kinds = { drive: 'Whole drive of this client', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN', clone: 'Copy of a root image' };
+const kinds = { drive: 'Whole drive of this client', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN', clone: 'Copy of a root image', lent: 'Drive of another client' };
 export const diskKind = d => d.cdrom ? 'CD/DVD' : kinds[d.kind];
 
 // pickLocal lets the administrator choose a file on one of the client's own drives.
@@ -149,10 +150,10 @@ export function diskEditor(c, state, mark, refresh, vm) {
   };
   const draw = () => box.replaceChildren(...(disks.length ? disks.map((d, i) => h('div', { class: 'disk' },
     h('span', { class: 'num muted' }, `${i + 1}.`),
-    h('div', { class: 'what' }, h('div', {}, diskText(state(), c, d)), h('div', { class: 'muted' }, [diskKind(d), d.format && d.format.toUpperCase(), d.bytes && `${bytes(d.bytes)}, made at the first start`, d.computer && `computer name ${d.computer}`].filter(Boolean).join(', '))),
+    h('div', { class: 'what' }, h('div', {}, diskText(state(), c, d)), h('div', { class: 'muted' }, [diskKind(d), d.kind !== 'lent' && d.format && d.format.toUpperCase(), d.bytes && `${bytes(d.bytes)}, made at the first start`, d.computer && `computer name ${d.computer}`].filter(Boolean).join(', '))),
     d.cdrom ? [button(d.kind ? 'Change disc' : 'Insert disc', async () => { const x = await discDialog(state(), c, 'Insert a disc'); if (x) setDisc(d, x); }), d.kind ? button('Eject', () => setDisc(d, {})) : null]
       : vm.fixed ? null : select(d.bus, [['sata', 'SATA'], ['virtio', 'VirtIO (faster, needs driver)']], { 'aria-label': 'Connected as', onchange: e => { d.bus = e.target.value; mark(); } }),
-    saved(d) && !d.cdrom ? button('Partitions', () => openPartitions(c, d.kind === 'drive' ? d.path : `vm:${vm.id ? vm.id + '/' : ''}${d.id}`, `Partitions of ${diskText(state(), c, d)}`), '', { title: 'What is on it, and how full it is' }) : null,
+    saved(d) && !d.cdrom && d.kind !== 'lent' ? button('Partitions', () => openPartitions(c, d.kind === 'drive' ? d.path : `vm:${vm.id ? vm.id + '/' : ''}${d.id}`, `Partitions of ${diskText(state(), c, d)}`), '', { title: 'What is on it, and how full it is' }) : null,
     vm.fixed ? null : [button('Up', () => change(() => disks.splice(i - 1, 0, ...disks.splice(i, 1))), '', { disabled: i === 0, 'aria-label': 'Start from this earlier' }),
     button('Down', () => change(() => disks.splice(i + 1, 0, ...disks.splice(i, 1))), '', { disabled: i === disks.length - 1, 'aria-label': 'Start from this later' }),
     button('Remove', () => change(() => disks.splice(i, 1)), 'danger')])) : [h('p', { class: 'muted' }, 'The VM has no drives.')]));

@@ -205,6 +205,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
+| Start on another client | Under **More** of a VM that is off. It keeps its name, network addresses and virtual TPM. Drives on a storage, NAS or SAN connect by themselves. A drive inside the PC is shared with the other client over an encrypted connection, or copied there for good. **Return to its own client** brings the VM back, **Keep it here** makes it a VM of the other one. |
 | Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
 | Console window | A live picture on the client's **Summary** page. A click opens it in a window without the browser's tabs and menus, which can fill the whole screen. The buttons are in a drawer that stays out of the way. It shows the main VM, and the client's own screen while that is off. |
 | Files | Drop files or folders on the screen of a client, and **Get file** brings some back. With our agent in Windows they go into the folder below the pointer. A VM without the agent gets them on a small extra drive, also during an installation. |

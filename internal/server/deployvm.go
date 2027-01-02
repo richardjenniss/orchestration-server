@@ -59,6 +59,9 @@ func (s *State) deployTarget(c *Client, in *DeployVM, linux, virtio bool) (strin
 	if r == nil {
 		return "", errors.New("that VM does not exist any more")
 	}
+	if g, _ := s.guestOf(c.ID, in.ID); g != nil || r.Home != nil {
+		return "", errors.New("this VM is on another client than its own now. Return it first")
+	}
 	in.Name, in.Done = r.Name, false
 	i := slices.IndexFunc(r.Config.Disks, func(d proto.VMDisk) bool { return d.ID == in.Disk && !d.CDROM && in.Disk != "" })
 	if i < 0 {

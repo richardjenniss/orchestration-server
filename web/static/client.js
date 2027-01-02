@@ -96,9 +96,10 @@ const askAct = (c, action, refresh, title, msg, label, danger, vm) => async () =
 // vmActions are what can be done with one VM, and whether it can be done now. why says what is in the way of a start.
 export function vmActions(c, id, refresh) {
   const all = runningVMs(c), vm = runningVM(c, id), on = !!vm, paused = vm?.state === 'paused', other = !on && !c.several && all.length > 0, job = jobOf(c), name = c.vms.length > 1 ? nameOfVM(c, id) : 'the VM';
-  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : other ? `${nameOfVM(c, all[0].vmId || '')} runs now, and this client runs one VM at a time. You can change that on its Hypervisor page` : null;
+  const v = c.vms.find(x => x.id === id);
+  const why = v?.away ? `It is on ${v.away.name}` : v?.moves ? 'Its drives are being copied to this client' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : other ? `${nameOfVM(c, all[0].vmId || '')} runs now, and this client runs one VM at a time. You can change that on its Hypervisor page` : null;
   return { vm, on, paused, why,
-    can: { start: !!vmOf(c) && !on && !other && !job && !rdpBusy(c), shutdown: on && !paused, reset: on, stop: on },
+    can: { start: !!vmOf(c) && !v?.away && !v?.moves && !on && !other && !job && !rdpBusy(c), shutdown: on && !paused, reset: on, stop: on },
     start: () => startVM(c, id, refresh), shutdown: () => act(c, 'shutdown', refresh, false, id),
     reset: askAct(c, 'reset', refresh, `Reset ${name}`, 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true, id),
     stop: askAct(c, 'stop', refresh, `Stop ${name}`, 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true, id) };
@@ -140,7 +141,7 @@ export function notes(c, refresh) {
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
     button('Restart client', runningVMs(c).length ? askAct(c, 'reboot', refresh, 'Restart the client', 'A VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
-  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', firmware: 'Firmware is being installed. Don\'t turn the client off.' }[job.kind], ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : job.drives?.length ? 'VMs on other drives can run meanwhile.' : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
+  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', firmware: 'Firmware is being installed. Don\'t turn the client off.', copy: 'A disk is being copied.' }[job.kind] || '', ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : job.drives?.length ? 'VMs on other drives can run meanwhile.' : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
     button('Show', () => { location.hash = job.kind === 'scan' && !job.drives?.length ? 'server/virus' : `client/${c.id}/${{ test: 'hardware/tests', firmware: 'hardware/health' }[job.kind] || 'hardware'}`; })));
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
   if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset and Stop are off.'), button('Show targets', () => { location.hash = `client/${c.id}/boot/iscsi`; })));
@@ -153,7 +154,7 @@ export function notes(c, refresh) {
     if (r.config && hardwareOf(r.config) !== hardwareOf(v.config)) out.push(h('div', { class: 'note warn' }, h('span', {}, `The hardware${of(id) || ' of the VM'} was changed after it started. Shut it down and start it again to use the new settings.`)));
     if (u && (u.state === 'refused' || u.state === 'failed')) out.push(h('div', { class: 'note warn' }, h('span', {}, `BitLocker${of(id)}: ${sentence(u.error)}`), button('Open console', () => { location.hash = `client/${c.id}/${vmAddress({ id })}/console`; })));
   }
-  for (const v of c.vms) if (c.goodMemoryMb && v.config.memoryMb > c.goodMemoryMb && !v.profile) out.push(h('div', { class: 'note warn' }, h('span', {}, `${v.name} is set to ${memory(v.config.memoryMb)}, which leaves the client's own Linux too little memory. Up to ${memory(c.goodMemoryMb)} is fine on this client.${runningVM(c, v.id) ? ' The change counts after the VM was shut down and started again.' : ''}`),
+  for (const v of c.vms) if (c.goodMemoryMb && v.config.memoryMb > c.goodMemoryMb && !v.profile && !v.home) out.push(h('div', { class: 'note warn' }, h('span', {}, `${v.name} is set to ${memory(v.config.memoryMb)}, which leaves the client's own Linux too little memory. Up to ${memory(c.goodMemoryMb)} is fine on this client.${runningVM(c, v.id) ? ' The change counts after the VM was shut down and started again.' : ''}`),
     button(`Set to ${memory(c.goodMemoryMb)}`, () => lessMemory(c, v, refresh), 'primary', { 'data-k': 'less-memory-' + v.id })));
   const mem = c.online && c.status?.host;
   if (c.several && runningVMs(c).length > 1 && mem?.memTotal && mem.memUsed / mem.memTotal > 0.92) out.push(h('div', { class: 'note warn' }, h('span', {}, `The memory of this client is almost full: ${bytes(mem.memUsed)} of ${bytes(mem.memTotal)} are in use. Shut down a VM, or Linux ends one when nothing is left.`)));
@@ -364,7 +365,7 @@ export function partOf(c, address) {
 // The pages of one VM. kids go under its Summary.
 const vmPages = (c, v, kids) => {
   const at = vmAddress(v), page = (id, name, p, more) => ({ id: `${at}/${id}`, name, vm: v.id, ...p, ...more });
-  return [page('summary', 'Summary', vmSummary, { unfold: true, kids }), page('console', 'Console', vmScreen), page('hardware', 'Hardware', vmHardware), page('boot', 'Boot menu', vmBoot), page('settings', 'Options', vmSettings), page('backup', 'Backup', vmBackup), page('history', 'Task history', taskHistory(c.id, 'vm:' + v.id))];
+  return [page('summary', 'Summary', vmSummary, { unfold: true, kids }), page('console', 'Console', vmScreen), page('hardware', 'Hardware', vmHardware), v.home ? null : page('boot', 'Boot menu', vmBoot), page('settings', 'Options', vmSettings), v.home ? null : page('backup', 'Backup', vmBackup), page('history', 'Task history', taskHistory(c.id, 'vm:' + v.id))].filter(Boolean);
 };
 
 // clientMenu lists the pages of a part of a client. See menu.js for what an entry can have.

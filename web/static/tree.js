@@ -11,6 +11,7 @@ import { setupRuns } from './deploy.js';
 import { sendClients, vmMachine, ctMachine } from './glpi.js';
 import { winOnly, windowsPower } from './winagent.js';
 import { serviceLook, serviceAct } from './services.js';
+import { awayControls, placeText } from './vmaway.js';
 
 // ---- what a part is and does ----
 
@@ -21,6 +22,7 @@ function look(p) {
   const ready = p.c.online && p.c.mode === 'hypervisor', off = ready ? 'Stopped' : p.c.online ? 'Not available now' : 'Client is offline';
   if (p.kind === 'vm') {
     const r = runningVM(p.c, p.v.id);
+    if (p.v.away) return { icon: 'vm', dot: '', state: placeText(p.v), name: p.v.name };
     return { icon: 'vm', dot: r ? r.state === 'paused' ? 'pause' : 'run' : '', state: r ? r.state === 'paused' ? 'Paused' : `Running for ${duration(r.uptimeSec)}` : off, name: p.v.name };
   }
   const l = ctLive(p.c, p.x.id), on = !!l && l.state !== 'stopped';
@@ -56,7 +58,7 @@ function controls(s, p, refresh) {
     const no = setup ? 'An installation is running on this client' : a.why || (!c.online ? 'The client is offline' : !vmOf(c) ? 'The client does not run the hypervisor' : on ? paused ? 'It is paused' : 'It runs already' : 'It is not running');
     return { main: [i('start', 'Start', a.start, can.start, a.can.start || on || a.why || setup || !vmOf(c) ? no : 'A test, scan, backup or restore is running'), i('restart', 'Restart', () => restartVM(c, v, refresh), can.shutdown, no), i('shutdown', 'Shut down', a.shutdown, can.shutdown, no), i('console', 'Console', () => on ? openConsole(c, vmAddress(v), page) : to(page), true)],
       more: [paused ? i('resume', 'Resume', () => act(c, 'resume', refresh, false, v.id), !setup, no) : i('pause', 'Pause', () => act(c, 'pause', refresh, false, v.id), on && !setup, no),
-        i('glpi', 'Send to GLPI', () => sendClients([vmMachine(c, v)], s, refresh), c.online, 'The client is offline'), null, i('reset', 'Reset', a.reset, can.reset, no), i('stop', 'Stop', a.stop, can.stop, no, 'danger')] };
+        i('glpi', 'Send to GLPI', () => sendClients([vmMachine(c, v)], s, refresh), c.online, 'The client is offline'), null, ...awayControls(s, c, v, i, refresh), null, i('reset', 'Reset', a.reset, can.reset, no), i('stop', 'Stop', a.stop, can.stop, no, 'danger')] };
   }
   const cons = i('console', 'Console', () => openConsole(c, 'main', `client/${c.id}/screen`), c.online || winOnly(c), 'The PC is off');
   return leadOf(c) === 'storage' ? { main: [cons], more: [] } : { main: [i('restart', 'Restart', () => windowsPower(c, true, refresh), winOnly(c), 'The PC is off'), i('shutdown', 'Shut down', () => windowsPower(c, false, refresh), winOnly(c), 'The PC is off'), cons], more: [] };

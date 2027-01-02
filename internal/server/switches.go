@@ -497,6 +497,9 @@ func (s *State) switchWants() []vlanWant {
 	}
 	for _, c := range s.Clients {
 		for _, r := range c.vms() {
+			if g, _ := s.guestOf(c.ID, r.ID); g != nil {
+				continue // it counts where it is
+			}
 			for _, n := range r.Config.NICs {
 				add(c, "vm", r.ID, n.MAC, n.Adapter, n.VLAN, n.Switch)
 			}

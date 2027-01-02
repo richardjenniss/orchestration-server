@@ -101,7 +101,7 @@ func (s *Server) ctGuest(c *Client, x *ClientCT) glpi.Guest {
 // guestsOf lists all VMs and containers of a client.
 func (s *Server) guestsOf(c *Client) (out []glpi.Guest) {
 	for _, r := range c.vms() {
-		if r.Config.UUID != "" {
+		if r.Config.UUID != "" && r.Home == nil {
 			out = append(out, s.vmGuest(c, &r))
 		}
 	}
@@ -353,6 +353,9 @@ func (s *Server) withVMOff(c *Client, r *vmRef, only string, f func(a *agentConn
 	a, err := s.readable(c)
 	if err != nil {
 		return err
+	}
+	if g, _ := s.store.Get().guestOf(c.ID, r.ID); g != nil {
+		return fmt.Errorf("the VM is on %s now. Return it first", g.Name)
 	}
 	if err := s.takeStart(s.ctx, c); err != nil {
 		return err

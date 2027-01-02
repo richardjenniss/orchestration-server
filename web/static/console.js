@@ -98,6 +98,8 @@ export function resolve(s, c, target) {
   if (run) return { kind: 'vm', key: 'vm/' + vm, vm, run, name, files: 'vm:' + vm, url: `/api/clients/${c.id}/console?vm=${vm}` };
   if (!main) {
     const first = c.several ? null : runningVMs(c)[0];
+    const away = c.vms.find(x => x.id === vm)?.away;
+    if (away) return no(`${name} is on ${away.name} now.`);
     return no(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : !vmOf(c) ? 'Waiting for the client.' : first ? `${name} is stopped. ${nameOfVM(c, first.vmId || '')} runs now, and this client runs one VM at a time.` : `${name} is stopped.`, !!vmOf(c) && { vm });
   }
   if (winOnly(c)) return c.screen === 'agent' ? { kind: 'pc', key: 'pc', name: osOf(c), files: 'pc' }

@@ -81,6 +81,9 @@ func (s *Server) powerClient(ctx context.Context, id int, restart, force bool) (
 	if err := a.occupied(); err != nil {
 		return "", err
 	}
+	if err := s.lending(id); err != nil && !force {
+		return "", err
+	}
 	what := "Shut down client"
 	if restart {
 		what = "Restart client"

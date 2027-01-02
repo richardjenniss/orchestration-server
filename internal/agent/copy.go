@@ -37,7 +37,7 @@ func (d *vmDisk) imgArgs() (objects []string, name string) {
 }
 
 // copyDisk is a job.
-func (a *Agent) copyDisk(ctx context.Context, j *job, in *proto.CopyDisk) error {
+func (a *Agent) copyDisk(ctx context.Context, j *job, in *proto.CopyDisk) (err error) {
 	v := a.vm
 	a.step(j, "Opening the disks")
 	v.op.Lock()
@@ -51,11 +51,20 @@ func (a *Agent) copyDisk(ctx context.Context, j *job, in *proto.CopyDisk) error 
 	}
 	from, target := &disks[0], &disks[1]
 	from.node["read-only"] = true
+	if in.Plain && in.To.Device != "" {
+		defer func() {
+			if err != nil { // mounted until closeDisks
+				os.Remove(filepath.Join(v.mountDir(), mountName(mountKey(&in.To)), in.To.File))
+			}
+		}()
+	}
 
-	a.step(j, "Looking at the system on the disk")
-	system, state, err := v.lookInside(ctx, from)
-	if err != nil {
-		return err
+	system, state := "", ""
+	if !in.Plain {
+		a.step(j, "Looking at the system on the disk")
+		if system, state, err = v.lookInside(ctx, from); err != nil {
+			return err
+		}
 	}
 	j.update(func(st *proto.JobStatus) { st.System = system })
 	if in.Sysprep {
@@ -93,7 +102,7 @@ func (a *Agent) copyDisk(ctx context.Context, j *job, in *proto.CopyDisk) error 
 	}, "qemu-img", args...)
 	j.update(func(st *proto.JobStatus) { st.Rate, st.Left = 0, 0 })
 	if err != nil && !errors.Is(err, errCanceled) && problem != "" {
-		return errors.New(qemuError(problem))
+		err = errors.New(qemuError(problem))
 	}
 	return err
 }

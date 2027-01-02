@@ -37,6 +37,11 @@ type ClientVM struct {
 
 	SecureNVRAM []byte `json:"secureNvram,omitempty"` // see Client
 	TPM         []byte `json:"tpmData,omitempty"`
+
+	// Of a VM that came from another client, see away.go.
+	Home     *VMHome                 `json:"home,omitempty"` // it is a guest
+	Move     *vmMove                 `json:"move,omitempty"`
+	SANNames map[string]*clientNames `json:"sanNames,omitempty"` // by connection, once it was kept
 }
 
 // Profile is a VM that many clients can have. Its configuration is copied to
@@ -63,6 +68,8 @@ type vmRef struct {
 	NVRAM   *[]byte
 
 	SecureNVRAM, TPM *[]byte
+
+	Home *VMHome // see ClientVM
 }
 
 func (r vmRef) choice() string {
@@ -75,7 +82,7 @@ func (r vmRef) choice() string {
 func (c *Client) vms() []vmRef {
 	l := []vmRef{{Name: cmp.Or(c.VMName, firstVMName), Config: &c.VM, NVRAM: &c.NVRAM, SecureNVRAM: &c.SecureNVRAM, TPM: &c.TPM}}
 	for _, v := range c.MoreVMs {
-		l = append(l, vmRef{v.ID, v.Name, v.Profile, v.Screen, &v.Config, &v.NVRAM, &v.SecureNVRAM, &v.TPM})
+		l = append(l, vmRef{v.ID, v.Name, v.Profile, v.Screen, &v.Config, &v.NVRAM, &v.SecureNVRAM, &v.TPM, v.Home})
 	}
 	return l
 }
@@ -150,7 +157,7 @@ func (c *Client) vmNICs() []proto.VMNIC {
 func (s *State) macFree(client int, vm, mac string) error {
 	for _, x := range s.Clients {
 		for _, r := range x.vms() {
-			if (x.ID != client || r.ID != vm) && slices.ContainsFunc(r.Config.NICs, func(n proto.VMNIC) bool { return n.MAC == mac }) {
+			if (x.ID != client || r.ID != vm) && r.Home == nil && slices.ContainsFunc(r.Config.NICs, func(n proto.VMNIC) bool { return n.MAC == mac }) {
 				return fmt.Errorf("MAC address %s is already used by the VM %s on %s", mac, r.Name, x.Name)
 			}
 		}
@@ -222,7 +229,7 @@ func (s *State) checkVMs() error {
 			ids[v.ID] = true
 		}
 	}
-	return nil
+	return s.checkGuests()
 }
 
 func (s *State) profile(id string) *Profile {
@@ -440,12 +447,19 @@ type vmView struct {
 	DiskNames map[string]string `json:"diskNames"`
 	HasNVRAM  bool              `json:"hasNvram"`
 	OwnScreen string            `json:"ownScreen"` // see ClientVM.Screen
+
+	Home  *vmPlace `json:"home"`  // where a guest belongs, see away.go
+	Away  *vmPlace `json:"away"`  // where the VM is a guest now
+	Lent  []string `json:"lent"`  // disks of a guest that are still at home
+	Moves bool     `json:"moves"` // they are being copied
+	Notes []string `json:"notes"` // what a guest lacks here
 }
 
 func (s *State) vmViews(c *Client) []vmView {
 	var out []vmView
 	for _, r := range c.vms() {
-		out = append(out, vmView{r.ID, r.Name, r.Profile, r.choice(), *r.Config, s.diskLabels(c, r.Config), len(*r.vars(r.Config.SecureBoot)) > 0, r.Screen})
+		out = append(out, vmView{r.ID, r.Name, r.Profile, r.choice(), *r.Config, s.diskLabels(c, r.Config), len(*r.vars(r.Config.SecureBoot)) > 0, r.Screen, nil, nil, []string{}, false, []string{}})
+		s.placeView(c, &out[len(out)-1])
 	}
 	return out
 }
@@ -453,6 +467,9 @@ func (s *State) vmViews(c *Client) []vmView {
 // runsVM tells that a client runs this VM now, or is about to start one. A client
 // that disappeared may still run the one whose disks are reserved.
 func (s *Server) runsVM(client int, vm string) bool {
+	if g, v := s.store.Get().guestOf(client, vm); g != nil && s.runsVM(g.ID, v.ID) {
+		return true
+	}
 	if s.isStarting(client) {
 		return true
 	}
@@ -563,6 +580,9 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 				if o == nil {
 					return errors.New("that VM does not exist any more")
 				}
+				if o.Home != nil {
+					return errGuestVM
+				}
 				p := Profile{Config: *o.Config}
 				b := cfg.UUID
 				cfg = p.Config
@@ -600,6 +620,9 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			if c.vm(vm).Profile {
 				return errors.New("this VM comes from a profile. Change the name there")
 			}
+			if c.vm(vm).Home != nil {
+				return errGuestVM
+			}
 			if err := c.checkVMName(vm, n); err != nil {
 				return err
 			}
@@ -632,6 +655,9 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			}
 			if s.runsVM(id, vm) {
 				return errors.New("this VM is running, or its client was not shut down properly")
+			}
+			if err := s.settled(st, c, vm); err != nil {
+				return err
 			}
 			name, files = c.vm(vm).Name, st.ownFiles(c, c.vm(vm).Config)
 			c.dropVM(vm)
@@ -690,6 +716,9 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			}
 			if s.runsVM(c.ID, id) {
 				return nil, fmt.Errorf("the VM still runs on %s, or that client was not shut down properly", c.Name)
+			}
+			if g, _ := st.guestOf(c.ID, id); g != nil {
+				return nil, fmt.Errorf("the VM of %s is on %s now. Return it first", c.Name, g.Name)
 			}
 			files = append(files, st.ownFiles(c, v.Config)...)
 			c.dropVM(id)
@@ -823,6 +852,9 @@ func (s *State) menuFor(c *Client) proto.Menu {
 				break
 			}
 		}
+		if g, _ := s.guestOf(c.ID, r.ID); g != nil {
+			hint = "is on " + g.Name + " now"
+		}
 		if hint != "" || r.choice() == c.Orchestration {
 			m.Entries = append(m.Entries, proto.MenuEntry{ID: r.choice(), Name: r.Name, Hint: hint})
 		}
@@ -902,10 +934,14 @@ func (s *Server) menuPicked(id int, entry string) {
 		if err = s.startContainer(ctx, id, x.ID); err == nil {
 			s.sendMenu(id, false, x.Name+" is running.")
 		}
+	case (entry == menuRestart || entry == menuPowerOff) && s.lending(id) != nil:
+		s.sendMenu(id, false, "This computer has to stay on: "+s.lending(id).Error())
 	case entry == menuRestart:
 		err = s.command(ctx, id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
 	case entry == menuPowerOff:
 		err = s.command(ctx, id, "Turn off client, chosen at its monitor", proto.CmdPowerOff, nil, 20*time.Second)
+	case s.lending(id) != nil:
+		err = s.lending(id)
 	default:
 		if err = s.bootOnce(ctx, id, entry); err == nil {
 			err = s.command(ctx, id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)

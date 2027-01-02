@@ -16,6 +16,7 @@ import { securityFields, securityText, tpmWarning, wantsTPM, vlanPicker, vlanNot
 import { gpuText, gpuWarning } from './gpu.js';
 import { switchPreview, switchNotes, switchText } from './switchports.js';
 import { vmBootPage } from './vmboot.js';
+import { awayNote, placeText } from './vmaway.js';
 import { vmFields, screenPicker, deleteVM, profileFrom, editProfile, profileNote } from './vms.js';
 
 // The first VM of a client has an empty ID.
@@ -25,7 +26,7 @@ export const mainVM = c => c.vms.find(v => v.choice === c.orchestration) || c.vm
 
 const goTo = (c, to) => { location.hash = `client/${c.id}/${to}`; };
 const hardwareText = v => `${count(v.cores, 'core')}, ${bytes(v.memoryMb * 2 ** 20)}, ${v.firmware.toUpperCase()}`;
-const vmState = (c, v) => { const r = runningVM(c, v.id); return r ? { running: 'Running', paused: 'Paused' }[r.state] : vmOf(c) ? 'Stopped' : c.online ? 'Not available now' : 'Client is offline'; };
+const vmState = (c, v) => { const r = runningVM(c, v.id); return r ? { running: 'Running', paused: 'Paused' }[r.state] : v.away ? placeText(v) : v.moves ? 'Being copied here' : vmOf(c) ? 'Stopped' : c.online ? 'Not available now' : 'Client is offline'; };
 const stateCell = (c, v) => h('span', { class: 'st' }, h('span', { class: 'dot ' + ({ running: 'run', paused: 'pause' }[runningVM(c, v.id)?.state] || '') }), vmState(c, v));
 const attempt = async (f, refresh) => { try { await f(); } catch (e) { toast(e.message, true); } refresh(); };
 
@@ -62,7 +63,7 @@ export const hypervisorPage = {
         client = c; state = s;
         if (!c.inventory) { swap(el, h('div', { class: 'note' }, 'VMs become available after the client\'s first start.')); return; }
         const main = mainVM(c), usual = main.choice === c.orchestration;
-        const pick = select(usual ? main.id : '-', [...(usual ? [] : [['-', `None: the client boots ${c.boot.name}`]]), ...c.vms.map(v => [v.id, v.name])], { 'data-k': 'main-vm', 'data-at': usual ? main.id : '-', onchange: e => { const id = e.target.value; e.target.value = e.target.dataset.at; withVM(id, v => makeMain(client, v, refresh))(); } });
+        const pick = select(usual ? main.id : '-', [...(usual ? [] : [['-', `None: the client boots ${c.boot.name}`]]), ...c.vms.filter(v => v === main || !v.home && !v.away).map(v => [v.id, v.name])], { 'data-k': 'main-vm', 'data-at': usual ? main.id : '-', onchange: e => { const id = e.target.value; e.target.value = e.target.dataset.at; withVM(id, v => makeMain(client, v, refresh))(); } });
         const several = check('Run several VMs at the same time', c.several, { 'data-k': 'several', 'data-on': c.several ? 1 : null, onchange: e => { const on = e.target.checked; e.target.checked = !on; setSeveral(client, { on }, on ? 'Several VMs can run at the same time now' : 'One VM runs at a time now', refresh); } });
         const shows = c.vms.some(v => v.choice === c.monitorVm) ? c.monitorVm : '', screen = select(shows, [['', `The main VM (${main.name})`], ...c.vms.map(v => [v.choice, v.name])], { 'data-k': 'monitor-vm', 'data-at': shows, disabled: c.console.noScreen, onchange: e => { const x = e.target.value; e.target.value = e.target.dataset.at; setSeveral(client, { monitor: x }, 'Saved', refresh); } });
         const free = s.profiles.filter(p => !p.clients.includes(c.id));
@@ -72,11 +73,11 @@ export const hypervisorPage = {
             c.several ? field('Client\'s monitor shows', screen, c.console.noScreen ? 'The client\'s own monitor is turned off for VMs. Change that under Options of a VM.' : 'Its keyboard, mouse and sound belong to that VM.') : null))),
           c.several ? memoryUse(c) : null,
           panel('VMs on this client', table(['Name', 'State', 'Hardware', 'Drives', 'Starts with the client', ''], c.vms.map(v => h('tr', {},
-            h('td', {}, h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), h('div', { class: 'muted' }, [v === main && usual ? 'Main VM' : '', v.profile ? 'From a VM profile' : ''].filter(Boolean).join(', '))),
+            h('td', {}, h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), h('div', { class: 'muted' }, [v === main && usual ? 'Main VM' : '', v.profile ? 'From a VM profile' : '', v.home ? placeText(v) : ''].filter(Boolean).join(', '))),
             h('td', {}, stateCell(c, v)), h('td', {}, hardwareText(v.config)), h('td', {}, v.config.disks.filter(d => d.kind).map(d => h('div', {}, v.diskNames[d.id] || diskText(s, c, d)))),
-            h('td', {}, h('input', { type: 'checkbox', checked: v.config.autoStart, 'data-on': v.config.autoStart ? 1 : null, 'aria-label': `Start ${v.name} with the client`, 'data-k': 'auto-' + v.id, onchange: withVM(v.id, (x, e) => { const on = e.target.checked; e.target.checked = !on; setAutoStart(client, x, on, refresh); }) })),
+            h('td', {}, h('input', { type: 'checkbox', checked: v.config.autoStart, 'data-on': v.config.autoStart ? 1 : null, disabled: !!v.home || !!v.away, 'aria-label': `Start ${v.name} with the client`, 'data-k': 'auto-' + v.id, onchange: withVM(v.id, (x, e) => { const on = e.target.checked; e.target.checked = !on; setAutoStart(client, x, on, refresh); }) })),
             h('td', {}, h('div', { class: 'actions tight' }, button('Console', () => goTo(client, `${vmAddress(v)}/console`), '', { 'data-k': 'con-' + v.id }), button('Options', () => goTo(client, `${vmAddress(v)}/settings`), '', { 'data-k': 'set-' + v.id }),
-              v.id ? button(v.profile ? 'Take off this client' : 'Delete', withVM(v.id, x => deleteVM(client, x, refresh, () => {})), 'danger', { 'data-k': 'del-' + v.id }) : null)))), ''),
+              v.id && !v.home && !v.away ? button(v.profile ? 'Take off this client' : 'Delete', withVM(v.id, x => deleteVM(client, x, refresh, () => {})), 'danger', { 'data-k': 'del-' + v.id }) : null)))), ''),
           button('Deploy new VM', () => goTo(client, 'new-vm'), 'primary', { 'data-k': 'new-vm' })),
           h('p', { class: 'muted' }, c.several ? 'Every VM that is ticked starts with the client, the main VM first.' : 'A client can have several VMs, and this one runs one of them at a time. Only its main VM can start together with the client.'),
           panel('VM profiles for this client', table(['Name', 'Hardware', ''], s.profiles.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, hardwareText(p.config)),
@@ -213,8 +214,10 @@ export const newVMPage = {
 const vmPage = page => ({
   ...page,
   open(el, ctx) {
-    const p = page.open(el, ctx);
-    return { ...p, update(s, c) { const v = c.vms.find(x => x.id === ctx.vm); if (v) p.update(s, c, v); } };
+    let state = null;
+    const note = h('div'), body = h('div'), p = page.open(body, ctx);
+    el.append(note, body);
+    return { ...p, update(s, c) { const v = c.vms.find(x => x.id === ctx.vm); state = s; if (v) { ctx.swap(note, awayNote(() => state, c, v, ctx.refresh)); p.update(s, c, v); } } };
   },
 });
 
@@ -261,7 +264,7 @@ export const vmSettings = vmPage({
     let shown = '';
     return {
       update(s, c, v) {
-        const main = v.choice === c.orchestration, key = JSON.stringify([v.name, v.profile, v.config.autoStart, main, c.name, c.several]);
+        const main = v.choice === c.orchestration, key = JSON.stringify([v.name, v.profile, v.config.autoStart, main, c.name, c.several, v.home, v.away]);
         if (key === shown || (shown && el.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         const name = text(v.name, { required: true, maxlength: 40, disabled: v.profile }), auto = check('Start this VM when the client starts', v.config.autoStart);
@@ -271,10 +274,12 @@ export const vmSettings = vmPage({
           delete f.dataset.dirty; shown = ''; toast('Options saved'); refresh();
         });
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
+        const screen = panel('Console', h('div', { class: 'in' }, 'The client\'s own monitor and sound, and the keyboard layout. These count for every VM of this client.'), button('Console settings', () => consoleSettings(c, refresh)));
+        if (v.home) { el.replaceChildren(panel(`Options of ${v.name}`, h('div', { class: 'in' }, `They are changed on ${v.home.name}.`)), screen); return; }
         el.replaceChildren(panel(`Options of ${v.name}`, h('div', { class: 'in' }, f)),
           panel('Main VM', h('div', { class: 'in' }, main ? 'This is the main VM. The client boots the hypervisor with it.' : 'Another VM or system is what this client boots.'), main ? null : button('Make this the main VM', () => makeMain(c, v, refresh))),
-          panel('Console', h('div', { class: 'in' }, 'The client\'s own monitor and sound, and the keyboard layout. These count for every VM of this client.'), button('Console settings', () => consoleSettings(c, refresh))),
-          v.id ? panel(v.profile ? 'Take off this client' : 'Delete this VM', h('div', { class: 'in' }, v.profile ? 'The VM profile itself and other clients that have it stay as they are.' : 'Shut it down first. Whole drives of the client are not touched.'),
+          screen,
+          v.id && !v.away ? panel(v.profile ? 'Take off this client' : 'Delete this VM', h('div', { class: 'in' }, v.profile ? 'The VM profile itself and other clients that have it stay as they are.' : 'Shut it down first. Whole drives of the client are not touched.'),
             button(v.profile ? 'Take off this client' : 'Delete VM', () => deleteVM(c, v, refresh, () => goTo(c, 'hypervisor')), 'danger')) : '');
       },
     };
@@ -316,8 +321,8 @@ export const vmHardware = vmPage({
         if (key === shown || (shown && dirty())) return;
         shown = key;
         if (!inv) { page.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
-        const head = h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, `Hardware of ${v.name}`), h('span', { class: 'sp' }), v.profile ? button('Show VM profiles', () => { location.hash = 'server/profiles'; }) : button('Save as VM profile', saveProfile, '', { title: 'For other clients' }));
-        if (v.profile) { usb = usbEditor(c, () => state, () => {}, { id: v.id, config: v.config, fixed: true }); page.replaceChildren(head, ...profileNote(() => state, c, v, refresh, usb)); return; }
+        const head = h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, `Hardware of ${v.name}`), h('span', { class: 'sp' }), v.home ? null : v.profile ? button('Show VM profiles', () => { location.hash = 'server/profiles'; }) : button('Save as VM profile', saveProfile, '', { title: 'For other clients' }));
+        if (v.profile || v.home) { usb = usbEditor(c, () => state, () => {}, { id: v.id, config: v.config, fixed: true }); page.replaceChildren(head, ...profileNote(() => state, c, v, refresh, usb)); return; }
         const mark = () => { frm.dataset.dirty = 1; };
         usb = usbEditor(c, () => state, mark, { id: v.id, config: v.config });
         const disks = diskEditor(c, () => state, mark, refresh, { id: v.id, config: v.config, usb });

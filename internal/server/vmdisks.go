@@ -35,6 +35,10 @@ type DiskUse struct {
 	// A volume of a thin storage of this server. Via is iscsi or nvme then.
 	Pool     string `json:"pool,omitempty"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
+	// A disk that another client lends for one of its VMs, see away.go.
+	Lender int         `json:"lender,omitempty"`
+	LendVM string      `json:"lendVm,omitempty"`
+	Lend   *proto.Lend `json:"lend,omitempty"`
 }
 
 const (
@@ -252,6 +256,9 @@ func (s *Server) planDisk(st *State, c *Client, vm string, d proto.VMDisk) (*dis
 	if d.Kind == proto.DiskClone {
 		return s.planClone(st, c, vm, d)
 	}
+	if d.Kind == proto.DiskLent {
+		return st.planLent(c, vm, d)
+	}
 	if d.Kind == proto.DiskDrive || d.Kind == proto.DiskLocal {
 		// Only VMs of this client can reach it, see drivesFree.
 		if d.Kind == proto.DiskDrive {
@@ -277,7 +284,7 @@ func (s *Server) planDisk(st *State, c *Client, vm string, d proto.VMDisk) (*dis
 		if x == nil {
 			return nil, errors.New("the connection of a drive was removed. Change it under Hardware of the VM")
 		}
-		n, err := x.check(c)
+		n, err := x.check(st.namesFor(c, vm, d.Connection))
 		if err != nil {
 			return nil, err
 		}
@@ -324,6 +331,12 @@ func (s *Server) writeVia(x *Storage) string {
 
 // complete fills in the share of a file that the client writes to.
 func (s *Server) complete(st *State, p *diskPlan) {
+	if p.use != nil && p.use.Lend != nil {
+		if h := st.client(p.use.Lender); h != nil {
+			p.source.NBD = &proto.NBDDisk{Host: h.LastIP, Port: p.use.Lend.Port, Key: p.use.Lend.Key}
+		}
+		return
+	}
 	if p.use == nil || p.use.Storage == "" {
 		return
 	}
@@ -402,12 +415,21 @@ func (s *Server) reserve(id int, owner string, plans []*diskPlan, more ...DiskUs
 		if c == nil {
 			return errors.New("no such client")
 		}
-		c.Uses = append(slices.DeleteFunc(c.Uses, func(u DiskUse) bool { return u.VM == owner }), uses...)
+		c.Uses = slices.DeleteFunc(c.Uses, func(u DiskUse) bool { return u.VM == owner })
+		st.lendPorts(uses)
+		c.Uses = append(c.Uses, uses...)
 		return nil
 	}); err != nil {
 		return err
 	}
-	if err := s.syncVMShares(); err != nil {
+	for _, p := range plans {
+		for _, u := range uses {
+			if p.use != nil && u.Lend != nil && u.Key == p.use.Key {
+				p.use.Lend = u.Lend
+			}
+		}
+	}
+	if err := cmp.Or(s.syncVMShares(), s.syncLenders(uses)); err != nil {
 		s.releaseUses(id, owner)
 		return err
 	}
@@ -488,9 +510,11 @@ func (s *Server) releaseUses(id int, owner string) {
 }
 
 func (s *Server) release(id int, which func(DiskUse) bool) {
-	if c := s.store.Get().client(id); c == nil || !slices.ContainsFunc(c.Uses, which) {
+	c := s.store.Get().client(id)
+	if c == nil || !slices.ContainsFunc(c.Uses, which) {
 		return
 	}
+	lent := slices.Clone(c.Uses)
 	s.store.Update(func(st *State) error {
 		if c := st.client(id); c != nil {
 			c.Uses = slices.DeleteFunc(c.Uses, which)
@@ -501,6 +525,7 @@ func (s *Server) release(id int, which func(DiskUse) bool) {
 		s.events.add(s.ctx, 0, "Close the storage of a VM", err)
 	}
 	s.storage.Kick()
+	go s.syncLenders(lent)
 }
 
 // starting tells that a VM is about to start. Until then the client still
@@ -849,6 +874,7 @@ func (s *Server) changeMedia(ctx context.Context, id int, vm string, d proto.VMD
 	if ref == nil {
 		return errors.New("that VM does not exist any more")
 	}
+	away, _ := st.guestOf(id, vm)
 	if have := ref.Config.Disk(d.ID); have == nil || !have.CDROM {
 		return errors.New("the VM has no such CD/DVD drive")
 	}
@@ -859,7 +885,7 @@ func (s *Server) changeMedia(ctx context.Context, id int, vm string, d proto.VMD
 	if err != nil {
 		return err
 	}
-	if a := s.hub.get(id); a != nil && s.runsVM(id, vm) {
+	if a := s.hub.get(id); a != nil && away == nil && s.runsVM(id, vm) {
 		what := "Eject disc"
 		if p.source != nil {
 			what = "Insert " + p.source.Label
@@ -956,6 +982,12 @@ func (s *Server) vmDisk(st *State, c *Client, drive string) (*proto.VMDisk, stri
 	if cfg == nil {
 		return nil, "", errors.New("that VM does not exist any more")
 	}
+	if r != nil && r.Home != nil {
+		return nil, "", errors.New("this VM belongs to another client, which can back up its disks while the VM is there")
+	}
+	if g, v := st.guestOf(c.ID, vm); g != nil && (s.runsVM(g.ID, v.ID) || v.Move != nil) {
+		return nil, "", fmt.Errorf("this VM runs on %s now", g.Name)
+	}
 	what := "VM disk " + id
 	if r != nil && len(c.MoreVMs) > 0 {
 		what = r.Name + ", " + what
@@ -993,6 +1025,13 @@ func (s *State) diskLabels(c *Client, cfg *proto.VMConfig) map[string]string {
 				where = x.Name
 			}
 			label = f + " on " + where
+		case proto.DiskLent:
+			label = "a disk that is missing on its client"
+			if r := c.vmByUUID(cfg.UUID); r != nil && r.Home != nil {
+				if h, hv := s.origin(c, r.ID); h != c {
+					label = s.diskLabels(h, h.vm(hv).Config)[d.ID] + " of " + h.Name
+				}
+			}
 		case proto.DiskClone:
 			label = "Copy of a missing root image"
 			if x := s.image(d.Image); x != nil {
@@ -1002,7 +1041,7 @@ func (s *State) diskLabels(c *Client, cfg *proto.VMConfig) map[string]string {
 			label = "a missing connection"
 			if x := s.connection(d.Connection); x != nil {
 				label = x.Name
-				if n, err := x.disk(c); err == nil {
+				if n, err := x.disk(s.namesByUUID(c, cfg.UUID, d.Connection)); err == nil {
 					label += ": " + sanPlace(n)
 				}
 			}

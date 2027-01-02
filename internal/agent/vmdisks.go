@@ -32,6 +32,9 @@ type vmDisk struct {
 // goes on by itself when the disk is back, see resumeDisks.
 const diskTimeout = 30 // seconds
 
+// lendRetry is shorter, because it only begins once the connection has ended. See tcp_retries2 in sysctl.d.
+const lendRetry = 10
+
 func (v *vmManager) mountDir() string { return v.file("mnt") }
 
 // openDisks makes all disks of a VM ready. cleanup undoes it, also after a failure.
@@ -208,6 +211,21 @@ func (v *vmManager) openDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskS
 		}
 		x.args = args
 		x.node = rawNode(d.Node(), file)
+	case s.NBD != nil:
+		x.remote = true
+		creds, err := v.lendKey(d.ID, "client", s.NBD.Key)
+		if err != nil {
+			return nil, err
+		}
+		x.args = []string{"-object", jsonArg(creds)}
+		x.node = obj{"driver": "raw", "node-name": d.Node(), "read-only": ro, "file": obj{"driver": "nbd", "export": lendExport, "read-only": ro,
+			"server":    obj{"type": "inet", "host": s.NBD.Host, "port": strconv.Itoa(s.NBD.Port)},
+			"tls-creds": creds["id"], "tls-hostname": proto.LendUser, "reconnect-delay": lendRetry}}
+		if !ro {
+			file := x.node["file"].(obj)
+			x.node["discard"], file["discard"] = "unmap", "unmap"
+			x.node["cache"], file["cache"] = obj{"direct": true}, obj{"direct": true}
+		}
 	case s.Own != "":
 		x.node = fileNode(d.Node(), "raw", s.Own, ro)
 	case s.Share != nil && s.Share.Kind == "http":
@@ -532,6 +550,10 @@ func (v *vmManager) closeDisks(ctx context.Context) {
 		for _, f := range l {
 			os.Remove(f)
 		}
+	}
+	keys, _ := filepath.Glob(v.file("tls-*"))
+	for _, d := range keys {
+		os.RemoveAll(d)
 	}
 }
 

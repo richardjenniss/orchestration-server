@@ -501,6 +501,7 @@ type Status struct {
 	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
 	SAN     *SANStatus     `json:"san,omitempty"`
 	Shares  []ShareStatus  `json:"shares,omitempty"`
+	Lends   []string       `json:"lends,omitempty"` // IDs of the disks that other clients can use now
 	RDP     *RDPStatus     `json:"rdp,omitempty"`
 	Net     *NetStatus     `json:"net,omitempty"`
 

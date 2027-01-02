@@ -1035,6 +1035,30 @@ directory, so a restart of the agent finds all of them again.
 **Deploy new VM** (`newVMPage` in `hypervisor.js`) asks for the hardware and an ISO file, a root image or a profile. Saved as a
 profile, the VM is made from that profile on this client too. A new disk has a placeholder in its name, so the server makes it at the first start.
 
+### A VM on another client
+
+A VM that is off can start on another client (`internal/server/away.go`, `awayapi.go`, and `vmaway.js` in the web interface). It is a
+**guest** there: an entry in `MoreVMs` with `Home`. Name, UUID, MAC addresses, UEFI variables and virtual TPM stay the same.
+
+- **Settings** belong to the VM at home. `followGuests` copies them to the guest after every change and fits them to the other client (`guestConfig`): less
+  memory or fewer cores where it has less, its own network adapters, no graphics card, and a virtual TPM in place of the PC's own. `fitNotes` tells the administrator.
+- **One place only.** While a guest exists, the VM at home can't start. Nor can the guest while the client at home still has the disks in use
+  (`runsElsewhere`), such as after a power cut in the middle of a run. A VM is sent, returned or kept only while it is off.
+- **Disks on a storage, NAS or SAN** are opened by the other client like at home. File names and connections with placeholders keep the values of the
+  client at home (`namesFor`), also after the VM was kept (`SANNames`).
+- **Disks that only the client at home has** become `DiskLent` in the guest. The client at home lends them with one `qemu-nbd` for each disk
+  (`internal/agent/lend.go`), from port 10900 on. Every start makes a new key for each disk, and the connection is encrypted with it (TLS with a shared key).
+  Without the key, nobody gets in. The server sends each client the whole list of what it lends (`lend.apply`) and repeats it after a restart.
+- **The client at home has to stay on** while it lends. It is turned on first when it is off, it can't be restarted from here, its jobs and other VMs don't get
+  the disks, and a start of its own boots the hypervisor, so that the system on a lent drive never runs twice.
+- **When the network drops**, the connection ends after about 13 seconds (`tcp_retries2`), and QEMU tries again for 10 more. Then the VM pauses, before the system in it gives up
+  the drive. The agent lets it go on once the disk is back.
+- **Return** takes the firmware variables and TPM home and removes the guest.
+- **Keep** makes it a VM of the other client, and the VM at home goes away. Local disks are copied first, one after another (`moveNext`), to a file on a storage or a drive
+  of that client. The old files and drives stay. If a copy fails, the VM is where it was before.
+
+A running VM can't move. Backups and root images are made at home while the guest is off.
+
 ### Root images and copies
 
 A **root image** is a disk that never changes again. A **copy** is a client's own disk that starts from it. In a VM's drives a
@@ -1409,6 +1433,7 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - iSCSI, NVMe, Ceph, NFS and SMB traffic of VM drives is not encrypted either. Passwords of connections are stored readable
   in the save area and in backups without a password, and a client gets the one of its disk when its VM starts. The web
   interface never shows them.
+- A client that runs a VM of another client can read and change the drives that are lent to it, as long as it runs. Their keys are in the save area until the VM stops.
 - While a VM has a disk on a storage of the server, its client can write to that whole storage. NFS recognizes the
   client only by its address. Keep files that matter to others, such as ISO files, on another one.
 - A VM with an adapter on the client network is on that network too.
