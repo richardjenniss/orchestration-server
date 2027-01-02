@@ -13,6 +13,15 @@ export function h(tag, attrs, ...kids) {
   return e;
 }
 
+// svg draws an icon of lines, 24 by 24.
+export const svg = paths => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('aria-hidden', 'true');
+  for (const d of paths) { const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); }
+  return s;
+};
+
 export async function api(method, path, body) {
   const opt = { method, headers: {} };
   if (body !== undefined) {
@@ -52,6 +61,9 @@ export const when = t => new Date(t).toLocaleString();
 
 export const button = (label, onclick, cls = '', attrs = {}) =>
   h('button', { type: 'button', class: 'btn ' + cls, onclick, ...attrs }, label);
+// iconButton shows only an icon. Its name appears when the mouse is over it, with why if it can't be used.
+export const iconButton = (name, icon, onclick, cls = '', { why, ...attrs } = {}) =>
+  h('button', { type: 'button', class: 'icon ' + cls, 'aria-label': name, title: attrs.disabled && why ? `${name}: ${why}` : name, onclick, ...attrs }, svg(icon));
 export const panel = (title, body, ...tools) =>
   h('section', { class: 'panel' }, h('header', {}, h('h3', {}, title), tools.length ? h('span', { class: 'sp' }) : null, tools), body);
 export const list = pairs => h('dl', {}, pairs.filter(Boolean).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));

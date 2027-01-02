@@ -8,6 +8,7 @@
 //   kids    the entries below it
 //   flush   true, or a function of sub, for a page that fills the whole area
 //   hidden  the entry shows up only while its page is open, for pages that are reached from another page
+//   unfold  it is open until somebody closes it, and opening its page leaves that as it is
 //   vm      the ID of the VM that the page is about
 // What follows the id in the address is given to the page as sub.
 import { h } from './ui.js';
@@ -15,9 +16,10 @@ import { h } from './ui.js';
 const KEY = 'orch-menu';
 let opened = {};
 try { opened = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* the menu starts closed */ }
-const remember = (key, on) => {
-  if (!!opened[key] === on) return;
-  if (on) opened[key] = true; else delete opened[key];
+const isOpen = (key, n) => opened[key] ?? !!n.unfold;
+const remember = (key, n, on) => {
+  if (isOpen(key, n) === on) return;
+  if (on === !!n.unfold) delete opened[key]; else opened[key] = on;
   try { localStorage.setItem(KEY, JSON.stringify(opened)); } catch { /* only until the page is closed */ }
 };
 
@@ -37,19 +39,19 @@ export function findPage(menu, address) {
 }
 
 // showPage opens the sections around a page, so that its entry can be seen.
-export const showPage = (kind, { node, up }) => [...up, node].forEach(n => { if (n.kids) remember(`${kind}:${n.id}`, true); });
+export const showPage = (kind, { node, up }) => [...up, node].forEach(n => { if (n.kids && !(n === node && n.unfold)) remember(`${kind}:${n.id}`, n, true); });
 
 // drawMenu returns the entries as elements. page is from findPage, go opens an address, redraw draws the menu again.
 export function drawMenu(kind, menu, page, go, redraw) {
   const entry = (n, depth) => {
     const here = n === page.node;
     if (n.hidden && !here) return null;
-    const kids = (n.kids || []).filter(k => !k.hidden || k === page.node), key = `${kind}:${n.id}`, on = !!opened[key];
-    const toggle = () => { remember(key, !on); redraw(); };
+    const kids = (n.kids || []).filter(k => !k.hidden || k === page.node), key = `${kind}:${n.id}`, on = isOpen(key, n);
+    const toggle = () => { remember(key, n, !on); redraw(); };
     return [h('div', { class: 'entry' + (here ? ' here' : ''), style: `--depth:${depth}` },
       kids.length ? h('button', { type: 'button', class: 'fold', 'data-k': 'fold-' + n.id, 'aria-expanded': String(on), 'aria-label': `Pages under ${n.name}`, onclick: toggle }) : h('span', { class: 'fold' }),
       h('button', { type: 'button', class: 'name', 'data-k': 'page-' + n.id, title: n.name, 'aria-current': here ? 'page' : null, 'aria-expanded': n.open ? null : String(on),
-        onclick: n.open ? () => { if (kids.length) remember(key, true); here ? redraw() : go(n.id); } : toggle }, n.name)),
+        onclick: n.open ? () => { if (kids.length && !n.unfold) remember(key, n, true); here ? redraw() : go(n.id); } : toggle }, n.name)),
     on ? kids.map(k => entry(k, depth + 1)) : null];
   };
   return menu.map(n => entry(n, 0));

@@ -535,7 +535,7 @@ func (s *Server) isStarting(id int) bool {
 // vmReport releases the disks of VMs that a client does not run any more.
 func (s *Server) vmReport(id int, st *proto.Status) {
 	s.ctReport(id, st)
-	if c := s.store.Get().client(id); c == nil || c.usesVMDisk() || c.copying() || s.isStarting(id) {
+	if c := s.store.Get().client(id); c == nil || c.usesVMDisk() || c.copying() || s.isStarting(id) || c.Deploy.vmDisk() {
 		return
 	}
 	inUse := s.diskOwners(id)

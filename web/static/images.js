@@ -43,14 +43,15 @@ export function cloneFields(s, d = {}) {
 
 const command = 'C:\\Windows\\System32\\Sysprep\\sysprep.exe /generalize /oobe /shutdown';
 
-// makeImage asks how to make a root image from a VM. v is an entry of c.vms.
-export function makeImage(s, c, v, refresh) {
-  const disks = v.config.disks.filter(d => !d.cdrom), where = places(s);
-  if (!disks.length || !where.length) { toast(disks.length ? 'Add a storage on the server first, under Storage and devices' : 'This VM has no drive', true); return; }
+// makeImage asks how to make a root image from a drive of a VM. v is an entry of c.vms, and id that of the drive.
+export function makeImage(s, c, v, refresh, id) {
+  const lvm = s.pools.length > 0, where = [...places(s), ...(lvm ? [] : [['lvm', 'LVM thin storage: not set up yet']])];
+  if (!places(s).length) { toast('Add a storage on the server first, under Storage and devices', true); return; }
   const runs = !!runningVM(c, v.id);
   const agent = runs && s.clients.find(x => (x.uuid === v.config.uuid || x.id === c.id && x.windows?.vmId === v.id) && x.windows?.online && !x.windows.linux);
   const image = select('', [['', 'A new root image'], ...s.images.map(x => [x.id, `New version of ${x.name}`])]), name = text('', { maxlength: 60, placeholder: 'Windows 11 Office' });
-  const disk = select(disks[0].id, disks.map(d => [d.id, v.diskNames[d.id] || d.id])), place = select(where[0][0], where);
+  const place = select(where[0][0], where);
+  if (!lvm) place.options[where.length - 1].disabled = true;
   const how = select(agent ? 'agent' : runs ? 'wait' : 'done', [...(agent ? [['agent', 'Run sysprep now, through the Windows agent']] : []), ...(runs ? [['wait', 'I run sysprep in the VM myself']] : [['done', 'Sysprep has run in it, and the VM is shut down']]), ['none', 'It is not Windows']]);
   const nameRow = field('Name', name), hint = h('div', { class: 'hint' });
   const sync = () => {
@@ -64,9 +65,9 @@ export function makeImage(s, c, v, refresh) {
   };
   image.addEventListener('change', sync); how.addEventListener('change', sync); sync();
   const d = modal('Make a root image', form([
-    h('p', { class: 'lead' }, 'The disk of this VM is copied, and VMs on many clients can start from copies of it. Sysprep removes what makes this Windows unique. The VM itself stays, and asks the first questions of Windows again at its next start.'),
-    field('Root image', image), nameRow, disks.length > 1 ? field('Drive', disk) : null, field('Windows', h('div', {}, how, hint)), field('Keep it on', place, 'Copies in the same place need the least space and are ready at once. In this server, LVM thin storage on a fast SSD is the best choice for many clients.')], async () => {
-    await api('POST', '/images', { image: image.value, name: name.value, client: c.id, vm: v.id, disk: disk.value, place: place.value, sysprep: how.value !== 'none', run: how.value === 'agent' });
+    h('p', { class: 'lead' }, `The drive ${v.diskNames[id] || id} of ${v.name} is copied, and VMs on many clients can start from copies of it. Sysprep removes what makes this Windows unique. The VM itself stays, and asks the first questions of Windows again at its next start.`),
+    field('Root image', image), nameRow, field('Windows', h('div', {}, how, hint)), field('Keep it on', place, ['A file on a storage works everywhere. Copies in the same place need the least space and are ready at once. For many clients, LVM thin storage on a fast SSD in this server is quicker.', lvm ? null : [' ', h('a', { href: '#server/storage', onclick: () => d.close() }, 'Set up'), ' LVM thin storage first to choose it.']])], async () => {
+    await api('POST', '/images', { image: image.value, name: name.value, client: c.id, vm: v.id, disk: id, place: place.value, sysprep: how.value !== 'none', run: how.value === 'agent' });
     d.close(); toast('The progress is on the server, under Deployments, Windows, Root images'); refresh();
   }, 'Make root image', [button('Cancel', () => d.close())]));
   if (!image.value) name.focus();
@@ -162,7 +163,7 @@ export const imagesPage = {
         });
         const auto = select(s.newClients, [['', 'Nothing: they wait for your choice'], ...s.profiles.map(p => [p.id, `The VM ${p.name}, and starts it`])], { 'aria-label': 'New clients get', onchange: () => call('PUT', '/new-clients', { profile: auto.value })() });
         swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'Install Windows in the VM of one client, and make a root image from it. VMs on many clients then start from copies, and each copy saves only what is different. A new version is used for new copies, and the others stay on theirs until you start them fresh. Every copy of Windows needs a license.'),
-          panel('Root images', table(['Name', 'System', 'Kept on', 'State', '#Copies', ''], images, 'No root images yet. Open Hypervisor on a client, then Settings and Boot menu of its VM, and press Make root image.')),
+          panel('Root images', table(['Name', 'System', 'Kept on', 'State', '#Copies', ''], images, 'No root images yet. Open Hypervisor on a client, then Settings and Hardware of its VM, and press Make root image beside the drive.')),
           s.copies.length ? panel('Copies', table(['Client', 'Root image', 'Kept on', 'State', 'Made', ''], copies, '')) : null,
           panel('New clients', h('div', { class: 'in' }, field('A new client gets', auto, 'For replacing many PCs quickly. It counts for every computer that starts from this server for the first time, so leave it off otherwise. Their own drives are not touched.'))));
       },

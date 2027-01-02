@@ -7,6 +7,7 @@ import { usageOf, usageCell, openPartitions } from './partitions.js';
 import { winOnly } from './winagent.js';
 import { jobPanel, saveForm, restoreForm, vmDrives, driveLabel } from './backup.js';
 import { bitLockerButton, keysMissing, missingNote } from './bitlocker.js';
+import { makeImage } from './images.js';
 import { edit as editSchedule } from './schedule.js';
 
 export const isHost = c => c.id === -1;
@@ -240,6 +241,20 @@ const sharesPanel = (s, c, latest, refresh) => c.shares.length ? panel('Shared o
 
 // ---- disks of VMs and containers ----
 
+// rootImage has the buttons of a VM's own drive: make a root image of it, or start fresh when it is a copy of one.
+function rootImage(s, c, v, path, on, latest, refresh) {
+  const id = path.slice(3).split('/').pop(), d = v.config.disks.find(x => x.id === id), k = s.copies.find(x => x.client === c.id && x.vm === v.id && x.disk === id);
+  const fresh = async () => {
+    if (!await confirmBox('Start fresh', `Everything that was changed or saved on this drive of ${v.name} is lost. At its next start, the VM gets a new copy of the newest version.`, 'Start fresh', true)) return;
+    try { await api('POST', '/copies/delete', { ids: [k.id] }); toast('The VM gets a new copy at its next start'); } catch (e) { toast(e.message, true); }
+    refresh();
+  };
+  if (d?.kind === 'clone') return { about: k ? `Copy of ${s.images.find(x => x.id === k.image)?.name || 'a deleted root image'}, version ${k.version}` : 'Gets its copy of the root image at the next start',
+    act: k ? button('Start fresh', fresh, 'danger', { disabled: on, title: on ? 'Shut down the VM first' : 'Replaces it with a new copy of the newest version', 'data-k': 'vf-' + path }) : null };
+  const off = !c.online || c.mode !== 'hypervisor' ? 'The client does not run the hypervisor' : '';
+  return { act: button('Make root image', () => { const [s2, c2] = latest(), v2 = c2.vms.find(x => x.id === v.id); if (v2) makeImage(s2, c2, v2, refresh, id); }, '', { disabled: !!off, title: off || 'For copies of this drive on many clients', 'data-k': 'vi-' + path }) };
+}
+
 // vmDrivesPanel has the same buttons for the drives of one VM. Whole drives of the client are on its own Hardware page.
 export function vmDrivesPanel(s, c, v, latest, refresh) {
   const files = vmDrives(c).filter(d => v.ct ? d.ct === v.id : !d.ct && d.vmId === v.id), real = v.ct ? [] : (c.inventory?.disks || []).filter(d => hasDrive(v, d)), on = !v.ct && !!runningVM(c, v.id), job = jobOf(c);
@@ -251,7 +266,7 @@ export function vmDrivesPanel(s, c, v, latest, refresh) {
       backup || restore ? h('div', { class: 'hint' }, `Greyed out: ${backup || restore}`) : null));
   const ctOn = v.ct && c.status?.containers?.some(x => x.id === v.id && x.state !== 'stopped');
   return [[c.backup, c.restore].filter(j => j?.state === 'running' && (j.vmDisk || j.container)).map(j => jobPanel(c, j, refresh)),
-    panel('Backups', table(['Drive', 'Last backup', ''], [
-      ...files.map(d => row(d, d.model, off || (ctOn ? 'The container runs' : ''), off || (ctOn ? 'The container runs' : on ? 'The VM runs' : ''))),
+    panel(v.ct ? 'Backups' : 'Backups and root images', table(['Drive', 'Last backup', ''], [
+      ...files.map(d => { const x = v.ct ? null : rootImage(s, c, v, d.path, on, latest, refresh); return row(d, x?.about ? [d.model, h('div', { class: 'muted' }, x.about)] : d.model, off || (ctOn ? 'The container runs' : ''), off || (ctOn ? 'The container runs' : on ? 'The VM runs' : ''), x?.act); }),
       ...real.map(d => { const w = whyNot(s, c, d); return row(d, driveLabel(d), w.backup?.[0], w.restore?.[0], h('a', { href: `#client/${c.id}/hardware` }, 'Scan, test or share')); })], ''))];
 }
