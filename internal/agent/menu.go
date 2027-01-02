@@ -270,7 +270,8 @@ func (m *monitor) render(now time.Time) string {
 		if m.works {
 			return "\n  This computer is working. Please leave it on.\n"
 		}
-		if !m.lone.IsZero() && now.Sub(m.lone) > hideAlone {
+		// A start picture takes its place. Under that, it would flash when a VM starts.
+		if ownScreen().Picture == "" && !m.lone.IsZero() && now.Sub(m.lone) > hideAlone {
 			return "\n  This computer is on, but nothing is running.\n  Press F12 for more.\n"
 		}
 		return ""

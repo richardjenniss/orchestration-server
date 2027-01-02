@@ -22,6 +22,11 @@ func TestHiddenText(t *testing.T) {
 	if later := now.Add(2 * time.Minute); !strings.Contains(m.render(later), "nothing is running") || strings.Contains(m.render(later), "Orchestration") {
 		t.Error(m.render(later))
 	}
+	setOwnScreen(proto.OwnScreen{Picture: "x"})
+	if x := m.render(now.Add(2 * time.Minute)); x != "" {
+		t.Error("text under the start picture:", x)
+	}
+	setOwnScreen(proto.OwnScreen{})
 	if m.f12("\033[24~") != "" || !strings.Contains(m.render(now), "Client 1") || m.splash() {
 		t.Error("F12 doesn't show the text")
 	}
