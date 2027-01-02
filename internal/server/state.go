@@ -139,7 +139,7 @@ type Client struct {
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
 	SecureNVRAM   []byte           `json:"secureNvram,omitempty"` // the same with Secure Boot, which has its own
-	TPM           []byte           `json:"tpm,omitempty"`         // encrypted
+	TPM           []byte           `json:"tpmData,omitempty"`     // encrypted
 	TPMBack       *tpmBack         `json:"tpmBack,omitempty"`
 	VMName        string           `json:"vmName,omitempty"`
 	MoreVMs       []*ClientVM      `json:"moreVms,omitempty"` // besides VM, see profiles.go

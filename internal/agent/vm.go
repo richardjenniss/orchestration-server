@@ -242,7 +242,7 @@ func (v *vmManager) pid() int {
 func (v *vmManager) cleanup(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	trace.Plain(ctx, "systemctl", "stop", v.unit()+".service").Run()
-	v.stopTPM()
+	v.stopTPM(ctx)
 	v.cleanNet(ctx)
 	v.closeDisks(ctx)
 	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {

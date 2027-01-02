@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // The TPM of a VM. The virtual one is swtpm in a systemd unit of its own, which
@@ -82,11 +82,11 @@ func hostTPM(sys, dev string) ([]string, error) {
 	return []string{"-tpmdev", "passthrough,id=tpm0,path=" + dev + ",cancel-path=" + cancel, "-device", model + ",tpmdev=tpm0,ppi=off"}, nil
 }
 
-func (v *vmManager) stopTPM() {
+func (v *vmManager) stopTPM(ctx context.Context) {
 	if _, err := os.Stat(v.tpmDir()); err != nil {
 		return
 	}
-	exec.Command("systemctl", "stop", v.tpmUnit()+".service").Run()
+	trace.Plain(ctx, "systemctl", "stop", v.tpmUnit()+".service").Run()
 	os.Remove(v.file("tpm.sock"))
 	os.RemoveAll(v.tpmDir())
 }

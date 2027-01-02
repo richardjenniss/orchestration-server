@@ -227,3 +227,18 @@ func TestVLANNames(t *testing.T) {
 		t.Error(l)
 	}
 }
+
+// The task list says that somebody turned the TPM on, but not what is in it.
+func TestTaskListHasNoTPMContents(t *testing.T) {
+	before := &State{Clients: []*Client{{ID: 100, MoreVMs: []*ClientVM{{ID: "v1", Name: "Second"}}}}}
+	now := &State{TPMKey: []byte("sealing key"), Clients: []*Client{{ID: 100, TPM: []byte("contents"), SecureNVRAM: []byte("variables"), TPMBack: &tpmBack{"j1", "", []byte("backup")},
+		MoreVMs: []*ClientVM{{ID: "v1", Name: "Second", TPM: []byte("contents"), SecureNVRAM: []byte("variables")}}}}}
+	now.Clients[0].VM.TPM = proto.TPMVirtual
+	got := (&changes{st: before}).since(now, 100)
+	if len(got) != 1 || got[0].To != proto.TPMVirtual {
+		t.Errorf("%+v", got)
+	}
+	if got := (&changes{st: before}).since(now, 0); len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+}

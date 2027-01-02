@@ -124,7 +124,7 @@ func (s *Server) changeVLANs(ctx context.Context, before *State) {
 				}
 			}
 			if len(x.vlans) > 0 && (x.cmd == proto.CmdVMNet && a.runs(x.id) != nil || x.cmd == proto.CmdCTNet && a.ctRuns(x.id)) {
-				go s.command(values(s.ctx, ctx), c.ID, x.what, x.cmd, proto.NetChange{ID: x.id, VLANs: x.vlans}, time.Minute)
+				go s.command(ctx, c.ID, x.what, x.cmd, proto.NetChange{ID: x.id, VLANs: x.vlans}, time.Minute)
 			}
 		}
 	}

@@ -37,7 +37,7 @@ type ClientVM struct {
 	NVRAM   []byte         `json:"nvram,omitempty"`
 
 	SecureNVRAM []byte `json:"secureNvram,omitempty"` // see Client
-	TPM         []byte `json:"tpm,omitempty"`
+	TPM         []byte `json:"tpmData,omitempty"`
 }
 
 // Profile is a VM that many clients can have. Its configuration is copied to

@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Untagged is the VLAN that the bridge itself uses for frames without a tag, the
@@ -166,7 +168,7 @@ func parse(b []byte) (map[string][]int, error) {
 func run(ctx context.Context, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, name, args...).CombinedOutput(); err != nil {
+	if out, err := trace.Command(ctx, name, args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %v: %s", name, err, strings.TrimSpace(string(out)))
 	}
 	return nil
