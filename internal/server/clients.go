@@ -193,6 +193,14 @@ func validateVM(st *State, c *Client, old, v *proto.VMConfig) error {
 	if err := st.checkSecurity(c, v); err != nil {
 		return err
 	}
+	// A card can fail until the client restarts. The other settings can still be changed then.
+	if old.GPU == nil || v.GPU == nil || v.Firmware != "uefi" || old.GPU.ID != v.GPU.ID {
+		if err := checkGPU(c, v); err != nil {
+			return err
+		}
+	} else {
+		v.GPU.Kind, v.GPU.Name = old.GPU.Kind, old.GPU.Name
+	}
 	if v.Disks == nil {
 		v.Disks = []proto.VMDisk{}
 	}

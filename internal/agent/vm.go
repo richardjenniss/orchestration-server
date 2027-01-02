@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,7 @@ type vmManager struct {
 	front       func() bool   // whether the VM may be on the client's monitor, nil for always
 	arrange     func()        // gives the monitor to the right VM after this one came or went
 	monitorSize func() string // of the client's monitor now, such as 1920x1080
+	cardMoved   func()        // a graphics card went to the VM or came back
 
 	op      sync.Mutex // one start or stop at a time
 	looking sync.Mutex // one look at its state at a time
@@ -67,6 +69,7 @@ type vmManager struct {
 	nets      map[string]*netWatch // adapters in a VLAN, by MAC
 	inst      *installation        // the running or last installation
 
+	card       *takenCard // the graphics card that the VM has
 	tty        string
 	input      *qmp // a second control connection, so that typing never waits for the first
 	session    session
@@ -143,6 +146,7 @@ func (v *vmManager) recover() {
 	if b, err := os.ReadFile(v.file("session.json")); err == nil {
 		json.Unmarshal(b, &v.session)
 	}
+	v.loadCard()
 	err = v.attach(&cfg)
 	for i := 0; err != nil && v.pid() > 0 && i < 10; i++ { // QEMU can be waiting for a disk on the network
 		time.Sleep(time.Second)
@@ -245,6 +249,7 @@ func (v *vmManager) cleanup(ctx context.Context) {
 	v.stopTPM(ctx)
 	v.cleanNet(ctx)
 	v.closeDisks(ctx)
+	v.returnCard(ctx)
 	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
 		os.Remove(v.file(n))
 	}
@@ -375,6 +380,14 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 	if err != nil {
 		return err
 	}
+	if in.Config.GPU != nil {
+		if v.monitorSize != nil { // it can't be asked for its size once the card is gone
+			in.Monitor = cmp.Or(v.monitorSize(), in.Monitor)
+		}
+		if err := v.takeCard(ctx, in.Config.GPU); err != nil {
+			return err
+		}
+	}
 	args := qemuArgs(&in.Config, disks, v.dir, hasKVM(), v.tap)
 	ses := session{VMID: in.VMID, Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
 	for _, d := range disks {
@@ -389,6 +402,9 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 		var a []string
 		a, ses.Sound = soundArgs(ctx, in.Several)
 		args = append(args, a...)
+	}
+	if in.Config.GPU != nil {
+		args = append(args, v.card.args(in.Config.GPU)...)
 	}
 	if err := v.setSession(ses); err != nil {
 		return err
@@ -409,7 +425,7 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 		}
 		// A first start over a slow network takes seconds until QEMU is loaded.
 		gone := i > 5 && v.pid() == 0 && trace.Plain(ctx, "systemctl", "is-active", "--quiet", v.unit()).Run() != nil
-		if gone || i > 100 {
+		if gone || i > 100 && in.Config.GPU == nil || i > 900 { // with a graphics card, all memory is made ready first
 			if t := strings.TrimSpace(readFile(logf)); t != "" {
 				return fmt.Errorf("QEMU did not start: %s", startError(t, in.Sources))
 			}
@@ -457,6 +473,9 @@ func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool, tap func(
 	if kvm {
 		accel, cpu = "kvm", "host"
 	}
+	if c.GPU != nil {
+		cpu = cardCPU(cpu, iommuBits("/sys/class/iommu"))
+	}
 	clock := "utc"
 	if c.LocalTime {
 		clock = "localtime"
@@ -473,10 +492,14 @@ func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool, tap func(
 		"-pidfile", f("vm.pid"), "-qmp", "unix:" + f("qmp.sock") + ",server=on,wait=off",
 		"-qmp", "unix:" + f("input.sock") + ",server=on,wait=off",
 		"-display", "none", "-vnc", "unix:" + f("vnc.sock"),
-		"-device", "qemu-xhci,id=usb,p2=15,p3=15", "-device", "usb-tablet,bus=usb.0", "-device", "usb-kbd,bus=usb.0",
-		"-device", "virtio-balloon-pci,id=balloon0", "-device", "virtio-rng-pci",
-		"-boot", "menu=on,splash-time=2000",
+		"-device", "qemu-xhci,id=usb,p2=15,p3=15",
 	}
+	if c.GPU == nil { // see takenCard.args
+		a = append(a, "-device", usbTablet)
+	}
+	a = append(a, "-device", "usb-kbd,bus=usb.0",
+		"-device", "virtio-balloon-pci,id=balloon0", "-device", "virtio-rng-pci",
+		"-boot", "menu=on,splash-time=2000")
 	if c.Firmware == "uefi" {
 		code, _ := firmware(c.SecureBoot)
 		a = append(a, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+code,

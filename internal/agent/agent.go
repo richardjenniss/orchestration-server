@@ -102,6 +102,12 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
 		shares: newShares(filepath.Join(runDir, "share"), vm.notify), http: client}
 	vm.monitorSize = func() string { a.awaitGraphics(); return monitorSize() }
+	vm.cardMoved = func() {
+		select { // the server learns whether the card still answers
+		case a.rescan <- struct{}{}:
+		default:
+		}
+	}
 	a.vms = newVMSet(vm)
 	a.ct = newCTManager(a.vms, screen)
 	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
@@ -124,8 +130,10 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	// While the sign-in page of a remote desktop is there, or the remote desktop
 	// itself, containers run without the monitor. A VM comes first there too.
 	a.ct.signing = a.mon.signing
-	a.ct.hold = func() bool { return a.mon.counting() || a.mon.signing() && !a.vms.wantsScreen() }
-	a.mon.arrange = a.ct.arrange
+	a.ct.hold = func() bool {
+		return a.vms.handing.Load() || a.mon.counting() || a.mon.signing() && !a.vms.wantsScreen()
+	}
+	a.mon.arrange, a.vms.screens = a.ct.arrange, a.ct.arrange
 	a.shares.free = func(drive string) error {
 		for _, d := range a.vms.drives() {
 			if sameDrive(d, drive) {
@@ -247,7 +255,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 	}
 	if a.boot.Mode == proto.ModeHypervisor {
-		a.prepareGraphics(w.Display.Simple)
+		a.prepareGraphics(w.Display.Simple, w.Cards)
 	}
 	what := "Hardware inventory sent. This client has no orchestration, so it waits."
 	if a.boot.Mode == proto.ModeStorage {

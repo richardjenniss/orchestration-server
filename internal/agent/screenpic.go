@@ -44,6 +44,9 @@ func (a *Agent) screenPicture(data json.RawMessage) (json.RawMessage, error) {
 		}
 		return json.Marshal(p)
 	}
+	if v.status().Config.OnlyCard() {
+		return json.Marshal(proto.ScreenPicture{Note: "The picture is only on the VM's graphics card"})
+	}
 	f := v.file("tile.ppm")
 	if err := os.WriteFile(f, nil, 0o600); err != nil {
 		return nil, err

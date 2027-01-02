@@ -4,6 +4,7 @@ import { runningVM } from './client.js';
 import { diskEditor, diskText, diskKind } from './disks.js';
 import { usbEditor } from './usb.js';
 import { targetPicker, label, count } from './groups.js';
+import { gpuFields, gpuWarning, gpuText } from './gpu.js';
 import { securityFields, securityText, vlanPicker, vlanNote, vlanText } from './security.js';
 
 // The same list is in internal/proto.
@@ -58,7 +59,7 @@ export function vmFields(v, o) {
   const cores = number(v.cores, { min: 1, max: o.maxCores || 512 }), mem = number(v.memoryMb, { min: 128, max: o.maxMemory || 4194304, step: 1 });
   const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]), size = screenPicker(v.screen, o.client);
   const auto = o.auto ? check('Start this VM when the client starts', v.autoStart) : null, local = check('Clock in local time (for Windows)', v.localTime);
-  const nics = h('div'), rows = () => [...nics.children], vlans = vlanNote(rows), sec = securityFields(v, fw, o.client);
+  const nics = h('div'), rows = () => [...nics.children], vlans = vlanNote(rows), sec = securityFields(v, fw, o.client), gpu = gpuFields(v, fw, o.client, o.mark);
   const nicRow = n => {
     const known = o.adapters.some(a => a[0] === n.adapter), mac = o.mac ? text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }) : null;
     const on = select(n.adapter, known ? o.adapters : [...o.adapters, [n.adapter, `Missing: ${n.adapter}`]], { class: 'wide', 'aria-label': 'Connected to' }), model = select(n.model, nicModels, { 'aria-label': 'Model' });
@@ -73,9 +74,9 @@ export function vmFields(v, o) {
       panel('System', h('div', { class: 'in' }, field('Processor cores', cores, o.coresHint), field('Memory (MB)', mem, o.memoryHint), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
       panel('Security', h('div', { class: 'in' }, sec.els)),
       panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. With several monitors, the largest one counts. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
-      o.disks.el, o.identity, o.usb.el,
+      gpu.el, o.disks.el, o.identity, o.usb.el,
       panel('Network adapters', h('div', { class: 'in' }, nics, vlans.el, button('Add network adapter', () => { nicRow({ adapter: o.adapters[0][0], model: 'e1000e', mac: '' }); o.mark(); }), h('div', { class: 'hint' }, 'A new VLAN is used at once, also while the VM runs. Other changes count from its next start.')))],
-    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, ...sec.get(), screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: rows().map(r => r.read()) }),
+    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, ...sec.get(), gpu: gpu.get(), screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: rows().map(r => r.read()) }),
   };
 }
 
@@ -114,6 +115,7 @@ export function editProfile(state, p, refresh, lead) {
   const f = vmFields(v, { adapters, state, disks, usb, mark, coresHint: 'A client with fewer threads gets as many as it has.', memoryHint: 'A client with less memory gets as much as it can give.' });
   const shared = () => f.get().disks.filter(d => !d.cdrom && d.kind === 'file' && !d.file.includes('{'));
   const d = modal(p?.id ? 'Edit VM profile' : 'New VM profile', form([lead ? h('p', { class: 'lead' }, lead) : null, field('Name', name), ...f.els], async () => {
+    if (!await gpuWarning(null, p?.config, f.get())) return;
     const l = shared();
     if (l.length && !await confirmBox('One disk for all clients', h('div', {}, h('p', { style: 'margin-top:0' }, 'These files have no {id} in their name, so all clients share them, and only one client at a time can run this VM:'), h('ul', {}, l.map(x => h('li', { class: 'mono' }, x.file)))), 'Save anyway')) return;
     await api(p?.id ? 'PUT' : 'POST', '/profiles' + (p?.id ? '/' + p.id : ''), { name: name.value, config: f.get() });
@@ -168,6 +170,6 @@ export function profileNote(state, c, v, refresh, usb) {
   const disks = diskEditor(c, state, () => {}, refresh, { id: v.id, config: v.config, fixed: true });
   const p = state().profiles.find(x => x.id === v.id);
   return [h('div', { class: 'note' }, h('span', {}, 'This VM comes from a VM profile on the server, so its hardware is changed there, for all clients that have it.'), p ? button('Edit VM profile', () => editProfile(state, p, refresh), 'primary') : null),
-    panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], ['Security', securityText(v.config)],
-      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac), n.vlan ? `, ${vlanText(state(), n.vlan)}` : '')) : 'None']]))), p ? ownScreen(c, `vms/${v.id}`, v.ownScreen, p.config.screen || '1280x1024', refresh) : null, disks.el, usb.el].filter(Boolean);
+    panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], ['Security', securityText(v.config)], v.config.gpu && ['Graphics card', gpuText(c, v.config.gpu)],
+      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac), n.vlan ? `, ${vlanText(state(), n.vlan)}` : '')) : 'None']].filter(Boolean)))), p ? ownScreen(c, `vms/${v.id}`, v.ownScreen, p.config.screen || '1280x1024', refresh) : null, disks.el, usb.el].filter(Boolean);
 }

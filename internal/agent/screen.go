@@ -27,6 +27,7 @@ type localScreen struct {
 	sized func(w, h int)           // gets the size of the picture, can be nil
 	send  func([]any)
 	state func(string) // tells what is on the monitor
+	card  bool         // the VM draws on a graphics card of its own, and only needs the keyboard and mouse
 
 	mu     sync.Mutex
 	status bool // the status screen is shown instead
@@ -76,6 +77,10 @@ func (s *localScreen) run(ctx context.Context) {
 	case monitorFree <- struct{}{}:
 		defer func() { <-monitorFree }()
 	case <-ctx.Done():
+		return
+	}
+	if s.card {
+		s.runCard(ctx)
 		return
 	}
 	if fb, err := openFramebuffer(fbPath); err != nil { // the text needs it too

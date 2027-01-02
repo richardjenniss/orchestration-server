@@ -705,6 +705,31 @@ encrypted drive of the client, because the VM can clear the chip. The measuremen
 build adds those of 2023 (`image/secure-boot`). The server keeps a VM's UEFI
 variables with Secure Boot apart from those without, and the first start with it begins with that file.
 
+## Graphics card for a VM
+
+`internal/agent/gpu.go` gives a graphics card to a VM through VFIO. Experimental: only tested with emulated cards.
+
+**Which cards.** The inventory lists every graphics chip (`Inventory.Cards`) with the reason if a VM can't have it: no IOMMU, built in, in an IOMMU
+group with devices that are not part of the card, or no answer, which is how a card looks that hangs. A card is all functions of its device. Intel's
+Arc cards have a PCIe switch with the chip behind one port and the sound behind another, so the sound is looked for there too.
+
+**Handing over.** Before the client loads its graphics drivers, it binds the cards that its VMs want to `vfio-pci` (`Welcome.Cards`). So no
+driver ever has to let go of them, which is where many hang. The card that the firmware started with is left alone, because the client's own screen
+is on it. That one, and a card that was chosen after the start, loses its driver when the VM starts and gets it back when the VM has
+stopped. A write to the kernel that doesn't return within 30 seconds counts as failed, and only a restart helps then. `vfio-pci` runs with
+`disable_idle_d3`, because several cards don't wake up from the deepest sleep.
+
+**In the VM.** The card sits behind root ports of its own, which come after all other devices, so that these keep their places. Besides it the VM has
+QEMU's VGA card for the web console, unless that is turned off. With KVM the processor gets Hyper-V's enlightenments and a vendor name of our own,
+which drivers of AMD want according to reports. Its addresses are no longer than the IOMMU's, or the VM could put the card's memory where the IOMMU can't
+reach. A VM with a card needs UEFI, because the firmware must place up to 32 GB of card memory.
+
+**Keyboard and mouse.** Nothing is drawn on the client's monitor, and the agent only passes on the input. The mouse is a relative one, as the VM may have two
+monitors and the agent doesn't know where they are. The tablet with absolute positions is tied to the screen of the web console. The lights of the keyboard
+are not updated.
+
+**Profiles** name no card. Each client gives its first one that a VM can have.
+
 ## Drives of the VM
 
 A VM has a list of hard disks and CD/DVD drives (`proto.VMDisk`), in its boot order. Each has an ID that never
@@ -1052,6 +1077,8 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   somebody presses **Show key** or sends the client to GLPI, and a settings backup contains it only when it has a password.
 - The contents of virtual TPMs are encrypted in the save area and in drive backups, but the key is in the save area too. This
   protects the backups, not a stolen drive of the server. A running VM's client has them readable in its memory.
+- A VM with a graphics card controls real hardware. The IOMMU keeps it away from the memory of the client and of other VMs, but it could change
+  the firmware of the card, which stays after the VM is gone. Give a card only to VMs that you trust.
 - A VLAN keeps a VM or container away from other networks only as well as the client does. Whoever controls the client reaches every VLAN that its
   switch port carries, so let the port carry only those you need.
 - Anyone at the client can use the VM on its monitor and keyboard. Turn that off under **Monitor and sound** in the

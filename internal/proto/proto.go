@@ -100,6 +100,8 @@ type Welcome struct {
 	DNS      DNS    `json:"dns"`
 	// Display says whether the client may use the driver of its graphics chip.
 	Display Display `json:"display"`
+	// Cards are the graphics cards that VMs of this client want.
+	Cards []GPURef `json:"cards,omitempty"`
 	// Token is the key of a client that was not known before. Its boot file
 	// did not have one yet.
 	Token string `json:"token,omitempty"`
@@ -120,6 +122,8 @@ type Inventory struct {
 	Disks       []Disk   `json:"disks"`
 	NICs        []NIC    `json:"nics"`
 	GPUs        []string `json:"gpus"`
+	// Cards are the same graphics chips, with what matters for giving one to a VM.
+	Cards []GraphicsCard `json:"cards,omitempty"`
 	// Monitors are those that are connected now. The first one shows the VMs.
 	Monitors []Monitor `json:"monitors,omitempty"`
 
@@ -245,6 +249,8 @@ type VMConfig struct {
 	// Both need UEFI.
 	TPM        string `json:"tpm,omitempty"`        // TPMVirtual, TPMHost or empty for none
 	SecureBoot bool   `json:"secureBoot,omitempty"` // with Microsoft's keys, as on a PC that is sold with Windows
+
+	GPU *GPURef `json:"gpu,omitempty"` // a graphics card of the client, which the VM has for itself. Needs UEFI
 
 	// Only in settings from before CD/DVD drives were part of Disks, see Migrate.
 	OldBoot string  `json:"boot,omitempty"`
@@ -675,6 +681,7 @@ const (
 	ScreenVM     = "vm"
 	ScreenStatus = "status" // somebody at the client switched to the status screen
 	ScreenNone   = "none"   // Linux has no picture on this client, only text
+	ScreenCard   = "card"   // the VM has a graphics card, so its picture is on the monitor at that
 )
 
 type Typing struct {
