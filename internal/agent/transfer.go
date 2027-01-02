@@ -189,14 +189,14 @@ func (v *vmManager) filesAt() string {
 	return v.filesState
 }
 
-func (v *vmManager) filesDrive(in *proto.FilesDrive) error {
+func (v *vmManager) filesDrive(ctx context.Context, in *proto.FilesDrive) error {
+	ctx = context.WithoutCancel(ctx)
 	v.filesMu.Lock()
 	defer v.filesMu.Unlock()
 	q, err := v.conn()
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
 	if in.In {
 		if v.filesAt() == proto.DriveIn {
 			return nil
@@ -216,10 +216,10 @@ func (v *vmManager) putIn(ctx context.Context, q *qmp) error {
 	if err := run(ctx, "umount", v.filesFolder("mnt")); err != nil {
 		return errors.New("files are still being copied onto the drive")
 	}
-	_, err := q.call("blockdev-add", obj{"driver": "raw", "node-name": filesNode, "file": obj{"driver": "file", "filename": v.filesFolder("drive.img")}})
+	_, err := q.call(ctx, "blockdev-add", obj{"driver": "raw", "node-name": filesNode, "file": obj{"driver": "file", "filename": v.filesFolder("drive.img")}})
 	if err == nil {
-		if _, err = q.call("device_add", obj{"driver": "usb-storage", "id": filesDev, "bus": "usb.0", "drive": filesNode, "removable": true, "serial": "orch-files"}); err != nil {
-			q.call("blockdev-del", obj{"node-name": filesNode})
+		if _, err = q.call(ctx, "device_add", obj{"driver": "usb-storage", "id": filesDev, "bus": "usb.0", "drive": filesNode, "removable": true, "serial": "orch-files"}); err != nil {
+			q.call(ctx, "blockdev-del", obj{"node-name": filesNode})
 		}
 	}
 	if err != nil {
@@ -237,10 +237,10 @@ func (v *vmManager) mountFiles(ctx context.Context) error {
 // takeOut brings the drive to the client, with enough space for what comes.
 func (v *vmManager) takeOut(ctx context.Context, q *qmp, need int64) error {
 	if v.filesAt() == proto.DriveIn {
-		q.call("device_del", obj{"id": filesDev})
+		q.call(ctx, "device_del", obj{"id": filesDev})
 		var err error
 		for range 40 {
-			if _, err = q.call("blockdev-del", obj{"node-name": filesNode}); err == nil {
+			if _, err = q.call(ctx, "blockdev-del", obj{"node-name": filesNode}); err == nil {
 				break
 			}
 			time.Sleep(250 * time.Millisecond)

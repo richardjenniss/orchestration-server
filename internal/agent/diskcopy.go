@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // A disk of the VM that is a file or on block storage appears as a block device
@@ -47,10 +47,10 @@ func (d *diskDevice) Close() {
 func (v *vmManager) attachDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskSource, write bool, dir string) (*diskDevice, error) {
 	v.op.Lock()
 	defer v.op.Unlock()
-	if err := loadNBD(); err != nil {
+	if err := loadNBD(ctx); err != nil {
 		return nil, err
 	}
-	detachNBD()
+	detachNBD(ctx)
 	if q, err := v.conn(); err == nil {
 		if write {
 			return nil, errors.New("the VM is running. Shut it down first")
@@ -62,7 +62,7 @@ func (v *vmManager) attachDisk(ctx context.Context, d proto.VMDisk, s *proto.Dis
 	}
 	src := *s
 	src.ReadOnly, src.Create = !write, 0
-	done := func() { detachNBD(); v.closeDisks() }
+	done := func() { detachNBD(ctx); v.closeDisks(ctx) }
 	x, err := v.openDisk(ctx, d, &src)
 	if err != nil {
 		done()
@@ -78,8 +78,8 @@ func (v *vmManager) attachDisk(ctx context.Context, d proto.VMDisk, s *proto.Dis
 
 // loadNBD makes the devices: the first is proto.VMDiskDevice, the others are for
 // containers. The number only counts when the module is loaded.
-func loadNBD() error {
-	if out, err := exec.Command("modprobe", "nbd", fmt.Sprintf("nbds_max=%d", maxNBD), "max_part=31").CombinedOutput(); err != nil {
+func loadNBD(ctx context.Context) error {
+	if out, err := trace.Plain(ctx, "modprobe", "nbd", fmt.Sprintf("nbds_max=%d", maxNBD), "max_part=31").CombinedOutput(); err != nil {
 		return fmt.Errorf("the disk can't be opened: %s", strings.TrimSpace(string(out)))
 	}
 	return nil
@@ -116,7 +116,7 @@ func connectNBD(ctx context.Context, args []string) (uint64, error) {
 	}
 	defer f.Close()
 	defer os.Remove(f.Name())
-	cmd := exec.CommandContext(ctx, "qemu-nbd", append([]string{"--fork", "--connect=" + proto.VMDiskDevice}, args...)...)
+	cmd := trace.Command(ctx, "qemu-nbd", append([]string{"--fork", "--connect=" + proto.VMDiskDevice}, args...)...)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Run(); err != nil {
 		why := strings.TrimSpace(strings.ReplaceAll(readFile(f.Name()), "qemu-nbd: ", ""))
@@ -135,12 +135,12 @@ func connectNBD(ctx context.Context, args []string) (uint64, error) {
 	return 0, errors.New("the disk can't be opened")
 }
 
-func detachNBD() {
+func detachNBD(ctx context.Context) {
 	name := filepath.Base(proto.VMDiskDevice)
 	if _, err := os.Stat("/sys/class/block/" + name + "/pid"); err != nil {
 		return
 	}
-	exec.Command("qemu-nbd", "--disconnect", proto.VMDiskDevice).Run()
+	trace.Plain(ctx, "qemu-nbd", "--disconnect", proto.VMDiskDevice).Run()
 	for range 50 {
 		if _, err := os.Stat("/sys/class/block/" + name + "/pid"); err != nil {
 			return
@@ -164,8 +164,8 @@ func (v *vmManager) snapshot(ctx context.Context, q *qmp, d proto.VMDisk, dir st
 	}
 	file, sock := filepath.Join(dir, snapFile), v.file("snap.sock")
 	done := func() {
-		detachNBD()
-		dropSnapshot(q)
+		detachNBD(ctx)
+		dropSnapshot(ctx, q)
 		os.Remove(sock)
 		os.Remove(file)
 	}
@@ -182,7 +182,7 @@ func (v *vmManager) snapshot(ctx context.Context, q *qmp, d proto.VMDisk, dir st
 		{"nbd-server-start", obj{"addr": obj{"type": "unix", "data": obj{"path": sock}}}},
 		{"block-export-add", obj{"id": snapExport, "type": "nbd", "node-name": snapNode, "name": "snap"}},
 	} {
-		if _, err := q.call(c.cmd, c.args); err != nil {
+		if _, err := q.call(ctx, c.cmd, c.args); err != nil {
 			done()
 			return nil, fmt.Errorf("the state of the disk could not be held: %w", err)
 		}
@@ -205,7 +205,7 @@ func hasBlockJob(q *qmp, id string) bool {
 	var l []struct {
 		Device string `json:"device"`
 	}
-	b, err := q.call("query-block-jobs", nil)
+	b, err := q.call(context.Background(), "query-block-jobs", nil)
 	if err != nil || json.Unmarshal(b, &l) != nil {
 		return false
 	}
@@ -217,10 +217,10 @@ func hasBlockJob(q *qmp, id string) bool {
 	return false
 }
 
-func dropSnapshot(q *qmp) {
-	q.call("block-export-del", obj{"id": snapExport, "mode": "hard"})
-	q.call("nbd-server-stop", nil)
-	if _, err := q.call("block-job-cancel", obj{"device": snapJob, "force": true}); err == nil {
+func dropSnapshot(ctx context.Context, q *qmp) {
+	q.call(ctx, "block-export-del", obj{"id": snapExport, "mode": "hard"})
+	q.call(ctx, "nbd-server-stop", nil)
+	if _, err := q.call(ctx, "block-job-cancel", obj{"device": snapJob, "force": true}); err == nil {
 		for range 100 {
 			if !hasBlockJob(q, snapJob) {
 				break
@@ -229,7 +229,7 @@ func dropSnapshot(q *qmp) {
 		}
 	}
 	for range 20 { // the export goes away in the background
-		if _, err := q.call("blockdev-del", obj{"node-name": snapNode}); err == nil || strings.Contains(err.Error(), "ind node") || strings.Contains(err.Error(), "not running") {
+		if _, err := q.call(ctx, "blockdev-del", obj{"node-name": snapNode}); err == nil || strings.Contains(err.Error(), "ind node") || strings.Contains(err.Error(), "not running") {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -253,7 +253,7 @@ func (a *Agent) attachDisk(ctx context.Context, in *proto.VMDiskJob, write bool,
 		return nil, errors.New("the container is running. Stop it first")
 	}
 	c := a.ct.newContainer(proto.StartCT{ID: in.Container})
-	c.cleanup() // what a crash left
+	c.cleanup(ctx) // what a crash left
 	if err := os.MkdirAll(c.dir, 0o711); err != nil {
 		return nil, err
 	}

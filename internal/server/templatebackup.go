@@ -118,7 +118,7 @@ func (s *Server) backupTemplate(ctx context.Context, x *Schedule, i *RunItem, no
 		} else if ctx.Err() != nil {
 			return errRunCanceled
 		} else {
-			s.events.add(0, "Check "+f.Path, fmt.Errorf("%w. A new copy is made", err))
+			s.events.add(ctx, 0, "Check "+f.Path, fmt.Errorf("%w. A new copy is made", err))
 		}
 	}
 	made := time.Now()
@@ -144,7 +144,7 @@ func (s *Server) backupTemplate(ctx context.Context, x *Schedule, i *RunItem, no
 		return err
 	}
 	i.File, i.Bytes = file, uint64(fi.Size())
-	return s.pruneFiles(x, file, func(root string) ([]string, error) {
+	return s.pruneFiles(ctx, x, file, func(root string) ([]string, error) {
 		l, err := templateCopies(root)
 		st := s.store.Get()
 		var out []string
@@ -213,7 +213,7 @@ func (s *Server) templateBackups(t *Template) []imageBackup {
 
 // putBackTemplate copies the file of a template back when it is lost, if need
 // be to another storage. It never overwrites a file.
-func (s *Server) putBackTemplate(id, storage, file, place string) error {
+func (s *Server) putBackTemplate(ctx context.Context, id, storage, file, place string) error {
 	st := s.store.Get()
 	t := st.template(id)
 	if t == nil {
@@ -251,7 +251,7 @@ func (s *Server) putBackTemplate(id, storage, file, place string) error {
 	if _, busy := s.puttingBack.LoadOrStore(key, true); busy {
 		return errors.New("it is being put back already")
 	}
-	s.events.add(0, what+" started", nil)
+	ctx, task := s.events.begin(values(s.ctx, ctx), 0, what)
 	go func() {
 		defer s.puttingBack.Delete(key)
 		err := func() error {
@@ -260,7 +260,7 @@ func (s *Server) putBackTemplate(id, storage, file, place string) error {
 				return err
 			}
 			defer w.Abort()
-			if err := copyFile(s.ctx, filepath.Join(s.cfg.StorageDir, storage, file), filepath.Join(w.root.Name(), w.tmp), func(int64) {}); err != nil {
+			if err := copyFile(ctx, filepath.Join(s.cfg.StorageDir, storage, file), filepath.Join(w.root.Name(), w.tmp), func(int64) {}); err != nil {
 				return err
 			}
 			if err := w.Commit(); err != nil {
@@ -275,7 +275,7 @@ func (s *Server) putBackTemplate(id, storage, file, place string) error {
 				return nil
 			})
 		}()
-		s.events.add(0, what, err)
+		task.end(err)
 		s.changed()
 	}()
 	return nil

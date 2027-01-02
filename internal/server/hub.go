@@ -49,6 +49,7 @@ type agentConn struct {
 
 	mu      sync.Mutex
 	pending map[string]chan proto.Message
+	log     *eventLog // takes the commands that the agent reports
 	closed  bool
 	status  *proto.Status
 
@@ -191,6 +192,7 @@ func (c *agentConn) ask(ctx context.Context, name string, data any) (json.RawMes
 	c.pending[id] = ch
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.pending, id); c.mu.Unlock() }()
+	defer c.log.alias(ctx, "cmd:"+id)()
 	if err := wsjson.Write(ctx, c.ws, proto.Message{Type: proto.MsgCommand, ID: id, Name: name, Data: b}); err != nil {
 		return nil, errOffline
 	}
@@ -276,7 +278,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn := &agentConn{ws: ws, mode: mode, ip: ip, version: hello.Version, kernel: hello.Kernel, once: hello.Once, fallback: hello.Fallback, since: time.Now(), pending: map[string]chan proto.Message{}}
+	conn := &agentConn{ws: ws, mode: mode, ip: ip, version: hello.Version, kernel: hello.Kernel, once: hello.Once, fallback: hello.Fallback, since: time.Now(), pending: map[string]chan proto.Message{}, log: s.events}
 	if hello.FirstBoot {
 		conn.home = []byte("null")
 	}
@@ -306,18 +308,18 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		s.hub.mu.Unlock()
 		if current && s.ctx.Err() == nil {
-			s.events.add(cl.ID, "Client disconnected", nil)
+			s.events.add(ctx, cl.ID, "Client disconnected", nil)
 		}
 	}()
 	switch {
 	case reg.created:
-		s.events.add(cl.ID, "New client found, hardware inventory saved", nil)
+		s.events.add(ctx, cl.ID, "New client found, hardware inventory saved", nil)
 	case mode == proto.ModeHypervisor:
-		s.events.add(cl.ID, "Client connected as QEMU hypervisor", nil)
+		s.events.add(ctx, cl.ID, "Client connected as QEMU hypervisor", nil)
 	case mode == proto.ModeStorage:
-		s.events.add(cl.ID, "Client connected as iSCSI storage", nil)
+		s.events.add(ctx, cl.ID, "Client connected as iSCSI storage", nil)
 	default:
-		s.events.add(cl.ID, "Client connected and waiting, inventory updated", nil)
+		s.events.add(ctx, cl.ID, "Client connected and waiting, inventory updated", nil)
 	}
 
 	if hello.FirstBoot { // whatever VM and containers it had ended with the restart
@@ -332,7 +334,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	count := false // the menu on its monitor starts the usual VM after a while
 	if reg.mustBoot {
-		go s.command(cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
+		go s.command(ctx, cl.ID, "Restart client to load its own boot file", proto.CmdReboot, nil, 20*time.Second)
 	} else if cl.Deploy.active() {
 		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
 	} else if s.driveJobOnConnect(cl, &hello) {
@@ -344,20 +346,20 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		fresh := hello.FirstBoot && !hello.Fallback
 		count = fresh && !hello.Once && cl.Menu.On && (bootsVM(choice) || showsDesktop(choice))
 		if fresh && !count && !showsDesktop(choice) {
-			go s.autoStart(cl, choice)
+			go s.autoStart(ctx, cl, choice)
 		}
 		conn.counted.Store(count)
 		if showsDesktop(choice) && fresh && cl.Menu.On && !count {
-			go s.startDesktop(cl.ID, choice)
+			go s.startDesktop(ctx, cl.ID, choice)
 		}
 		if fresh {
 			if count {
 				choice = "" // the menu decides that
 			}
-			go s.startContainers(cl, choice)
+			go s.startContainers(ctx, cl, choice)
 		}
 	} else if mode == proto.ModeStorage {
-		go s.applySAN(cl.ID) // changes nothing when it exports them already
+		go s.applySAN(ctx, cl.ID) // changes nothing when it exports them already
 	}
 	if cl.Menu.On || !hello.FirstBoot { // otherwise it has none that could be out of date
 		go s.sendMenu(cl.ID, count, "")
@@ -404,7 +406,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 					return nil
 				})
 				if err != nil {
-					s.events.add(cl.ID, "Save UEFI settings", err)
+					s.events.add(ctx, cl.ID, "Save UEFI settings", err)
 				}
 			}
 		case proto.MsgMenu:
@@ -416,6 +418,14 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			var l map[string]string
 			if json.Unmarshal(in.Data, &l) == nil {
 				s.learnCerts(cl.ID, in.Name, l)
+			}
+		case proto.MsgTrace:
+			var t proto.Trace
+			if json.Unmarshal(in.Data, &t) == nil {
+				if ct, ok := strings.CutPrefix(t.Key, "ct:"); ok {
+					t.Key = ctRef(cl.ID, ct)
+				}
+				s.events.heard("Client", &t)
 			}
 		case proto.MsgResult:
 			conn.mu.Lock()
@@ -446,39 +456,48 @@ func (s *Server) keepAlive(ctx context.Context, cancel func(), ws *websocket.Con
 }
 
 // command runs one command on a client and logs the outcome.
-func (s *Server) command(id int, what, name string, data any, timeout time.Duration) error {
-	c := s.hub.get(id)
-	err := errOffline
-	if c != nil {
-		ctx, cancel := context.WithTimeout(s.ctx, timeout)
-		defer cancel()
-		err = c.call(ctx, name, data)
-	}
-	s.events.add(id, what, err)
+func (s *Server) command(ctx context.Context, id int, what, name string, data any, timeout time.Duration) error {
+	ctx, t := s.events.begin(ctx, id, what)
+	err := s.send(ctx, id, name, data, timeout)
+	t.end(err)
 	return err
 }
 
+// send is command without an entry in the task list. Of ctx it takes only the
+// task, because a request can be over long before its command.
+func (s *Server) send(ctx context.Context, id int, name string, data any, timeout time.Duration) error {
+	c := s.hub.get(id)
+	if c == nil {
+		return errOffline
+	}
+	ctx, cancel := context.WithTimeout(values(s.ctx, ctx), timeout)
+	defer cancel()
+	return c.call(ctx, name, data)
+}
+
 // startVM starts the usual VM of a client.
-func (s *Server) startVM(id int) error {
+func (s *Server) startVM(ctx context.Context, id int) error {
 	c := s.store.Get().client(id)
 	if c == nil {
 		return errors.New("no such client")
 	}
-	return s.startVMByID(id, c.usualVM().ID)
+	return s.startVMByID(ctx, id, c.usualVM().ID)
 }
 
-func (s *Server) startVMByID(id int, vm string) error { return s.startVMAnyway(id, vm, false) }
+func (s *Server) startVMByID(ctx context.Context, id int, vm string) error {
+	return s.startVMAnyway(ctx, id, vm, false)
+}
 
 // startVMAnyway starts a VM, with force also when the memory may be too small
 // for those that run.
-func (s *Server) startVMAnyway(id int, vm string, force bool) error {
+func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force bool) error {
 	st := s.store.Get()
 	c := st.client(id)
 	if c == nil {
 		return errors.New("no such client")
 	}
 	what, ref := c.vmTask("Start VM", vm), c.vm(vm)
-	fail := func(err error) error { s.events.add(id, what, err); return err }
+	fail := func(err error) error { s.events.add(ctx, id, what, err); return err }
 	if ref == nil {
 		return fail(errors.New("that VM does not exist any more"))
 	}
@@ -533,19 +552,19 @@ func (s *Server) startVMAnyway(id int, vm string, force bool) error {
 			return fail(errors.New("the VM can't start now: " + err.Error()))
 		}
 	}
-	later, err := s.prepareCopies(id, vm)
+	later, err := s.prepareCopies(ctx, id, vm)
 	if err != nil {
 		return fail(err)
 	}
 	if later {
-		s.events.add(id, what+" waits until its disk is copied", nil)
+		s.events.add(ctx, id, what+" waits until its disk is copied", nil)
 		go s.menuNote(id, "The disk is being copied. The VM starts when that is done.")
 		return nil
 	}
 	if req.Sources, err = s.openDisks(id, vm, ref.Config); err != nil {
 		return fail(err)
 	}
-	err = s.command(id, what, proto.CmdVMStart, req, 2*time.Minute)
+	err = s.command(ctx, id, what, proto.CmdVMStart, req, 2*time.Minute)
 	if a := s.hub.get(id); err != nil && a != nil && a.runs(vm) == nil {
 		s.releaseUses(id, ref.Config.UUID)
 	} else if err == nil || a != nil {

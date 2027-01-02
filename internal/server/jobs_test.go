@@ -69,7 +69,7 @@ func TestBackupTargets(t *testing.T) {
 		"choose where":         {"/dev/disk/by-id/ata-X", "drive:/dev/y", "a.vhdx", "x"},
 		errOffline.Error()[:9]: {"/dev/disk/by-id/ata-X", l[1].ID, "a.vhdx", "x"},
 	} {
-		if err := s.startDriveJob(id, driveRequest{Backup: &backupRequest{Drive: a[0], Target: a[1], File: a[2], Method: "qemu-img", Command: a[3]}}); err == nil || !strings.Contains(err.Error(), want) {
+		if err := s.startDriveJob(t.Context(), id, driveRequest{Backup: &backupRequest{Drive: a[0], Target: a[1], File: a[2], Method: "qemu-img", Command: a[3]}}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: got %v, want %q", a, err, want)
 		}
 	}
@@ -146,7 +146,7 @@ func TestStartRestore(t *testing.T) {
 	} {
 		r := good
 		change(&r)
-		if err := s.startDriveJob(id, driveRequest{Restore: &r}); err == nil || !strings.Contains(err.Error(), want) {
+		if err := s.startDriveJob(t.Context(), id, driveRequest{Restore: &r}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want %q", err, want)
 		}
 	}

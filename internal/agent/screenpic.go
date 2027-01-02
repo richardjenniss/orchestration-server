@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -61,7 +62,7 @@ func (a *Agent) screenPicture(data json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer os.Remove(f)
-	if _, err := q.call("screendump", obj{"filename": f}); err != nil {
+	if _, err := q.call(context.Background(), "screendump", obj{"filename": f}); err != nil {
 		return nil, err
 	}
 	if u := v.status().Unlock; u != nil && u.State == proto.UnlockTyping {

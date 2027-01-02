@@ -64,6 +64,8 @@ type progress struct {
 	mu   sync.Mutex
 	view progressView
 	stop context.CancelFunc
+	log  *eventLog
+	task *work
 }
 
 type progressView struct {
@@ -84,6 +86,7 @@ func (p *progress) step(text string, percent float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.view.Step, p.view.Percent = text, percent
+	p.task.stepTo(text, percent)
 }
 
 func (p *progress) cancel() {
@@ -96,17 +99,22 @@ func (p *progress) cancel() {
 
 var errTaskRuns = errors.New("the server is already working on an installation or an update")
 
-// start runs fn in the background, unless a task is running.
-func (p *progress) start(ctx context.Context, what string, fn func(context.Context) error, done func(error)) error {
+// start runs fn in the background, unless a task is running. who is the context
+// of whoever asked for it.
+func (p *progress) start(ctx, who context.Context, what, task string, fn func(context.Context) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.view.State == "running" {
 		return errTaskRuns
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(values(ctx, who))
+	ctx, t := p.log.begin(ctx, 0, task)
+	t.stopWith(cancel)
+	p.task = t
 	p.view, p.stop = progressView{State: "running", What: what, Step: "Starting"}, cancel
 	go func() {
 		err := fn(ctx)
+		stopped := err != nil && ctx.Err() != nil
 		cancel()
 		p.mu.Lock()
 		p.view.State, p.view.Error, p.stop = "done", errText(err), nil
@@ -114,7 +122,10 @@ func (p *progress) start(ctx context.Context, what string, fn func(context.Conte
 			p.view.State = "failed"
 		}
 		p.mu.Unlock()
-		done(err)
+		if stopped {
+			err = errCanceledTask
+		}
+		t.end(err)
 	}()
 	return nil
 }
@@ -253,8 +264,8 @@ func (s *Server) installSystem(ctx context.Context, in *installRequest) (err err
 	}
 	defer func() {
 		for _, dir := range []string{sys, esp, save} {
-			if _, e := s.sys.run("mountpoint", "-q", dir); e == nil {
-				if _, e := s.sys.run("umount", dir); e != nil && err == nil {
+			if _, e := s.sys.with(ctx).run("mountpoint", "-q", dir); e == nil {
+				if _, e := s.sys.with(ctx).run("umount", dir); e != nil && err == nil {
 					err = errors.New("the drive could not be closed properly. Try again")
 				}
 			}
@@ -273,7 +284,7 @@ func (s *Server) installSystem(ctx context.Context, in *installRequest) (err err
 		return err
 	}
 	p.step("Installing the boot loader", 90)
-	if err := s.installLoader(dev, part[3], sys, esp, slot); err != nil {
+	if err := s.installLoader(ctx, dev, part[3], sys, esp, slot); err != nil {
 		return err
 	}
 	if !in.Keep {
@@ -283,7 +294,7 @@ func (s *Server) installSystem(ctx context.Context, in *installRequest) (err err
 		}
 	}
 	p.step("Finishing", 98)
-	s.sys.run("sync")
+	s.sys.with(ctx).run("sync")
 	return nil
 }
 
@@ -319,8 +330,8 @@ var efiFiles = map[string]string{
 }
 
 // installLoader makes the drive start in both modes, whichever the machine uses now.
-func (s *Server) installLoader(dev, sysPart, sys, esp, slot string) error {
-	uuid, err := s.sys.run("blkid", "-p", "-o", "value", "-s", "UUID", sysPart)
+func (s *Server) installLoader(ctx context.Context, dev, sysPart, sys, esp, slot string) error {
+	uuid, err := s.sys.with(ctx).run("blkid", "-p", "-o", "value", "-s", "UUID", sysPart)
 	if err != nil {
 		return err
 	}
@@ -355,13 +366,13 @@ func (s *Server) installLoader(dev, sysPart, sys, esp, slot string) error {
 	}
 	if _, err := os.Stat("/sys/firmware/efi"); err == nil {
 		// Without an entry, most firmware still finds EFI/BOOT/BOOTX64.EFI.
-		if out, err := s.sys.run("efibootmgr"); err == nil {
+		if out, err := s.sys.with(ctx).run("efibootmgr"); err == nil {
 			for _, n := range oldEntries(out) {
-				s.sys.run("efibootmgr", "-q", "-B", "-b", n)
+				s.sys.with(ctx).run("efibootmgr", "-q", "-B", "-b", n)
 			}
 		}
-		if _, err := s.sys.run("efibootmgr", "-q", "-c", "-d", dev, "-p", "2", "-L", efiEntry, "-l", `\EFI\orchestration\shimx64.efi`); err != nil {
-			s.events.add(0, "Add the server to the UEFI boot menu", err)
+		if _, err := s.sys.with(ctx).run("efibootmgr", "-q", "-c", "-d", dev, "-p", "2", "-L", efiEntry, "-l", `\EFI\orchestration\shimx64.efi`); err != nil {
+			s.events.add(ctx, 0, "Add the server to the UEFI boot menu", err)
 		}
 	}
 	return nil
@@ -452,9 +463,7 @@ func (s *Server) installRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		err := s.install.start(s.ctx, "Install", func(ctx context.Context) error { return s.installSystem(ctx, &in) }, func(err error) {
-			s.events.add(0, "Install the server on "+in.Model+" ("+in.Device+")", err)
-		})
+		err := s.install.start(s.ctx, r.Context(), "Install", "Install the server on "+in.Model+" ("+in.Device+")", func(ctx context.Context) error { return s.installSystem(ctx, &in) })
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return

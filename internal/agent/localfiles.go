@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Files on the client's own drives, which its VM can use as disks.
@@ -59,7 +59,7 @@ func (a *Agent) onDevice(ctx context.Context, device string, write bool, f func(
 	if err != nil {
 		return errors.New("that drive is not in this client any more")
 	}
-	if out, _ := exec.Command("findmnt", "-n", "-o", "TARGET", "--source", real).Output(); len(out) > 0 {
+	if out, _ := trace.Plain(ctx, "findmnt", "-n", "-o", "TARGET", "--source", real).Output(); len(out) > 0 {
 		dir := strings.SplitN(string(out), "\n", 2)[0]
 		if write && !mountedWritable(dir) {
 			return errors.New("the drive is in use on this client, only for reading")
@@ -69,7 +69,7 @@ func (a *Agent) onDevice(ctx context.Context, device string, write bool, f func(
 	if err := a.jobs.busy(); err != nil {
 		return err
 	}
-	if err := checkFree(device); err != nil {
+	if err := checkFree(ctx, device); err != nil {
 		return err
 	}
 	dir := a.vm.file("browse")
@@ -83,7 +83,7 @@ func (a *Agent) onDevice(ctx context.Context, device string, write bool, f func(
 	if err := mountDevice(ctx, device, dir, mode); err != nil {
 		return fmt.Errorf("the client could not open this drive. If Windows used it last, shut that down fully first: %w", err)
 	}
-	return errors.Join(f(dir), closeStore(dir))
+	return errors.Join(f(dir), closeStore(ctx, dir))
 }
 
 func readFolder(dir, p string) ([]proto.FileEntry, error) {

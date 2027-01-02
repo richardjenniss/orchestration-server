@@ -174,7 +174,7 @@ func (r *jobRunner) restartAfterUpdates(o proto.WinUpdateOptions) (string, error
 	default:
 		return proto.RestartNeeded, nil
 	}
-	if err := r.m.power(true, delay, "Updates or programs were installed, and this PC restarts to finish them."); err != nil {
+	if err := r.m.power(r.trace.With(context.Background(), "job:"+r.status().ID, nil), true, delay, "Updates or programs were installed, and this PC restarts to finish them."); err != nil {
 		return proto.RestartNeeded, err
 	}
 	return how, nil

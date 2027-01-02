@@ -11,7 +11,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/winagent"
 )
 
@@ -124,6 +124,48 @@ type Progress struct {
 
 	item  string
 	count int
+	steps []proto.TaskCommand // for the task list: each step of the installer
+	lines []string            // of the last one
+	began time.Time
+	n     int
+}
+
+// next starts a step for the task list. The installer does not tell which
+// programs it runs, so its own lines stand for them.
+func (p *Progress) next(item, text string) {
+	p.end("")
+	p.n++
+	p.began, p.lines = time.Now(), nil
+	p.steps = append(p.steps, proto.TaskCommand{ID: fmt.Sprintf("step-%d", p.n), Step: text, Line: "main-menu: " + item})
+}
+
+func (p *Progress) end(problem string) {
+	if x := p.step(); x != nil {
+		x.Done, x.Error = true, problem
+	}
+}
+
+// step is the one that runs, with its newest lines.
+func (p *Progress) step() *proto.TaskCommand {
+	n := len(p.steps)
+	if n == 0 || p.steps[n-1].Done {
+		return nil
+	}
+	x := &p.steps[n-1]
+	x.Ms, x.Output = time.Since(p.began).Milliseconds(), strings.Join(p.lines, "\n")
+	return x
+}
+
+// commands are those that the server does not know the end of yet.
+func (p *Progress) commands() []proto.TaskCommand {
+	p.step()
+	return slices.Clone(p.steps)
+}
+
+func (p *Progress) sent(l []proto.TaskCommand) {
+	p.steps = slices.DeleteFunc(p.steps, func(x proto.TaskCommand) bool {
+		return slices.ContainsFunc(l, func(y proto.TaskCommand) bool { return y.ID == x.ID && y.Done })
+	})
 }
 
 type stage struct {
@@ -161,6 +203,8 @@ func (p *Progress) Line(l string) {
 		}
 		return item
 	}
+	p.lines = append(p.lines, clip(l, 300))
+	p.lines = p.lines[max(0, len(p.lines)-80):]
 	if m := failedRE.FindStringSubmatch(l); m != nil {
 		p.Failed = fmt.Sprintf("the Debian installer failed at this step: %s (error %s)", what(m[1]), m[2])
 		return
@@ -171,6 +215,7 @@ func (p *Progress) Line(l string) {
 	}
 	if m := itemRE.FindStringSubmatch(l); m != nil {
 		p.item, p.count = m[1], 0
+		p.next(m[1], what(m[1]))
 		if s, ok := stages[m[1]]; ok && s.from >= p.Percent {
 			p.Step, p.Percent = s.text, s.from
 		}
@@ -180,6 +225,13 @@ func (p *Progress) Line(l string) {
 		p.count++
 		p.Percent = max(p.Percent, min(s.to-1, s.from+(s.to-s.from)*p.count/s.lines))
 	}
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return strings.ToValidUTF8(s[:n], "") + "..."
+	}
+	return s
 }
 
 // tailer reads what was added to a file.
@@ -234,15 +286,17 @@ func watch(c *proto.LinuxSetup) error {
 		}
 		if p.Failed != "" {
 			log.Print(p.Failed)
-			if insist(c, h, proto.LinuxReport{State: proto.InstallFailed, Error: p.Failed, Log: strings.Join(last, "\n")}, 12) != errCanceled {
+			p.end(p.Failed)
+			if insist(c, h, proto.LinuxReport{State: proto.InstallFailed, Commands: p.commands(), Error: p.Failed, Log: strings.Join(last, "\n")}, 12) != errCanceled {
 				time.Sleep(20 * time.Second)
 			}
 			return restart()
 		}
-		r := proto.LinuxReport{State: proto.InstallRunning, Step: p.Step, Percent: p.Percent}
-		if r != sent || time.Since(told) > 5*time.Second { // the answer may be that it was canceled
+		r := proto.LinuxReport{State: proto.InstallRunning, Step: p.Step, Percent: p.Percent, Commands: p.commands()}
+		if r.Step != sent.Step || r.Percent != sent.Percent || time.Since(told) > 5*time.Second { // the answer may be that it was canceled
 			if err := report(c, h, r); err == nil {
 				sent, told = r, time.Now()
+				p.sent(r.Commands)
 			} else if err == errCanceled {
 				log.Print(err)
 				return restart()
@@ -309,6 +363,12 @@ func pickDisk(c *proto.LinuxSetup, root string) (string, error) {
 
 // finish runs when Debian is installed, before the client restarts.
 func finish(c *proto.LinuxSetup) error {
+	var ran []proto.TaskCommand
+	ctx := trace.With(context.Background(), func(x proto.TaskCommand) {
+		if x.Step = stages["finish-install"].text; x.Done {
+			ran = append(ran, x)
+		}
+	})
 	h, err := winagent.PinnedClient(c.Fingerprint)
 	if err != nil {
 		return err
@@ -328,14 +388,14 @@ func finish(c *proto.LinuxSetup) error {
 		}
 	}
 	note := ""
-	if err := keepBootOrder(); err != nil {
+	if err := keepBootOrder(ctx); err != nil {
 		note = err.Error() // the installation is good all the same
 	}
-	d, err := describeDisk(disk)
+	d, err := describeDisk(ctx, disk)
 	if err != nil {
 		return err
 	}
-	return insist(c, h, proto.LinuxReport{State: proto.InstallDone, Percent: 100, Disk: d, BootOrder: note}, 60)
+	return insist(c, h, proto.LinuxReport{State: proto.InstallDone, Percent: 100, Disk: d, BootOrder: note, Commands: ran}, 60)
 }
 
 // openTarget lets programs in the new system see the hardware.
@@ -358,8 +418,8 @@ func openTarget() (undo func()) {
 	}
 }
 
-func inTarget(stdin string, args ...string) (string, error) {
-	cmd := exec.Command("chroot", append([]string{target}, args...)...)
+func inTarget(ctx context.Context, stdin string, args ...string) (string, error) {
+	cmd := trace.Plain(ctx, "chroot", append([]string{target}, args...)...)
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	var bad bytes.Buffer
@@ -428,12 +488,12 @@ func serverFirst(vars string) error {
 
 // keepBootOrder lets the machine start from the network or the iPXE drive
 // first. Debian puts itself first, and then the server would lose the client.
-func keepBootOrder() error {
+func keepBootOrder(ctx context.Context) error {
 	if _, err := os.Stat("/sys/firmware/efi"); err != nil {
 		return nil
 	}
 	// An update of the boot loader must not do it either.
-	if _, err := inTarget("grub-efi-amd64 grub2/update_nvram boolean false\n", "debconf-set-selections"); err != nil {
+	if _, err := inTarget(ctx, "grub-efi-amd64 grub2/update_nvram boolean false\n", "debconf-set-selections"); err != nil {
 		log.Print(err)
 	}
 	return serverFirst(target + efiVars)
@@ -442,7 +502,7 @@ func keepBootOrder() error {
 // describeDisk tells the server what to start, without waiting for the
 // client's next hardware list. It reads the drive itself, because lsblk in the
 // new system knows only what udev told it.
-func describeDisk(dev string) (*proto.Disk, error) {
+func describeDisk(ctx context.Context, dev string) (*proto.Disk, error) {
 	sys := filepath.Join("/sys/block", filepath.Base(dev))
 	paths := []string{dev}
 	sizes := map[string]uint64{}
@@ -454,7 +514,7 @@ func describeDisk(dev string) (*proto.Disk, error) {
 		sizes[name] = n * 512
 	}
 	// An error is normal when one of them has nothing that blkid knows.
-	out, err := inTarget("", append([]string{"blkid", "-p", "-o", "export"}, paths...)...)
+	out, err := inTarget(ctx, "", append([]string{"blkid", "-p", "-o", "export"}, paths...)...)
 	d, bad := parseDisk(out, sizes)
 	if bad != nil && err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // sanManager exports drives with the kernel's own iSCSI target. Its settings
@@ -55,7 +57,7 @@ func (m *sanManager) busy() error {
 func (m *sanManager) iscsi(iqn string) string { return m.root + "/iscsi/" + iqn }
 
 // apply exports exactly the drives in c.
-func (m *sanManager) apply(c *proto.SANConfig) error {
+func (m *sanManager) apply(ctx context.Context, c *proto.SANConfig) error {
 	m.op.Lock()
 	defer m.op.Unlock()
 	var old proto.SANConfig
@@ -72,7 +74,7 @@ func (m *sanManager) apply(c *proto.SANConfig) error {
 		if len(c.Targets) > 0 {
 			for _, x := range []string{"target_core_iblock", "iscsi_target_mod"} {
 				os.MkdirAll("/etc/target", 0o700) // the module complains on the screen without it
-				if out, err := exec.Command("modprobe", x).CombinedOutput(); err != nil {
+				if out, err := trace.Plain(ctx, "modprobe", x).CombinedOutput(); err != nil {
 					return fmt.Errorf("could not load the iSCSI target: %s", strings.TrimSpace(string(out)))
 				}
 			}
@@ -81,7 +83,9 @@ func (m *sanManager) apply(c *proto.SANConfig) error {
 			}
 		}
 		for i, t := range c.Targets {
-			if err := m.export(c, i, t); err != nil {
+			err := m.export(ctx, c, i, t)
+			trace.Note(ctx, "configfs: export "+t.Disk+" as "+t.IQN, "", err)
+			if err != nil {
 				errs[t.IQN] = err.Error()
 				m.remove(t.IQN)
 			}
@@ -117,8 +121,8 @@ func mkdir(p string) error {
 	return nil
 }
 
-func (m *sanManager) export(c *proto.SANConfig, i int, t proto.SANTarget) error {
-	if err := checkFree(t.Disk); err != nil {
+func (m *sanManager) export(ctx context.Context, c *proto.SANConfig, i int, t proto.SANTarget) error {
+	if err := checkFree(ctx, t.Disk); err != nil {
 		return err
 	}
 	dev, err := filepath.EvalSymlinks(t.Disk)

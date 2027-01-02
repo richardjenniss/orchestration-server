@@ -15,10 +15,11 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/files"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Files between a browser and a client's system, VM or container. The browser
-// sends each file on its own, as part of a transfer that gives one line in the log.
+// sends each file on its own, as part of a transfer that is one task.
 
 const (
 	transferIdle = 3 * time.Minute // the browser was closed
@@ -41,6 +42,8 @@ type transfer struct {
 	names          []string
 	count          int
 	replace        bool
+	ctx            context.Context // of its task
+	task           *work
 
 	mu     sync.Mutex
 	active int
@@ -131,8 +134,8 @@ func (s *Server) filesOnce(ctx context.Context, t *fileTarget, q *files.Request)
 }
 
 // filesDrive puts the extra drive into the VM or takes it out.
-func (s *Server) filesDrive(t *fileTarget, in bool, need int64) error {
-	ctx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
+func (s *Server) filesDrive(ctx context.Context, t *fileTarget, in bool, need int64) error {
+	ctx, cancel := context.WithTimeout(values(s.ctx, ctx), 90*time.Second)
 	defer cancel()
 	return t.conn.call(ctx, proto.CmdFilesDrive, proto.FilesDrive{VM: *t.open.VM, In: in, Need: need})
 }
@@ -176,9 +179,7 @@ func (t *fileTarget) of() string {
 	return " (" + t.name + ")"
 }
 
-var errCanceled = errors.New("canceled")
-
-// endTransfer writes the log entry, and gives the VM its drive.
+// endTransfer ends the task, and gives the VM its drive.
 func (s *Server) endTransfer(t *transfer, err error) error {
 	t.mu.Lock()
 	done := t.done
@@ -187,19 +188,22 @@ func (s *Server) endTransfer(t *transfer, err error) error {
 	}
 	t.mu.Unlock()
 	if t.to.kind == "drive" {
-		if derr := s.filesDrive(t.to, true, 0); err == nil {
+		if derr := s.filesDrive(t.ctx, t.to, true, 0); err == nil {
 			err = derr
 		}
 	}
 	if err != nil {
-		err = fmt.Errorf("%w. %d of %d files arrived", err, done, t.count)
+		t.task.note(fmt.Sprintf("%d of %d files arrived", done, t.count))
 	}
-	s.events.add(t.to.id, "Send "+describeFiles(t.names, t.count)+" to "+t.place+t.to.of(), err)
+	t.task.end(err)
 	return err
 }
 
-func (s *Server) startTransfer(t *transfer) {
+func (s *Server) startTransfer(ctx context.Context, t *transfer) {
 	t.id, t.last = randomHex(12), time.Now()
+	ctx, cancel := context.WithCancel(values(s.ctx, ctx))
+	t.ctx, t.task = s.events.begin(ctx, t.to.id, "Send "+describeFiles(t.names, t.count)+" to "+t.place+t.to.of())
+	t.task.stopWith(cancel)
 	s.transfers.mu.Lock()
 	if s.transfers.m == nil {
 		s.transfers.m = map[string]*transfer{}
@@ -207,11 +211,15 @@ func (s *Server) startTransfer(t *transfer) {
 	s.transfers.m[t.id] = t
 	s.transfers.mu.Unlock()
 	go func() {
+		defer cancel()
 		tick := time.NewTicker(10 * time.Second)
 		defer tick.Stop()
 		for {
 			select {
-			case <-s.ctx.Done():
+			case <-t.ctx.Done():
+				if s.ctx.Err() == nil && s.transfers.take(t.id) != nil {
+					s.endTransfer(t, errCanceledTask)
+				}
 				return
 			case <-tick.C:
 			}
@@ -236,7 +244,10 @@ func (s *Server) putFile(r *http.Request, t *transfer) error {
 	if r.ContentLength < 0 {
 		return errors.New("the size of the file is missing")
 	}
-	k, _, end, err := s.askFiles(r.Context(), t.to, &files.Request{Op: files.OpPut, Dir: t.dir, Name: name, Size: r.ContentLength, Time: mtime, Replace: t.replace})
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(t.ctx, cancel)()
+	k, _, end, err := s.askFiles(ctx, t.to, &files.Request{Op: files.OpPut, Dir: t.dir, Name: name, Size: r.ContentLength, Time: mtime, Replace: t.replace})
 	if err != nil {
 		return err
 	}
@@ -261,9 +272,13 @@ func (l *lastPiece) Write(b []byte) (int, error) {
 func (s *Server) getFile(w http.ResponseWriter, r *http.Request, t *fileTarget) {
 	dir, name := r.URL.Query().Get("dir"), r.URL.Query().Get("name")
 	what := "Get " + path.Base(name) + " from " + dir + t.of()
-	k, a, end, err := s.askFiles(r.Context(), t, &files.Request{Op: files.OpGet, Dir: dir, Name: name})
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	ctx, task := s.events.begin(ctx, t.id, what)
+	task.stopWith(cancel)
+	k, a, end, err := s.askFiles(ctx, t, &files.Request{Op: files.OpGet, Dir: dir, Name: name})
 	if err != nil {
-		s.events.add(t.id, what, err)
+		task.end(err)
 		httpError(w, http.StatusConflict, err)
 		return
 	}
@@ -285,10 +300,10 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request, t *fileTarget) 
 	if _, err = k.Receive(out); err == nil {
 		_, err = w.Write(out.keep)
 	}
-	if r.Context().Err() != nil {
-		err = errCanceled
+	if ctx.Err() != nil {
+		err = errCanceledTask
 	}
-	s.events.add(t.id, what, err)
+	task.end(err)
 	if err != nil {
 		panic(http.ErrAbortHandler) // the browser then knows that the file is incomplete
 	}
@@ -366,7 +381,7 @@ func (s *Server) transferRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, errors.New("this VM has our agent and needs no extra drive"))
 			return
 		}
-		answer(w, ok, s.filesDrive(t, in.In, max(0, in.Need)))
+		answer(w, ok, s.filesDrive(r.Context(), t, in.In, max(0, in.Need)))
 	}))
 
 	mux.HandleFunc("POST /api/clients/{id}/transfers", with(func(w http.ResponseWriter, r *http.Request, t *fileTarget) {
@@ -388,7 +403,7 @@ func (s *Server) transferRoutes(mux *http.ServeMux) {
 			in.Place = in.Dir
 		}
 		x := &transfer{dir: in.Dir, place: in.Place, to: t, names: in.Names, count: in.Count, replace: in.Replace}
-		s.startTransfer(x)
+		s.startTransfer(r.Context(), x)
 		writeJSON(w, map[string]string{"id": x.id})
 	}))
 	of := func(f func(w http.ResponseWriter, r *http.Request, t *transfer)) http.HandlerFunc {
@@ -416,11 +431,14 @@ func (s *Server) transferRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("PUT /api/clients/{id}/transfers/{transfer}", of(func(w http.ResponseWriter, r *http.Request, t *transfer) {
 		err := s.putFile(r, t)
+		name := r.URL.Query().Get("name")
+		trace.Note(t.ctx, "write "+t.dir+" "+name, "", err)
 		t.mu.Lock()
 		if err == nil {
 			t.done++
+			t.task.progress(float64(t.done)/float64(max(t.count, 1))*100, name)
 		} else if t.failed == nil && r.Context().Err() == nil {
-			t.failed = fmt.Errorf("%s: %w", r.URL.Query().Get("name"), err)
+			t.failed = fmt.Errorf("%s: %w", name, err)
 		}
 		t.mu.Unlock()
 		answer(w, ok, err)
@@ -444,7 +462,7 @@ func (s *Server) transferRoutes(mux *http.ServeMux) {
 		}
 		var err error
 		if in.Canceled {
-			err = errCanceled
+			err = errCanceledTask
 		}
 		err = s.endTransfer(t, err)
 		if in.Canceled {

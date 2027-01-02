@@ -75,7 +75,7 @@ func startWindows(t *testing.T, s *Server, url string) *fakePC {
 func request(t *testing.T, s *Server, p *fakePC, r driveRequest) {
 	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- s.startDriveJob(100, r) }()
+	go func() { done <- s.startDriveJob(t.Context(), 100, r) }()
 	var pw proto.WinPower
 	if n := p.command(&pw); n != proto.CmdWinPower || !pw.Restart || pw.Delay == 0 {
 		t.Fatalf("%s %+v", n, pw)
@@ -92,7 +92,7 @@ func TestBackupFromWindows(t *testing.T) {
 	if c.Next == nil || c.Next.Choice != OrchHypervisor || c.Backup.State != proto.JobWaiting || c.Back.Choice != c.Orchestration {
 		t.Fatalf("%+v %+v %+v", c.Next, c.Backup, c.Back)
 	}
-	if err := s.startDriveJob(100, b); err == nil || !strings.Contains(err.Error(), "already waits") {
+	if err := s.startDriveJob(t.Context(), 100, b); err == nil || !strings.Contains(err.Error(), "already waits") {
 		t.Error(err)
 	}
 	win.status(proto.WinStatus{UptimeSec: 3602}) // still the same Windows, during the warning
@@ -149,7 +149,7 @@ func TestRestoreFromWindows(t *testing.T) {
 	}
 	// The next one does, and first learns about the new partitions.
 	done := make(chan error, 1)
-	go func() { done <- s.startDriveJob(100, r) }()
+	go func() { done <- s.startDriveJob(t.Context(), 100, r) }()
 	if n := pc.command(&in); n != proto.CmdRestore {
 		t.Fatal(n)
 	}

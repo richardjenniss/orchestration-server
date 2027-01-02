@@ -213,7 +213,7 @@ the client, there is no picture, because what its user sees is private.
 `internal/files` is the protocol: one tunnel (`openTunnel`) for each request, a line of JSON and then the content in pieces with
 a SHA-256 at the end. A file gets its name only when it has arrived complete, until then it ends in `.orch-part`. A folder comes back as
 a ZIP file. The browser sends each file in a request of its own (`web/static/transfer.js`), and the server passes it on without keeping it.
-Each transfer is in the log with its names and the folder.
+Each transfer is a task with the names and the folder, which can be stopped there too.
 
 | Where | How | Whose file |
 |---|---|---|
@@ -941,6 +941,29 @@ what an entry can have.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
 
+## The task list
+
+Everything that somebody or the server does is a task, with its steps and the exact commands. `internal/server/tasks.go` keeps
+them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
+
+- The context says who does something and which task it belongs to. `s.events.begin(ctx, client, name)` starts a task, or a
+  step when `ctx` belongs to a task that runs. `plan` names steps that are still to come, `hide` keeps secrets out, `stopWith`
+  allows the Stop button, `end(err)` says how it went. `s.events.add` is for what is over at once.
+- `trace.Command(ctx, ...)` takes the place of `exec.CommandContext` and records the command line, output, result and time.
+  `s.sys.with(ctx).run` does the same. Commands that only look at something every now and then have no task and aren't kept.
+- What a request runs before its task has a name goes to that task. A request that changed settings and named no task gets
+  one, and the first task of a request lists what changed from and to.
+- Work that outlives a request uses `values(s.ctx, r.Context())`. What a client or an installer does goes on without us:
+  `follow("job:<ID>")`, `deploy:`, `win:` or `run:` ties it to the task, also after a restart of the server.
+- Agents send their commands as `proto.Trace` messages, with the key of the server's command, job or installation. They keep up
+  to 500 of them while the connection is gone. An agent of an earlier version sends none.
+- Debian's installer doesn't tell what it runs, so its own steps and log lines stand in for commands.
+- Secrets are replaced by dots before anything is saved: all secrets in the settings, by the names of their fields
+  (`isSecretKey` in `taskchanges.go`), those given to `hide`, and everything that looks like a password, a key or a token.
+- Tasks are in the save area, in `tasks/`: one file with lines for each day and a compressed file for the details of a task.
+  They are kept for 90 days and 200 MB unless set otherwise, and never use more than a fifth of the drive. A task that runs is
+  saved every 20 seconds at most, to spare a USB drive.
+
 ## Security limits
 
 - Whoever is at the server can install, erase, change the password and shut down in its text menu, without a password.
@@ -983,7 +1006,7 @@ what an entry can have.
 - The product key built into a PC is stored readable with its hardware list. The web interface gets it only when
   somebody presses **Show key** or sends the client to GLPI, and a settings backup contains it only when it has a password.
 - Whoever is signed in to the web interface can read and write the files of a PC with our agent, with the rights of the person who is signed in
-  there, and all files of containers. Each transfer is in the log.
+  there, and all files of containers. Each transfer is in the task list.
 - A client reads the file system of the extra drive after a VM has written to it. A VM that you don't trust could attack the client that way, so don't get files from such a VM.
 - Anyone at the client can use the VM on its monitor and keyboard. Turn that off under **Monitor and sound** in the
   client's console if they shouldn't.

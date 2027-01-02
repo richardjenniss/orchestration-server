@@ -119,7 +119,7 @@ func TestDiskUse(t *testing.T) {
 	s.storage.sync(s.store.Get())
 	pc := connectClient(t, s, ts.URL, false, false)
 	started := make(chan error, 1)
-	go func() { started <- s.startVM(100) }()
+	go func() { started <- s.startVM(t.Context(), 100) }()
 	var in proto.StartVM
 	if n := pc.command(&in); n != proto.CmdVMStart {
 		t.Fatal(n)

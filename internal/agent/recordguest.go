@@ -45,12 +45,12 @@ func (a *Agent) readVMRecord(ctx context.Context, data []byte) (json.RawMessage,
 	if _, err := v.conn(); err == nil {
 		return nil, errors.New("the VM was just started")
 	}
-	if err := loadNBD(); err != nil {
+	if err := loadNBD(ctx); err != nil {
 		return nil, err
 	}
 	r := emptyRecord()
 	r.DrivesRead = true
-	defer v.closeDisks()
+	defer v.closeDisks(ctx)
 	for _, d := range in.Disks {
 		if d.CDROM {
 			continue
@@ -69,7 +69,7 @@ func (a *Agent) readVMRecord(ctx context.Context, data []byte) (json.RawMessage,
 func (a *Agent) readVMDisk(ctx context.Context, v *vmManager, r *proto.Record, d proto.VMDisk, s *proto.DiskSource, keys []string) (err error) {
 	var dev string
 	if d.Kind == proto.DiskDrive {
-		if err := checkFree(d.Path); err != nil {
+		if err := checkFree(ctx, d.Path); err != nil {
 			return err
 		}
 		if dev, err = filepath.EvalSymlinks(d.Path); err != nil {
@@ -189,7 +189,7 @@ func (a *Agent) readCTRecord(ctx context.Context, data []byte) (json.RawMessage,
 	var err error
 	if c := a.ct.get(in.Start.ID); c != nil && c.pid() != 0 {
 		err = readLinux(ctx, r, c.file("root"), func() ([]byte, error) {
-			return linread.Output(ctx, c.attach(ctx, nil, linread.RPMQuery...))
+			return linread.Output(ctx, c.attach(ctx, nil, linread.RPMQuery...).Cmd)
 		})
 	} else if err = a.jobs.busy(); err == nil {
 		err = a.readStopped(ctx, r, &in)
@@ -202,11 +202,11 @@ func (a *Agent) readCTRecord(ctx context.Context, data []byte) (json.RawMessage,
 
 func (a *Agent) readStopped(ctx context.Context, r *proto.Record, in *proto.ReadCTRecord) error {
 	c := a.ct.newContainer(in.Start)
-	c.cleanup()
+	c.cleanup(ctx)
 	if err := os.MkdirAll(c.dir, 0o711); err != nil {
 		return err
 	}
-	defer c.cleanup()
+	defer c.cleanup(ctx)
 	dir := c.file("root")
 	if !in.New {
 		c.peek = true

@@ -59,11 +59,11 @@ func (c *Client) vmTask(what, vm string) string {
 }
 
 // vmCommand sends a command that only needs to know the VM.
-func (s *Server) vmCommand(id int, vm, what, cmd string) error {
+func (s *Server) vmCommand(ctx context.Context, id int, vm, what, cmd string) error {
 	if c := s.store.Get().client(id); c != nil {
 		what = c.vmTask(what, vm)
 	}
-	return s.command(id, what, cmd, proto.VMAction{VM: vm}, 30*time.Second)
+	return s.command(ctx, id, what, cmd, proto.VMAction{VM: vm}, 30*time.Second)
 }
 
 // console is what the client gets: the settings, and the VM for its monitor.
@@ -78,12 +78,12 @@ func (c *Client) console() proto.Console {
 }
 
 // sendConsole tells the client about changed settings, if it runs the hypervisor.
-func (s *Server) sendConsole(id int) error {
+func (s *Server) sendConsole(ctx context.Context, id int) error {
 	c, a := s.store.Get().client(id), s.hub.get(id)
 	if c == nil || a == nil || a.mode != proto.ModeHypervisor {
 		return nil
 	}
-	return s.command(id, "Apply console settings", proto.CmdConsole, c.console(), 20*time.Second)
+	return s.command(ctx, id, "Apply console settings", proto.CmdConsole, c.console(), 20*time.Second)
 }
 
 // seen remembers the size of the client's monitor for starts when it is off.
@@ -162,28 +162,28 @@ func (c *Client) drivesFree(running []proto.VMStatus, vm string, cfg *proto.VMCo
 }
 
 // startOthers starts the VMs besides one that start by themselves, one after the other.
-func (s *Server) startOthers(id int, except string) {
+func (s *Server) startOthers(ctx context.Context, id int, except string) {
 	c := s.store.Get().client(id)
 	if c == nil || !c.Several {
 		return
 	}
 	for _, r := range c.vms() {
 		if r.ID != except && r.Config.AutoStart && s.hub.get(id) != nil && s.hub.get(id).runs(r.ID) == nil {
-			s.startVMByID(id, r.ID) // the log has the reason if it fails
+			s.startVMByID(ctx, id, r.ID) // the log has the reason if it fails
 		}
 	}
 }
 
 // autoStart starts what a client runs by itself after its own start.
-func (s *Server) autoStart(c *Client, choice string) {
+func (s *Server) autoStart(ctx context.Context, c *Client, choice string) {
 	main := "-"
 	if r := c.vmOf(choice); r != nil {
 		main = r.ID
 		if r.Config.AutoStart {
-			s.startVMByID(c.ID, r.ID)
+			s.startVMByID(ctx, c.ID, r.ID)
 		}
 	}
-	s.startOthers(c.ID, main)
+	s.startOthers(ctx, c.ID, main)
 }
 
 // diskOwners are those of a client's DiskUse that are in use now. Besides them,
@@ -239,9 +239,9 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(id, what, nil)
+		s.events.add(r.Context(), id, what, nil)
 		if in.Monitor != nil {
-			if err := s.sendConsole(id); err != nil {
+			if err := s.sendConsole(r.Context(), id); err != nil {
 				httpError(w, http.StatusConflict, fmt.Errorf("the setting is saved, but the client could not apply it: %w", err))
 				return
 			}
@@ -284,7 +284,7 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 			st.followCTProfiles(c)
 			return nil
 		}) {
-			s.events.add(id, "Screen size of "+name+" changed", nil)
+			s.events.add(r.Context(), id, "Screen size of "+name+" changed", nil)
 			writeJSON(w, map[string]bool{"ok": true})
 		}
 	}

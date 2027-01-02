@@ -309,9 +309,9 @@ func (s *Server) reportHealth(id int) {
 		seen = append(seen, x.ID)
 		if !slices.Contains(h.Seen, x.ID) {
 			if x.Level == levelBad {
-				s.events.add(id, x.Title, errors.New(x.Text))
+				s.events.add(s.ctx, id, x.Title, errors.New(x.Text))
 			} else {
-				s.events.add(id, "Needs attention: "+x.Title+": "+x.Text, nil)
+				s.events.add(s.ctx, id, "Needs attention: "+x.Title+": "+x.Text, nil)
 			}
 		}
 		if st.Mail == nil || !slices.Contains(st.Mail.Events, x.Alert) {
@@ -366,7 +366,7 @@ func (s *Server) healthOnConnect(c *Client, h *proto.Hello) {
 		return
 	}
 	if err := s.checkMachine(s.ctx, c.ID, !full); err != nil && s.hub.get(c.ID) != nil {
-		s.events.add(c.ID, "Firmware and hardware check", err)
+		s.events.add(s.ctx, c.ID, "Firmware and hardware check", err)
 	}
 }
 
@@ -416,7 +416,7 @@ func (s *Server) reportAll() {
 
 // ---- installing firmware ----
 
-func (s *Server) installFirmware(id int, device, sha string) error {
+func (s *Server) installFirmware(ctx context.Context, id int, device, sha string) error {
 	st := s.store.Get()
 	p := st.machineHealth(id)
 	if p == nil || *p == nil {
@@ -451,7 +451,7 @@ func (s *Server) installFirmware(id int, device, sha string) error {
 	}
 	what := "Install firmware " + f.Version + " for " + f.Name
 	if id != 0 {
-		return s.startJob(id, proto.CmdFirmware, what, proto.InstallFirmware{ID: rec.ID, Device: device, SHA256: sha}, rec)
+		return s.startJob(ctx, id, proto.CmdFirmware, what, proto.InstallFirmware{ID: rec.ID, Device: device, SHA256: sha}, rec)
 	}
 	rec.State, rec.At = proto.JobRunning, time.Now()
 	set := func(f func(*JobRecord)) {
@@ -466,9 +466,9 @@ func (s *Server) installFirmware(id int, device, sha string) error {
 		})
 	}
 	set(func(*JobRecord) {})
-	s.events.add(0, what, nil)
+	ctx, t := s.events.begin(ctx, 0, what)
 	go func() {
-		err := agent.InstallFirmware(context.Background(), file, device, func(string, float64) {})
+		err := agent.InstallFirmware(values(context.Background(), ctx), file, device, func(step string, percent float64) { t.progress(percent, step) })
 		set(func(r *JobRecord) {
 			r.State, r.Seconds = proto.JobPassed, int64(time.Since(r.At).Seconds())
 			if err != nil {
@@ -477,10 +477,8 @@ func (s *Server) installFirmware(id int, device, sha string) error {
 		})
 		if err == nil {
 			s.checkAgain(0, true)
-			s.events.add(0, what+" finished", nil)
-		} else {
-			s.events.add(0, what, err)
 		}
+		t.end(err)
 	}()
 	return nil
 }
@@ -526,7 +524,7 @@ func (s *Server) healthRoutes(mux *http.ServeMux) {
 			if l := s.lvfs.view(); time.Since(l.Date) > time.Hour && !l.Busy {
 				go s.refreshLVFS(s.ctx)
 			}
-			s.events.add(id, "Firmware and hardware check", s.checkMachine(s.ctx, id, false))
+			s.events.add(r.Context(), id, "Firmware and hardware check", s.checkMachine(s.ctx, id, false))
 		}()
 		writeJSON(w, ok)
 	})
@@ -536,7 +534,7 @@ func (s *Server) healthRoutes(mux *http.ServeMux) {
 		if !found || !readJSON(w, r, &in) {
 			return
 		}
-		if err := s.installFirmware(id, in.Device, in.SHA256); err != nil {
+		if err := s.installFirmware(r.Context(), id, in.Device, in.SHA256); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/image"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Backups of root images. This server reads them itself, so no client is
@@ -88,7 +89,7 @@ func (s *Server) backupImage(ctx context.Context, x *Schedule, i *RunItem, note 
 		} else if ctx.Err() != nil {
 			return errRunCanceled
 		} else {
-			s.events.add(0, "Check "+f.Path, fmt.Errorf("%w. A new copy is made", err))
+			s.events.add(ctx, 0, "Check "+f.Path, fmt.Errorf("%w. A new copy is made", err))
 		}
 	}
 
@@ -135,7 +136,7 @@ func (s *Server) backupImage(ctx context.Context, x *Schedule, i *RunItem, note 
 		s.removeFile(x.Storage, file) // nobody would know what it is
 		return err
 	}
-	return s.pruneFiles(x, file, func(root string) ([]string, error) {
+	return s.pruneFiles(ctx, x, file, func(root string) ([]string, error) {
 		l, err := image.List(root)
 		st := s.store.Get()
 		var out []string
@@ -206,7 +207,7 @@ func (s *Server) writeImageCopy(ctx context.Context, v *ImageVersion, tmp string
 			return err
 		}
 		defer done()
-		return pipe(nil, f, exec.CommandContext(ctx, "rbd", append(args, "export", "--no-progress", v.File+"@"+cephSnap, "-")...), exec.CommandContext(ctx, "zstd", "-q", "-T0", "-c"))
+		return pipe(nil, f, trace.Command(ctx, "rbd", append(args, "export", "--no-progress", v.File+"@"+cephSnap, "-")...), trace.Command(ctx, "zstd", "-q", "-T0", "-c"))
 	}
 	src, format, err := s.volumePath(st, v.Place, v.File)
 	if err != nil {
@@ -242,7 +243,7 @@ func qemuImg(ctx context.Context, args ...string) error {
 }
 
 func command(ctx context.Context, name string, args ...string) error {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := trace.Command(ctx, name, args...).CombinedOutput()
 	if t := strings.TrimSpace(string(out)); err != nil && t != "" {
 		l := strings.Split(t, "\n")
 		return fmt.Errorf("%s (%w)", strings.TrimPrefix(l[len(l)-1], name+": "), err)
@@ -251,7 +252,7 @@ func command(ctx context.Context, name string, args ...string) error {
 }
 
 // pipe runs a | b.
-func pipe(in, out *os.File, a, b *exec.Cmd) error {
+func pipe(in, out *os.File, a, b *trace.Cmd) error {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return err
@@ -277,6 +278,8 @@ func pipe(in, out *os.File, a, b *exec.Cmd) error {
 		return err
 	}
 	errA, errB := a.Wait(), b.Wait()
+	a.Trace().Write([]byte(ea.String()))
+	b.Trace().Write([]byte(eb.String()))
 	for _, x := range []struct {
 		err error
 		out string
@@ -324,7 +327,7 @@ func (s *Server) imageBackups(id string, n int) []imageBackup {
 // that build on it work again, because its content is the same. It never
 // overwrites a volume that is there. Another place is for when the old one is
 // lost for good.
-func (s *Server) startPutBack(id string, n int, storage, file, place string) error {
+func (s *Server) startPutBack(ctx context.Context, id string, n int, storage, file, place string) error {
 	st := s.store.Get()
 	x, v := st.imageBySource(imageSource(id, n))
 	if v == nil || v.State != imageReady {
@@ -359,14 +362,14 @@ func (s *Server) startPutBack(id string, n int, storage, file, place string) err
 		return errors.New("it is being put back already")
 	}
 	what := fmt.Sprintf("Put back version %d of the root image %s", n, x.Name)
-	s.events.add(0, what+" started", nil)
+	ctx, t := s.events.begin(values(s.ctx, ctx), 0, what)
 	go func() {
 		defer s.puttingBack.Delete(imageSource(id, n))
-		err := s.putBack(s.ctx, v, place, to, filepath.Join(s.cfg.StorageDir, storage, file))
+		err := s.putBack(ctx, v, place, to, filepath.Join(s.cfg.StorageDir, storage, file))
 		if err == nil {
 			err = s.updateVersion(id, n, func(v *ImageVersion) { v.Place, v.File = place, to })
 		}
-		s.events.add(0, what, err)
+		t.end(err)
 		s.changed()
 	}()
 	return nil
@@ -443,7 +446,7 @@ func (s *Server) putBack(ctx context.Context, v *ImageVersion, place, file, from
 			return err
 		}
 		defer done()
-		err = pipe(nil, nil, exec.CommandContext(ctx, "zstd", "-q", "-d", "-c", from), exec.CommandContext(ctx, "rbd", append(args, "import", "--no-progress", "-", part)...))
+		err = pipe(nil, nil, trace.Command(ctx, "zstd", "-q", "-d", "-c", from), trace.Command(ctx, "rbd", append(args, "import", "--no-progress", "-", part)...))
 		if err == nil {
 			_, err = s.rbd(x, "mv", part, file)
 		}
@@ -469,7 +472,7 @@ func (s *Server) imageBackupRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		if err := s.startPutBack(r.PathValue("id"), version(r), in.Storage, in.File, in.Place); err != nil {
+		if err := s.startPutBack(r.Context(), r.PathValue("id"), version(r), in.Storage, in.File, in.Place); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}

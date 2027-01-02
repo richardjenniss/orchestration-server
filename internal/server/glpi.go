@@ -252,7 +252,7 @@ func (s *Server) transfer(k machineKey, device, what string, f func(context.Cont
 				t.State = proto.JobFailed
 			}
 		})
-		s.events.add(k.client, what, err)
+		s.events.add(ctx, k.client, what, err)
 	}()
 	return t.ID
 }
@@ -342,7 +342,7 @@ func (s *Server) handleRecord(w http.ResponseWriter, r *http.Request) {
 		if g != nil {
 			what = "Read " + g.Name + " for GLPI"
 		}
-		s.events.add(id, what, err)
+		s.events.add(r.Context(), id, what, err)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
@@ -357,7 +357,7 @@ func (s *Server) handleRecord(w http.ResponseWriter, r *http.Request) {
 	unlock := s.readingOf(id)
 	rec, err := s.readRecord(id, keys)
 	unlock()
-	s.events.add(id, "Read hardware and Windows for GLPI", err)
+	s.events.add(r.Context(), id, "Read hardware and Windows for GLPI", err)
 	if err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
@@ -543,7 +543,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	raw, err := netscan.Scan(ctx, &d.Access, func(string) {})
-	s.events.add(0, "Scan "+d.Address+" over SNMP", err)
+	s.events.add(ctx, 0, "Scan "+d.Address+" over SNMP", err)
 	if err != nil {
 		httpError(w, http.StatusBadGateway, err)
 		return
@@ -680,13 +680,13 @@ func (s *Server) glpiRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("PUT /api/glpi", func(w http.ResponseWriter, r *http.Request) {
 		if in := settings(w, r); in != nil && s.save(w, func(st *State) error { st.GLPI = in; return nil }) {
-			s.events.add(0, "GLPI settings saved", nil)
+			s.events.add(r.Context(), 0, "GLPI settings saved", nil)
 			writeJSON(w, ok)
 		}
 	})
 	mux.HandleFunc("DELETE /api/glpi", func(w http.ResponseWriter, r *http.Request) {
 		if s.save(w, func(st *State) error { st.GLPI = nil; return nil }) {
-			s.events.add(0, "GLPI settings removed", nil)
+			s.events.add(r.Context(), 0, "GLPI settings removed", nil)
 			writeJSON(w, ok)
 		}
 	})

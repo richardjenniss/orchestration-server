@@ -222,7 +222,7 @@ func (s *Server) servePrint(p *printerPort, c net.Conn) {
 		if x := s.store.Get().printer(p.id); x != nil {
 			name = x.Name
 		}
-		s.events.add(0, "Print on "+name+" from "+from, err)
+		s.events.add(s.ctx, 0, "Print on "+name+" from "+from, err)
 	}
 }
 
@@ -441,7 +441,7 @@ func (s *Server) printerRoutes(mux *http.ServeMux) {
 			if !isNew {
 				what = " changed"
 			}
-			s.events.add(0, "Printer "+p.Name+what, nil)
+			s.events.add(r.Context(), 0, "Printer "+p.Name+what, nil)
 			writeJSON(w, map[string]string{"id": p.ID})
 		}
 	}
@@ -458,7 +458,7 @@ func (s *Server) printerRoutes(mux *http.ServeMux) {
 			st.Printers = slices.DeleteFunc(st.Printers, func(x *Printer) bool { return x.ID == id })
 			return nil
 		}) {
-			s.events.add(0, "Printer "+name+" is not shared any more", nil)
+			s.events.add(r.Context(), 0, "Printer "+name+" is not shared any more", nil)
 			writeJSON(w, map[string]bool{"ok": true})
 		}
 	})

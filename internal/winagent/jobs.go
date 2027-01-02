@@ -1,6 +1,7 @@
 package winagent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 const (
@@ -32,6 +34,7 @@ type savedJob struct {
 type jobRunner struct {
 	dir     string
 	m       machine
+	trace   trace.Queue // the commands, for the server's task list
 	changed chan struct{}
 	open    func(ctx context.Context, f proto.WinFile, from int64) (io.ReadCloser, int64, error) // a file on the server
 	drivers func(ctx context.Context, dir string) error                                          // the VirtIO drivers from the server
@@ -128,12 +131,27 @@ func (r *jobRunner) launch() {
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.stop, r.began = cancel, time.Now()
 	j := r.cur.Job
+	ctx = r.trace.With(ctx, "job:"+j.ID, r.item)
 	go func() {
 		defer cancel()
 		err := r.do(ctx, j)
 		r.finish(ctx, err)
 	}()
 	r.notify()
+}
+
+// item names what of the job is being done now.
+func (r *jobRunner) item() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cur != nil {
+		for _, x := range r.cur.Status.Items {
+			if x.State == proto.JobRunning {
+				return cmp.Or(x.Name, x.ID)
+			}
+		}
+	}
+	return ""
 }
 
 func (r *jobRunner) do(ctx context.Context, j proto.WinJob) error {
@@ -273,7 +291,7 @@ func (r *jobRunner) powershell(ctx context.Context, env []string, script string,
 		return 0, err
 	}
 	call := utf8Prefix + "$global:LASTEXITCODE = 0; & '" + strings.ReplaceAll(p, "'", "''") + "' *>&1 | Out-String -Stream -Width 200; exit $LASTEXITCODE"
-	return r.m.run(ctx, env, line, "powershell.exe", append(append([]string{}, powershellArgs...), call)...)
+	return r.m.run(trace.Script(ctx, script), env, line, "powershell.exe", append(append([]string{}, powershellArgs...), call)...)
 }
 
 const restartCode = 3010 // the usual one of installers that need a restart

@@ -47,7 +47,7 @@ func (s *Server) unlockReport(id int, before, now *proto.Status) {
 		if u.State != proto.UnlockDone {
 			err = errors.New(u.Error)
 		}
-		s.events.add(id, s.store.Get().client(id).vmTask("BitLocker key typed at the recovery screen", x.VMID), err)
+		s.events.add(s.ctx, id, s.store.Get().client(id).vmTask("BitLocker key typed at the recovery screen", x.VMID), err)
 	}
 }
 
@@ -83,8 +83,8 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(id, "Console settings changed", nil)
-		if err := s.sendConsole(id); err != nil {
+		s.events.add(r.Context(), id, "Console settings changed", nil)
+		if err := s.sendConsole(r.Context(), id); err != nil {
 			httpError(w, http.StatusConflict, fmt.Errorf("the settings are saved, but the client could not apply them: %w", err))
 			return
 		}
@@ -125,7 +125,7 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 		}
 		in.VM = s.pickVM(id, r)
 		// The text can be a password, so neither it nor its length goes to the log.
-		if err := s.command(id, "Type text into the VM", proto.CmdType, in, 20*time.Second); err != nil {
+		if err := s.command(r.Context(), id, "Type text into the VM", proto.CmdType, in, 20*time.Second); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
@@ -133,7 +133,7 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("DELETE /api/clients/{id}/type", func(w http.ResponseWriter, r *http.Request) {
 		if id, found := s.pathClient(w, r); found {
-			if err := s.command(id, "Stop typing", proto.CmdTypeCancel, proto.VMAction{VM: s.pickVM(id, r)}, 20*time.Second); err != nil {
+			if err := s.command(r.Context(), id, "Stop typing", proto.CmdTypeCancel, proto.VMAction{VM: s.pickVM(id, r)}, 20*time.Second); err != nil {
 				httpError(w, http.StatusConflict, err)
 				return
 			}
@@ -175,7 +175,7 @@ func (s *Server) consoleRoutes(mux *http.ServeMux) {
 		if !in.Attach {
 			what = "Take USB device back from the VM: " + name
 		}
-		if err := s.command(id, what, proto.CmdUSB, in, 30*time.Second); err != nil {
+		if err := s.command(r.Context(), id, what, proto.CmdUSB, in, 30*time.Second); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
