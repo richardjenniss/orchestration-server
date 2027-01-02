@@ -651,6 +651,7 @@ var alarmTexts = map[string][2]string{ // one and several
 	AlertMotion:   {"A sensor noticed somebody", "Sensors noticed somebody %d times"},
 	AlertButton:   {"A button was pressed", "Buttons were pressed %d times"},
 	AlertBadge:    {"A badge was read", "%d badges were read"},
+	AlertServer:   {"The settings of a Windows Server were changed", "The settings of %d Windows Servers were changed"},
 	AlertSensor:   {"A sensor needs attention", "%d sensors need attention"},
 	AlertPower:    {"A power cut, or a UPS that needs attention", "%d messages about the power or a UPS"},
 	AlertClimate:  {"A temperature or another measured value is outside its limits", "%d measured values are outside their limits"},

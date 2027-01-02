@@ -54,6 +54,7 @@ const (
 	SchedSettings = "settings" // backs up this server's settings
 	SchedImages   = "images"   // backs up the root images and container templates (imagebackup.go)
 	SchedServices = "services" // backs up the services of this server (services_backup.go)
+	SchedServers  = "servers"  // compares Windows Servers with their templates (srvtemplates.go)
 	SchedScan     = "scan"     // looks for viruses
 	schedAct      = "act"      // does something with findings. Only once, never in a schedule
 )
@@ -208,6 +209,9 @@ func (x *Schedule) validate(st *State) error {
 		}
 	case SchedScan:
 		return x.validateScan(st)
+	case SchedServers:
+		*x = Schedule{ID: x.ID, Name: x.Name, Kind: x.Kind, Off: x.Off, When: x.When}
+		return nil
 	default:
 		return errors.New("choose what the schedule does")
 	}
@@ -407,6 +411,10 @@ func (s *Server) newRun(ctx context.Context, id string, manual bool) (string, er
 			if r.Items = st.serviceItems(); len(r.Items) == 0 {
 				return errors.New("this server has no services yet")
 			}
+		} else if x.Kind == SchedServers {
+			if r.Items = st.compareItems(); len(r.Items) == 0 {
+				return errors.New("no server was saved as a template or set up from one yet")
+			}
 		} else {
 			for _, c := range st.targets(x.Targets) {
 				r.Items = append(r.Items, &RunItem{Client: c.ID, ClientName: c.Name, State: proto.JobWaiting})
@@ -526,6 +534,12 @@ func (s *Server) doRun(ctx context.Context, id string) {
 			}
 			s.doItem(r.ID, n, func(i *RunItem) error { return s.backupScheduled(ctx, x, i) })
 		}
+	} else if x.Kind == SchedServers {
+		var wg sync.WaitGroup
+		for n := range r.Items { // the servers do the work
+			wg.Go(func() { s.doItem(r.ID, n, func(i *RunItem) error { return s.compareScheduled(ctx, i) }) })
+		}
+		wg.Wait()
 	} else {
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, x.Parallel)

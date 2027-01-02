@@ -435,6 +435,8 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
 	mux.HandleFunc("GET /winagent/virtio", s.handleWinVirtIO)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
+	mux.HandleFunc("GET /winagent/data/{job}", s.handleJobData)
+	mux.HandleFunc("POST /winagent/result/{job}", s.handleJobResult)
 	mux.HandleFunc("POST /linux/report", s.handleLinuxReport)
 	mux.HandleFunc("GET /winagent/files/{storage}/{path...}", s.handleWinFile)
 	mux.Handle("/api/", s.requireLogin(s.asUser(s.api())))
