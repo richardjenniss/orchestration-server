@@ -62,7 +62,11 @@ func (h *fakeHost) Script(_ context.Context, _ string, script string, line func(
 	return nil
 }
 func (h *fakeHost) Put(context.Context, string, string, io.Reader) error { return nil }
-func (h *fakeHost) Shell(string) (net.Conn, error)                       { return nil, errors.New("none") }
+func (h *fakeHost) Get(_ context.Context, _, _ string, w io.Writer) error {
+	_, err := w.Write([]byte("PK"))
+	return err
+}
+func (h *fakeHost) Shell(string) (net.Conn, error) { return nil, errors.New("none") }
 
 // ran tells how many scripts with this text ran, and forgets them.
 func (h *fakeHost) ran(text string) (n int) {
@@ -416,10 +420,10 @@ func TestBridge(t *testing.T) {
 }
 
 func TestDefaultRights(t *testing.T) {
-	if err := checkRights(defaultRights); err != nil {
+	if err := errors.Join(checkRights(svcGLPI, glpiRights), checkRights(svcWiki, wikiRights)); err != nil {
 		t.Error(err)
 	}
-	if checkRights([]groupRight{{"users", "Self-Service"}, {"users", "Admin"}}) == nil || checkRights([]groupRight{{"users", "Nobody"}}) == nil {
+	if checkRights(svcGLPI, []groupRight{{"users", "Self-Service"}, {"users", "Admin"}}) == nil || checkRights(svcGLPI, []groupRight{{"users", "Nobody"}}) == nil {
 		t.Error("bad rights were accepted")
 	}
 	if !slices.IsSortedFunc([]string{"12.0.3", "12.0.10", "12.1.0"}, func(a, b string) int {
@@ -429,5 +433,110 @@ func TestDefaultRights(t *testing.T) {
 		return -1
 	}) {
 		t.Error("versions are compared as text")
+	}
+}
+
+// wikiServer has a finished wiki beside GLPI.
+func wikiServer(t *testing.T) (*Server, *fakeHost, string) {
+	t.Helper()
+	s, h, _ := serviceServer(t)
+	v := newService(svcWiki)
+	v.Storage, v.Template = "s00000001", "t00000001"
+	if err := s.addService(v, "wiki", "10.77.0.21"); err != nil {
+		t.Fatal(err)
+	}
+	s.store.Update(func(st *State) error { st.service(v.ID).State = svcReady; return nil })
+	return s, h, v.ID
+}
+
+func TestWiki(t *testing.T) {
+	s, h, id := wikiServer(t)
+	st := s.store.Get()
+	v := st.service(id)
+	if err := st.checkServices(); err != nil {
+		t.Error(err)
+	}
+	if u := st.wikiURL(); u != "https://wiki.orch.internal" {
+		t.Errorf("the address is %q", u)
+	}
+	before := st.wanted(v)["app"]
+	change := func(what string, f func(st *State, v *Service)) {
+		t.Helper()
+		s.store.Update(func(st *State) error { f(st, st.service(id)); return nil })
+		st := s.store.Get()
+		if now := st.wanted(st.service(id))["app"]; now == before {
+			t.Errorf("%s does not reach the wiki", what)
+		} else {
+			before = now
+		}
+	}
+	change("the title", func(_ *State, v *Service) { v.Wiki.Title = "Handbook" })
+	change("reading without a sign-in", func(_ *State, v *Service) { v.Wiki.Open = true })
+	change("the address of GLPI", func(st *State, _ *Service) { st.GLPI = &GLPISettings{URL: "https://glpi.example.org"} })
+	s.store.Update(func(st *State) error { st.service(id).Wiki.Copied = time.Now(); return nil })
+	if st := s.store.Get(); st.wanted(st.service(id))["app"] != before {
+		t.Error("a readable copy counts as a change of the settings")
+	}
+
+	st = s.store.Get()
+	in, err := st.wikiSetup(st.service(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(in["INPUT"], "https://glpi.example.org") || strings.Contains(in["CONFIG"], `"ldap"`) || !strings.Contains(in["CONFIG"], `"title":"Handbook"`) {
+		t.Errorf("the wiki gets %v", in)
+	}
+	pw, _ := st.unseal(st.service(id).App.Password)
+	if strings.Contains(in["CONFIG"], pw) {
+		t.Error("the password of the local administrator is in the settings file of the wiki")
+	}
+	x := st.service(id)
+	c := serviceCopy{Format: serviceFormat, Service: id, Kind: svcWiki, Host: "wiki", Address: x.Address, Cores: 2, MemoryMB: 2048, DiskGB: 40, Rights: x.Wiki.Rights, Wiki: x.Wiki, Template: *st.Templates[0], Debian: "services/debian.squashfs", Made: time.Now()}
+	if err := c.check(); err != nil {
+		t.Errorf("a backup of the wiki: %v", err)
+	}
+	if c.Wiki = nil; c.check() == nil {
+		t.Error("a backup without the settings of the wiki was accepted")
+	}
+	h.ran("")
+	if err := s.installProgram(t.Context(), st, st.service(id), nil); err != nil || h.ran("class SignIn extends") != 1 {
+		t.Errorf("the extension is not installed: %v", err)
+	}
+}
+
+func TestWikiRequests(t *testing.T) {
+	s, h, id := wikiServer(t)
+	call := caller(t, s)
+	body := func(title string, rights []groupRight) map[string]any {
+		return map[string]any{"host": "wiki", "address": "10.77.0.21", "cores": 2, "memoryMb": 2048, "rights": rights, "wiki": map[string]any{"title": title, "open": true}}
+	}
+	if c := call("PUT", "/api/services/"+id, body("Handbook", wikiRights), nil); c != 200 {
+		t.Fatalf("saving the settings: %d", c)
+	}
+	if w := s.store.Get().service(id).Wiki; w.Title != "Handbook" || !w.Open {
+		t.Errorf("saved %+v", w)
+	}
+	for _, b := range []map[string]any{body("", wikiRights), body("<b>", wikiRights), body("Handbook", []groupRight{{"users", "Super-Admin"}})} {
+		if c := call("PUT", "/api/services/"+id, b, nil); c == 200 {
+			t.Errorf("%v was accepted", b)
+		}
+	}
+	if c := call("GET", "/api/services/"+id+"/copy", nil, nil); c == 200 {
+		t.Error("there is a readable copy before one was made")
+	}
+	h.Start(t.Context(), proto.StartCT{ID: id})
+	if c := call("POST", "/api/services/"+id+"/copy", nil, nil); c != 200 {
+		t.Errorf("making a copy: %d", c)
+	}
+	s.idle(t)
+	if c := call("GET", "/api/services/"+id+"/copy", nil, nil); c != 200 {
+		t.Errorf("loading the copy: %d", c)
+	}
+	if c := call("POST", "/api/services/"+s.store.Get().serviceOf(svcGLPI).ID+"/copy", nil, nil); c == 200 {
+		t.Error("GLPI made a readable copy")
+	}
+	r := httptest.NewRequest("GET", "/api/services/"+id+"/copy", nil)
+	if readOnlyRoute(r) {
+		t.Error("Read only may load all pages of the wiki")
 	}
 }

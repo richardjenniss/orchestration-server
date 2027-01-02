@@ -991,11 +991,12 @@ Not possible: the client's real graphics chip in a container, because the client
 
 ## Services of the server
 
-The server itself can run services in Linux containers: an LDAP server and GLPI. `internal/server/services_*.go` decide what has to be
+The server itself can run services in Linux containers: an LDAP server, GLPI and MediaWiki. `internal/server/services_*.go` decide what has to be
 done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
 
 **A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
-(`services_deploy.go`), a script in `internal/svc/data`, and its text in `web/static/services.js`. The container, address, name,
+(`services_deploy.go`), a script in `internal/svc/data`, and its text in `web/static/services.js`. What the LDAP groups may do in it is
+in `Profiles` and `Rights` of the same entry. The container, address, name,
 certificate, hardening, logins, notes, backups and updates are the same for all.
 
 **Deployment** (`services_deploy.go`). One task with a step for each part: network, Debian template, container, updates, program,
@@ -1020,6 +1021,16 @@ before they end. An own certificate takes the place of one for a service with a 
 
 **Hardening.** `data/harden.sh` applies the rules of the CIS benchmark for Debian 13, Level 1, as far as they make sense in a container.
 `svc.LeftOut` lists those left out with the reason, and the web interface shows that list. AIDE records the files at the end.
+
+**The wiki** (`services_wiki.go`, `data/wiki.sh`, `data/wiki/`) is the MediaWiki 1.43 LTS of Debian, so **Update** brings its security fixes together with those of Debian.
+`LocalSettings.php` belongs to this server and is replaced with each update. `own-settings.php` beside it is for the administrator and is never changed.
+- *Sign-in.* A small extension of ours (`SignIn.php`, `Directory.php`) checks the password with the LDAP server and gives the account the wiki's groups reader, editor and sysop. There is one form for everybody,
+  and `Localadmin` is the only account with a password in the wiki. Every five minutes `sync.php` looks again, so whoever is switched off or leaves a group loses the rights
+  and is signed out. While the LDAP server is down, everybody keeps them.
+- *Reading* needs a sign-in unless the settings say otherwise. Uploaded files go through `img_auth.php`, which asks the same.
+- *Links.* `Template:Server services` and `Template:GLPI address` are written by this server when addresses change. All other starting pages are written once. GLPI gets a link from each machine to its page in the wiki.
+- *Readable copy.* `copy.php` writes all pages as plain web pages into one ZIP file, which stays in the container until the next one.
+- *MariaDB* runs with `innodb_snapshot_isolation = OFF`, because MediaWiki fails with error 1020 otherwise.
 
 **Sign-in.** People come from the LDAP directory (`svc/directory.go`), also on the console and over SSH in the container of a service: only the group
 `administrators` gets in, with `sudo`. Each container has two local logins that work without LDAP, one of its Linux and one of its program. They are

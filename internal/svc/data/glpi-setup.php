@@ -95,6 +95,18 @@ if ($first) {
         }
     }
 }
+if (array_key_exists('wiki', $in)) {
+    // A link from each machine to its page in the wiki of the orchestration server.
+    $l = new Link();
+    if ($in['wiki']) {
+        $id = keep(Link::class, ['name' => 'Page in the wiki'], ['link' => $in['wiki'] . '/wiki/[NAME]', 'entities_id' => 0, 'is_recursive' => 1, 'open_window' => 1]);
+        foreach (['Computer', 'NetworkEquipment', 'Printer'] as $type) {
+            keep(Link_Itemtype::class, ['links_id' => $id, 'itemtype' => $type], []);
+        }
+    } elseif ($l->getFromDBByCrit(['name' => 'Page in the wiki'])) {
+        $l->delete(['id' => $l->getID()], true);
+    }
+}
 if (array_key_exists('ldap', $in)) {
     $l = $in['ldap'];
     $name = 'Orchestration Server';
