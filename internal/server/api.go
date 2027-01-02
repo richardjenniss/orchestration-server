@@ -150,11 +150,14 @@ func (s *Server) requireLogin(h http.Handler) http.Handler {
 			httpError(w, http.StatusForbidden, errors.New("request from another site refused"))
 			return
 		}
+		// Before the check, as a session that ends in between has no account any more
+		// and would count as the first administrator.
+		who := s.auth.account(r)
 		if !open[r.URL.Path] && !s.auth.valid(r) {
 			httpError(w, http.StatusUnauthorized, errors.New("please sign in"))
 			return
 		}
-		if !open[r.URL.Path] && s.auth.account(r).ReadOnly && !readOnlyRoute(r) {
+		if !open[r.URL.Path] && who.ReadOnly && !readOnlyRoute(r) {
 			httpError(w, http.StatusForbidden, errors.New("your account may only look. Someone in the group Administrators can do this"))
 			return
 		}

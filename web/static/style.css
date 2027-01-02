@@ -19,7 +19,7 @@ html, body, #app { height: 100%; margin: 0; }
 body { font: 14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
 button, input, select { font: inherit; color: inherit; }
 h1, h2, h3 { margin: 0; font-weight: 600; text-wrap: balance; }
-h2 { font-size: 17px; } h3 { font-size: 14px; }
+h2 { font-size: 17px; } h3 { font-size: 14px; } form > h3:not(:first-child) { margin-top: 18px; }
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .num, td.num { font-variant-numeric: tabular-nums; }
