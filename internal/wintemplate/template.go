@@ -289,7 +289,7 @@ func (i *Item) Part() string { k, _ := kindOf(i.Kind); return k.part }
 
 // Facts are the properties that have a value.
 func (i *Item) Facts() []Fact {
-	return slices.DeleteFunc(i.v.facts(), func(f Fact) bool { return f.Value == "" })
+	return slices.DeleteFunc(append([]Fact{}, i.v.facts()...), func(f Fact) bool { return f.Value == "" })
 }
 
 // Warning says why an item should be looked at before it is used, or is empty.
