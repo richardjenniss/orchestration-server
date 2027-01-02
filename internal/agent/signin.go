@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -16,16 +17,17 @@ import (
 )
 
 // signIn is the page on the client's own monitor where people sign in to a
-// remote desktop. The monitor calls it with its lock held.
+// remote terminal. The monitor calls it with its lock held.
 type signIn struct {
-	conn    proto.RDP
+	conn    proto.Terminal
 	fields  []*signField
 	at      int
 	note    string
 	next    time.Time // it connects by itself then, zero for never
 	busy    string    // what it does now, empty while it waits for somebody
 	back    bool      // Esc leads back to the menu
-	connect func(proto.RDP)
+	aside   func()    // disconnects, while somebody has switched from the terminal to this page
+	connect func(proto.Terminal)
 	leave   func()
 }
 
@@ -33,20 +35,30 @@ type signField struct {
 	label  string
 	value  []rune
 	secret bool
-	set    func(*proto.RDP, string)
+	empty  bool // it may stay empty
+	set    func(*proto.Terminal, string)
 }
 
-func newSignIn(c proto.RDP) *signIn {
+func newSignIn(c proto.Terminal) *signIn {
 	s := &signIn{conn: c}
-	add := func(label, value string, secret bool, set func(*proto.RDP, string)) {
+	add := func(label, value string, secret bool, set func(*proto.Terminal, string)) {
 		s.fields = append(s.fields, &signField{label: label, value: []rune(value), secret: secret, set: set})
 	}
 	if c.AskHost {
-		add("Computer", c.Host, false, func(c *proto.RDP, v string) { c.Host = v })
+		add("Computer", c.Host, false, func(c *proto.Terminal, v string) { c.Host = v })
 	}
-	if c.Password == "" || c.User == "" {
-		add("User name", c.User, false, func(c *proto.RDP, v string) { c.User = v })
-		add("Password", "", true, func(c *proto.RDP, v string) { c.Password = v })
+	user, password := c.SignIn()
+	if user && c.User == "" || password && c.Password == "" {
+		add("User name", c.User, false, func(c *proto.Terminal, v string) { c.User = v })
+		s.fields[len(s.fields)-1].empty = !user // only some want one
+		add("Password", "", true, func(c *proto.Terminal, v string) { c.Password = v })
+		if c.Type() == proto.TerminalSPICE && !user {
+			s.fields = slices.Delete(s.fields, len(s.fields)-2, len(s.fields)-1)
+		}
+	}
+	if c.AsksSSH() {
+		add("SSH user", c.GatewayUser, false, func(c *proto.Terminal, v string) { c.GatewayUser = v })
+		add("SSH password", "", true, func(c *proto.Terminal, v string) { c.GatewayPassword = v })
 	}
 	s.toEmpty()
 	return s
@@ -55,7 +67,7 @@ func newSignIn(c proto.RDP) *signIn {
 // toEmpty goes to the first field that has to be filled in.
 func (s *signIn) toEmpty() bool {
 	for i, f := range s.fields {
-		if len(f.value) == 0 {
+		if len(f.value) == 0 && !f.empty {
 			s.at = i
 			return true
 		}
@@ -93,6 +105,9 @@ const maxTypedField = 255
 
 func (s *signIn) keys(b string) {
 	if s.busy != "" {
+		if s.aside != nil && b == "\033" {
+			s.aside()
+		}
 		return
 	}
 	s.next = time.Time{} // somebody is here
@@ -156,7 +171,11 @@ func (s *signIn) tick(now time.Time) {
 
 func (s *signIn) render(now time.Time) string {
 	var b strings.Builder
-	b.WriteString("\n  Remote desktop: " + s.conn.Name + "\n")
+	b.WriteString("\n  Remote terminal: " + s.conn.Name + "\n")
+	if s.aside != nil {
+		b.WriteString("\n  Ctrl+Alt+F12 goes back to it. Esc disconnects it.\n")
+		return b.String()
+	}
 	if s.busy != "" {
 		b.WriteString("\n  " + s.busy + "\n")
 		return b.String()
@@ -181,7 +200,7 @@ func (s *signIn) render(now time.Time) string {
 		if i == s.at {
 			text = "\033[7m" + text + "\033[0m"
 		}
-		fmt.Fprintf(&b, "  %-10s %s\n", f.label, text)
+		fmt.Fprintf(&b, "  %-12s %s\n", f.label, text)
 	}
 	b.WriteString("\n  Enter connects.")
 	if len(s.fields) > 1 {

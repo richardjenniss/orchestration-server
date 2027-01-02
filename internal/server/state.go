@@ -114,7 +114,7 @@ type State struct {
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
 	Printers    []*Printer    `json:"printers,omitempty"`    // USB printers that everybody can use
 
-	Desktops   []*Desktop   `json:"desktops,omitempty"`   // remote desktops for clients, see rdp.go
+	Desktops   []*Desktop   `json:"desktops,omitempty"`   // remote terminals for clients, see terminal.go
 	Templates  []*Template  `json:"templates,omitempty"`  // for Linux containers
 	CTProfiles []*CTProfile `json:"ctProfiles,omitempty"` // containers that many clients can have
 	Pools      []*Pool      `json:"pools,omitempty"`      // thin storages
@@ -205,7 +205,8 @@ type Client struct {
 	Picked        *string          `json:"picked,omitempty"`      // VM that somebody chose at its monitor and that is shown there, until it restarts
 	LastMonitor   string           `json:"lastMonitor,omitempty"` // best size of the monitor that was connected last
 	Desktops      []DesktopRef     `json:"desktops,omitempty"`    // that it may use, see followDesktops
-	Display       proto.Display    `json:"display"`               // for remote desktops
+	Terminal      string           `json:"terminal,omitempty"`    // ID of the one that is displayed locally in place of a VM, see localdisplay.go
+	Display       proto.Display    `json:"display"`               // for remote terminals
 
 	// What is known about its drives, see shares.go and jobs.go.
 	Backups map[string]LastBackup `json:"backups,omitempty"` // the last of each drive, by its path

@@ -33,7 +33,7 @@ import (
 // onMonitor tells what is on the client's monitor: "rdp", "vm:" or "ct:" with
 // an ID, or "text". The VM comes along.
 func (a *Agent) onMonitor() (string, *vmManager) {
-	if a.rdp.status().Busy() {
+	if a.term.status().Busy() {
 		return "rdp", nil
 	}
 	if v := a.vms.onMonitor(); v != nil && v.front() {
@@ -53,7 +53,7 @@ func (a *Agent) openOwn(tunnel string) error {
 	var err error
 	switch {
 	case front == "rdp": // what somebody does there is not for others to see
-		return errRDPBusy
+		return errTerminalBusy
 	case v != nil:
 		local, err = net.DialTimeout("unix", v.vncSocket(), 3*time.Second)
 	case front == "text":
@@ -106,7 +106,7 @@ func (a *Agent) openOwn(tunnel string) error {
 
 func (a *Agent) textPicture(front string, width int) (*proto.ScreenPicture, error) {
 	if front == "rdp" {
-		return &proto.ScreenPicture{Note: "A remote desktop is in use on this client"}, nil
+		return &proto.ScreenPicture{Note: "A remote terminal is in use on this client"}, nil
 	}
 	t := &textScreen{}
 	if err := t.look(); err != nil {

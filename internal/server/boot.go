@@ -25,7 +25,7 @@ import (
 //
 // or vm:<ID>, which starts the hypervisor and one of its VMs (profiles.go). That
 // is for one start. For every start, the VM itself is set to start with the client.
-// Others are rdp:<ID>, which shows a remote desktop instead of a VM (rdp.go),
+// Others are rdp:<ID>, which shows a remote terminal instead of VMs (terminal.go),
 // or ct:<ID>, which does so for a container (containers.go).
 const (
 	choiceUSB   = "usb"
@@ -46,6 +46,8 @@ type LastStart struct {
 	Once   bool      `json:"once"`
 	Failed bool      `json:"failed"` // the hypervisor started instead
 	At     time.Time `json:"at"`
+
+	Changed bool `json:"changed,omitempty"` // something else is displayed locally since then
 }
 
 func bootsLocally(choice string) bool {
@@ -193,11 +195,11 @@ func (c *Client) choiceName(choice string) string {
 			name += ", missing VM"
 		}
 	case showsDesktop(choice):
-		name = "Remote desktop"
+		name = "Remote terminal"
 		if d := c.desktop(choice); d != nil {
 			name += " " + d.Name
 		} else {
-			name = "Missing remote desktop"
+			name = "Missing remote terminal"
 		}
 	default:
 		return orchNames[choice]
@@ -240,7 +242,7 @@ func (c *Client) checkChoice(choice string) error {
 		}
 	case showsDesktop(choice):
 		if c.desktop(choice) == nil {
-			return errors.New("that remote desktop is not available for this client any more")
+			return errors.New("that remote terminal is not available for this client any more")
 		}
 	case choice == OrchStorage:
 		if c.SAN == nil || len(c.SAN.Drives) == 0 {
@@ -288,7 +290,7 @@ func (c *Client) bootChoices() []bootChoice {
 		l = append(l, bootChoice{r.choice(), groupVMs, r.Name, "Starts this VM in the QEMU hypervisor."})
 	}
 	for _, d := range c.Desktops {
-		l = append(l, bootChoice{choiceRDP + d.ID, "Remote desktops", d.Name, "Shows the desktop of " + cmp.Or(d.Host, "another computer") + " on this client's monitor."})
+		l = append(l, bootChoice{choiceRDP + d.ID, "Remote terminals", d.Name, "Only this remote terminal, without VMs: " + cmp.Or(d.Host, "another computer") + " on this client's monitor."})
 	}
 	for _, x := range c.Containers {
 		hint := "Starts this container. Others that start with the client start too."

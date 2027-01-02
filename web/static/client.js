@@ -13,11 +13,11 @@ import { bitLockerPanel, keysMissing } from './bitlocker.js';
 import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
 import { windowsKeyPanel } from './windowskey.js';
 import { clientHealth } from './health.js';
-import { rdpOf, rdpBusy, rdpState, rdpNotes } from './rdp.js';
+import { terminalOf, terminalBusy, terminalState, terminalNotes, localDialog } from './terminals.js';
 import { reserved } from './disks.js';
 import { containersTab, containerPages, ctRunning, ctNames } from './containers.js';
 import { guestsPanel } from './guests.js';
-import { vmAddress, localVM, localDialog, hypervisorPage, newVMPage, vmScreen, vmSummary, vmSettings, vmBoot, vmHardware, vmBackup } from './hypervisor.js';
+import { vmAddress, localVM, hypervisorPage, newVMPage, vmScreen, vmSummary, vmSettings, vmBoot, vmHardware, vmBackup } from './hypervisor.js';
 import { monitorName } from './vms.js';
 import { machinePanel, processorPanel, devicePanels } from './machine.js';
 import { clientUSB } from './usb.js';
@@ -47,17 +47,17 @@ export function clientState(c) {
   if (c.mode !== 'hypervisor') return c.needsReboot ? 'Restart needed' : 'Waiting for an orchestration';
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
-  if (vm.state === 'stopped' && rdpOf(c)) return rdpState(c);
+  if (vm.state === 'stopped' && terminalOf(c)) return terminalState(c);
   const many = runningVMs(c).length, name = c.vms.length > 1 && vm.state !== 'stopped' ? nameOfVM(c, vm.vmId || '') : 'VM';
-  const n = ctRunning(c).length, cts = `${n} container${n === 1 ? '' : 's'}`;
+  const n = ctRunning(c).length, cts = `${n} container${n === 1 ? '' : 's'}${terminalBusy(c) ? `, remote terminal ${terminalOf(c).name}` : ''}`, term = terminalBusy(c) ? `, remote terminal ${terminalOf(c).name}` : '';
   if (n && vm.state === 'stopped') return `${cts} running`;
-  if (many > 1) return `${many} VMs running${n ? `, ${cts}` : ''}`;
-  return { running: `${name} running`, paused: vm.detail ? `${name} halted (${vm.detail})` : `${name} paused`, stopped: c.vms.length ? 'VM stopped' : 'No VM yet' }[vm.state] + (n ? `, ${cts}` : '');
+  if (many > 1) return `${many} VMs running${n ? `, ${cts}` : term}`;
+  return { running: `${name} running`, paused: vm.detail ? `${name} halted (${vm.detail})` : `${name} paused`, stopped: c.vms.length ? 'VM stopped' : 'No VM yet' }[vm.state] + (n ? `, ${cts}` : term);
 }
 // clientLamp is the kind of dot that shows the state of a client.
 export function clientLamp(c) {
   const s = vmOf(c)?.state;
-  return s === 'running' || winOnly(c) || rdpBusy(c) || s === 'stopped' && ctRunning(c).length ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : '';
+  return s === 'running' || winOnly(c) || terminalBusy(c) || s === 'stopped' && ctRunning(c).length ? 'run' : s === 'paused' ? 'pause' : c.online ? 'on' : '';
 }
 export const clientDot = c => h('span', { class: 'dot ' + clientLamp(c), title: clientState(c) });
 
@@ -100,9 +100,9 @@ const askAct = (c, action, refresh, title, msg, label, danger, vm) => async () =
 export function vmActions(c, id, refresh) {
   const all = runningVMs(c), vm = runningVM(c, id), on = !!vm, paused = vm?.state === 'paused', other = !on && !c.several && all.length > 0, job = jobOf(c), name = c.vms.length > 1 ? nameOfVM(c, id) : 'the VM';
   const v = c.vms.find(x => x.id === id);
-  const why = v?.away ? `It is on ${v.away.name}` : v?.moves ? 'Its drives are being copied to this client' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : other ? `${nameOfVM(c, all[0].vmId || '')} runs now, and this client runs one VM at a time. You can change that on the Hypervisor page of the PC` : null;
+  const why = v?.away ? `It is on ${v.away.name}` : v?.moves ? 'Its drives are being copied to this client' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : other ? `${nameOfVM(c, all[0].vmId || '')} runs now, and this client runs one VM at a time. You can change that on the Hypervisor page of the PC` : null;
   return { vm, on, paused, why,
-    can: { start: !!vmOf(c) && !v?.away && !v?.moves && !on && !other && !job && !rdpBusy(c), shutdown: on && !paused, reset: on, stop: on },
+    can: { start: !!vmOf(c) && !v?.away && !v?.moves && !on && !other && !job, shutdown: on && !paused, reset: on, stop: on },
     start: () => startVM(c, id, refresh), shutdown: () => act(c, 'shutdown', refresh, false, id),
     reset: askAct(c, 'reset', refresh, `Reset ${name}`, 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true, id),
     stop: askAct(c, 'stop', refresh, `Stop ${name}`, 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true, id) };
@@ -112,11 +112,11 @@ export function vmActions(c, id, refresh) {
 
 const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode', card: 'The one at the graphics card shows the VM' };
 
-// displayed names the VM on the PC's own monitor. latest returns the newest state of the client.
+// displayed names the VM or remote terminal on the PC's own monitor. latest returns the newest state and the client in it.
 function displayed(c, latest, refresh) {
-  const v = localVM(c), one = c.picked != null && c.picked !== v?.id && c.vms.find(x => x.id === c.picked);
-  return h('span', {}, v ? h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name) : 'No VM. The monitor shows our status screen', one ? h('span', { class: 'muted' }, ` (${one.name} was chosen there for now)`) : null, ' ',
-    c.vms.length ? button('Change', () => localDialog(latest(), refresh), '', { 'data-k': 'local-vm' }) : null);
+  const v = localVM(c), r = c.desktops.find(x => x.id === c.terminal), one = c.picked != null && c.picked !== v?.id && c.vms.find(x => x.id === c.picked);
+  return h('span', {}, v ? h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name) : r ? h('span', {}, 'The remote terminal ', h('a', { href: '#server/desktops' }, r.name)) : 'Nothing. The monitor shows our status screen', one ? h('span', { class: 'muted' }, ` (${one.name} was chosen there for now)`) : null, ' ',
+    button('Change', () => localDialog(...latest(), refresh), '', { 'data-k': 'local-vm' }));
 }
 
 const memory = mb => bytes(mb * 2 ** 20);
@@ -145,7 +145,7 @@ export function notes(c, refresh) {
     if (c.deploy.linux) return [h('div', { class: 'note' }, h('span', {}, c.deploy.vm ? 'A Linux installation waits for this client.' : 'A Linux installation waits for this client to restart.'), button('Show installation', () => { location.hash = deployPage(c); }, 'primary'))];
     return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : c.deploy.paused ? 'Windows Setup is paused before it erases the drive. You can choose drivers now.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = deployPage(c); }, 'primary'))];
   }
-  out.push(...rdpNotes(c, refresh), ...bootNotes(c, refresh));
+  out.push(...terminalNotes(c, refresh), ...bootNotes(c, refresh));
   const restart = () => button('Restart client', runningVMs(c).length ? askAct(c, 'reboot', refresh, 'Restart the client', 'A VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary');
   const res = reserved(c, refresh);
   if (res) out.push(res);
@@ -201,19 +201,19 @@ const summary = {
     const top = h('div'), s1 = 'var(--s1)';
     const graphs = lastHour(id, [chart('Processor', [{ key: 'hostCpu', name: 'Client', color: s1 }], { format: v => `${Math.round(v)}%`, max: 100 }), chart('Memory', [{ key: 'hostMem', name: 'Client', color: s1 }], { format: v => bytes(v, 1) })],
       [['#Processor', d => pct(d.hostCpu)], ['#Memory', d => bytes(d.hostMem)]]);
-    let client = null;
+    let newest = null;
     el.append(top, graphs.el);
     return {
       close: graphs.close,
       update(state, c) {
-        client = c;
+        newest = [state, c];
         const st = c.status, hst = c.online ? st?.host : null;
         swap(top, notes(c, refresh), h('div', { class: 'cols' },
           panel('Client', h('div', { class: 'in' }, hst ? [
             meter('Processor', `${pct(hst.cpuPercent)} of ${c.inventory.threads} threads`, hst.cpuPercent / 100),
             memoryMeter(c, hst),
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
-          list([['State', clientState(c)], ['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.inventory && ['Displayed locally', displayed(c, () => client, refresh)], c.online && ['Version', c.oldVersion ? `${c.version}, this server has ${state.host.version}` : c.version], c.online && ['Kernel', c.kernel], ...bootFacts(c),
+          list([['State', clientState(c)], ['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.inventory && ['Displayed locally', displayed(c, () => newest, refresh)], c.online && ['Version', c.oldVersion ? `${c.version}, this server has ${state.host.version}` : c.version], c.online && ['Kernel', c.kernel], ...bootFacts(c),
             c.test && ['Hardware test', h('a', { href: `#client/${c.id}/hardware/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/hardware` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
           diagButton(state, c, 'client'), refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), labelButton(state, () => printLabels({ clients: [c.id] }, () => c.online ? sendClients([c], state, refresh, true) : toast('Turn the client on first, so that its hardware can be read', true)), { 'data-k': 'print-label' }),
           pictureButton(state, () => takePictures({ client: c.id }, () => c.online ? sendClients([c], state, refresh) : toast('Turn the client on first, so that its hardware can be read', true))), button('Delete client', () => deleteClient(c, refresh), 'danger')),

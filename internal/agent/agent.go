@@ -79,7 +79,7 @@ type Agent struct {
 	mon    *monitor
 	picks  chan string // chosen in the menu, for the server
 	local  *Local      // set when this is the server itself
-	rdp    *rdpManager
+	term   *terminalManager
 	net    *ownNet
 	sense  *Sensors
 	life   context.Context // of this program, longer than a connection to the server
@@ -134,19 +134,18 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	a.lends = newLends(runDir, vm)
 	a.vms.lent = a.lends.disks
 	a.ct = newCTManager(a.vms, screen)
-	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
-		return len(a.vms.running()) == 0 && a.jobs.busy() == nil && !a.ct.onScreen()
-	}}
-	a.mon.working = func() bool {
-		for _, v := range a.vms.all() {
-			v.mu.Lock()
-			i := v.inst != nil && v.inst.State == proto.InstallRunning
-			v.mu.Unlock()
-			if i {
-				return true
-			}
+	a.mon = &monitor{path: screen, pick: a.pick, vms: func() bool { return len(a.vms.running()) > 0 }}
+	a.mon.idle = func() bool {
+		if a.ct.onScreen() {
+			return false
 		}
-		return a.jobs.busy() != nil
+		if a.mon.choosing() { // VMs, backups and the like can go on in the background
+			return !a.vms.wantsScreen() && !a.vms.installing() && a.ctAllowed() == nil
+		}
+		return len(a.vms.running()) == 0 && a.jobs.busy() == nil
+	}
+	a.mon.working = func() bool {
+		return a.vms.installing() || a.jobs.busy() != nil
 	}
 	a.mon.asked = func() bool {
 		_, v := a.onMonitor()
@@ -157,22 +156,12 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 		defer v.mu.Unlock()
 		return v.onLocal == proto.ScreenStatus
 	}
-	a.rdp = &rdpManager{dir: rdpDir, tty: screen, mon: a.mon, load: a.fetchRemoteDesktop, changed: vm.notify, certs: make(chan rdpCerts),
-		begin: func(f func()) error {
-			a.awaitGraphics()
-			a.gate.Lock()
-			defer a.gate.Unlock()
-			if a.vms.off() != nil {
-				return errors.New("a VM runs on this client")
-			}
-			if err := a.jobs.busy(); err != nil {
-				return err
-			}
-			f()
-			return nil
-		}}
-	// While the sign-in page of a remote desktop is there, or the remote desktop
-	// itself, containers run without the monitor. A VM comes first there too.
+	a.term = &terminalManager{dir: terminalDir, tty: screen, mon: a.mon, load: a.fetchPack, changed: vm.notify, certs: make(chan terminalCerts), begin: a.beginTerminal}
+	// VMs stay off the monitor while somebody uses a terminal there.
+	front := a.vms.front
+	a.vms.front = func() bool { return front() && !a.term.status().Busy() }
+	// While the sign-in page of a terminal is there, or the terminal itself
+	// is, containers run without the monitor. A VM comes first there too.
 	a.ct.signing = a.mon.signing
 	a.ct.hold = func() bool {
 		return a.vms.handing.Load() || a.mon.counting() || a.mon.signing() && !a.vms.wantsScreen()
@@ -189,6 +178,36 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	return a
 }
 
+// beginTerminal runs f when the monitor is free for a terminal. What was on it
+// may just be leaving.
+func (a *Agent) beginTerminal(f func()) error {
+	a.awaitGraphics()
+	try := func() error {
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		if a.vms.wantsScreen() {
+			return errors.New("a VM is on this client's monitor")
+		}
+		if a.vms.installing() {
+			return errors.New("a system is being installed on this client")
+		}
+		if err := a.ctAllowed(); err != nil {
+			return err
+		}
+		f()
+		return nil
+	}
+	err := try()
+	for range 10 {
+		if err == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+		err = try()
+	}
+	return err
+}
+
 func (a *Agent) startPicture(ctx context.Context, file string) error {
 	return a.download(ctx, "/agent/start-picture", file)
 }
@@ -201,7 +220,7 @@ func (a *Agent) splashWanted() bool {
 	default:
 		return false
 	}
-	return a.mon.splash() && !a.vms.wantsScreen() && !a.vms.handing.Load() && !a.ct.onScreen() && !a.rdp.status().Busy()
+	return a.mon.splash() && !a.vms.wantsScreen() && !a.vms.handing.Load() && !a.ct.onScreen() && !a.term.status().Busy()
 }
 
 func (a *Agent) show(text string) {
@@ -361,10 +380,10 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 				wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgMenu, Data: b})
 				wc()
-			case l := <-a.rdp.certs:
+			case l := <-a.term.certs:
 				b, _ := json.Marshal(l.pem)
 				wctx, wc := context.WithTimeout(ctx, 15*time.Second)
-				wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgRDPCerts, Name: l.id, Data: b})
+				wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgTerminalCerts, Name: l.id, Data: b})
 				wc()
 			}
 		}
@@ -552,7 +571,7 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true, proto.CmdNetFlow: true, proto.CmdSensors: true, proto.CmdUPS: true}
 
 func (a *Agent) status() proto.Status {
-	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Sensors: a.sense.Status(), Containers: a.ct.status(), Net: a.net.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), Terminal: a.term.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Sensors: a.sense.Status(), Containers: a.ct.status(), Net: a.net.status()}
 	a.vms.fill(&st)
 	return st
 }
@@ -580,8 +599,8 @@ func (a *Agent) startJob(st proto.JobStatus, f func(context.Context, *job) error
 	if err := a.san.busy(); err != nil {
 		return err
 	}
-	// A scan takes nothing away from somebody who uses a remote desktop.
-	if err := a.rdp.busy(); err != nil && st.Kind != proto.JobBackup && st.Kind != proto.JobScan && len(st.Drives) == 0 {
+	// A scan takes nothing away from somebody who uses a remote terminal.
+	if err := a.term.busy(); err != nil && st.Kind != proto.JobBackup && st.Kind != proto.JobScan && len(st.Drives) == 0 {
 		return err
 	}
 	if (st.Kind == proto.JobTest || st.Kind == proto.JobRestore || st.Kind == proto.JobFirmware) && len(st.Drives) == 0 && a.ct.running() > 0 {
@@ -667,8 +686,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		a.gate.Lock()
 		defer a.gate.Unlock()
-		if err := errors.Join(a.vmFree(&in.Config), a.rdp.busy()); err != nil {
+		if err := a.vmFree(&in.Config); err != nil {
 			return err
+		}
+		if in.Config.GPU != nil || in.Install != nil { // it needs the keyboard, or shows what it does
+			if err := a.term.busy(); err != nil {
+				return err
+			}
 		}
 		if in.Install != nil && in.Install.WinAgent {
 			if err := a.fetchWinAgent(); err != nil {
@@ -732,21 +756,21 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		a.mon.setMenu(in, time.Now())
 		return nil
-	case proto.CmdRDPHome:
-		var in *proto.RDP
+	case proto.CmdTerminalHome:
+		var in *proto.Terminal
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		a.rdp.setHome(in)
+		a.term.setHome(in)
 		return nil
-	case proto.CmdRDPStart:
-		var in proto.RDP
+	case proto.CmdTerminalStart:
+		var in proto.Terminal
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.rdp.start(&in)
-	case proto.CmdRDPEnd:
-		return a.rdp.end()
+		return a.term.start(&in)
+	case proto.CmdTerminalEnd:
+		return a.term.end()
 	case proto.CmdVMShutdown, proto.CmdVMStop, proto.CmdVMReset, proto.CmdVMPause, proto.CmdVMResume, proto.CmdUnlock, proto.CmdTypeCancel:
 		var in proto.VMAction
 		if err := json.Unmarshal(m.Data, &in); err != nil {

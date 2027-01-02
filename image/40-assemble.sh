@@ -44,14 +44,25 @@ mkdir -p "$WORK/server-base/srv/tftp"; rm -rf "$WORK/server-base/srv/tftp/ipxe"
 cp -r "$WORK/netboot" "$WORK/server-base/srv/tftp/ipxe"
 rootfs client orch-agent & c=$!
 
-echo "== remote desktop"
+echo "== remote terminals"
 # What clients load only when they need it goes into the server's own system, see
 # serveAddition. Servers on a local drive don't copy other files of the ISO.
 ADD=$A/additions; mkdir -p "$ADD"
-# Only what the client's own system doesn't have. The agent puts it over that.
-[ "$(ls "$WORK/client-rdp/usr/lib/modules")" = "$(ls "$WORK/client-base/usr/lib/modules")" ] || { echo "two different kernels"; exit 1; }
-rsync -a --no-times --checksum --mkpath --prune-empty-dirs --exclude='/share/doc/*/changelog*' \
-  --compare-dest="$WORK/client-base/usr/" "$WORK/client-rdp/usr/" "$A/remote-desktop/usr/"
+# Only what the client's own system doesn't have. The agent puts it over that,
+# and the browser over both. The fonts' settings are in /etc, which is not covered.
+extra() { # name of the pack, where its files come from, and what the client has by then
+  local p=$A/$1 from=$WORK/$2 has=() b; shift 2
+  for b; do
+    has+=(--compare-dest="$WORK/$b/usr/")
+    [ "$(ls "$from/usr/lib/modules")" = "$(ls "$WORK/$b/usr/lib/modules")" ] || { echo "two different kernels"; exit 1; }
+  done
+  rsync -a --no-times --checksum --mkpath --prune-empty-dirs --exclude='/share/doc/*/changelog*' "${has[@]}" "$from/usr/" "$p/usr/"
+  mkdir -p "$p/usr/share/orchestration"
+  chroot "$from" tar -chC /etc fonts | tar -xC "$p/usr/share/orchestration" # as files, because some links are absolute
+}
+extra remote-desktop client-rdp client-base & r=$!
+extra web-page client-web client-rdp client-base & w=$!
+wait $r; wait $w
 # The graphics drivers are also in packs of their own, which a client loads to
 # find out the best size of its monitor.
 pack() { # name, then files and folders below /usr/lib
@@ -62,7 +73,9 @@ pack() { # name, then files and folders below /usr/lib
 D=modules/$(ls "$WORK/client-base/usr/lib/modules")/kernel/drivers/gpu/drm
 pack intel "$D/i915" "$D/xe" firmware/i915 firmware/xe
 pack amd "$D/amd" "$D/radeon" firmware/amdgpu firmware/radeon
-mksquashfs "$A/remote-desktop" "$ADD/remote-desktop.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
+for p in remote-desktop web-page; do
+  mksquashfs "$A/$p" "$ADD/$p.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
+done
 
 rootfs server orchd & s=$!
 wait $c; wait $s

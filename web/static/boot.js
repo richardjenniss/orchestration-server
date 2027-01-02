@@ -4,7 +4,7 @@ import { winOnly, windowsPower } from './winagent.js';
 import { deployLine, deployPage } from './deploy.js';
 import { windowsInstall } from './windows.js';
 import { linuxInstall } from './linux.js';
-import { displayPanel, desktopChoice, rdpBusy } from './rdp.js';
+import { displayPanel, desktopChoice, terminalBusy } from './terminals.js';
 import { ctRunning, ctNames } from './containers.js';
 import { ownMonitor, ownKey } from './ownmonitor.js';
 
@@ -30,7 +30,7 @@ export const wakeButton = (c, refresh, cls = '') => button('Turn on', async () =
 
 async function restart(c, refresh) {
   if (winOnly(c)) return windowsPower(c, true, refresh);
-  const why = rdpBusy(c) ? 'Somebody uses a remote desktop on this client. It is disconnected, but programs on the other computer keep running.'
+  const why = terminalBusy(c) ? `Somebody uses a remote terminal on this client. It is disconnected, but programs on the other computer keep running.${vmOn(c) ? ' A VM runs on this client too. Restarting is like pulling its power plug.' : ''}`
     : vmOn(c) ? 'The VM on this client is still running. Restarting is like pulling its power plug.'
     : connected(c) ? 'Other computers still use this client\'s drives over iSCSI. They lose them, and data they have not written yet is lost.' : ctRunning(c).length ? `Containers are still running and will be shut down: ${ctNames(c)}.` : '';
   if (why && !await confirmBox('Restart the client', why, 'Restart client', true)) return;
@@ -69,8 +69,8 @@ function mainDrive(c, refresh) {
 function localMenu(c, refresh) {
   const on = check('Show a menu on the client\'s own monitor', c.menu.on), secs = number(c.menu.seconds || 15, { min: 3, max: 600, style: 'max-width:110px' });
   const late = check('Only after F12 was pressed there, so that nobody sees it by chance', c.menu.afterF12);
-  const f = form([on, late, field('Countdown in seconds', secs, 'Then the usual VM or remote desktop starts, unless somebody at the client has pressed a key.'),
-    h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, a container, a remote desktop, its own system, a restart or turning it off. The menu comes back when the VM or the remote desktop has ended. With the menu on, the countdown starts the VM in place of Start with the PC.')], async () => {
+  const f = form([on, late, field('Countdown in seconds', secs, 'Then the usual VM or remote terminal starts, unless somebody at the client has pressed a key.'),
+    h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, a container, a remote terminal, its own system, a restart or turning it off. The menu comes back when the VM or the remote terminal has ended, and Ctrl+Alt+F12 shows it meanwhile. With the menu on, the countdown starts the VM in place of Start with the PC.')], async () => {
     await api('PUT', `/clients/${c.id}/menu`, { on: on.input.checked, afterF12: late.input.checked, seconds: Number(secs.value) });
     delete f.dataset.dirty; toast('Menu saved'); refresh();
   }, 'Save');

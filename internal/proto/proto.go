@@ -25,9 +25,9 @@ const (
 	MsgCommand = "command" // server -> agent
 	MsgResult  = "result"  // agent -> server
 
-	MsgInventory = "inventory" // agent -> server, the hardware changed
-	MsgMenu      = "menu"      // agent -> server, somebody chose an entry (MenuPick)
-	MsgRDPCerts  = "rdp.certs" // agent -> server, certificates of remote computers that were seen first (map of RDP.Certs)
+	MsgInventory     = "inventory" // agent -> server, the hardware changed
+	MsgMenu          = "menu"      // agent -> server, somebody chose an entry (MenuPick)
+	MsgTerminalCerts = "rdp.certs" // agent -> server, certificates of remote computers that were seen first (map of Terminal.Certs)
 )
 
 // Commands the server sends.
@@ -66,9 +66,9 @@ const (
 	CmdUSB           = "vm.usb"         // hand a USB device to the VM or take it back
 	CmdConsole       = "console.set"    // new console settings
 
-	CmdRDPHome         = "rdp.home"         // RDP that the client offers whenever nothing else runs, or null
-	CmdRDPStart        = "rdp.start"        // RDP that was chosen in the menu now
-	CmdRDPEnd          = "rdp.end"          // disconnect the remote desktop
+	CmdTerminalHome    = "rdp.home"         // RDP that the client offers whenever nothing else runs, or null
+	CmdTerminalStart   = "rdp.start"        // RDP that was chosen in the menu now
+	CmdTerminalEnd     = "rdp.end"          // disconnect the remote terminal
 	CmdInstallContinue = "install.continue" // InstallContinue
 	CmdMenu            = "menu.show"        // Menu for the client's own monitor
 	CmdMedia           = "vm.media"         // change or eject the disc in a CD/DVD drive
@@ -501,14 +501,14 @@ type Status struct {
 	Host HostStatus `json:"host"`
 	VM   VMStatus   `json:"vm"` // the one on the monitor, or else the one that runs longest
 	// VMs are all that run, and those whose last start failed.
-	VMs     []VMStatus     `json:"vms,omitempty"`
-	Install *InstallStatus `json:"install,omitempty"` // the last installation since the client started
-	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
-	SAN     *SANStatus     `json:"san,omitempty"`
-	Shares  []ShareStatus  `json:"shares,omitempty"`
-	Lends   []string       `json:"lends,omitempty"` // IDs of the disks that other clients can use now
-	RDP     *RDPStatus     `json:"rdp,omitempty"`
-	Net     *NetStatus     `json:"net,omitempty"`
+	VMs      []VMStatus      `json:"vms,omitempty"`
+	Install  *InstallStatus  `json:"install,omitempty"` // the last installation since the client started
+	Job      *JobStatus      `json:"job,omitempty"`     // the running job, or the last one since the client started
+	SAN      *SANStatus      `json:"san,omitempty"`
+	Shares   []ShareStatus   `json:"shares,omitempty"`
+	Lends    []string        `json:"lends,omitempty"` // IDs of the disks that other clients can use now
+	Terminal *TerminalStatus `json:"rdp,omitempty"`
+	Net      *NetStatus      `json:"net,omitempty"`
 
 	Containers []CTStatus     `json:"containers,omitempty"`
 	NetTest    *NetTestStatus `json:"netTest,omitempty"`

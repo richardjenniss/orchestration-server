@@ -167,7 +167,7 @@ func (s *Server) confirm(w http.ResponseWriter, r *http.Request, password string
 
 // readOnlyRE are the addresses that somebody in the group Read only can use.
 // What holds passwords or keys, and every console and terminal, is not in it.
-var readOnlyRE = regexp.MustCompile(`^/api/(state|session|backup-tests/[^/]+/picture|tasks(/[^/]+(/file)?)?|clients/[0-9]+/(history|backups|windows/jobs/[^/]+)|clients/-?[0-9]+/usage|drives|usb-drives|keyboards|images/[^/]+/[0-9]+/backups|template-backups/[^/]+|templates/catalog/[^/]+|nettests(/[^/]+)?|timeline|measure/history|incidents(/[^/]+)?|maintenance(/equipment/[^/]+/(entries|csv)|/pictures/[^/]+)?|network/(history|leases|map)|screens/[^/]+|sensors|server/history|storages/[^/]+/files|printer-models|reports/[^/]+|windows/(catalog|drivers|images)|services|services/ca|service-backups|zabbix/[^/]+(/[0-9]+)?|directory)$`)
+var readOnlyRE = regexp.MustCompile(`^/api/(state|session|backup-tests/[^/]+/picture|tasks(/[^/]+(/file)?)?|clients/[0-9]+/(history|backups|windows/jobs/[^/]+)|clients/-?[0-9]+/usage|drives|usb-drives|keyboards|images/[^/]+/[0-9]+/backups|template-backups/[^/]+|templates/catalog/[^/]+|nettests(/[^/]+)?|timeline|measure/history|incidents(/[^/]+)?|maintenance(/equipment/[^/]+/(entries|csv)|/pictures/[^/]+)?|network/(history|leases|map)|screens/[^/]+|sensors|server/history|storages/[^/]+/files|printer-models|reports/[^/]+|windows/(catalog|drivers|images)|services|services/ca|service-backups|zabbix/[^/]+(/[0-9]+)?|directory|desktops/checks)$`)
 
 // technicianRE are the addresses for the group Technicians, and technicianWrites those
 // that change something.

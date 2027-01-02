@@ -14,7 +14,7 @@ import (
 
 // sealedBackup is a settings backup that is encrypted with a password. Only
 // this kind contains the BitLocker keys, the TPMs of VMs and the passwords of
-// remote desktops and switches.
+// remote terminals and switches.
 type sealedBackup struct {
 	Format string `json:"format"`
 	Salt   []byte `json:"salt"`

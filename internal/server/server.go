@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/agent"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/unattend"
@@ -75,6 +76,7 @@ type Server struct {
 	zabbix      zabbixHub // see zabbixsync.go
 	auth        *sessions
 	shares      smbShares
+	terminals   terminalChecks // see terminalcheck.go
 	paper       paperManager
 	nettests    netTestStore
 	labelling   labelState
@@ -163,7 +165,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
-	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
+	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys, terminals: terminalChecks{do: agent.CheckTerminal},
 		storage: newStorageManager(cfg.StorageDir, sys), events: newEventLog(filepath.Join(cfg.DataDir, "tasks")), timeline: newTimeline(filepath.Join(cfg.DataDir, "timeline")), readings: readings{dir: filepath.Join(cfg.DataDir, "readings")}, auth: newSessions(), started: time.Now(), power: upsState{kick: make(chan struct{}, 1), reader: ups.New(upsDir(cfg))}, shares: smbShares{open: map[shareKey]shareUse{}},
 		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, lends: lends{waking: map[string]bool{}, apply: map[int]*sync.Mutex{}}, startingCT: map[string]int{}, mountISO: mountISO, waits: defaultBulkWaits,
 		pools: map[string]poolLive{}, exports: kernelExports{root: "/sys/kernel/config", load: func(modules ...string) error {
@@ -435,7 +437,8 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /agent/clamav", s.serveDefinitions)
 	mux.HandleFunc("GET /agent/firmware/{sha}", s.serveFirmware)
 	mux.HandleFunc("GET /agent/clamav/{name}", s.serveDefinitions)
-	mux.HandleFunc("GET /agent/remote-desktop", s.serveDesktopProgram)
+	mux.HandleFunc("GET /agent/remote-desktop", s.serveTerminalPack)
+	mux.HandleFunc("GET /agent/web-page", s.serveTerminalPack)
 	mux.HandleFunc("GET /agent/graphics/{pack}", s.serveGraphics)
 	mux.HandleFunc("GET /agent/start-picture", s.serveStartPicture)
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)

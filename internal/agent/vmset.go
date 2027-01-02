@@ -103,6 +103,15 @@ func (s *vmSet) running() []*vmManager {
 	return out
 }
 
+// installing tells whether a system is being installed.
+func (s *vmSet) installing() bool {
+	return slices.ContainsFunc(s.all(), func(v *vmManager) bool {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.inst != nil && v.inst.State == proto.InstallRunning
+	})
+}
+
 // off refuses what needs all VMs to be off.
 func (s *vmSet) off() error {
 	switch len(s.running()) {

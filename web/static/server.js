@@ -8,7 +8,7 @@ import { linuxPCsPage, linuxSystemPage, linuxSoftwarePage } from './linux.js';
 import { glpiPage } from './glpi.js';
 import { storagePage } from './storage.js';
 import { profilesPage } from './vms.js';
-import { desktopsPage } from './rdp.js';
+import { desktopsPage } from './terminals.js';
 import { containersPage } from './containers.js';
 import { usbPage } from './usb.js';
 import { imagesPage } from './images.js';
@@ -138,7 +138,7 @@ const admin = {
     let state = null;
     el.replaceChildren(version,
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
-        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote desktops the saved logins of the server services and the numbers of badges are left out.')], async () => {
+        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote terminals, the saved logins of the server services and the numbers of badges are left out.')], async () => {
           await downloadBackup(seal.value); seal.value = '';
         }, 'Download backup'))),
       panel('Restore', h('div', { class: 'in' }, form([field('Backup file', file, 'Replaces everything saved on this server. Your current password stays.'), field('Password', unseal, 'Only for a backup that was made with one.')], async () => {
@@ -176,9 +176,9 @@ export const serverMenu = () => [
       { id: 'linux-software', name: 'Software', ...linuxSoftwarePage },
       { id: 'containers', name: 'LXC containers', ...containersPage }] },
     { id: 'services', name: 'Server services', ...servicesPage }] },
-  { id: 'vms', name: 'VMs and remote desktops', kids: [
+  { id: 'vms', name: 'VMs and terminals', kids: [
     { id: 'profiles', name: 'VM profiles', ...profilesPage },
-    { id: 'desktops', name: 'Remote desktops', ...desktopsPage }] },
+    { id: 'desktops', name: 'Remote terminals', ...desktopsPage }] },
   { id: 'devices', name: 'Storage and devices', kids: [
     { id: 'storage', name: 'Storage', ...storagePage },
     { id: 'usb', name: 'USB and printers', ...usbPage }] },

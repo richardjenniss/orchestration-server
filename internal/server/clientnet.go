@@ -232,8 +232,8 @@ func busyNet(a *agentConn) error {
 	if st.Job.Running() {
 		return errors.New("a job runs on this client. Wait for it, or let the new address begin at the next start")
 	}
-	if st.RDP.Busy() {
-		return errors.New("somebody uses a remote desktop on this client. Let the new address begin at the next start")
+	if st.Terminal.Busy() {
+		return errors.New("somebody uses a remote terminal on this client. Let the new address begin at the next start")
 	}
 	if a.mode == proto.ModeStorage {
 		return errors.New("other computers may use the drives of this client now. Let the new address begin at the next start")

@@ -93,7 +93,7 @@ func (c *Client) showLocally(r *ClientVM) {
 	for _, x := range c.VMs {
 		x.Local = x == r
 	}
-	c.Picked = nil
+	c.Picked, c.Terminal = nil, ""
 }
 
 // startWithPC sets whether a VM starts with its client. Where only one VM runs
@@ -922,7 +922,7 @@ func (s *State) menuFor(c *Client) proto.Menu {
 		}
 	}
 	for _, d := range c.Desktops {
-		m.Entries = append(m.Entries, proto.MenuEntry{ID: choiceRDP + d.ID, Name: d.Name, Hint: "remote desktop"})
+		m.Entries = append(m.Entries, proto.MenuEntry{ID: choiceRDP + d.ID, Name: d.Name, Hint: terminalHints[cmp.Or(d.Kind, proto.TerminalRDP)]})
 	}
 	for _, x := range c.Containers {
 		m.Entries = append(m.Entries, proto.MenuEntry{ID: choiceCT + x.ID, Name: x.Name, Hint: "Linux container"})
@@ -933,6 +933,9 @@ func (s *State) menuFor(c *Client) proto.Menu {
 	m.Entries = append(m.Entries, proto.MenuEntry{ID: menuRestart, Name: "Restart this computer"}, proto.MenuEntry{ID: menuPowerOff, Name: "Turn this computer off"})
 	if r := c.usualVM(); r != nil && slices.ContainsFunc(m.Entries, func(e proto.MenuEntry) bool { return e.ID == r.choice() }) {
 		m.Default = r.choice()
+	}
+	if c.Terminal != "" {
+		m.Default = choiceRDP + c.Terminal
 	}
 	if showsDesktop(c.Orchestration) || c.ctOf(c.Orchestration) != nil {
 		m.Default = c.Orchestration
@@ -973,22 +976,36 @@ func (s *Server) menuChanged(id int) {
 	}
 }
 
+// stays says why a client can't restart or turn off now when somebody there wants that.
+func (s *Server) stays(id int) error {
+	if err := s.lending(id); err != nil {
+		return err
+	}
+	if n := len(s.hub.get(id).running()); n > 0 {
+		return errors.New("VMs run on it in the background")
+	}
+	return nil
+}
+
 // menuPicked does what somebody chose at the client.
 func (s *Server) menuPicked(id int, entry string) {
 	ctx := by(s.ctx, "Person at the client")
 	st := s.store.Get()
-	c := st.client(id)
+	c, a := st.client(id), s.hub.get(id)
 	if c == nil || !slices.ContainsFunc(st.menuFor(c).Entries, func(e proto.MenuEntry) bool { return e.ID == entry }) {
 		s.sendMenu(id, false, "That is not available any more.")
 		return
 	}
 	var err error
+	counted := a != nil && a.counted.CompareAndSwap(true, false) // the first choice since the client started
 	switch r, x := c.vmOf(entry), c.ctOf(entry); {
 	case r != nil:
 		s.store.Update(func(st *State) error {
 			if c := st.client(id); c != nil { // whoever sits there wants to see it
-				if c.Picked = nil; c.vm(r.ID) != nil && !c.vm(r.ID).Local {
+				if v := c.vm(r.ID); v != nil && (!v.Local || c.onMonitor(a) != "") {
 					c.Picked = &r.ID
+				} else {
+					c.Picked = nil
 				}
 			}
 			return nil
@@ -996,11 +1013,14 @@ func (s *Server) menuPicked(id int, entry string) {
 		if err = s.startVMByID(ctx, id, r.ID); err == nil {
 			s.sendConsole(ctx, id)
 		}
-		if a := s.hub.get(id); a != nil && a.counted.CompareAndSwap(true, false) && c.Several {
+		if counted && c.Several {
 			s.startOthers(ctx, id, r.ID)
 		}
 	case showsDesktop(entry):
 		err = s.startDesktop(ctx, id, entry)
+		if counted && !showsDesktop(c.runs(a)) { // the others go on behind it
+			s.startOthers(ctx, id, noVM)
+		}
 	case x != nil && s.runsCT(id, x.ID):
 		s.command(ctx, id, "Show container "+x.Name+" on the client's monitor", proto.CmdCTFront, proto.CTAction{ID: x.ID}, 20*time.Second)
 		s.sendMenu(id, false, x.Name+" is running.")
@@ -1008,14 +1028,14 @@ func (s *Server) menuPicked(id int, entry string) {
 		if err = s.startContainer(ctx, id, x.ID); err == nil {
 			s.sendMenu(id, false, x.Name+" is running.")
 		}
-	case (entry == menuRestart || entry == menuPowerOff) && s.lending(id) != nil:
-		s.sendMenu(id, false, "This computer has to stay on: "+s.lending(id).Error())
+	case (entry == menuRestart || entry == menuPowerOff) && s.stays(id) != nil:
+		s.sendMenu(id, false, "This computer has to stay on: "+s.stays(id).Error())
 	case entry == menuRestart:
 		err = s.command(ctx, id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
 	case entry == menuPowerOff:
 		err = s.command(ctx, id, "Turn off client, chosen at its monitor", proto.CmdPowerOff, nil, 20*time.Second)
-	case s.lending(id) != nil:
-		err = s.lending(id)
+	case s.stays(id) != nil:
+		err = s.stays(id)
 	default:
 		if err = s.bootOnce(ctx, id, entry); err == nil {
 			err = s.command(ctx, id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)

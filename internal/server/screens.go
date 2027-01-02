@@ -162,7 +162,7 @@ func (s *Server) screenRoutes(mux *http.ServeMux) {
 			if c := s.store.Get().client(id); c.setupRuns() {
 				vm = new(proto.InstallVM)
 			} else if c != nil {
-				if x := s.store.Get().console(c); !x.NoScreen && s.hub.get(id).runs(x.Monitor) != nil {
+				if x := s.store.Get().console(c, s.hub.get(id)); !x.NoScreen && s.hub.get(id).runs(x.Monitor) != nil {
 					vm = new(x.Monitor)
 				}
 			}

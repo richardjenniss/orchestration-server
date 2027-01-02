@@ -13,7 +13,7 @@ export async function downloadBackup(password) {
 function backupDialog() {
   const pw = h('input', { type: 'password', autocomplete: 'new-password' });
   const d = modal('Download a backup', form([h('p', { style: 'margin-top:0' }, 'The file holds all settings, clients and VM hardware, and passwords of shares and accounts. After a restart you can put it back under Settings, Administration.'),
-    field('Password', pw, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote desktops and the logins of the server services are left out.')], async () => { await downloadBackup(pw.value); d.close(); }, 'Download backup'));
+    field('Password', pw, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote terminals and the logins of the server services are left out.')], async () => { await downloadBackup(pw.value); d.close(); }, 'Download backup'));
 }
 
 const driveName = t => `${t.model || 'Drive'}, ${bytes(t.size)}${t.usb ? ', USB' : ''} (${t.device})`;

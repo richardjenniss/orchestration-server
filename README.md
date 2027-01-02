@@ -241,12 +241,12 @@ GLPI then has **Take picture** under **Links**, also those that this server does
 | VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. With **Set up the switch**, this server also sets the switch port of the client: switches with SNMP, MikroTik and UniFi. |
 | Several VMs | A client can have several VMs and runs one at a time, or several at once when you allow it on its Hypervisor page. Each has its own line in the boot menu, its own console and its own start box. Deploy new VM makes one from an ISO file, a root image or a VM profile. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
-| Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
-| Remote desktop | A client shows the desktop of a Windows computer on its own monitor, as a thin client, with sound, microphone, several monitors, USB drives and printers. Also through a Remote Desktop Gateway. The password is asked each time or saved. |
+| Menu at the client | Whoever sits at a client chooses the VM, a remote terminal or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
+| Remote terminals | A client shows another computer on its own monitor, as a thin client, while its VMs run in the background: RDP, VNC, SPICE, VMs on Proxmox, X11, X2Go, SSH or a web page. A dot shows whether it answers, and a button tests the sign-in. |
 | Tree of machines | The server with its services, and each client with its VMs and containers, on the left with their state. A right click starts, restarts or shuts one down. The left side and the task list are drawers that can be closed and resized. |
 | Power of the PC | A right click on a client or the server starts, restarts or shuts it down, on a touch screen a long press. VMs and containers have the same menu. Its VMs and containers are shut down properly first. |
 | Buttons on the Summary | Start, shut down, reset and stop each VM and container from the client's **Summary** page. |
-| VMs below their client | Every VM and container has its own pages, settings and agent. **Display locally** puts one VM on the PC's own monitor, **Start with the PC** starts it by itself. |
+| VMs below their client | Every VM and container has its own pages, settings and agent. **Display locally** puts one VM or a remote terminal on the PC's own monitor, **Start with the PC** starts it by itself. |
 | Windows or Linux in a VM | Each installation asks whether it goes on the PC itself or in a VM. A new VM can be set up on the way, without losing what was entered. |
 | Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
 | Linux containers | Small Linux systems (LXC) on a client, several at the same time and also beside the VM. Each starts and stops on its own, with a terminal in the browser. Templates are downloaded from linuxcontainers.org or Proxmox, uploaded, or made from a container. |
@@ -511,19 +511,33 @@ When nothing needs a VLAN on a port any more, the network map offers to take it 
 
 ## A client as a thin client
 
-1. Switch on Remote Desktop on the Windows computer, and allow the account there.
-2. Open **Server**, **Remote desktops** and press **Add remote desktop**. Enter its name or address, and choose the clients or groups.
-3. Choose it in the client's **Boot menu**, for every start or only the next one. Or turn on the menu on the client's own monitor there, so that the person can choose.
+1. Allow the connection on the other computer: Remote Desktop on Windows, Screen Sharing on a Mac, or SSH, VNC, xrdp or the package `x2goserver` on Linux.
+2. Open **Server**, **Remote terminals** and press **Add remote terminal**. Choose the type, enter its name or address, and press **Test**. It signs in once and says what is wrong.
+3. Open the client's **Overview** page, press **Change** beside **Displayed locally** and choose the remote terminal. The client's VMs keep running in the background.
 
-The client asks for the password on its monitor, or connects by itself if you saved it. It loads the program from the
-server at the first connection after each start, about 140 MB. Signing out of Windows brings the sign-in form or the menu back.
+A PC that only is a thin client can have the remote terminal as its choice in the **Boot menu** instead. Then no VM starts. Or turn on the menu on the
+client's own monitor there, so that the person can choose.
+
+| Type | For |
+|---|---|
+| RDP | Windows, and Linux with xrdp. With sound, microphone, several monitors, USB drives and printers |
+| VNC | Macs, Linux and KVM switches. Turn on SSH if the computer has it, because VNC is often not encrypted |
+| SPICE | VMs on a Proxmox server, by the number of the VM, and other servers with QEMU |
+| X11 | One program or a desktop of Linux over SSH, or the login screen of an older Unix (XDMCP, not encrypted) |
+| X2Go | A Linux desktop that goes on where you left it, also over a slow line |
+| SSH | A text terminal, for switches and servers |
+| Web page | One page on the whole screen, like a dashboard |
+
+The dot in the list is green when the service answers this server. The client asks for the password on its monitor, or connects by itself if you saved it. It loads the programs from the
+server at the first connection after each start, about 150 MB, and as much again for a web page. Signing out brings the sign-in form or the menu back. If the connection
+breaks and everything is saved, it connects again by itself. Ctrl+Alt+F12 switches to our own screen and back.
 An administrator can end the connection on the client's page.
 
 If a computer outside the client network can't be reached, set the router under **Network**. If the monitor stays black,
-turn on the simple picture in the client's **Boot menu**. Copy and paste works inside the remote desktop, but not between it and the client, which
-has no programs of its own.
+turn on the simple picture in the client's **Boot menu**. Copy and paste works inside the remote terminal, but not between it and the client, which
+has no programs of its own. Sign-in with SSH keys is not possible. X2Go and VNC play no sound.
 
-Printing needs a driver on the Windows computer. Windows has one for PostScript printers, which is used if you enter no other. Windows
+Printing over RDP needs a driver on the Windows computer. Windows has one for PostScript printers, which is used if you enter no other. Windows
 Server lists no microphone in an administrator's ordinary connection. It probably needs the role Remote Desktop Session Host for that.
 
 ## Linux containers

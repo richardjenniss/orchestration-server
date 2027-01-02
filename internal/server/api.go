@@ -305,6 +305,7 @@ type clientView struct {
 	SANTargets    []sanTarget      `json:"sanTargets"`
 
 	Desktops []DesktopRef  `json:"desktops"`
+	Terminal string        `json:"terminal"` // ID of the one that is displayed locally in place of a VM
 	Display  proto.Display `json:"display"`
 
 	StorageKey string            `json:"storageKey"`
@@ -515,7 +516,7 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, Static: c.Static, NetTrial: s.trials.view(c.ID, time.Now()),
 			IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupTest: c.BackupTest, Copy: c.Copy, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(pcOf(c.ID), c.Windows), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, NetFlow: c.NetFlow, Shares: c.shareViews(), Backups: c.Backups}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(pcOf(c.ID), c.Windows), Desktops: append([]DesktopRef{}, c.Desktops...), Terminal: strings.TrimPrefix(c.onMonitor(s.hub.get(c.ID)), choiceRDP), Display: c.Display, USB: c.USB, NetFlow: c.NetFlow, Shares: c.shareViews(), Backups: c.Backups}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, map[string]string{}, shownUses(c.Uses)
 		if shown := c.shownVM(s.hub.get(c.ID)); shown != nil {
 			cv.VM, cv.VMID, cv.HasNVRAM, cv.DiskNames = &shown.Config, shown.ID, len(*shown.vars(shown.Config.SecureBoot)) > 0, st.diskLabels(c, &shown.Config)
@@ -749,6 +750,8 @@ func (s *Server) api() http.Handler {
 	s.severalRoutes(mux)
 	s.awayRoutes(mux)
 	s.desktopRoutes(mux)
+	s.terminalCheckRoutes(mux)
+	s.localDisplayRoutes(mux)
 	s.templateRoutes(mux)
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
@@ -1096,7 +1099,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"refresh":  {"Refresh hardware", proto.CmdRefresh},
 		"cancel":   {"Cancel test, backup or restore", proto.CmdJobCancel},
 		"unlock":   {"Type BitLocker key", proto.CmdUnlock},
-		"rdp-end":  {"Disconnect remote desktop", proto.CmdRDPEnd},
+		"rdp-end":  {"Disconnect remote terminal", proto.CmdTerminalEnd},
 	}
 	var err error
 	if in.Orderly {

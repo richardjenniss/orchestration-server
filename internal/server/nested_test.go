@@ -90,7 +90,7 @@ func TestClientWithoutVMs(t *testing.T) {
 			t.Errorf("%v: %d %s", x, w.Code, w.Body)
 		}
 	}
-	if x := s.store.Get().console(s.store.Get().client(100)); !x.NoScreen {
+	if x := s.store.Get().console(s.store.Get().client(100), nil); !x.NoScreen {
 		t.Errorf("%+v", x)
 	}
 	pc.quit(s)
@@ -224,7 +224,7 @@ func TestInstallerStandsForVM(t *testing.T) {
 			return nil
 		})
 		st := s.store.Get()
-		return st.client(100), st.console(st.client(100))
+		return st.client(100), st.console(st.client(100), nil)
 	}
 	if c, x := shows(DeployInstalling); c.runsAs("v00000001") != proto.InstallVM || c.runsAs("") != "" || x.NoScreen {
 		t.Errorf("%q %+v", c.runsAs("v00000001"), x)
