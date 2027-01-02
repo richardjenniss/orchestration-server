@@ -946,7 +946,7 @@ finds the asset in GLPI and puts labels on the list of `paper.go`, where they wa
 - Each picture is a request of its own. When the connection breaks, those that were not sent stay on the page.
 - The document gets the entity of its asset, a name such as `reception-pc, front, 2027-01-02 15:42`, and the note as its comment.
 - `#picture/Computer/12` is the page for any asset that GLPI has, known to this server or not. The QR code beside the button and the links in GLPI lead there.
-- A label leads to GLPI, not to this server. So **Add the link to GLPI** puts "Take picture" under Links of every asset there (`PictureLinks`). GLPI 11 and later
+- A label leads to GLPI, not to this server. So **Add the link to GLPI** puts "Take picture" under Links of the assets there (`PictureLinks`), except racks, which have no links in GLPI. GLPI 11 and later
   write the number of the asset as `{{ ID }}`, older ones as `[ID]`.
 - To use pictures elsewhere, such as in a form: `pictureInput` takes and shows them, `sendPicture` sends one, and `readPicture` in the server returns the clean JPEG.
 - GLPI's API takes the word "all" for entity 0, which is the root alone. To see all entities, `activate` leaves the entity out.

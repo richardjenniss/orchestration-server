@@ -176,7 +176,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 camera. On a PC, scan the code in the window with a phone, or choose files. Say what each picture shows, add a note if you like, and press **Send to GLPI**. The pictures are then
 documents of the asset in GLPI, with its name and the date, and without the place where they were taken. The asset has to be in GLPI first.
 
-To get there from an asset label, press **Add the link to GLPI** on the **GLPI** page once. Every computer, network device, monitor, printer, peripheral, phone and rack in
+To get there from an asset label, press **Add the link to GLPI** on the **GLPI** page once. Every computer, network device, monitor, printer, peripheral and phone in
 GLPI then has **Take picture** under **Links**, also those that this server doesn't know. The phone has to reach this server.
 
 ## What it does
