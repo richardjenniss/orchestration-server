@@ -1,0 +1,134 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+)
+
+// Host runs containers on the server itself, for its services. It is the same
+// code as on a client, without VMs, a monitor and USB devices.
+type Host struct{ m *ctManager }
+
+// NewHost expects the bridge br0 (HostBridge) at the adapter with this address.
+// changed is called whenever Status gives another answer.
+func NewHost(mac string, changed func()) *Host {
+	first := newVMManager(ctBase, mac, "")
+	first.notify = changed
+	return &Host{&ctManager{vm: &vmSet{first: first}, host: true, bootMAC: mac, notify: changed, list: map[string]*container{}, ops: map[string]*keyLock{}}}
+}
+
+// HostBridge is where the containers are plugged in.
+const HostBridge = bootBridge
+
+// Run finds the containers that were started before, and then watches them.
+func (h *Host) Run(ctx context.Context) {
+	h.m.recover()
+	h.m.loop(ctx)
+}
+
+// Recovered tells which containers run that this program did not start. It can
+// be asked before Run.
+func (h *Host) Recovered() []string { return h.m.left() }
+
+func (h *Host) Start(ctx context.Context, in proto.StartCT) error { return h.m.start(ctx, in) }
+func (h *Host) Stop(id string, kill bool) error                   { return h.m.stop(id, kill) }
+func (h *Host) Status() []proto.CTStatus                          { return h.m.status() }
+
+// Running tells whether a container runs right now.
+func (h *Host) Running(id string) bool {
+	c := h.m.get(id)
+	return c != nil && c.pid() != 0
+}
+
+var errNotRunning = errors.New("the container is not running")
+
+// Script runs a shell script as root in the container. It goes in as input, so
+// that what is in it shows in no list of processes. line gets the output. The
+// error is what the script said after FAILED, if it did.
+func (h *Host) Script(ctx context.Context, id, script string, line func(string)) error {
+	c := h.m.get(id)
+	if c == nil || c.pid() == 0 {
+		return errNotRunning
+	}
+	cmd := c.attach(ctx, nil, "/bin/sh", "-s")
+	cmd.Stdin = strings.NewReader(script)
+	out := &lastLine{f: line}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = 5 * time.Second // a service that it started can keep the output open
+	err := cmd.Run()
+	switch {
+	case err == nil || errors.Is(err, context.Canceled) && ctx.Err() == nil:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case out.why != "":
+		return errors.New(out.why)
+	case c.pid() == 0:
+		return errors.New("the container stopped in the middle of it")
+	}
+	return errors.New("the setup in the container ended with an error: " + out.last)
+}
+
+// Ready waits until the system in the container has started.
+func (h *Host) Ready(ctx context.Context, id string) error {
+	c := h.m.get(id)
+	for i := 0; ; i++ {
+		if c == nil || c.pid() == 0 {
+			return errNotRunning
+		}
+		out, _ := c.attach(ctx, nil, "systemctl", "is-system-running").Output()
+		switch strings.TrimSpace(string(out)) {
+		case "running", "degraded":
+			return nil
+		}
+		if i >= 90 {
+			return errors.New("the system in the container did not start in time")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// Put writes a file for root in a running container. name is an absolute path.
+func (h *Host) Put(ctx context.Context, id, name string, r io.Reader) error {
+	c := h.m.get(id)
+	if c == nil || c.pid() == 0 {
+		return errNotRunning
+	}
+	cmd := c.attach(ctx, []string{"TO=" + name}, "/bin/sh", "-c", `umask 077; cat > "$TO"`)
+	cmd.Stdin = r
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if s := strings.TrimSpace(string(out)); s != "" {
+			err = errors.New(s)
+		}
+		return err
+	}
+	return nil
+}
+
+// Shell opens a terminal as root, see container.shell.
+func (h *Host) Shell(id string) (net.Conn, error) {
+	c := h.m.get(id)
+	if c == nil || c.pid() == 0 {
+		return nil, errNotRunning
+	}
+	return c.shell()
+}
+
+// CanRun says why this machine can't run containers.
+func CanRun() error {
+	if _, err := os.Stat("/usr/bin/lxc-start"); err != nil {
+		return errors.New("this server has no LXC. Update it to the current version")
+	}
+	return nil
+}

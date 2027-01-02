@@ -84,6 +84,9 @@ func mountName(key string) string { return fmt.Sprintf("%x", sha256.Sum256([]byt
 
 // mount returns where a share or file system is mounted, and mounts it first if needed.
 func (v *vmManager) mount(ctx context.Context, s *proto.DiskSource, write bool) (string, error) {
+	if s.Local != "" {
+		return s.Local, nil
+	}
 	dir := filepath.Join(v.mountDir(), mountName(mountKey(s)))
 	mode := "ro"
 	if write {
@@ -223,7 +226,7 @@ func (v *vmManager) openDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskS
 		defer root.Close()
 		p := filepath.Join(dir, s.File)
 		fi, err := root.Stat(s.File)
-		if errors.Is(err, os.ErrNotExist) && s.Create > 0 && !ro && s.Device != "" {
+		if errors.Is(err, os.ErrNotExist) && s.Create > 0 && !ro && (s.Device != "" || s.Local != "") {
 			if err = makeDiskFile(ctx, p, s.Format, s.Create); err != nil {
 				return nil, err
 			}
