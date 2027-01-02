@@ -72,10 +72,7 @@ func TestDesktops(t *testing.T) {
 		t.Error("the password goes to another address", c)
 	}
 
-	// Only who may use it can start it. A command for many clients allows it.
-	if c := call("POST", "/api/clients/101/boot", map[string]any{"choice": choice}, nil); c != 400 {
-		t.Error(c)
-	}
+	// Choosing it allows it, also in a command for many clients.
 	if c := call("POST", "/api/clients/100/boot", map[string]any{"choice": choice}, nil); c != 200 || client(100).Orchestration != choice {
 		t.Error(c)
 	}
@@ -230,5 +227,36 @@ func TestDesktopProgram(t *testing.T) {
 		if c := do(t, s.webHandler(), "GET", "/agent/graphics/"+p, "", "Authorization", "Bearer "+key).Code; c != want {
 			t.Error(p, c)
 		}
+	}
+}
+
+// The boot menu lists all connections. Choosing one allows it for the client.
+func TestChooseAnyDesktop(t *testing.T) {
+	s, _ := testServer(t)
+	call := caller(t, s)
+	s.store.Update(func(st *State) error {
+		reg(t, st, hello(uuidA, proto.ModeHypervisor, macA), "")
+		st.Desktops = []*Desktop{{RDP: proto.RDP{ID: "r00000001", Name: "Office", Host: "pc7", User: "a", Password: "b"}}, {RDP: proto.RDP{ID: "r00000002", Name: "Lab", Host: "pc8"}}}
+		return nil
+	})
+	if c := call("POST", "/api/clients/100/boot", map[string]any{"choice": "rdp:r00000009"}, nil); c == 200 {
+		t.Error("a connection that does not exist was accepted")
+	}
+	if c := call("POST", "/api/clients/100/boot", map[string]any{"choice": "rdp:r00000001"}, nil); c != 200 {
+		t.Fatal(c)
+	}
+	if c := call("POST", "/api/clients/100/boot", map[string]any{"choice": "rdp:r00000002", "once": true}, nil); c != 200 {
+		t.Fatal(c)
+	}
+	st := s.store.Get()
+	c := st.client(100)
+	if c.Orchestration != "rdp:r00000001" || c.Next == nil || c.Next.Choice != "rdp:r00000002" || len(c.Desktops) != 2 || !c.Desktops[0].Saved || c.Desktops[1].Saved {
+		t.Errorf("%+v %+v", c.Desktops, c.Next)
+	}
+	if d := st.Desktops[0]; len(d.Clients) != 1 || d.Clients[0] != 100 {
+		t.Errorf("%+v", d.Targets)
+	}
+	if call("POST", "/api/clients/100/action", map[string]any{"action": "rdp-retry"}, nil) == 200 {
+		t.Error("a client that is off can't connect")
 	}
 }

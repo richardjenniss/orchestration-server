@@ -40,6 +40,9 @@ system is copied, the boot file leads to the installation and the choice can't b
 the server makes that drive the choice by itself (`installReport`, `linuxDone`), so that the installation goes on after each
 restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` follow this from the request to the end.
 
+The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
+allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
+
 ## iSCSI storage
 
 The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the
@@ -928,6 +931,15 @@ what an entry can have.
 - The browser remembers which sections are open (`localStorage`).
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
+
+## The top bar and its lamps
+
+`web/static/topbar.js` draws the top bar as a drawer that slides away; the browser remembers it. While it is hidden, the handle
+shows the worst yellow or red lamp. `internal/server/lamps.go` works out the lamps for the internet, DNS, saving the settings and
+the storage. A check returns a `finding`, and `lampMemory` turns it into a color from what happened before: yellow for a fault
+that is new or was not long ago, red for one that lasts, or for something that has not worked once since the server started.
+Settings that can't be saved and a missing or failing drive are red at once, a network share only when the fault lasts. To add
+a lamp, call `set` in `lamps()` and add an icon to `kinds`.
 
 ## The task list
 
