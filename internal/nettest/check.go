@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -239,7 +240,11 @@ func Path(ctx context.Context, t *proto.StartNetTest, report func(step string, p
 	}
 	e.step = "Following the way"
 	tell(e, 50)
-	out, err := program(ctx, "mtr", "--json", "-c", "10", "-i", "0.5", "-b", ip)
+	every := "0.5"
+	if os.Geteuid() != 0 {
+		every = "1" // mtr lets only root ask more often
+	}
+	out, err := program(ctx, "mtr", "--json", "-c", "10", "-i", every, "-b", ip)
 	if err != nil {
 		if out != "" {
 			err = errors.New(strings.TrimSpace(out))
