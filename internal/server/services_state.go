@@ -19,7 +19,7 @@ import (
 )
 
 // Services of this server: programs that it deploys into Linux containers on
-// its own machine, such as the LDAP server and GLPI. A service is described
+// its own machine, such as the LDAP server, GLPI and MediaWiki. A service is described
 // here. services_run.go starts and stops its container, services_deploy.go puts
 // the program into it, services_backup.go copies it.
 
@@ -27,6 +27,7 @@ import (
 const (
 	svcLDAP  = "ldap"
 	svcGLPI  = "glpi"
+	svcWiki  = "wiki"
 	svcWazuh = "wazuh"
 )
 
@@ -42,14 +43,16 @@ type serviceKind struct {
 	HTTPS    bool // has a web page
 	LDAP     bool // uses the LDAP server for its own users
 	System   serviceSystem
-	// What the groups of the LDAP server can be in it, and what they are at first.
+	// Profiles are what a group of the LDAP server can be given in the program,
+	// and Rights is where a new one starts.
 	Profiles []string
 	Rights   []groupRight
 }
 
 var serviceKinds = map[string]serviceKind{
 	svcLDAP: {Name: "LDAP server", Host: "ldap", Ports: "636", Keep: "slapd ldap-utils", Cores: 1, MemoryMB: 1024, DiskGB: 10, System: debian},
-	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: glpiProfiles, Rights: defaultRights},
+	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: glpiProfiles, Rights: glpiRights},
+	svcWiki: {Name: "MediaWiki", Host: "wiki", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: wikiProfiles, Rights: wikiRights},
 	// For up to 25 agents, as its guide says. It supports no Debian.
 	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
@@ -100,6 +103,7 @@ type Service struct {
 
 	LDAP  *ldapService  `json:"ldap,omitempty"`
 	GLPI  *glpiService  `json:"glpi,omitempty"`
+	Wiki  *wikiService  `json:"wiki,omitempty"`
 	Wazuh *wazuhService `json:"wazuh,omitempty"`
 
 	// For the deployment, until it is over.
@@ -125,29 +129,44 @@ type glpiService struct {
 	Rights   []groupRight `json:"rights"`
 }
 
+type wikiService struct {
+	Title  string       `json:"title"`
+	Open   bool         `json:"open"` // everybody in the network reads, without an account
+	Rights []groupRight `json:"rights"`
+	Copied time.Time    `json:"copied,omitzero"` // the readable copy that is in the container
+}
+
 // groupRight gives the members of an LDAP group a profile in the program.
 type groupRight struct {
 	Group   string `json:"group"`
 	Profile string `json:"profile"`
 }
 
-// defaultRights are in the order of their weight: the last one that fits
+// glpiRights are in the order of their weight: the last one that fits
 // somebody is what that person starts with.
-var defaultRights = []groupRight{{svc.Users, "Self-Service"}, {svc.ReadOnly, "Read-Only"}, {"technicians", "Technician"}, {svc.Administrators, "Super-Admin"}}
+var glpiRights = []groupRight{{svc.Users, "Self-Service"}, {svc.ReadOnly, "Read-Only"}, {"technicians", "Technician"}, {svc.Administrators, "Super-Admin"}}
 
 var glpiProfiles = []string{"Self-Service", "Observer", "Hotliner", "Technician", "Supervisor", "Read-Only", "Admin", "Super-Admin"}
+
+// In the wiki somebody in several groups gets the most of them.
+var (
+	wikiRights   = []groupRight{{svc.ReadOnly, "Reader"}, {svc.Users, "Editor"}, {"technicians", "Editor"}, {svc.Administrators, "Administrator"}}
+	wikiProfiles = []string{"Reader", "Editor", "Administrator"}
+)
 
 const apiUser = "orchestration-server"
 
 func (v *Service) kind() serviceKind { return serviceKinds[v.Kind] }
 func (v *Service) name() string      { return v.kind().Name }
 
-// rights says who may do what in the program. It is nil when that has none.
+// rights is where a service keeps what each LDAP group may do in it, or nil.
 func (v *Service) rights() *[]groupRight {
 	switch {
-	case v.GLPI != nil:
+	case v.Kind == svcGLPI && v.GLPI != nil:
 		return &v.GLPI.Rights
-	case v.Wazuh != nil:
+	case v.Kind == svcWiki && v.Wiki != nil:
+		return &v.Wiki.Rights
+	case v.Kind == svcWazuh && v.Wazuh != nil:
 		return &v.Wazuh.Rights
 	}
 	return nil
@@ -174,12 +193,17 @@ func (s *State) serviceOf(kind string) *Service {
 // fqdn is the name that people type, and that is in its certificate.
 func (s *State) fqdn(v *Service) string { return v.Host + "." + s.Settings.Domain }
 
-// ldap is the LDAP server when it is ready for others.
-func (s *State) ldap() *Service {
-	if v := s.serviceOf(svcLDAP); v != nil && v.State == svcReady {
+// ready is a service that others can count on.
+func (s *State) ready(kind string) *Service {
+	if v := s.serviceOf(kind); v != nil && v.State == svcReady {
 		return v
 	}
 	return nil
+}
+
+// ldap is the LDAP server when it is ready for others.
+func (s *State) ldap() *Service {
+	return s.ready(svcLDAP)
 }
 
 // ---- secrets ----
@@ -397,7 +421,7 @@ func (v *Service) checkSize() error {
 	return nil
 }
 
-func (k serviceKind) checkRights(l []groupRight) error {
+func checkRights(kind string, l []groupRight) error {
 	if len(l) > 100 {
 		return errors.New("there are too many groups")
 	}
@@ -405,9 +429,17 @@ func (k serviceKind) checkRights(l []groupRight) error {
 		if !svc.GroupName(r.Group) || slices.ContainsFunc(l[:i], func(x groupRight) bool { return x.Group == r.Group }) {
 			return errors.New("the list of groups has one twice, or a name that is not valid")
 		}
-		if !slices.Contains(k.Profiles, r.Profile) {
+		if k := serviceKinds[kind]; !slices.Contains(k.Profiles, r.Profile) {
 			return fmt.Errorf("%s has no profile %q", k.Name, r.Profile)
 		}
+	}
+	return nil
+}
+
+func (w *wikiService) check() error {
+	w.Title = strings.TrimSpace(w.Title)
+	if w.Title == "" || len(w.Title) > 60 || strings.ContainsFunc(w.Title, func(r rune) bool { return r < 32 || strings.ContainsRune("<>[]{}|#", r) }) {
+		return errors.New("the title of the wiki can have up to 60 characters, and none of < > [ ] { } | #")
 	}
 	return nil
 }
@@ -424,10 +456,7 @@ func (s *State) checkServices() error {
 		if _, err := parseV4("the address of a service", v.Address); err != nil {
 			return err
 		}
-		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.Kind == svcGLPI && v.GLPI == nil || v.Kind == svcWazuh && (v.Wazuh == nil || v.Wazuh.check() != nil) {
-			return bad
-		}
-		if r := v.rights(); r != nil && v.kind().checkRights(*r) != nil {
+		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.kind().LDAP && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil {
 			return bad
 		}
 		seen[v.ID], seen[v.Kind] = true, true

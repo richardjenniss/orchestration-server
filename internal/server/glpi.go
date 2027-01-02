@@ -23,14 +23,16 @@ type GLPISettings struct {
 	EntityName string `json:"entityName"`        // for people
 	Service    string `json:"service,omitempty"` // of this server, which filled this in
 	URL        string `json:"url"`               // where GLPI answered the last test
+	LinkDNS    bool   `json:"linkDns,omitempty"` // our DNS server answers for the name in Link
 }
 
 // NetDevice is a network device that is scanned over SNMP.
 type NetDevice struct {
 	ID string `json:"id"`
 	netscan.Access
-	Name   string    `json:"name"`            // as the last scan found it
-	Model  string    `json:"model"`           // as the last scan found it
+	Name   string    `json:"name"`  // as the last scan found it
+	Model  string    `json:"model"` // as the last scan found it
+	Serial string    `json:"serial,omitempty"`
 	As     string    `json:"as,omitempty"`    // the model to look up instead of the reported one
 	Kind   string    `json:"kind,omitempty"`  // GLPI's type of network equipment
 	ScanAt time.Time `json:"scanAt,omitzero"` // the last scan that worked
@@ -170,17 +172,19 @@ func (g *GLPISettings) validate() error {
 			return err
 		}
 	}
-	return nil
+	return g.checkLink()
 }
 
 // keep takes over the secrets that were left empty, but only for the same
 // account on the same server.
 func (g *GLPISettings) keep(old *GLPISettings) {
 	if old == nil || strings.TrimSpace(g.Address) != old.Address {
-		g.Service, g.Link = "", ""
+		g.Service = ""
 		return
 	}
-	g.Service, g.Link = old.Service, old.Link
+	if g.Service = old.Service; g.Service != "" {
+		g.Link, g.LinkDNS = old.Link, false
+	}
 	if g.Password == "" && strings.TrimSpace(g.User) == old.User {
 		g.Password = old.Password
 	}
@@ -409,6 +413,7 @@ func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, k machineKey
 		Key     string `json:"key"`     // the product key to record
 		Old     int    `json:"old"`     // the entry to update, 0 to add one
 		Prune   bool   `json:"prune"`
+		Label   bool   `json:"label"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -438,6 +443,7 @@ func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, k machineKey
 	} else if c := s.store.Get().client(k.client); c != nil {
 		m.Guests = s.guestsOf(c)
 	}
+	user := originOf(r.Context()).user
 	task := s.transfer(k, "", "Send "+m.Name+" to GLPI", func(ctx context.Context, c *glpi.Client, rep *glpi.Report) (string, error) {
 		now, err := c.FindComputer(ctx, &m.Hardware)
 		if err == nil {
@@ -446,7 +452,11 @@ func (s *Server) sendRecord(w http.ResponseWriter, r *http.Request, k machineKey
 		if err != nil {
 			return "", err
 		}
-		return c.SendComputer(ctx, m, in.Old, in.Prune, rep)
+		link, err := c.SendComputer(ctx, m, in.Old, in.Prune, rep)
+		if err == nil && in.Label && cr.guest == nil {
+			s.labelAfter(user, m.Name, link, rep)
+		}
+		return link, err
 	})
 	s.glpi.mu.Lock()
 	if s.glpi.records[k] == cr {
@@ -559,7 +569,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.save(w, func(st *State) error {
 		if x := st.netDevice(d.ID); x != nil {
-			x.Name, x.Model, x.ScanAt = dev.Name, strings.TrimSpace(dev.Manufacturer+" "+dev.Model), time.Now()
+			x.Name, x.Model, x.Serial, x.ScanAt = dev.Name, strings.TrimSpace(dev.Manufacturer+" "+dev.Model), dev.Serial, time.Now()
 		}
 		return nil
 	}) {
@@ -617,9 +627,10 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSendDevice(w http.ResponseWriter, r *http.Request) {
 	d := s.pathDevice(w, r)
 	var in struct {
-		Scan string `json:"scan"`
-		Kind string `json:"kind"`
-		Old  int    `json:"old"`
+		Scan  string `json:"scan"`
+		Kind  string `json:"kind"`
+		Old   int    `json:"old"`
+		Label bool   `json:"label"`
 	}
 	if d == nil || !readJSON(w, r, &in) {
 		return
@@ -641,6 +652,7 @@ func (s *Server) handleSendDevice(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
+	user := originOf(r.Context()).user
 	task := s.transfer(machineKey{}, d.ID, "Send "+cmp.Or(x.dev.Name, d.Address)+" to GLPI", func(ctx context.Context, c *glpi.Client, rep *glpi.Report) (string, error) {
 		now, err := c.FindDevice(ctx, x.dev)
 		if err == nil {
@@ -657,6 +669,9 @@ func (s *Server) handleSendDevice(w http.ResponseWriter, r *http.Request) {
 				}
 				return nil
 			})
+		}
+		if err == nil && in.Label {
+			s.labelAfter(user, cmp.Or(x.dev.Name, d.Address), link, rep)
 		}
 		return link, err
 	})
@@ -717,7 +732,8 @@ func (s *Server) glpiRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusBadGateway, err)
 		default:
 			defer c.Close()
-			writeJSON(w, map[string]any{"url": c.URL(), "entities": c.Entities()})
+			unknown, other := in.checkName(ctx, c.URL(), c.AppURL(ctx))
+			writeJSON(w, map[string]any{"url": c.URL(), "entities": c.Entities(), "shown": c.URL(), "unknown": unknown, "other": other})
 		}
 	})
 	mux.HandleFunc("POST /api/clients/{id}/record", s.handleRecord)

@@ -1,0 +1,13 @@
+{
+	"orchestration-desc": "People of the LDAP server sign in to this wiki, and their groups decide what they may do",
+	"orchestration-down": "The LDAP server does not answer, so only the local administrator can sign in at the moment. Try again in a few minutes.",
+	"orchestration-norights": "The password is right, but your account is in no group that may use this wiki. Ask your administrator.",
+	"orchestration-badname": "This user name can't be used in the wiki. Ask your administrator for another one.",
+	"orchestration-elsewhere": "This password is kept outside of the wiki. An administrator changes it on the orchestration server.",
+	"group-reader": "Readers",
+	"group-reader-member": "{{GENDER:$1|reader}}",
+	"grouppage-reader": "Help:Writing in this wiki",
+	"group-editor": "Editors",
+	"group-editor-member": "{{GENDER:$1|editor}}",
+	"grouppage-editor": "Help:Writing in this wiki"
+}

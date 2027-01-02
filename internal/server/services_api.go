@@ -46,6 +46,7 @@ type serviceView struct {
 	Updated  time.Time    `json:"updated,omitzero"`
 	Base     string       `json:"base,omitempty"`
 	Rights   []groupRight `json:"rights,omitempty"`
+	Wiki     *wikiService `json:"wiki,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -87,7 +88,9 @@ func (s *Server) servicesView() servicesView {
 	}
 	for k, x := range serviceKinds {
 		out.Hosts[k], out.Sizes[k] = x.Host, map[string]int{"cores": x.Cores, "memoryMb": x.MemoryMB, "diskGb": x.DiskGB}
-		out.Profiles[k], out.Rights[k] = x.Profiles, x.Rights
+		if x.LDAP {
+			out.Profiles[k], out.Rights[k] = x.Profiles, x.Rights
+		}
 	}
 	var status []proto.CTStatus
 	if h, err := s.svc.containers(); err == nil {
@@ -108,6 +111,7 @@ func (s *Server) servicesView() servicesView {
 		if v.Wazuh != nil {
 			x.Agents = st.wazuhView(v)
 		}
+		x.Wiki = v.Wiki
 		for _, c := range status {
 			if c.ID == v.ID {
 				x.Status = &c
@@ -139,6 +143,8 @@ func newService(kind string) *Service {
 	case svcWazuh:
 		v.App.User = wazuhAdmin
 		v.Wazuh = &wazuhService{Rights: slices.Clone(k.Rights), Services: true}
+	case svcWiki:
+		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	}
 	return v
 }
@@ -229,6 +235,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Archive                      *fileRef
 			Rights                       []groupRight
 			Services                     *bool // Wazuh: the other services get its agent
+			Wiki                         *wikiService
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -244,11 +251,15 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if in.Password != "" {
 			err = checkAppPassword(in.Kind, in.Password)
 		}
-		if r := v.rights(); err == nil && len(in.Rights) > 0 && r != nil {
-			*r, err = in.Rights, v.kind().checkRights(in.Rights)
+		if err == nil && len(in.Rights) > 0 && v.rights() != nil {
+			*v.rights(), err = in.Rights, checkRights(v.Kind, in.Rights)
 		}
 		if in.Services != nil && v.Wazuh != nil {
 			v.Wazuh.Services = *in.Services
+		}
+		if err == nil && in.Wiki != nil && v.Wiki != nil {
+			v.Wiki.Title, v.Wiki.Open = in.Wiki.Title, in.Wiki.Open
+			err = v.Wiki.check()
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -308,6 +319,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Cores, MemoryMB int
 			Rights          []groupRight
 			Services        *bool
+			Wiki            *wikiService
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -327,7 +339,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				return errors.New("wait until the deployment is over")
 			}
 			in.Host = strings.ToLower(strings.TrimSpace(in.Host))
-			if err := errors.Join(st.checkHost(v, in.Host), v.kind().checkRights(in.Rights)); err != nil {
+			if err := errors.Join(st.checkHost(v, in.Host), checkRights(v.Kind, in.Rights)); err != nil {
 				return err
 			}
 			a, err := st.serviceAddress(v, in.Address)
@@ -343,6 +355,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			}
 			if in.Services != nil && v.Wazuh != nil {
 				v.Wazuh.Services = *in.Services
+			}
+			if v.Wiki != nil && in.Wiki != nil {
+				v.Wiki.Title, v.Wiki.Open = in.Wiki.Title, in.Wiki.Open
+				if err := v.Wiki.check(); err != nil {
+					return err
+				}
 			}
 			if err := v.checkSize(); err != nil {
 				return err
@@ -437,6 +455,8 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				_, err := s.backupService(ctx, v.ID, in.Storage, nil)
 				return err
 			})
+		case "copy":
+			task, err = s.copyWiki(r.Context(), v)
 		default:
 			http.NotFound(w, r)
 			return
@@ -545,6 +565,11 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "application/x-x509-ca-cert")
 		w.Header().Set("Content-Disposition", `attachment; filename="orchestration-services-ca.crt"`)
 		w.Write([]byte(c.Cert))
+	})
+	mux.HandleFunc("GET /api/services/{id}/copy", func(w http.ResponseWriter, r *http.Request) {
+		if v := find(w, r); v != nil {
+			s.sendWikiCopy(w, r, v)
+		}
 	})
 	mux.HandleFunc("GET /api/services/{id}/terminal", func(w http.ResponseWriter, r *http.Request) {
 		v := find(w, r)

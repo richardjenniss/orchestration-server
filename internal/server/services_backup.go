@@ -46,6 +46,7 @@ type serviceCopy struct {
 	App      string       `json:"app"` // user of the program's local login
 	Base     string       `json:"base,omitempty"`
 	Rights   []groupRight `json:"rights,omitempty"`
+	Wiki     *wikiService `json:"wiki,omitempty"`
 	Template Template     `json:"template"`
 	Debian   string       `json:"debian"` // file with the copy of the template
 	Made     time.Time    `json:"made"`
@@ -73,6 +74,8 @@ func (c *serviceCopy) check() error {
 	switch c.Kind {
 	case svcGLPI:
 		v.GLPI = &glpiService{Rights: c.Rights}
+	case svcWiki:
+		v.Wiki = c.Wiki
 	case svcWazuh:
 		v.Wazuh = &wazuhService{Rights: c.Rights}
 	}
@@ -221,6 +224,11 @@ func (s *Server) backupService(ctx context.Context, id, storage string, x *Sched
 	if r := v.rights(); r != nil {
 		c.Rights = *r
 	}
+	if v.Wiki != nil {
+		w := *v.Wiki
+		w.Copied = time.Time{}
+		c.Wiki = &w
+	}
 	if x != nil {
 		c.Schedule = x.ID
 	}
@@ -320,6 +328,9 @@ func (s *Server) restoreService(from context.Context, in serviceRestore) (id, ta
 		if v.LDAP != nil {
 			v.LDAP.Base = c.Base
 		}
+		if v.Wiki != nil && c.Wiki != nil {
+			v.Wiki = c.Wiki
+		}
 		if r := v.rights(); r != nil && len(c.Rights) > 0 {
 			*r = c.Rights
 		}
@@ -406,6 +417,9 @@ func (s *Server) restoreSteps(ctx context.Context, id string, in serviceRestore,
 		v.Applied, v.Template, v.DiskGB, v.Version, v.On = nil, c.Template.ID, max(v.DiskGB, c.DiskGB), c.Version, true
 		if v.LDAP != nil {
 			v.LDAP.Base = c.Base
+		}
+		if v.Wiki != nil {
+			v.Wiki.Copied = time.Time{}
 		}
 		return nil
 	}); err != nil {

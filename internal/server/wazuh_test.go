@@ -188,3 +188,19 @@ func TestWazuhInInstallation(t *testing.T) {
 		t.Error("the reason is lost")
 	}
 }
+
+// The start page of the wiki links to Wazuh as long as there is one.
+func TestWikiKnowsWazuh(t *testing.T) {
+	s, _, id := wazuhServer(t)
+	has := func() bool {
+		b, _ := json.Marshal(s.store.Get().wikiLinks(nil))
+		return strings.Contains(string(b), `"https://wazuh.`)
+	}
+	if !has() {
+		t.Error("the start page does not link to Wazuh")
+	}
+	s.store.Update(func(st *State) error { st.service(id).State = svcDeploying; return nil })
+	if has() {
+		t.Error("the start page links to a Wazuh that is not finished")
+	}
+}

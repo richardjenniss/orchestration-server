@@ -2,6 +2,7 @@
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { runningVMs, runningVM } from './client.js';
 import { ctRunning } from './containers.js';
+import { labelButton, labelTick, printLabels } from './labels.js';
 
 const KEEP = '(unchanged)'; // stands for a saved application token
 const secret = (saved, attrs = {}) => h('input', { type: 'password', autocomplete: 'new-password', placeholder: saved ? 'Unchanged' : '', ...attrs });
@@ -20,16 +21,19 @@ function suggest(value, options, attrs) {
 // ---- settings ----
 
 function editSettings(g, refresh) {
-  g = g || { address: '', user: '', entity: -1, entityName: '', url: '', caCert: '', fingerprint: '', allowHttp: false };
+  g = g || { address: '', user: '', entity: -1, entityName: '', url: '', link: '', linkDns: false, caCert: '', fingerprint: '', allowHttp: false };
   let { fingerprint, allowHttp, url } = g, entities = null;
   const address = text(g.address, { placeholder: 'https://glpi.example.com', required: true }), user = text(g.user, { required: true }), pass = secret(g.hasPassword);
   const token = h('input', { type: 'password', autocomplete: 'off', value: g.hasAppToken ? KEEP : '' });
   const ca = h('textarea', { class: 'mono', rows: 4, spellcheck: 'false', placeholder: '-----BEGIN CERTIFICATE-----' }, g.caCert);
   const entity = select(String(g.entity), [['-1', 'The first one of the account'], ...(g.entity >= 0 ? [[String(g.entity), g.entityName || 'Number ' + g.entity]] : [])]);
+  const name = text(g.link, { placeholder: 'https://glpi.example.com' }), dns = check('Add this name to the DNS server of this server', !!g.linkDns);
+  const ownName = g.service ? null : [field('Name for people', name, 'The address with GLPI\'s name. Links, and the QR codes on asset labels, use it. Leave it empty if the address above has the name already.'),
+    field('', dns, 'For a name that no other DNS server knows. Everybody on the client network then finds GLPI by it. The address above has to be GLPI\'s IP address.')];
   const out = h('div', { role: 'status' });
-  const body = () => ({ address: address.value.trim(), user: user.value.trim(), password: pass.value, appToken: token.value, caCert: ca.value, fingerprint, allowHttp, url,
+  const body = () => ({ address: address.value.trim(), user: user.value.trim(), password: pass.value, appToken: token.value, caCert: ca.value, fingerprint, allowHttp, url, link: name.value.trim(), linkDns: dns.input.checked,
     entity: Number(entity.value), entityName: entity.value === '-1' ? '' : entity.selectedOptions[0].textContent });
-  const say = (cls, ...kids) => out.replaceChildren(h('div', { class: 'note ' + cls }, h('span', {}, kids[0]), kids.slice(1)));
+  const say = (cls, ...kids) => { out.replaceChildren(h('div', { class: 'note ' + cls }, h('span', {}, kids[0]), kids.slice(1))); out.scrollIntoView({ block: 'nearest' }); };
   const test = async () => {
     say('', 'Connecting to GLPI...');
     try {
@@ -45,7 +49,8 @@ function editSettings(g, refresh) {
         entity.replaceChildren(h('option', { value: '-1' }, 'The first one of the account'), ...entities.map(e => h('option', { value: e.id }, e.name)));
         entity.value = was;
         if (entity.selectedIndex < 0) entity.value = '-1';
-        say('', `Connected. The GLPI account can use ${plural(entities.length, 'entity', 'entities')}.`);
+        const notes = [r.unknown && `The name ${r.unknown} is not known to the DNS server. Tick the box to add it.`, r.other && `GLPI itself uses the address ${r.other}. In GLPI, under Setup > General, set "URL of the application" to ${r.shown}, so that the QR codes and emails of GLPI have the same one.`].filter(Boolean);
+        say(notes.length ? 'warn' : '', [h('div', {}, `Connected. The GLPI account can use ${plural(entities.length, 'entity', 'entities')}.`), notes.map(n => h('div', {}, n))]);
         return true;
       }
     } catch (e) { say('bad', sentence(e.message)); }
@@ -53,7 +58,7 @@ function editSettings(g, refresh) {
   };
   address.addEventListener('input', () => { fingerprint = ''; allowHttp = false; url = ''; });
   const f = form([
-    field('Address', address, 'The address you open in the browser to use GLPI.'), field('User', user, 'A GLPI account that may add computers, network devices and their parts.'), field('Password', pass),
+    field('Address', address, 'The address you open in the browser to use GLPI.'), field('User', user, 'A GLPI account that may add computers, network devices and their parts.'), field('Password', pass), ownName,
     field('Application token', token, 'Only needed when the API client in GLPI has one. Leave it empty otherwise.'),
     field('CA certificate', ca, 'Optional. For a GLPI server whose certificate comes from your own certificate authority, in PEM format.'),
     field('Entity', entity, 'Where new entries go. Test the connection to see the list.'),
@@ -68,14 +73,14 @@ function settingsPanel(g, latest, refresh) {
   if (!g) {
     return panel('GLPI server', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'This server can add your machines, network devices and patch panels to GLPI. Nothing is sent by itself, only when you press Send.')), button('Set up GLPI', () => editSettings(null, refresh), 'primary'));
   }
-  return panel('GLPI server', h('div', { class: 'in' }, list([['Address', g.url ? link(g.url, g.address) : g.address], ['User', g.user], ['Entity', g.entity < 0 ? 'The first one of the account' : g.entityName || g.entity],
+  return panel('GLPI server', h('div', { class: 'in' }, list([['Address', g.url ? link(g.url, g.address) : g.address], g.link && ['Name', [link(g.link, g.link), g.linkDns ? ' (in our DNS server)' : '']], ['User', g.user], ['Entity', g.entity < 0 ? 'The first one of the account' : g.entityName || g.entity],
     ['Encryption', g.allowHttp ? 'None, the password can be read on the network' : g.fingerprint ? 'Yes, with one accepted certificate' : g.caCert ? 'Yes, checked with your CA certificate' : 'Yes']])),
   button('Test connection', async e => {
     const b = e.currentTarget;
     b.disabled = true;
     try {
       const { hasPassword, hasAppToken, ...s } = latest(), r = await api('POST', '/glpi/test', { ...s, appToken: hasAppToken ? KEEP : '' });
-      if (r.problem) toast(r.text, true); else toast('GLPI answers and accepts the account');
+      if (r.problem) toast(r.text, true); else if (r.unknown) toast(`GLPI answers, but the name ${r.unknown} is not known to the DNS server`, true); else toast('GLPI answers and accepts the account');
     } catch (x) { toast(x.message, true); }
     b.disabled = false;
   }, '', { 'data-k': 'glpi-test' }), button('Change', () => editSettings(latest(), refresh)), button('Remove', async () => {
@@ -112,7 +117,7 @@ function recordView(r, w, c) {
 
 // clientCard reads one machine and shows what would be sent. c.api is where it
 // is found, for a client by its number.
-function clientCard(c, changed) {
+function clientCard(c, changed, state, wantLabel) {
   const body = h('div'), el = panel(titleOf(c), h('div', { class: 'in' }, body));
   const card = { el, state: 'reading', send: null };
   const set = state => { card.state = state; changed(); };
@@ -127,6 +132,7 @@ function clientCard(c, changed) {
     const what = select(match ? 'update' : 'add', match ? [['update', 'Update this computer in GLPI'], ['skip', 'Skip it']] : [['add', 'Add it to GLPI'], ['skip', 'Skip it']]);
     const win = select('0', [...r.windows.map((w, i) => [i, w.volume ? `${winName(w)} on ${w.volume}` : winName(w)]), ['-1', 'None, send the hardware only']]);
     const name = text(''), key = h('select'), prune = check('Also remove parts, volumes and software from GLPI that the computer no longer has', false);
+    const tick = c.guest ? null : labelTick(state, !match, wantLabel);
     const keyRow = field('Product key', key), pick = () => r.windows[Number(win.value)];
     const winRow = field(r.windows.some(w => w.linux) ? 'Linux' : 'Windows', win), nameRow = field('Name', name), pruneRow = field('Old entries', prune);
     const fill = () => {
@@ -138,7 +144,7 @@ function clientCard(c, changed) {
     };
     const sync = () => {
       const on = what.value !== 'skip';
-      for (const x of [nameRow, info]) show(x, on);
+      for (const x of [nameRow, info, tick].filter(Boolean)) show(x, on);
       show(winRow, on && r.windows.length); show(keyRow, on && pick()?.keys.length); show(pruneRow, what.value === 'update');
       set(on ? 'ready' : 'skipped');
     };
@@ -152,10 +158,10 @@ function clientCard(c, changed) {
       locked.length ? h('div', { class: 'note warn' }, h('span', {}, `${locked.map(v => v.path).join(' and ')} ${locked.length > 1 ? 'are' : 'is'} locked with BitLocker, so Windows was not read from there. The recovery key only unlocks the drive for reading. It is not saved and not sent to GLPI. ${c.guest ? '' : 'To use it every time, save it on the client\'s Hardware page.'}`,
         locked.some(v => v.keyIds?.length) ? h('div', {}, 'Key ID: ', h('span', { class: 'mono' }, locked.flatMap(v => v.keyIds || []).join(', ').toUpperCase())) : null,
         h('div', { class: 'line', style: 'margin:8px 0 0' }, bl, button('Unlock and read again', () => { if (bl.value.trim()) read(bl.value.trim()); })))) : null,
-      field('What to do', what), nameRow, winRow, keyRow, pruneRow, info));
+      field('What to do', what), nameRow, winRow, keyRow, pruneRow, tick, info));
     bl.setAttribute('aria-label', 'BitLocker recovery key');
     fill();
-    card.send = () => api('POST', apiOf(c, 'glpi'), { record: id, name: name.value, windows: Number(win.value), key: pick() ? key.value : '', old: match?.id || 0, prune: !!match && prune.input.checked });
+    card.send = () => api('POST', apiOf(c, 'glpi'), { record: id, name: name.value, windows: Number(win.value), key: pick() ? key.value : '', old: match?.id || 0, prune: !!match && prune.input.checked, label: !!tick?.input.checked });
     card.failed = e => { body.prepend(h('p', { class: 'err' }, sentence(e.message))); };
   };
   read();
@@ -163,7 +169,8 @@ function clientCard(c, changed) {
 }
 
 // sendClients previews one or more clients and sends them.
-export function sendClients(clients, state, refresh) {
+// label ticks the label.
+export function sendClients(clients, state, refresh, label) {
   if (!state.glpi.settings) { toast('Set up the GLPI server first', true); location.hash = 'server/glpi'; return; }
   let cards = [];
   const go = button('Send to GLPI', async () => {
@@ -185,17 +192,17 @@ export function sendClients(clients, state, refresh) {
   };
   const box = h('div');
   const d = wide(modal(clients.length > 1 ? `Send ${plural(clients.length, 'machine')} to GLPI` : `Send ${titleOf(clients[0])} to GLPI`, [box, h('div', { class: 'actions' }, button('Cancel', () => d.close()), go)]));
-  cards = clients.map(c => clientCard({ ...c, along: !!c.guest && clients.some(x => !x.guest && apiOf(x, '') === `${c.api}/`) }, changed));
+  cards = clients.map(c => clientCard({ ...c, along: !!c.guest && clients.some(x => !x.guest && apiOf(x, '') === `${c.api}/`) }, changed, state, label));
   box.replaceChildren(...cards.map(c => c.el));
 }
 
 // sendServer does the same for this server's own machine.
-export const sendServer = (state, refresh) => sendClients([{ api: '/server', title: 'this server', name: 'orchestration-server', hardwareOnly: true }], state, refresh);
+export const sendServer = (state, refresh, label) => sendClients([{ api: '/server', title: 'this server', name: 'orchestration-server', hardwareOnly: true }], state, refresh, label);
 
 // ---- network devices ----
 
 // editDevice also serves the network map, which does something else with a new device.
-export function editDevice(x, ready, refresh, added) {
+export function editDevice(x, ready, refresh, added, label) {
   const isNew = !x;
   x = x || { address: '', port: 161, version: '2c' };
   const address = text(x.address, { required: true, placeholder: '10.77.0.20' }), port = number(x.port, { min: 1, max: 65535 });
@@ -216,7 +223,7 @@ export function editDevice(x, ready, refresh, added) {
     const saved = await api(isNew ? 'POST' : 'PUT', '/net-devices' + (isNew ? '' : '/' + x.id), body);
     d.close(); toast('Network device saved'); refresh();
     if (isNew && added) added(saved.id);
-    else if (isNew) scanDevice({ ...x, ...body, id: saved.id }, ready, refresh);
+    else if (isNew) scanDevice({ ...x, ...body, id: saved.id }, ready, refresh, label);
   }, isNew ? (added ? 'Add to the map' : 'Add and scan') : 'Save', [button('Cancel', () => d.close())]));
 }
 
@@ -227,7 +234,7 @@ function vlanText(v) {
   return [of(false), of(true) && 'tagged ' + of(true)].filter(Boolean).join('; ');
 }
 
-function scanDevice(x, ready, refresh) {
+function scanDevice(x, ready, refresh, label) {
   const box = h('div');
   const d = wide(modal(`Scan ${x.name || x.address}`, box));
   const wait = t => box.replaceChildren(h('p', { class: 'muted', role: 'status' }, t));
@@ -244,7 +251,7 @@ function scanDevice(x, ready, refresh) {
     const what = select(match ? 'update' : 'add', match ? [['update', 'Update this device in GLPI']] : [['add', 'Add it to GLPI']]);
     const kind = suggest(x.kind || (v.bridge ? 'Switch' : 'Router'), ['Switch', 'Router', 'Firewall', 'Access point', 'Storage']);
     const model = suggest(x.as || v.model, v.suggested || []), physical = v.ports.filter(p => (p.role === 'ethernet' || p.role === 'fibrechannel') && p.lane <= 1), known = physical.filter(p => p.socket).length;
-    const names = Object.entries(v.vlans || {});
+    const names = Object.entries(v.vlans || {}), tick = ready && label ? label(!match) : null;
     box.replaceChildren(h('form', { onsubmit: e => e.preventDefault() },
       match ? h('div', { class: 'note' }, h('span', {}, 'GLPI already has this device, found by its ', match.by, ': ', link(match.url, match.name || 'without a name'))) : null,
       (v.notes || []).map(n => h('div', { class: 'note warn' }, h('span', {}, n))),
@@ -253,12 +260,12 @@ function scanDevice(x, ready, refresh) {
       h('div', { style: 'height:14px' }),
       field('Sockets like', h('div', {}, h('div', { class: 'line', style: 'margin:0' }, h('div', { style: 'flex:3 1 200px' }, model.box), button('Look up', () => lookup(id, model.input.value.trim()))),
         h('div', { class: 'hint' }, v.reference?.length ? 'The socket types come from the NetBox device type library.' : 'This model was not found in the NetBox device type library.', v.suggested?.length ? ` Similar models: ${v.suggested.slice(0, 8).join(', ')}.` : ''))),
-      field('Type in GLPI', kind.box), match ? field('What to do', what) : null),
+      field('Type in GLPI', kind.box), match ? field('What to do', what) : null, tick),
     details('All ports', table(['Port', 'Description', 'Type', 'Socket', 'Speed', 'State', 'VLANs', 'MAC address'], rows(v.ports.map(p => [p.name, p.alias, roles[p.role], p.socket, speedText(p.mbit), p.admin !== 1 ? 'Off' : p.oper === 1 ? 'Up' : 'Down', vlanText(p.vlans), p.mac])), 'No ports')),
     h('div', { class: 'actions' }, button('Close', () => d.close()), button('Scan again', scan), button(match ? 'Update in GLPI' : 'Send to GLPI', async e => {
       const b = e.currentTarget;
       b.disabled = true;
-      try { await api('POST', `/net-devices/${x.id}/send`, { scan: id, kind: kind.input.value, old: match?.id || 0 }); d.close(); toast('Sending the device to GLPI'); refresh(); } catch (y) { toast(y.message, true); b.disabled = false; }
+      try { await api('POST', `/net-devices/${x.id}/send`, { scan: id, kind: kind.input.value, old: match?.id || 0, label: !!tick?.input.checked }); d.close(); toast('Sending the device to GLPI'); refresh(); } catch (y) { toast(y.message, true); b.disabled = false; }
     }, 'primary', { disabled: !ready, title: ready ? null : 'Set up the GLPI server first' })));
   };
   scan();
@@ -298,6 +305,7 @@ export const glpiPage = {
     const picked = new Set();
     let now = null; // the handlers below can be older than the last update
     const settings = () => now.glpi.settings, device = id => now.glpi.devices.find(x => x.id === id);
+    const clientsOf = l => l.filter(x => !x.guest).map(x => x.id), tick = want => isNew => labelTick(now, isNew, want);
     return {
       update(s) {
         const g = s.glpi, set = !!g.settings;
@@ -307,7 +315,8 @@ export const glpiPage = {
         const online = machines(s), chosen = () => machines(now).filter(x => picked.has(x.key));
         for (const k of [...picked]) if (!online.some(x => x.key === k)) picked.delete(k);
         const send = button('Preview and send', () => { sendClients(chosen(), now, refresh); picked.clear(); redraw(); }, 'primary', { disabled: !set || !picked.size, 'data-k': 'glpi-send' });
-        const redraw = () => { send.disabled = !set || !picked.size; all.checked = online.length > 0 && picked.size === online.length; for (const b of el.querySelectorAll('input[data-c]')) b.checked = picked.has(b.dataset.c); };
+        const redraw = () => { send.disabled = !set || !picked.size; label.disabled = !!s.labels.problem || !clientsOf(chosen()).length; all.checked = online.length > 0 && picked.size === online.length; for (const b of el.querySelectorAll('input[data-c]')) b.checked = picked.has(b.dataset.c); };
+        const label = labelButton(s, () => printLabels({ clients: clientsOf(chosen()) }, l => sendClients(chosen().filter(x => !x.guest && l.some(y => y.client === x.id)), now, refresh, true)), { disabled: !clientsOf(chosen()).length, 'data-k': 'glpi-label', title: 'For the ticked clients. VMs and containers get no label' }, 'Print labels');
         const all = h('input', { type: 'checkbox', 'data-k': 'glpi-all', checked: online.length > 0 && picked.size === online.length, disabled: !online.length, onchange: () => { for (const x of online) all.checked ? picked.add(x.key) : picked.delete(x.key); redraw(); } });
         const row = (c, key, label, name, machine, serial, state) => h('tr', {},
           h('td', { style: 'width:1%' }, h('input', { type: 'checkbox', 'data-c': key, 'aria-label': `Choose ${label}`, checked: picked.has(key), disabled: !c.online, onchange: e => { e.target.checked ? picked.add(key) : picked.delete(key); redraw(); } })),
@@ -319,12 +328,12 @@ export const glpiPage = {
               !c.online ? 'Offline' : c.mode === 'storage' ? 'iSCSI storage, only the hardware can be read' : runningVMs(c).length ? 'VM running, only the hardware can be read' : 'Ready'),
             ...c.vms.map(v => guest(c, vmMachine(c, v), v.name, `client/${c.id}/vm/${v.id || 'first'}/summary`, runningVM(c, v.id))),
             ...c.containers.map(x => guest(c, ctMachine(c, x), x.name, `client/${c.id}/containers`, ctRunning(c).some(y => y.id === x.id)))]), 'No clients yet.'),
-          h('label', { class: 'check', style: 'padding:0' }, all, h('span', {}, 'All')), send),
+          h('label', { class: 'check', style: 'padding:0' }, all, h('span', {}, 'All')), label, send),
           panel('Network devices', table(['Address', 'Name', 'Model', 'Last scan', 'Last sent', ''], g.devices.map(x => h('tr', {}, h('td', { class: 'mono' }, x.address), h('td', {}, x.name), h('td', {}, x.model), h('td', {}, x.scanAt ? when(x.scanAt) : 'Never'), h('td', {}, x.sentAt ? when(x.sentAt) : 'Never'),
-            h('td', {}, h('div', { class: 'actions tight' }, button('Scan', () => scanDevice({ ...device(x.id) }, !!settings(), refresh), 'primary'), button('Edit', () => editDevice(device(x.id), !!settings(), refresh)), button('Remove', async () => {
+            h('td', {}, h('div', { class: 'actions tight' }, button('Scan', () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick()), 'primary'), labelButton(s, () => printLabels({ devices: [x.id] }, () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick(true))), { disabled: !x.scanAt, title: x.scanAt ? null : 'Scan the device first', 'data-k': 'label-' + x.id }), button('Edit', () => editDevice(device(x.id), !!settings(), refresh)), button('Remove', async () => {
               if (!await confirmBox('Remove network device', `${x.name || x.address} is removed from this list. Nothing changes on the device or in GLPI.`, 'Remove', true)) return;
               try { await api('DELETE', '/net-devices/' + x.id); refresh(); } catch (e) { toast(e.message, true); }
-            }, 'danger'))))), 'No network devices yet. Add a switch, router or access point that answers SNMP.'), button('Add network device', () => editDevice(null, !!settings(), refresh))),
+            }, 'danger'))))), 'No network devices yet. Add a switch, router or access point that answers SNMP.'), button('Add network device', () => editDevice(null, !!settings(), refresh, null, tick()))),
           panel('Patch panels', h('div', { class: 'in muted' }, 'Adds a template to GLPI, with a front and a rear socket for every port.'), button('Add patch panel template', () => addPanel(refresh), '', { disabled: !set })));
       },
     };

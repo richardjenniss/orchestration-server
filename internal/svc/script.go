@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed data
+//go:embed data data/wiki
 var data embed.FS
 
 func file(name string) string {
@@ -79,6 +79,15 @@ func WazuhAgent(linux bool, v Vars) string {
 		return b.String() + file("wazuh-agent.sh")
 	}
 	return b.String() + file("wazuh-agent.ps1")
+}
+
+// WikiFiles are the files of the wiki's own extension and its settings, for wiki.sh.
+func WikiFiles() Vars {
+	v := Vars{}
+	for k, n := range map[string]string{"EXTENSION": "extension.json", "MESSAGES": "en.json", "DIRECTORY": "Directory.php", "SIGNIN": "SignIn.php", "PAGES": "pages.php", "SETUP": "setup.php", "SYNC": "sync.php", "COPY": "copy.php", "SETTINGS": "settings.php"} {
+		v[k] = file("wiki/" + n)
+	}
+	return v
 }
 
 // GLPISetup is the program that sets up GLPI from the inside.

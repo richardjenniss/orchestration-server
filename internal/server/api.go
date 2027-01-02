@@ -409,6 +409,7 @@ type stateView struct {
 	USBNotes    []usbNote        `json:"usbNotes"`
 	Printers    []printerView    `json:"printers"`
 	Paper       paperView        `json:"paper"`
+	Labels      labelView        `json:"labels"`
 	Reach       reachView        `json:"reach"` // the internet and DNS
 }
 
@@ -473,6 +474,7 @@ func (s *Server) view() stateView {
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	v.Paper = s.paperView(st)
+	v.Labels = s.labelView(st)
 	v.Reach = s.reachView(st.Settings)
 	v.VLANs = append([]VLANName{}, st.VLANs...)
 	v.Switches = s.switchesView(st)
@@ -698,6 +700,7 @@ func (s *Server) api() http.Handler {
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
 	s.paperRoutes(mux)
+	s.labelRoutes(mux)
 	s.imageRoutes(mux)
 	s.vlanRoutes(mux)
 	s.switchRoutes(mux)

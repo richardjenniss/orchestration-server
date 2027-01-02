@@ -59,6 +59,7 @@ type Server struct {
 	auth        *sessions
 	shares      smbShares
 	paper       paperManager
+	labelling   labelState
 	win         winHub
 	host        *hostMonitor
 	puttingBack sync.Map  // versions of root images, see startPutBack
@@ -179,6 +180,7 @@ func New(cfg Config) (*Server, error) {
 	s.host, s.install = newHostMonitor(sys), &progress{log: s.events}
 	s.host.found = s.updateHost
 	s.initTasks()
+	s.labelling.turn, s.labelling.open = make(chan struct{}, 1), s.openLabelPrinter
 	s.initPaper()
 	return s, err
 }
