@@ -18,7 +18,8 @@ import (
 // when the server wants one, a menu to choose what this computer runs.
 type monitor struct {
 	path string
-	idle func() bool // nothing runs, so something can be chosen
+	idle func() bool // nothing is on the monitor, so something can be chosen
+	vms  func() bool // VMs run, and may be in the background
 	pick func(id string) bool
 
 	mu      sync.Mutex
@@ -41,8 +42,9 @@ type monitor struct {
 	status  bool        // what these said last
 	works   bool
 	begun   bool // the first picture is there
+	behind  bool // what vms said last
 
-	sign    *signIn // for a remote desktop, in place of the menu
+	sign    *signIn // for a remote terminal, in place of the menu
 	arrange func()  // after that has come or gone, for the containers
 }
 
@@ -116,14 +118,27 @@ func (m *monitor) f12(b string) string {
 	return strings.ReplaceAll(b, keyF12Text, "")
 }
 
-// setSign shows the page to sign in to a remote desktop, or with nil the menu again.
+// setSign shows the page to sign in to a remote terminal, or with nil the menu again.
 func (m *monitor) setSign(s *signIn) {
 	m.mu.Lock()
 	m.sign, m.picked = s, ""
 	m.mu.Unlock()
+	m.rearrange()
+}
+
+// rearrange is for when a terminal starts or ends to use the monitor.
+func (m *monitor) rearrange() {
 	if m.arrange != nil {
 		m.arrange()
 	}
+}
+
+// choosing tells whether there is something to do at the client while VMs run
+// in the background.
+func (m *monitor) choosing() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sign != nil || len(m.menu.Entries) > 0
 }
 
 func (m *monitor) signing() bool {
@@ -271,7 +286,7 @@ func (m *monitor) render(now time.Time) string {
 			return "\n  This computer is working. Please leave it on.\n"
 		}
 		// A start picture takes its place. Under that, it would flash when a VM starts.
-		if ownScreen().Picture == "" && !m.lone.IsZero() && now.Sub(m.lone) > hideAlone {
+		if ownScreen().Picture == "" && !m.behind && !m.lone.IsZero() && now.Sub(m.lone) > hideAlone {
 			return "\n  This computer is on, but nothing is running.\n  Press F12 for more.\n"
 		}
 		return ""
@@ -366,8 +381,9 @@ func (m *monitor) run(ctx context.Context) {
 	buf, was := make([]byte, 64), false
 	for ctx.Err() == nil {
 		status, works := m.asked != nil && m.asked(), m.working != nil && m.working() // these have locks of their own
+		behind := m.vms != nil && m.vms()
 		m.mu.Lock()
-		m.status, m.works = status, works
+		m.status, m.works, m.behind = status, works, behind
 		m.mu.Unlock()
 		id := m.tick(time.Now(), m.idle())
 		m.mu.Lock()

@@ -4,7 +4,7 @@ import { h, api, toast, sentence, button, meter, field, select, check, form, mod
 import { vmOf, nameOfVM, runningVM, runningVMs, vmActions } from './client.js';
 import { isStorage } from './boot.js';
 import { winOnly, osOf } from './winagent.js';
-import { rdpBusy } from './rdp.js';
+import { terminalBusy } from './terminals.js';
 import { setupRuns, SETUP } from './deploy.js';
 import { localVM } from './hypervisor.js';
 import { terminal, startCT } from './containers.js';
@@ -91,8 +91,8 @@ export function resolve(s, c, target) {
     if (!shell && !live.desktop) return no(live.setup === 'running' ? `${sentence(live.setupStep || 'The desktop is being installed')} This can take several minutes.` : live.setup === 'failed' ? 'The desktop could not be installed: ' + sentence(live.setupError) : 'The desktop is starting.');
     return { kind: shell ? 'shell' : 'ct', key: target, name, files: 'ct:' + id, url: `/api/clients/${c.id}/containers/${id}/${shell ? 'shell' : 'screen'}` };
   }
-  const own = { kind: 'own', key: 'own', name: `Screen of ${c.name}`, url: `/api/clients/${c.id}/console?own=1` }, busy = 'Somebody uses a remote desktop on this client. What they see is not shown here.';
-  if (target === 'own') return c.online && !rdpBusy(c) ? own : { kind: 'none', name: c.name, note: c.online ? busy : 'The client is offline.' };
+  const own = { kind: 'own', key: 'own', name: `Screen of ${c.name}`, url: `/api/clients/${c.id}/console?own=1` }, busy = 'Somebody uses a remote terminal on this client. What they see is not shown here.';
+  if (target === 'own') return c.online && !terminalBusy(c) ? own : { kind: 'none', name: c.name, note: c.online ? busy : 'The client is offline.' };
   const main = target === 'main', vm = main ? shownVM(c) : id === 'first' ? '' : id, name = main && setupRuns(c) ? 'the installation' : nameOfVM(c, vm), run = vm === null ? null : runningVM(c, vm);
   const no = (note, stopped) => ({ kind: 'none', name: main ? c.name : name, note, stopped });
   if (run) return { kind: 'vm', key: 'vm/' + vm, vm, run, name, files: 'vm:' + vm, url: `/api/clients/${c.id}/console?vm=${vm}` };
@@ -105,7 +105,7 @@ export function resolve(s, c, target) {
   if (winOnly(c)) return c.screen === 'agent' ? { kind: 'pc', key: 'pc', name: osOf(c), files: 'pc' }
     : { ...no(c.windows.linux ? `${osOf(c)} runs directly on this PC. Pictures of its screen are not available.` : `${osOf(c)} runs directly on this PC. Pictures of its screen are off. They can be turned on for a group of clients.`), files: 'pc' };
   if (!c.online) return no('The client is offline.');
-  return rdpBusy(c) ? no(busy) : own;
+  return terminalBusy(c) ? no(busy) : own;
 }
 
 // ---- a window of its own ----

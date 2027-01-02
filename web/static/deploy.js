@@ -131,7 +131,7 @@ export function placement(s, c, refresh, { v, again, keep, os, least, usb = true
   const inVM = () => !!v || where.querySelector('input:checked')?.value === 'vm';
   const disk = select(keep.disk ?? (again && !again.vm ? again.disk : ''), [['', fits.length ? 'Choose a drive' : 'This PC has no drive that fits'], ...fits.map(d => [d.path, driveName(d)])], { 'aria-label': 'Drive of the PC' });
   const which = h('select', { 'aria-label': 'VM' }), target = h('select', { 'aria-label': 'Drive of the VM' });
-  const local = check('Show this VM on the PC\'s own monitor', true), localRow = field('Display locally', local, 'No VM is displayed locally on this PC yet. The keyboard and mouse there then work in this VM. You can change it later.');
+  const local = check('Show this VM on the PC\'s own monitor', true), localRow = field('Display locally', local, 'Nothing is displayed locally on this PC yet. The keyboard and mouse there then work in this VM. You can change it later.');
   const rows = { native: field('Drive', disk, hint), which: field('VM', which, h('span', {}, 'A VM of this client, or a VM profile that it gets now. ', button('Make a new VM', () => make(), '', { 'data-k': 'new-vm' }))), target: field('Drive', target, hint) };
   const all = () => [...client.vms.filter(x => !x.home && !x.away), ...state.profiles.filter(p => !p.clients.includes(client.id)).map(p => ({ ...p, isNew: true }))];
   const vm = () => v || all().find(x => x.id === which.value && which.value !== '-') || (which.value === 'first' ? all().find(x => x.id === '') : null);
@@ -144,7 +144,7 @@ export function placement(s, c, refresh, { v, again, keep, os, least, usb = true
   const sync = () => {
     const on = inVM();
     rows.native.style.display = on ? 'none' : ''; rows.which.style.display = on && !v ? '' : 'none'; rows.target.style.display = on ? '' : 'none';
-    localRow.style.display = on && !client.vms.some(x => x.local) ? '' : 'none';
+    localRow.style.display = on && !client.terminal && !client.vms.some(x => x.local) ? '' : 'none';
     disk.required = !on;
     if (on && !v && !all().length && !making) make();
   };

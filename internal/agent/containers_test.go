@@ -120,7 +120,7 @@ func TestSignInHidesContainers(t *testing.T) {
 	if !m.onScreen() {
 		t.Error("a container is not on the monitor")
 	}
-	mon.setSign(newSignIn(proto.RDP{}))
+	mon.setSign(newSignIn(proto.Terminal{}))
 	if m.onScreen() || m.choose("a") == nil {
 		t.Error("a container takes the monitor from a remote desktop")
 	}

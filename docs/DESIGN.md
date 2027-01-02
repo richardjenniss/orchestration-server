@@ -40,7 +40,7 @@ system is copied, the boot file leads to the installation and the choice can't b
 the server makes that drive the choice by itself (`installReport`, `linuxDone`), so that the installation goes on after each
 restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` follow this from the request to the end.
 
-The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
+The entry for remote terminals is always there, like iSCSI storage. It lists all connections of the server, and choosing one
 allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
 
 **The boot menu of a VM** (`web/static/vmboot.js`) is on every VM. It starts this VM with the PC, at every start or at the next one only,
@@ -258,7 +258,7 @@ VM, so the start is hidden unless `Client.Own.ShowStart` is on.
 - The client's boot file makes iPXE write black on black. If our Linux can't be loaded, the colors come back first. The
   kernel and the start of the system write to the third terminal (Ctrl+Alt+F3). `orch.quiet=1` tells the agent.
 - The agent leaves the screen empty while no VM runs. F12 shows its text and the menu, and hides them again. Text also
-  appears when the server doesn't answer for 45 seconds, after Ctrl+Alt+F12, and for the sign-in to a remote desktop. During
+  appears when the server doesn't answer for 45 seconds, after Ctrl+Alt+F12, and for the sign-in to a remote terminal. During
   jobs, and after a minute in which nothing runs, one neutral line says so.
 - `LocalMenu.Hidden` keeps the menu back until F12. Its countdown goes on meanwhile.
 - One start picture for all clients (`State.StartPicture`, at most 1920 x 1080, JPEG) can take the place of the black
@@ -294,7 +294,7 @@ screen, the console opens in the page.
 **The client's own screen** (`internal/agent/ownscreen.go`) is a text console. The agent reads its characters, colors and font
 from the kernel (`/dev/vcsa`, `KDFONTOP`), draws the picture itself and serves it as a small VNC server, only while
 somebody looks. Keys go into the terminal with `TIOCSTI`, as if typed there. So the menu on the client works
-from the browser, but Ctrl+Alt+Del and switching terminals don't. While a remote desktop is open on
+from the browser, but Ctrl+Alt+Del and switching terminals don't. While a remote terminal is open on
 the client, there is no picture, because what its user sees is private.
 
 ## Files to and from a client
@@ -1186,6 +1186,7 @@ Two settings belong to each VM on its client, also to one from a VM profile (`PU
 
 - **Display locally** (`ClientVM.Local`). The VM is shown on the PC's own monitor and gets the keyboard, mouse and sound there. At most one VM of
   a client has it, and `showLocally` takes it from the others. Without one, the monitor shows the status screen.
+  A remote terminal can take its place, see "Remote terminals".
 - **Start with the PC** (`VMConfig.AutoStart`). With one VM at a time, `startWithPC` takes it from the others.
 
 Somebody at the client can start another VM in its local menu. `Client.Picked` then shows that one until the next change, without changing the setting.
@@ -1315,26 +1316,52 @@ chosen one back, and the server does the rest. So new kinds of entries need no c
 - The agent shows the menu only while it is connected and no VM, test, backup or installation runs.
 - Whoever sits at the client can start its VMs and its own system, restart it and turn it off. They can't change any settings.
 
-### Remote desktops
+### Remote terminals
 
-A client can show the desktop of another computer with FreeRDP. A connection is saved on the server with the clients and
-groups that may use it (`internal/server/rdp.go`). It is a boot choice, `rdp:<ID>`, of the QEMU hypervisor, and an entry of the menu above.
+A client can show another computer on its own monitor. A connection is saved on the server with the clients and groups that may
+use it (`internal/server/terminal.go`, `internal/proto/terminal.go`). The interface still calls it `desktops` and `rdp:<ID>`, as
+when RDP was the only type, so that saved ones carry over. There are two ways to use one:
 
-- FreeRDP needs an X server and the drivers of graphics chips. They would take memory on every client, so they are in an image of
-  their own, `remote-desktop.squashfs`, made by `image/25-remote-desktop.sh`. The agent loads it from the server at the first use
-  and lays it over `/usr`, read-only. It contains only what the client image lacks, so both are always made together.
-- The agent draws the sign-in form on the text console. X starts only for a session and ends with it. FreeRDP runs as
-  a user of its own without rights, and gets its settings through a pipe, so no password is in the list of processes.
+- **Display locally** (`Client.Terminal`, `internal/server/localdisplay.go`) says what the monitor shows: a VM, a remote terminal or our
+  status screen. VMs run in the background, start with the PC and can be managed meanwhile.
+- The boot choice `rdp:<ID>` starts no VM. It is also an entry of the menu above.
+
+| Type | Program at the client | Sign-in |
+|---|---|---|
+| RDP | FreeRDP | Account |
+| VNC | TigerVNC, also through SSH | Password, or none |
+| SPICE | remote-viewer, directly or for a VM on Proxmox through its API | Password, or an account or API token of Proxmox |
+| X11 | A program over SSH, or the login screen of the other computer (XDMCP) | Account of SSH, or there |
+| X2Go | nxproxy over SSH, driven by `terminal_x2go.sh` | Account of SSH |
+| SSH | xterm | Account of SSH |
+| Web page | Chromium on the whole screen, with nothing saved | On the page |
+
+- They need an X server and the drivers of graphics chips. Those would take memory on every client, so they are in images of their own,
+  made by `image/25-remote-desktop.sh`: `remote-desktop.squashfs`, and `web-page.squashfs` with the browser on top of it. The agent loads
+  them from the server at the first use and lays them over `/usr`, read-only. They contain only what the client image lacks, so all
+  are always made together.
+- The agent draws the sign-in form on the text console. X starts only for a session and ends with it. The program runs as
+  a user of its own without rights, and gets passwords through a pipe, a file of its own or `SSH_ASKPASS`, so none is in the list of processes.
+- Ctrl+Alt+F12 belongs to the client in every type. Other keys go to the other computer.
 - NVIDIA's firmware is not included, because it is large. Those chips use the simple picture of the firmware, on one monitor.
   The setting for a simple picture does the same for other chips that make trouble.
-- The first certificate that a computer shows is saved with the connection on the server, for all clients. Another one
+- The first certificate or SSH key that a computer shows is saved with the connection on the server, for all clients. Another one
   is refused until an administrator forgets the old one. FreeRDP 3.15 mixes up its messages for a new and a changed
   certificate, so the agent compares with the list itself.
-- With a saved password a client connects by itself after its start, and tries again every 15 seconds while the computer can't
-  be reached. After a wrong password it waits, so that the account is not locked.
-- While a remote desktop is used, the server starts no VM on the client and restarts it only if the administrator insists.
-  Backups and virus scans may run.
+- When everything for the sign-in is saved, a client connects by itself after its start, and tries again every 15 seconds while the
+  computer can't be reached. After a wrong password it waits, so that the account is not locked.
+- X2Go's own client for Python is not used, because it fails with the Python of Debian 13. The script does the same steps with `ssh`. A session stays on the other
+  computer when the client disconnects, and goes on at the next sign-in. The server there needs `libencode-locale-perl` for that.
+- While a remote terminal is used, the client is restarted only if the administrator insists. Backups and virus scans may run.
 - The clipboard is not shared, because there is nothing beside the session to copy from or to.
+
+**Does it answer.** The web interface asks `GET /api/desktops/checks` while somebody looks at the list. The server then talks to each service
+just far enough to know that it is the right one (`CheckTerminal` in `internal/agent/terminal_check.go`), and never signs in, so that no account is locked. An open port
+alone is not enough for the green dot. Answers are kept for 45 seconds, and for 10 minutes for VNC, whose servers turn away a computer that connects too often.
+
+**Test.** `TestTerminal` signs in once with what is in the form. SSH and VNC are spoken by our own code. For RDP the server runs FreeRDP with
+`+auth-only` in the client image, which it mounts for that moment. XDMCP and the accounts of a web page can't be tested, and the answer says so.
+Both look from the server. A client in another network can see something else.
 
 ### Connections to a NAS or SAN
 
@@ -1759,9 +1786,9 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   switch port carries, so let the port carry only those you need.
 - Anyone at the client can use the VM on its monitor and keyboard. Turn that off under **Monitor and sound** in the
   client's console if they shouldn't.
-- Saved passwords of remote desktops are stored readable in the save area, and a client gets the one it uses. A settings backup
+- Saved passwords of remote terminals are stored readable in the save area, and a client gets the one it uses. A settings backup
   contains them only when it has a password. Anyone at a client with a saved password is signed in at once.
-- The certificate of a remote desktop is trusted when it is first seen. Whoever pretends to be that computer at that moment is believed.
+- The certificate or SSH key of a remote terminal is trusted when it is first seen. Whoever pretends to be that computer at that moment is believed.
 - Passwords of Windows shares are stored readable in the save area and in backups without a password. Clients that mount such a
   share directly receive its password.
 - The password of the mail account is stored readable in the save area and in backups without a password.

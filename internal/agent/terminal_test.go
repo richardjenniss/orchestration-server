@@ -15,13 +15,13 @@ import (
 
 func TestSignIn(t *testing.T) {
 	now := time.Now()
-	got := make(chan proto.RDP, 1)
-	form := func(c proto.RDP) *signIn {
+	got := make(chan proto.Terminal, 1)
+	form := func(c proto.Terminal) *signIn {
 		s := newSignIn(c)
-		s.connect = func(c proto.RDP) { got <- c }
+		s.connect = func(c proto.Terminal) { got <- c }
 		return s
 	}
-	s := form(proto.RDP{Name: "Office", AskHost: true, Host: "pc7", User: `EX\anna`})
+	s := form(proto.Terminal{Name: "Office", AskHost: true, Host: "pc7", User: `EX\anna`})
 	if s.fields[s.at].label != "Password" {
 		t.Error("starts at", s.fields[s.at].label)
 	}
@@ -50,7 +50,7 @@ func TestSignIn(t *testing.T) {
 	}
 
 	// A saved password: by itself, until somebody presses a key.
-	s = form(proto.RDP{Name: "Office", Host: "pc7", User: "a", Password: "b"})
+	s = form(proto.Terminal{Name: "Office", Host: "pc7", User: "a", Password: "b"})
 	s.next = now.Add(time.Second)
 	if s.tick(now); s.busy != "" {
 		t.Error("too early")
@@ -68,7 +68,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 	left := false
-	s = form(proto.RDP{})
+	s = form(proto.Terminal{})
 	s.back, s.leave = true, func() { left = true }
 	if s.keys("\033"); !left {
 		t.Error("Esc does not go back")
@@ -103,7 +103,7 @@ func TestKeyEntries(t *testing.T) {
 }
 
 func TestRDPArgs(t *testing.T) {
-	a, err := rdpArgs(&proto.RDP{Host: "pc7:3390", User: `EX\anna`, Password: "a b,c", Gateway: "gw", GatewayUser: "u", GatewayPassword: "p", Layout: "de", Sound: true, Monitors: true, Client: "front"},
+	a, err := rdpArgs(&proto.Terminal{Host: "pc7:3390", User: `EX\anna`, Password: "a b,c", Gateway: "gw", GatewayUser: "u", GatewayPassword: "p", Layout: "de", Sound: true, Monitors: true, Client: "front"},
 		"/run/usb", []string{"Laser"})
 	for _, want := range []string{"/v:pc7:3390", `/u:EX\anna`, "/p:a b,c", "/gateway:g:gw,u:u,p:p", "/kbd:layout:0x407", "/sound:sys:alsa", "/multimon", "/drive:USB,/run/usb", "/printer:Laser," + postScriptDriver, "/client-hostname:front", "/cert:tofu"} {
 		if !slices.Contains(a, want) {
@@ -113,7 +113,7 @@ func TestRDPArgs(t *testing.T) {
 	if err != nil || slices.ContainsFunc(a, func(s string) bool { return strings.HasPrefix(s, "/microphone") }) {
 		t.Error(err, a)
 	}
-	if _, err := rdpArgs(&proto.RDP{User: "a\n/v:evil"}, "", nil); err == nil {
+	if _, err := rdpArgs(&proto.Terminal{User: "a\n/v:evil"}, "", nil); err == nil {
 		t.Error("a line break gets through")
 	}
 	var all struct{ Layouts []struct{ ID string } }
@@ -176,11 +176,11 @@ func TestMonitorLayout(t *testing.T) {
 
 func TestRDPManager(t *testing.T) {
 	loads := make(chan string, 9)
-	m := &rdpManager{dir: t.TempDir(), mon: &monitor{online: true}, changed: func() {}, certs: make(chan rdpCerts),
-		load:  func(context.Context, string) error { loads <- "x"; return errors.New("no program") },
+	m := &terminalManager{dir: t.TempDir(), mon: &monitor{online: true}, changed: func() {}, certs: make(chan terminalCerts),
+		load:  func(context.Context, string, string) error { loads <- "x"; return errors.New("no program") },
 		begin: func(f func()) error { f(); return nil }}
-	saved := &proto.RDP{ID: "r1", Name: "Office", Host: "pc7", User: "a", Password: "b"}
-	asks := &proto.RDP{ID: "r2", Name: "Other", Host: "pc8"}
+	saved := &proto.Terminal{ID: "r1", Name: "Office", Host: "pc7", User: "a", Password: "b"}
+	asks := &proto.Terminal{ID: "r2", Name: "Other", Host: "pc8"}
 	m.setHome(saved)
 	if s := m.sign; s == nil || s.next.IsZero() {
 		t.Fatal("does not connect by itself")

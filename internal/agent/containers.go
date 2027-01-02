@@ -85,8 +85,8 @@ type ctManager struct {
 	tty     string
 	notify  func()
 	vm      *vmSet
-	hold    func() bool // the menu on the monitor still counts down, or a remote desktop has the monitor
-	signing func() bool // a remote desktop has it
+	hold    func() bool // the menu on the monitor still counts down, or a remote terminal has the monitor
+	signing func() bool // a remote terminal has it
 
 	arranging sync.Mutex
 

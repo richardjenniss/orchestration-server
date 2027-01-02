@@ -465,3 +465,5 @@ textarea.words { font-family: inherit; } .withunit { display: flex; align-items:
 @media (max-width: 480px) { .tech .top .who { display: none; } }
 @media (max-width: 760px) { .cells input { width: 74px !important; } .cells th, .cells td { padding: 3px; } .cells .say { min-width: 56px; } .maint .actions .big { flex: 1; } }
 .testpic { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.dot.inline { display: inline-block; margin-right: 6px; } td.answers { min-width: 110px; max-width: 260px; }
+.where { overflow-wrap: anywhere; min-width: 130px; }

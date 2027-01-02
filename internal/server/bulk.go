@@ -210,7 +210,7 @@ func (s *State) bulkChoice(c *Client, r *bulkRequest) error {
 		return c.setNext(choice)
 	}
 	c.setEvery(choice)
-	if x := c.vmOf(choice); r.Action == bulkDeploy && x != nil && c.localVM() == nil {
+	if x := c.vmOf(choice); r.Action == bulkDeploy && x != nil && !c.showsSomething() {
 		c.showLocally(x)
 	}
 	return nil
@@ -232,7 +232,7 @@ func (r *bulkRequest) title(st *State) string {
 				what = "the VM profile " + p.Name
 			}
 			if d := st.desktop(r.Choice); d != nil {
-				what = "the remote desktop " + d.Name
+				what = "the remote terminal " + d.Name
 			}
 			if p := st.ctProfile(strings.TrimPrefix(r.Choice, choiceCT)); p != nil {
 				what = "the container profile " + p.Name
@@ -356,7 +356,7 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 				parts = append(parts, a.theirVM("its VM shuts down first", "its VMs shut down first"))
 			}
 			if s.desktopBusy(c.ID) != nil {
-				parts = append(parts, "its remote desktop is disconnected")
+				parts = append(parts, "its remote terminal is disconnected")
 			}
 			parts = append(parts, verb+" now")
 		case win != nil:

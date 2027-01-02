@@ -62,7 +62,7 @@ type agentConn struct {
 	counted atomic.Bool // the menu on its monitor counts down, and nothing was started yet
 
 	homeMu      sync.Mutex
-	home        []byte // the remote desktop that it was told to show, see sendDesktops
+	home        []byte // the remote terminal that it was told to show, see sendDesktops
 	sensors     string // the list that it has, see followSensors
 	sensorsBusy bool
 	guard       []byte // what it was told to do when this server is gone, see guard.go
@@ -366,18 +366,15 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.deployOnConnect(cl, hello.Mode, hello.FirstBoot)
 	} else if s.driveJobOnConnect(cl, &hello) {
 	} else if mode == proto.ModeHypervisor {
-		choice := cl.Orchestration
-		if hello.Once && cl.LastStart != nil {
-			choice = cl.LastStart.Choice
-		}
+		choice := cl.runs(conn)
 		fresh := hello.FirstBoot && !hello.Fallback
 		count = fresh && !hello.Once && cl.Menu.On && (bootsVM(choice) || showsDesktop(choice))
 		if fresh && !count && !showsDesktop(choice) {
 			go s.autoStart(ctx, cl, choice)
 		}
 		conn.counted.Store(count)
-		if showsDesktop(choice) && fresh && cl.Menu.On && !count {
-			go s.startDesktop(ctx, cl.ID, choice)
+		if t := cl.onMonitor(conn); t != "" && fresh && cl.Menu.On && !count {
+			go s.startDesktop(ctx, cl.ID, t)
 		}
 		if fresh {
 			if count {
@@ -467,7 +464,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal(in.Data, &m) == nil {
 				go s.menuPicked(cl.ID, m.ID)
 			}
-		case proto.MsgRDPCerts:
+		case proto.MsgTerminalCerts:
 			var l map[string]string
 			if json.Unmarshal(in.Data, &l) == nil {
 				s.learnCerts(cl.ID, in.Name, l)
@@ -578,13 +575,14 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if c.Deploy.vmDisk() && c.Deploy.vmID() == vm {
 		return fail(errors.New("a system is being installed on this VM"))
 	}
-	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
+	a := s.hub.get(id)
+	if a != nil && a.mode != proto.ModeHypervisor {
 		return fail(errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client"))
 	}
-	if a := s.hub.get(id); a != nil && a.version != Version {
+	if a != nil && a.version != Version {
 		return fail(fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version))
 	}
-	req := proto.StartVM{VMID: vm, Config: ref.Config, Console: st.console(c), Several: c.Several, Monitor: cmp.Or(c.Own.Size, c.LastMonitor), Unlock: st.unlockKeys(c, &ref.Config)}
+	req := proto.StartVM{VMID: vm, Config: ref.Config, Console: st.console(c, a), Several: c.Several, Monitor: cmp.Or(c.Own.Size, c.LastMonitor), Unlock: st.unlockKeys(c, &ref.Config)}
 	if h, hv := st.origin(c, vm); h != c {
 		req.Unlock = st.unlockKeys(h, &h.vm(hv).Config)
 	}

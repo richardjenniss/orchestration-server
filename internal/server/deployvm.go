@@ -257,7 +257,7 @@ func (c *Client) startsDeployed(d *Deploy) {
 		}
 	}
 	c.startWithPC(r, true)
-	if d.VM.Local && c.localVM() == nil {
+	if d.VM.Local && !c.showsSomething() {
 		c.showLocally(r)
 	}
 	r.NVRAM, r.SecureNVRAM, r.TPM = nil, nil, nil // a new one finds the system by itself

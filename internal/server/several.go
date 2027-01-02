@@ -90,10 +90,12 @@ func (s *Server) vmCommand(ctx context.Context, id int, vm, what, cmd string) er
 }
 
 // console is what the client gets: the settings, and the VM for its monitor.
-func (s *State) console(c *Client) proto.Console {
+func (s *State) console(c *Client, a *agentConn) proto.Console {
 	x := c.Console
 	x.Own = s.ownScreen(c)
-	if r := c.localVM(); r != nil {
+	if c.onMonitor(a) != "" {
+		x.NoScreen = c.Picked == nil
+	} else if r := c.localVM(); r != nil {
 		x.Monitor = r.ID
 	} else if c.Picked == nil {
 		x.NoScreen = true
@@ -114,7 +116,7 @@ func (s *Server) sendConsole(ctx context.Context, id int) error {
 	if c == nil || a == nil || a.mode != proto.ModeHypervisor {
 		return nil
 	}
-	return s.command(ctx, id, "Apply console settings", proto.CmdConsole, st.console(c), 20*time.Second)
+	return s.command(ctx, id, "Apply console settings", proto.CmdConsole, st.console(c, a), 20*time.Second)
 }
 
 // seen remembers the size of the client's monitor for starts when it is off.
@@ -294,9 +296,9 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 				return errors.New("that VM does not exist any more")
 			}
 			v := c.vm(in.VM)
-			if in.Local != nil && *in.Local != v.Local {
+			if in.Local != nil && (*in.Local != v.Local || *in.Local && c.onMonitor(s.hub.get(id)) != "") {
 				if *in.Local {
-					c.showLocally(v)
+					c.displayLocally(v, "", s.hub.get(id))
 					what = append(what, v.Name+" is displayed locally")
 				} else {
 					c.showLocally(nil)
@@ -321,7 +323,7 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 		}
 		s.menuChanged(id)
 		if in.Local != nil {
-			if err := s.sendConsole(r.Context(), id); err != nil {
+			if err := s.displayChanged(r.Context(), id); err != nil {
 				httpError(w, http.StatusConflict, fmt.Errorf("the setting is saved, but the client could not apply it: %w", err))
 				return
 			}

@@ -4,7 +4,7 @@ import { jobOf, runningVMs, nameOfVM, clientState } from './client.js';
 import { ctRunning } from './containers.js';
 import { winOnly, windowsPower } from './winagent.js';
 import { installing } from './windows.js';
-import { rdpBusy } from './rdp.js';
+import { terminalBusy } from './terminals.js';
 
 const and = l => l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l.join('');
 export const isUp = c => c.online || winOnly(c);
@@ -25,7 +25,7 @@ export async function clientPower(c, restart, refresh) {
   const list = (n, one, l) => n ? h('li', {}, `${n} ${one}${n > 1 ? 's are' : ' is'} running: ${and(l)}`) : null;
   const text = h('div', {}, vms.length || cts.length ? [h('p', { style: 'margin-top:0' }, 'On this PC:'), h('ul', {}, list(vms.length, 'VM', vms.map(v => nameOfVM(c, v.vmId || ''))), list(cts.length, 'container', cts.map(x => x.name))),
     h('p', {}, `They are shut down properly first. Then the PC ${restart ? 'restarts' : 'turns off'}.`)] : h('p', { style: 'margin-top:0' }, `No VM or container is running on it. The PC ${restart ? 'restarts' : 'turns off'} at once.`),
-  rdpBusy(c) ? h('p', {}, 'Somebody uses a remote desktop on it. It is disconnected, but programs on the other computer keep running.') : null,
+  terminalBusy(c) ? h('p', {}, 'Somebody uses a remote terminal on it. It is disconnected, but programs on the other computer keep running.') : null,
   vms.length ? [force, h('div', { class: 'hint in-check' }, 'That is like pulling its power plug. Without the tick, the PC then stays on.')] : null);
   if (!await confirmBox(title, text, `${what} the PC`, true)) return;
   try { await api('POST', `/clients/${c.id}/action`, { action: restart ? 'reboot' : 'poweroff', orderly: true, force: vms.length > 0 && force.input.checked }); toast(vms.length ? 'The VMs are shut down first. The task list shows how it goes' : restart ? 'The PC restarts' : 'The PC turns off'); } catch (e) { toast(e.message, true); }

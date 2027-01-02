@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,10 +24,10 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
-// Desktop is a connection to the remote desktop of another computer. A client
-// that uses it becomes a thin client.
+// Desktop is a saved remote terminal: a connection to the desktop, the text
+// console or a page of another computer. A client that uses it becomes a thin client.
 type Desktop struct {
-	proto.RDP
+	proto.Terminal
 	Targets // who may use it
 }
 
@@ -34,11 +35,18 @@ type Desktop struct {
 type DesktopRef struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
+	Kind  string `json:"kind"`
 	Host  string `json:"host"`
-	Saved bool   `json:"saved,omitempty"` // with its password, so the client connects by itself
+	Saved bool   `json:"saved,omitempty"` // nobody has to type anything, so the client connects by itself
 }
 
-func (d *Desktop) ref() DesktopRef { return DesktopRef{d.ID, d.Name, d.Host, d.Password != ""} }
+func (d *Desktop) ref() DesktopRef {
+	return DesktopRef{d.ID, d.Name, d.Type(), d.Where(), !d.Asks()}
+}
+
+// terminalHints are for the menu on the client's monitor.
+var terminalHints = map[string]string{proto.TerminalRDP: "remote desktop (RDP)", proto.TerminalVNC: "screen of another computer (VNC)", proto.TerminalSPICE: "VM on another computer (SPICE)",
+	proto.TerminalX11: "Linux or Unix (X11)", proto.TerminalX2Go: "Linux desktop (X2Go)", proto.TerminalSSH: "text terminal (SSH)", proto.TerminalWeb: "web page"}
 
 // choiceRDP and the ID of a connection is a boot choice. The client runs the
 // same system as for VMs.
@@ -93,6 +101,9 @@ func (s *State) followDesktops() {
 		if c.Next != nil && gone(c.Next.Choice) {
 			c.Next = nil
 		}
+		if c.Terminal != "" && gone(choiceRDP+c.Terminal) {
+			c.Terminal = ""
+		}
 		if c.Back != nil && gone(c.Back.Choice) {
 			c.Back.Choice = OrchHypervisor
 		}
@@ -104,7 +115,7 @@ func (s *State) followDesktops() {
 func (s *State) addDesktop(c *Client, choice string) error {
 	d := s.desktop(choice)
 	if d == nil {
-		return errors.New("that remote desktop does not exist any more")
+		return errors.New("that remote terminal does not exist any more")
 	}
 	if c.desktop(choice) == nil {
 		c.Desktops = append(slices.Clone(c.Desktops), d.ref())
@@ -126,11 +137,11 @@ func (s *State) keepDesktops(c *Client) {
 
 var desktopIDRE = regexp.MustCompile(`^r[0-9a-f]{8}$`)
 
-// rdpHost checks an address of a remote computer.
-func rdpHost(h string) error {
+// terminalHost checks an address of a remote computer.
+func terminalHost(h string) error {
 	host, port, err := net.SplitHostPort(h)
 	if err != nil {
-		host, port = h, "3389"
+		host, port = h, "1"
 	}
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || !hostRE.MatchString(host) {
 		return fmt.Errorf("%q is not an address like 10.77.0.5, pc7.example.com or pc7.example.com:3390", h)
@@ -138,39 +149,128 @@ func rdpHost(h string) error {
 	return nil
 }
 
-func (d *Desktop) validate() error {
-	r := &d.RDP
-	r.Client, r.Display = "", proto.Display{} // these belong to the client
-	r.Name = strings.Join(strings.Fields(r.Name), " ")
-	if r.Name == "" || len(r.Name) > 40 || unsafeText.MatchString(r.Name) {
-		return errors.New("give the remote desktop a name of up to 40 letters, digits and spaces")
+var vmNumberRE = regexp.MustCompile(`^[1-9][0-9]{1,8}$`)
+
+// onlyOf keeps what this kind of terminal has. The form has more when somebody
+// changes the kind in it.
+func onlyOf(r *proto.Terminal) (proto.Terminal, error) {
+	n := proto.Terminal{ID: r.ID, Name: r.Name, Kind: r.Type(), Layout: r.Layout, Certs: r.Certs}
+	address := func() { n.Host, n.AskHost = r.Host, r.AskHost }
+	account := func() { n.User, n.Password = r.User, r.Password }
+	switch n.Kind {
+	case proto.TerminalRDP:
+		address()
+		account()
+		n.Gateway, n.GatewayUser, n.GatewayPassword = r.Gateway, r.GatewayUser, r.GatewayPassword
+		n.Sound, n.Microphone, n.Monitors, n.USBDrives, n.Printers, n.PrinterDriver = r.Sound, r.Microphone, r.Monitors, r.USBDrives, r.Printers, r.PrinterDriver
+	case proto.TerminalVNC:
+		address()
+		n.Monitors, n.ViewOnly = r.Monitors, r.ViewOnly
+		if n.Open = r.Open; !n.Open {
+			n.Password = r.Password
+		}
+		if n.SSH = r.SSH; n.SSH {
+			n.Gateway, n.GatewayUser, n.GatewayPassword = r.Gateway, r.GatewayUser, r.GatewayPassword
+		}
+	case proto.TerminalSPICE:
+		n.Sound = r.Sound
+		if n.VM = r.VM; n.VM != "" {
+			n.Host = r.Host
+			account()
+			break
+		}
+		address()
+		if n.Open = r.Open; !n.Open {
+			n.Password = r.Password
+		}
+	case proto.TerminalX11:
+		address()
+		if n.XDMCP = r.XDMCP; !n.XDMCP {
+			account()
+			n.Desktop, n.Command, n.OldSSH = r.Desktop, r.Command, r.OldSSH
+		}
+	case proto.TerminalX2Go:
+		address()
+		account()
+		n.Command = r.Command
+	case proto.TerminalSSH:
+		address()
+		account()
+		n.OldSSH, n.Zoom = r.OldSSH, r.Zoom
+	case proto.TerminalWeb:
+		n.URL, n.Zoom = r.URL, r.Zoom
+	default:
+		return n, errors.New("unknown kind of remote terminal")
 	}
-	for _, s := range []*string{&r.Host, &r.User, &r.Gateway, &r.GatewayUser, &r.PrinterDriver} {
+	return n, nil
+}
+
+func (d *Desktop) validate() error {
+	r := &d.Terminal
+	for _, s := range []*string{&r.Host, &r.User, &r.Gateway, &r.GatewayUser, &r.PrinterDriver, &r.VM, &r.Command, &r.URL} {
 		*s = strings.TrimSpace(*s)
 	}
-	for _, s := range []string{r.User, r.Password, r.GatewayUser, r.GatewayPassword, r.PrinterDriver} {
+	n, err := onlyOf(r)
+	if err != nil {
+		return err
+	}
+	*r = n
+	r.Name = strings.Join(strings.Fields(r.Name), " ")
+	if r.Name == "" || len(r.Name) > 40 || unsafeText.MatchString(r.Name) {
+		return errors.New("give the remote terminal a name of up to 40 letters, digits and spaces")
+	}
+	for _, s := range []string{r.User, r.Password, r.GatewayUser, r.GatewayPassword, r.PrinterDriver, r.Command} {
 		if utf8.RuneCountInString(s) > 250 || strings.ContainsFunc(s, func(x rune) bool { return x < 32 || x == 127 }) {
-			return errors.New("a user name, a password or the name of the driver is too long or has a character that can't be used")
+			return errors.New("a user name, a password, a command or the name of the driver is too long or has a character that can't be used")
 		}
 	}
+	if r.Layout != "" && keyboard.Get(r.Layout) == nil {
+		return errors.New("unknown keyboard layout")
+	}
+	if r.Zoom != 0 && (r.Zoom < 50 || r.Zoom > 400) {
+		return errors.New("the size of the text can be from 50 to 400 percent")
+	}
+	if r.Kind == proto.TerminalWeb {
+		u, err := url.Parse(r.URL)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || !hostRE.MatchString(u.Hostname()) || len(r.URL) > 2000 || strings.ContainsFunc(r.URL, func(x rune) bool { return x <= 32 || x == 127 }) {
+			return errors.New("enter the address of the page, like https://home.example.com:8123/dashboard")
+		}
+		if u.User != nil {
+			return errors.New("the address of the page can't contain a password")
+		}
+		return nil
+	}
 	if r.Host != "" {
-		if err := rdpHost(r.Host); err != nil {
+		if err := terminalHost(r.Host); err != nil {
 			return err
 		}
 	} else if !r.AskHost {
 		return errors.New("enter the address of the computer, or let the person at the client enter one")
 	}
-	if r.Password != "" && r.User == "" {
+	if r.VM != "" && !vmNumberRE.MatchString(r.VM) {
+		return errors.New("enter the number that the VM has on the Proxmox server, like 101")
+	}
+	user, _ := r.SignIn()
+	if user && r.Password != "" && r.User == "" {
 		return errors.New("a saved password needs a user name")
 	}
-	if r.Password != "" && r.AskHost {
+	if r.AskHost && (r.Password != "" || r.Kind != proto.TerminalRDP && r.GatewayPassword != "") {
 		return errors.New("a password can't be saved when the person at the client enters the address, because it would be sent to any computer")
 	}
-	if r.Gateway == "" {
-		r.GatewayUser, r.GatewayPassword = "", ""
-	} else {
-		if err := rdpHost(r.Gateway); err != nil {
+	if r.UsesSSH() && (strings.HasPrefix(r.User, "-") || strings.HasPrefix(r.GatewayUser, "-")) {
+		return errors.New("a user name can't begin with -")
+	}
+	if r.Command == "" && (r.Kind == proto.TerminalX2Go || r.Kind == proto.TerminalX11 && !r.XDMCP) {
+		return errors.New("enter the command that starts the desktop or the program there")
+	}
+	if r.Gateway != "" {
+		if err := terminalHost(r.Gateway); err != nil {
 			return err
+		}
+	}
+	if r.Kind == proto.TerminalRDP {
+		if r.Gateway == "" {
+			r.GatewayUser, r.GatewayPassword = "", ""
 		}
 		if (r.GatewayUser == "") != (r.GatewayPassword == "") {
 			return errors.New("an account of its own for the gateway needs a user name and a password")
@@ -179,15 +279,14 @@ func (d *Desktop) validate() error {
 		if strings.ContainsAny(r.GatewayUser+r.GatewayPassword, `,"'`) {
 			return errors.New("the user name and password for the gateway can't contain commas or quotation marks")
 		}
+	} else if r.GatewayPassword != "" && r.GatewayUser == "" {
+		return errors.New("a saved password for the SSH server needs a user name")
 	}
 	if strings.ContainsAny(r.PrinterDriver, `,"'`) {
 		return errors.New("the name of the printer driver can't contain commas or quotation marks")
 	}
 	if !r.Printers {
 		r.PrinterDriver = ""
-	}
-	if r.Layout != "" && keyboard.Get(r.Layout) == nil {
-		return errors.New("unknown keyboard layout")
 	}
 	return nil
 }
@@ -196,7 +295,7 @@ func (s *State) checkDesktops() error {
 	ids := map[string]bool{}
 	for _, d := range s.Desktops {
 		if d == nil || !desktopIDRE.MatchString(d.ID) || ids[d.ID] {
-			return errors.New("its list of remote desktops is damaged")
+			return errors.New("its list of remote terminals is damaged")
 		}
 		ids[d.ID] = true
 		if err := d.validate(); err != nil {
@@ -204,7 +303,7 @@ func (s *State) checkDesktops() error {
 		}
 		for n, pem := range d.Certs {
 			if !goodCert(n, pem) {
-				return errors.New("its list of remote desktops is damaged")
+				return errors.New("its list of remote terminals is damaged")
 			}
 		}
 	}
@@ -213,7 +312,7 @@ func (s *State) checkDesktops() error {
 
 func (s *State) putDesktop(d *Desktop) error {
 	if slices.ContainsFunc(s.Desktops, func(x *Desktop) bool { return x.ID != d.ID && strings.EqualFold(x.Name, d.Name) }) {
-		return errors.New("another remote desktop already has that name")
+		return errors.New("another remote terminal already has that name")
 	}
 	if len(d.Groups)+len(d.Clients) > 0 { // it may be for nobody yet
 		if err := s.checkTargets(&d.Targets); err != nil {
@@ -223,14 +322,14 @@ func (s *State) putDesktop(d *Desktop) error {
 	if d.ID != "" {
 		old := s.desktop(choiceRDP + d.ID)
 		if old == nil {
-			return errors.New("that remote desktop does not exist any more")
+			return errors.New("that remote terminal does not exist any more")
 		}
 		d.Certs = old.Certs
 		*old = *d
 		return nil
 	}
 	if len(s.Desktops) >= maxDesktops {
-		return errors.New("there are too many remote desktops")
+		return errors.New("there are too many remote terminals")
 	}
 	d.ID, d.Certs = "r"+randomHex(4), nil
 	s.Desktops = append(s.Desktops, d)
@@ -242,10 +341,14 @@ func (s *State) putDesktop(d *Desktop) error {
 // keepPasswords fills in the passwords that the web interface never gets. Not
 // for another address, which could belong to somebody who collects them.
 func (d *Desktop) keepPasswords(old *Desktop) {
+	if d.Type() != old.Type() {
+		return
+	}
 	if d.Password == "" && d.User == old.User && d.Host == old.Host {
 		d.Password = old.Password
 	}
-	if d.GatewayPassword == "" && d.GatewayUser == old.GatewayUser && d.Gateway == old.Gateway {
+	// Without an SSH server of its own, VNC signs in at the computer itself.
+	if d.GatewayPassword == "" && d.GatewayUser == old.GatewayUser && d.Gateway == old.Gateway && (d.Gateway != "" || d.Host == old.Host) {
 		d.GatewayPassword = old.GatewayPassword
 	}
 }
@@ -264,9 +367,10 @@ func withoutPasswords(l []*Desktop) []*Desktop {
 	for i, d := range l {
 		x := *d
 		x.Password = ""
-		if x.GatewayPassword != "" { // one without the other is refused
-			x.GatewayUser, x.GatewayPassword = "", ""
+		if x.GatewayPassword != "" && x.Type() == proto.TerminalRDP { // one without the other is refused
+			x.GatewayUser = ""
 		}
+		x.GatewayPassword = ""
 		out[i] = &x
 	}
 	return out
@@ -274,15 +378,24 @@ func withoutPasswords(l []*Desktop) []*Desktop {
 
 // ---- certificates ----
 
-// A client reports the certificate of a computer that it sees for the first
-// time. From then on, all clients only accept that one.
+// A client reports the certificate or SSH key of a computer that it sees for the
+// first time. From then on, all clients only accept that one.
 
-var certNameRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,255}_[0-9]{1,5}\.pem$`)
+var (
+	certNameRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,255}_[0-9]{1,5}\.(pem|ssh)$`)
+	sshKeyRE   = regexp.MustCompile(`^[a-z0-9@.-]{1,60} [A-Za-z0-9+/]+={0,2}$`)
+)
 
 const maxCerts = 200 // for one connection
 
-func goodCert(name, pem string) bool {
-	return certNameRE.MatchString(name) && len(pem) < 32<<10 && strings.HasPrefix(pem, "-----BEGIN CERTIFICATE-----")
+func goodCert(name, text string) bool {
+	if !certNameRE.MatchString(name) || len(text) >= 32<<10 {
+		return false
+	}
+	if strings.HasSuffix(name, ".ssh") {
+		return sshKeyRE.MatchString(text)
+	}
+	return strings.HasPrefix(text, "-----BEGIN CERTIFICATE-----")
 }
 
 func (s *Server) learnCerts(client int, id string, l map[string]string) {
@@ -307,28 +420,32 @@ func (s *Server) learnCerts(client int, id string, l map[string]string) {
 		return nil
 	})
 	if err == nil {
-		s.events.add(s.ctx, client, "Certificate of "+strings.Join(added, ", ")+" saved", nil)
+		s.events.add(s.ctx, client, "Certificate or key of "+strings.Join(added, ", ")+" saved", nil)
 		s.sendDesktops()
 	}
 }
 
-// certHost turns the name of FreeRDP's file into an address.
+// certHost turns the name of such a file into an address.
 func certHost(n string) string {
-	n = strings.TrimSuffix(n, ".pem")
+	n, key := strings.CutSuffix(strings.TrimSuffix(n, ".pem"), ".ssh")
 	i := strings.LastIndexByte(n, '_')
 	if i < 0 {
 		return n
 	}
-	if n[i+1:] == "3389" {
-		return n[:i]
+	host, port := n[:i], n[i+1:]
+	if !(port == "3389" && !key || port == "22" && key) {
+		host += ":" + port
 	}
-	return n[:i] + ":" + n[i+1:]
+	if key {
+		host += " (SSH key)"
+	}
+	return host
 }
 
 // ---- what the clients get ----
 
-func (d *Desktop) forClient(c *Client) *proto.RDP {
-	r := d.RDP
+func (d *Desktop) forClient(c *Client) *proto.Terminal {
+	r := d.Terminal
 	r.Layout = cmp.Or(r.Layout, c.Console.Layout, keyboard.Default)
 	r.Client, r.Display = c.Name, c.Display
 	return &r
@@ -336,11 +453,8 @@ func (d *Desktop) forClient(c *Client) *proto.RDP {
 
 // homeDesktop is the one that a client shows whenever nothing else runs on it.
 // With the menu on its monitor, that is there instead.
-func (s *State) homeDesktop(c *Client, a *agentConn) *proto.RDP {
-	choice := c.Orchestration
-	if a.once && c.LastStart != nil {
-		choice = c.LastStart.Choice
-	}
+func (s *State) homeDesktop(c *Client, a *agentConn) *proto.Terminal {
+	choice := c.onMonitor(a)
 	d := s.desktop(choice)
 	if a.mode != proto.ModeHypervisor || a.fallback || c.Menu.On || c.Deploy.active() || d == nil || c.desktop(choice) == nil {
 		return nil
@@ -348,7 +462,7 @@ func (s *State) homeDesktop(c *Client, a *agentConn) *proto.RDP {
 	return d.forClient(c)
 }
 
-// sendDesktop tells a client which remote desktop to show, if that has changed.
+// sendDesktop tells a client which remote terminal to show, if that has changed.
 func (s *Server) sendDesktop(id int, a *agentConn) {
 	a.homeMu.Lock()
 	defer a.homeMu.Unlock()
@@ -364,9 +478,9 @@ func (s *Server) sendDesktop(id int, a *agentConn) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 	defer cancel()
-	if err := a.call(ctx, proto.CmdRDPHome, home); err != nil {
+	if err := a.call(ctx, proto.CmdTerminalHome, home); err != nil {
 		if home != nil {
-			s.events.add(ctx, id, "Show remote desktop "+home.Name, err)
+			s.events.add(ctx, id, "Show remote terminal "+home.Name, err)
 		}
 		return
 	}
@@ -384,14 +498,14 @@ func (s *Server) sendDesktops() {
 	}
 }
 
-// startDesktop shows a remote desktop now, as it was chosen in the menu.
+// startDesktop shows a remote terminal now, as it was chosen in the menu.
 func (s *Server) startDesktop(ctx context.Context, id int, choice string) error {
 	st := s.store.Get()
 	c, d := st.client(id), st.desktop(choice)
 	if c == nil || d == nil || c.desktop(choice) == nil {
-		return errors.New("that remote desktop is not available for this client any more")
+		return errors.New("that remote terminal is not available for this client any more")
 	}
-	return s.command(ctx, id, "Show remote desktop "+d.Name, proto.CmdRDPStart, d.forClient(c), 20*time.Second)
+	return s.command(ctx, id, "Show remote terminal "+d.Name, proto.CmdTerminalStart, d.forClient(c), 20*time.Second)
 }
 
 // retryDesktop connects again after an error, without waiting for the client to.
@@ -402,12 +516,12 @@ func (s *Server) retryDesktop(ctx context.Context, id int) error {
 	}
 	a.mu.Lock()
 	choice, busy := "", false
-	if a.status != nil && a.status.RDP != nil {
-		choice, busy = choiceRDP+a.status.RDP.ID, a.status.RDP.Busy()
+	if a.status != nil && a.status.Terminal != nil {
+		choice, busy = choiceRDP+a.status.Terminal.ID, a.status.Terminal.Busy()
 	}
 	a.mu.Unlock()
 	if choice == "" || busy {
-		return errors.New("this client doesn't wait for a remote desktop")
+		return errors.New("this client doesn't wait for a remote terminal")
 	}
 	return s.startDesktop(ctx, id, choice)
 }
@@ -419,18 +533,16 @@ func (s *Server) desktopBusy(id int) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.status == nil || !a.status.RDP.Busy() {
+	if a.status == nil || !a.status.Terminal.Busy() {
 		return nil
 	}
-	return errors.New("somebody uses a remote desktop on this client")
+	return errors.New("somebody uses a remote terminal on this client")
 }
 
-const desktopProgram = "remote-desktop.squashfs"
-
-// serveDesktopProgram gives clients what a remote desktop needs. They load it
-// when they use the first one.
-func (s *Server) serveDesktopProgram(w http.ResponseWriter, r *http.Request) {
-	s.serveAddition(w, r, desktopProgram)
+// serveTerminalPack gives clients the programs for remote terminals, and with
+// web-page the browser. They load them when they use the first one.
+func (s *Server) serveTerminalPack(w http.ResponseWriter, r *http.Request) {
+	s.serveAddition(w, r, strings.TrimPrefix(r.URL.Path, "/agent/")+".squashfs")
 }
 
 // serveGraphics gives clients the driver of their graphics chip, see graphics.go of the agent.
@@ -463,6 +575,8 @@ func (s *Server) serveAddition(w http.ResponseWriter, r *http.Request, name stri
 
 type desktopView struct {
 	Desktop
+	Where              string   `json:"where"` // the address as people know it
+	Asks               bool     `json:"asks"`  // somebody at the client has to type something
 	HasPassword        bool     `json:"hasPassword"`
 	HasGatewayPassword bool     `json:"hasGatewayPassword"`
 	Certificates       []string `json:"certificates"` // addresses whose certificate is known
@@ -472,8 +586,8 @@ type desktopView struct {
 func (s *State) desktopViews() []desktopView {
 	out := []desktopView{}
 	for _, d := range s.Desktops {
-		v := desktopView{Desktop: *d, HasPassword: d.Password != "", HasGatewayPassword: d.GatewayPassword != "", Certificates: []string{}, UsedBy: []int{}}
-		v.Password, v.GatewayPassword, v.Certs = "", "", nil
+		v := desktopView{Desktop: *d, Where: d.Where(), Asks: d.Asks(), HasPassword: d.Password != "", HasGatewayPassword: d.GatewayPassword != "", Certificates: []string{}, UsedBy: []int{}}
+		v.Kind, v.Password, v.GatewayPassword, v.Certs = d.Type(), "", "", nil
 		for _, n := range slices.Sorted(maps.Keys(d.Certs)) {
 			v.Certificates = append(v.Certificates, certHost(n))
 		}
@@ -485,39 +599,59 @@ func (s *State) desktopViews() []desktopView {
 	return out
 }
 
+// readDesktop takes what somebody has typed, with the saved passwords that the
+// web interface doesn't know. save tells that they want to keep it.
+func (s *Server) readDesktop(w http.ResponseWriter, r *http.Request, id string, save bool) (*Desktop, error) {
+	var in struct {
+		Desktop
+		NoPassword        bool `json:"noPassword"` // the person at the client types it
+		NoGatewayPassword bool `json:"noGatewayPassword"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		return nil, errors.New("invalid request")
+	}
+	d := &in.Desktop
+	d.ID = id
+	had := false
+	if old := s.store.Get().desktop(choiceRDP + d.ID); old != nil {
+		had = old.Password != ""
+		d.keepPasswords(old)
+		if !save {
+			d.Certs = old.Certs
+		}
+	}
+	if in.NoPassword {
+		d.Password = ""
+	}
+	if in.NoGatewayPassword {
+		d.GatewayPassword = ""
+	}
+	if err := d.validate(); err != nil {
+		return nil, err
+	}
+	if _, needs := d.SignIn(); needs && !in.NoPassword && d.Password == "" {
+		if had {
+			return nil, errors.New("enter the password again, because the address or the user name has changed")
+		}
+		return nil, errors.New("enter the password")
+	}
+	if d.Type() == proto.TerminalVNC && d.SSH && !in.NoGatewayPassword && d.GatewayPassword == "" {
+		return nil, errors.New("enter the password for the SSH server")
+	}
+	return d, nil
+}
+
 func (s *Server) desktopRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
 	put := func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Desktop
-			NoPassword bool `json:"noPassword"` // the person at the client types it
-		}
-		if !readJSON(w, r, &in) {
-			return
-		}
-		d := &in.Desktop
-		d.ID = r.PathValue("id")
-		had := false
-		if old := s.store.Get().desktop(choiceRDP + d.ID); old != nil {
-			had = old.Password != ""
-			d.keepPasswords(old)
-		}
-		if in.NoPassword {
-			d.Password = ""
-		} else if d.Password == "" {
-			msg := "enter the password to save"
-			if had {
-				msg = "enter the password again, because the address or the user name has changed"
-			}
-			httpError(w, http.StatusBadRequest, errors.New(msg))
-			return
-		}
-		if err := d.validate(); err != nil {
+		d, err := s.readDesktop(w, r, r.PathValue("id"), true)
+		if err != nil {
 			httpError(w, http.StatusBadRequest, err)
 			return
 		}
 		if s.save(w, func(st *State) error { return st.putDesktop(d) }) {
-			s.events.add(r.Context(), 0, "Remote desktop "+d.Name+" saved", nil)
+			s.events.add(r.Context(), 0, "Remote terminal "+d.Name+" saved", nil)
 			s.menuChanged(0)
 			writeJSON(w, map[string]string{"id": d.ID})
 		}
@@ -529,13 +663,13 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 		if s.save(w, func(st *State) error {
 			d := st.desktop(choiceRDP + r.PathValue("id"))
 			if d == nil {
-				return errors.New("that remote desktop does not exist any more")
+				return errors.New("that remote terminal does not exist any more")
 			}
 			name = d.Name
 			st.Desktops = slices.DeleteFunc(st.Desktops, func(x *Desktop) bool { return x == d })
 			return nil
 		}) {
-			s.events.add(r.Context(), 0, "Remote desktop "+name+" deleted", nil)
+			s.events.add(r.Context(), 0, "Remote terminal "+name+" deleted", nil)
 			s.menuChanged(0)
 			writeJSON(w, ok)
 		}
@@ -546,12 +680,12 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 		if s.save(w, func(st *State) error {
 			d := st.desktop(choiceRDP + r.PathValue("id"))
 			if d == nil {
-				return errors.New("that remote desktop does not exist any more")
+				return errors.New("that remote terminal does not exist any more")
 			}
 			name, d.Certs = d.Name, nil
 			return nil
 		}) {
-			s.events.add(r.Context(), 0, "Certificates of the remote desktop "+name+" forgotten", nil)
+			s.events.add(r.Context(), 0, "Certificates of the remote terminal "+name+" forgotten", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -569,7 +703,7 @@ func (s *Server) desktopRoutes(mux *http.ServeMux) {
 			c.Display = in
 			return nil
 		}) {
-			s.events.add(r.Context(), id, "Picture of remote desktops changed", nil)
+			s.events.add(r.Context(), id, "Picture of remote terminals changed", nil)
 			writeJSON(w, ok)
 		}
 	})

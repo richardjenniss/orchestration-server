@@ -138,7 +138,7 @@ func (s *Server) groupRoutes(mux *http.ServeMux) {
 		g.ID = r.PathValue("id")
 		if s.save(w, func(st *State) error { return st.putGroup(&g) }) {
 			s.events.add(r.Context(), 0, "Group "+g.Name+" saved", nil)
-			s.menuChanged(0) // remote desktops can be for groups
+			s.menuChanged(0) // remote terminals can be for groups
 			writeJSON(w, map[string]string{"id": g.ID})
 		}
 	}
