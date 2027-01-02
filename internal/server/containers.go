@@ -466,6 +466,7 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 }
 
 func (s *Server) startContainer(ctx context.Context, id int, ct string) error {
+	ctx = about(ctx, aboutCT(ct))
 	if s.held(id) {
 		what := "Start container"
 		if x := s.store.Get().client(id).container(ct); x != nil {
@@ -481,6 +482,7 @@ var errCopiesCT = errors.New("its disk is being backed up or restored")
 
 // runContainer starts a container also while a scheduled job has the client.
 func (s *Server) runContainer(ctx context.Context, id int, ct string) error {
+	ctx = about(ctx, aboutCT(ct))
 	c := s.store.Get().client(id)
 	x := c.container(ct)
 	what := "Start container"
@@ -533,7 +535,7 @@ func (s *Server) stopContainer(ctx context.Context, id int, ct string, kill bool
 	if x := s.store.Get().client(id).container(ct); x != nil {
 		what += " " + x.Name
 	}
-	return s.command(ctx, id, what, proto.CmdCTStop, proto.CTAction{ID: ct, Kill: kill}, 2*time.Minute)
+	return s.command(about(ctx, aboutCT(ct)), id, what, proto.CmdCTStop, proto.CTAction{ID: ct, Kill: kill}, 2*time.Minute)
 }
 
 // restartContainer shuts a container down and starts it again.
@@ -595,7 +597,7 @@ func (s *Server) ctSetupTask(c *Client, x *proto.CTStatus) {
 			}
 			user, _ := s.ctUsers.Load(ref)
 			u, _ := user.(string)
-			_, t = s.events.begin(by(s.ctx, u), c.ID, what)
+			_, t = s.events.begin(about(by(s.ctx, u), aboutCT(x.ID)), c.ID, what)
 			t.follow(ref)
 		}
 		t.progress(0, x.SetupStep)
@@ -783,9 +785,9 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		case "kill":
 			err = s.stopContainer(r.Context(), id, ct, true)
 		case "front":
-			err = s.command(r.Context(), id, "Change what the client's monitor shows", proto.CmdCTFront, proto.CTAction{ID: ct}, 20*time.Second)
+			err = s.command(about(r.Context(), aboutCT(ct)), id, "Change what the client's monitor shows", proto.CmdCTFront, proto.CTAction{ID: ct}, 20*time.Second)
 		case "setup":
-			err = s.command(r.Context(), id, "Set up the container again", proto.CmdCTSetup, proto.CTAction{ID: ct}, 20*time.Second)
+			err = s.command(about(r.Context(), aboutCT(ct)), id, "Set up the container again", proto.CmdCTSetup, proto.CTAction{ID: ct}, 20*time.Second)
 		}
 		if err != nil {
 			fail(w, err)

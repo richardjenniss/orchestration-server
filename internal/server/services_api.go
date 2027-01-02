@@ -75,6 +75,56 @@ type servicesView struct {
 	Rights   map[string][]groupRight   `json:"rights"`
 }
 
+// serviceBrief is what the list of machines shows of a service.
+type serviceBrief struct {
+	ID     string          `json:"id"`
+	Kind   string          `json:"kind"`
+	Name   string          `json:"name"`
+	State  string          `json:"state"`
+	On     bool            `json:"on"`
+	URL    string          `json:"url"`
+	Status *proto.CTStatus `json:"status"`
+	Busy   *serviceWork    `json:"busy"`
+}
+
+func (s *Server) serviceStatus() (l []proto.CTStatus) {
+	if h, err := s.svc.containers(); err == nil {
+		l = h.Status()
+	}
+	return l
+}
+
+func (x *serviceHub) working(id string) *serviceWork {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if b := x.busy[id]; b != nil {
+		y := *b
+		return &y
+	}
+	return nil
+}
+
+func (s *Server) serviceBriefs(st *State) []serviceBrief {
+	out := []serviceBrief{}
+	if len(st.Services) == 0 {
+		return out
+	}
+	status := s.serviceStatus()
+	for _, v := range st.Services {
+		x := serviceBrief{ID: v.ID, Kind: v.Kind, Name: v.name(), State: v.State, On: v.On, Busy: s.svc.working(v.ID)}
+		if v.kind().HTTPS {
+			x.URL = "https://" + st.fqdn(v)
+		}
+		for _, c := range status {
+			if c.ID == v.ID {
+				x.Status = &c
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
 func (s *Server) servicesView() servicesView {
 	st := s.store.Get()
 	mi := memInfo()
@@ -92,10 +142,7 @@ func (s *Server) servicesView() servicesView {
 			out.Profiles[k], out.Rights[k] = x.Profiles, x.Rights
 		}
 	}
-	var status []proto.CTStatus
-	if h, err := s.svc.containers(); err == nil {
-		status = h.Status()
-	}
+	status := s.serviceStatus()
 	for _, v := range st.Services {
 		x := serviceView{ID: v.ID, Kind: v.Kind, Name: v.name(), Host: v.Host, FQDN: st.fqdn(v), Address: v.Address, MAC: v.MAC, VLAN: v.VLAN, Cores: v.Cores, MemoryMB: v.MemoryMB, DiskGB: v.DiskGB, Storage: v.Storage,
 			State: v.State, Error: v.Error, On: v.On, Version: v.Version, Created: v.Created, Updated: v.Updated, OwnCert: v.OwnCert, LDAP: v.Kind != svcLDAP && out.LDAP != "", CertEnds: svc.Pair{Cert: v.Cert}.Ends()}
@@ -120,11 +167,8 @@ func (s *Server) servicesView() servicesView {
 				}
 			}
 		}
+		x.Busy = s.svc.working(v.ID)
 		s.svc.mu.Lock()
-		if b := s.svc.busy[v.ID]; b != nil {
-			y := *b
-			x.Busy = &y
-		}
 		x.Waiting = s.svc.again[v.ID].why
 		s.svc.mu.Unlock()
 		out.Services = append(out.Services, x)
@@ -367,7 +411,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			}
 			return st.certify(v, time.Now())
 		}) {
-			s.events.add(r.Context(), 0, "Settings of "+v.name()+" saved", nil)
+			s.events.add(about(r.Context(), aboutService(v.ID)), 0, "Settings of "+v.name()+" saved", nil)
 			s.svc.forget(v.ID)
 			writeJSON(w, ok)
 		}
@@ -479,7 +523,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		out["linux"] = map[string]string{"user": v.Linux.User, "password": open(v.Linux.Password)}
 		out["app"] = map[string]string{"user": v.App.User, "password": open(v.App.Password)}
 		out["text"] = open(v.Notes)
-		s.events.add(r.Context(), 0, "Show the saved logins and notes of "+v.name(), err)
+		s.events.add(about(r.Context(), aboutService(v.ID)), 0, "Show the saved logins and notes of "+v.name(), err)
 		if err != nil {
 			httpError(w, http.StatusConflict, errSealed)
 			return
@@ -504,7 +548,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			v.Notes, err = st.seal(in.Text)
 			return err
 		}) {
-			s.events.add(r.Context(), 0, "Notes of "+v.name()+" saved", nil)
+			s.events.add(about(r.Context(), aboutService(v.ID)), 0, "Notes of "+v.name()+" saved", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -551,7 +595,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				}
 				return nil
 			})
-			s.events.add(r.Context(), 0, "Certificate of "+v.name()+" changed", nil)
+			s.events.add(about(r.Context(), aboutService(v.ID)), 0, "Certificate of "+v.name()+" changed", nil)
 			s.svc.forget(v.ID)
 			writeJSON(w, ok)
 		}
@@ -587,7 +631,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			return
 		}
 		defer c.Close()
-		s.events.add(r.Context(), 0, "Terminal of "+v.name()+" opened", nil)
+		s.events.add(about(r.Context(), aboutService(v.ID)), 0, "Terminal of "+v.name()+" opened", nil)
 		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"binary"}})
 		if err != nil {
 			return
