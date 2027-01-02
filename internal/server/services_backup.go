@@ -192,7 +192,7 @@ func (s *Server) backupService(ctx context.Context, id, storage string, x *Sched
 	if err := s.stopService(ctx, id); err != nil {
 		return "", err
 	}
-	_, cerr := s.sys.with(ctx).run("qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "-c", "-o", "compression_type=zstd", "--", src, filepath.Join(dir, w.tmp))
+	cerr := command(ctx, "qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "-c", "-o", "compression_type=zstd", "--", src, filepath.Join(dir, w.tmp))
 	if ran { // also when the copy failed or was stopped
 		if err := s.startService(context.WithoutCancel(ctx), id); err != nil {
 			cerr = errors.Join(cerr, fmt.Errorf("the service could not be started again: %w", err))
@@ -379,7 +379,7 @@ func (s *Server) restoreSteps(ctx context.Context, id string, in serviceRestore,
 		return err
 	}
 	defer w.Abort()
-	if _, err := s.sys.with(ctx).run("qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "--", src, filepath.Join(w.root.Name(), w.tmp)); err != nil {
+	if err := command(ctx, "qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "--", src, filepath.Join(w.root.Name(), w.tmp)); err != nil {
 		return err
 	}
 	if err := w.Commit(); err != nil {

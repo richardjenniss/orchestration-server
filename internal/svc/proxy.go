@@ -13,9 +13,10 @@ import (
 )
 
 // Proxy lets containers load packages over the server's own way to the internet.
-// So a deployment also works when the client network has no router. It passes on
-// plain HTTP only, and only to the hosts that a running deployment needs. The
-// packages are signed, so nobody on the way can change them.
+// So a deployment also works when the client network has no router. It serves
+// only the hosts that a running deployment needs, and asks them over HTTPS. A
+// mirror without HTTPS is asked over HTTP: the packages are signed, so nobody on
+// the way can change them.
 type Proxy struct {
 	mu    sync.Mutex
 	allow map[string]map[string]int // by address of the container, then by host
@@ -64,7 +65,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, h := range []string{"Proxy-Connection", "Proxy-Authorization", "Connection", "Te", "Upgrade"} {
 		out.Header.Del(h)
 	}
+	u := *r.URL
+	u.Scheme, u.Host = "https", host
+	out.URL = &u
 	res, err := p.rt.RoundTrip(out)
+	if err != nil && r.Context().Err() == nil {
+		out.URL = r.URL
+		res, err = p.rt.RoundTrip(out)
+	}
 	if err != nil {
 		http.Error(w, "the server can't reach "+host, http.StatusBadGateway)
 		return

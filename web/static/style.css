@@ -313,3 +313,7 @@ td.mono { overflow-wrap: anywhere; }
 dialog.leases { width: min(1180px, calc(100vw - 32px)); } .leases .scroll { margin-top: 12px; max-height: 60vh; overflow: auto; } .leases th { position: sticky; top: 0; background: var(--panel); }
 .leases td.mono, .leases td:nth-child(5), .leases td:nth-child(6) { white-space: nowrap; } .leases th, .leases td { padding: 6px 10px; } .leases .hint { color: var(--muted); font-size: 13px; } .leases .hint.fail { color: var(--bad); white-space: normal; }
 .sort { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; text-align: left; } .sort:hover { text-decoration: underline; }
+.login .check { margin-top: 12px; } .login .check input { width: auto; } .login .row + .row { margin-top: 10px; } .login #user { margin-bottom: 10px; }
+.top .me { opacity: .85; }
+.picks { display: flex; flex-wrap: wrap; gap: 4px 18px; max-height: 220px; overflow: auto; }
+.login label.check[hidden] { display: none; }

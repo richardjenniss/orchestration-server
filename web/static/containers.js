@@ -214,7 +214,7 @@ function frames(kind, data) {
   return out;
 }
 
-function terminal(url, box, ended) {
+export function terminal(url, box, ended) {
   const t = new Terminal({ cursorBlink: true, fontSize: 14, fontFamily: 'ui-monospace, Consolas, "DejaVu Sans Mono", monospace', scrollback: 5000, theme: { background: '#1c1c1c' } }), fit = new FitAddon();
   const ws = new WebSocket(url, ['binary']), enc = new TextEncoder();
   ws.binaryType = 'arraybuffer';

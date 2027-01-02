@@ -142,7 +142,7 @@ func (s *Server) startRequest(st *State, v *Service) (proto.StartCT, error) {
 	}
 	bytes := uint64(v.DiskGB) << 30
 	return proto.StartCT{ID: v.ID, Name: v.name(), Host: v.Host,
-		Config: proto.CTConfig{Template: t.ID, Cores: v.Cores, MemoryMB: v.MemoryMB, NoScreen: true, NICs: []proto.CTNIC{{MAC: v.MAC, VLAN: v.VLAN}},
+		Config: proto.CTConfig{Template: t.ID, Cores: v.Cores, MemoryMB: v.MemoryMB, NoScreen: true, NICs: []proto.CTNIC{{Adapter: st.Settings.Interface, MAC: v.MAC, VLAN: v.VLAN}},
 			Disk: proto.VMDisk{Kind: proto.DiskFile, Storage: v.Storage, File: v.File, Format: "qcow2", Bytes: bytes}},
 		Template: &proto.DiskSource{Label: "the container template", Local: filepath.Join(s.cfg.StorageDir, t.Storage), File: t.File, ReadOnly: true},
 		Source:   &proto.DiskSource{Label: "the disk of " + v.name(), Local: filepath.Join(s.cfg.StorageDir, v.Storage), File: v.File, Format: "qcow2", Create: bytes},
