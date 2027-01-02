@@ -159,6 +159,7 @@ func originOf(ctx context.Context) origin {
 type draft struct {
 	e    *entry // nil: nothing ran yet
 	over bool
+	used bool // the request has a task
 }
 
 // drafted returns a context for a request, and a function for its end.
@@ -248,6 +249,9 @@ func (l *eventLog) begin(ctx context.Context, client int, what string) (context.
 		return l.context(ctx, e, o), &work{l, e.ID, st}
 	}
 	var e *entry
+	if o.draft != nil {
+		o.draft.used = true
+	}
 	if o.draft != nil && o.draft.e != nil && o.draft.e.draft {
 		e, o.draft.e = o.draft.e, nil
 		e.draft = false
@@ -422,8 +426,11 @@ func (l *eventLog) finish(e *entry, err error) {
 		}
 	}
 	if e.detail != nil {
-		if l := e.detail.Steps; e.State == proto.JobFailed && !slices.ContainsFunc(l, func(s *TaskStep) bool { return s.End.IsZero() && !s.planned || s.State == proto.JobFailed }) {
-			for _, s := range slices.Backward(l) { // what an agent did, up to the command that failed
+		if e.State == proto.JobFailed {
+			for _, s := range slices.Backward(e.detail.Steps) { // what an agent did, up to the command that failed
+				if s.planned {
+					continue
+				}
 				if n := len(s.Commands); s.auto && n > 0 {
 					if c := s.Commands[n-1]; c.Error != "" {
 						s.State, s.Error = proto.JobFailed, c.Error

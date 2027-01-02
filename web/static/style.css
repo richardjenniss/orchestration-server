@@ -137,8 +137,27 @@ label.check .hint { color: var(--muted); font-size: 13px; }
 .screen > div { position: absolute; inset: 0; } /* so that it shrinks when the keyboard opens */
 .screen > p { padding: 20px; text-align: center; } .screen button { color: var(--text); }
 
-.log { grid-column: 1 / -1; border-top: 1px solid var(--line); background: var(--panel); height: 150px; overflow: auto; }
-.log table { font-size: 13px; } .log td.num { text-align: left; } .log th, .log td { padding: 4px 14px; } .log th { position: sticky; top: 0; background: var(--panel); }
+.log { grid-column: 1 / -1; border-top: 1px solid var(--line); background: var(--panel); height: 190px; display: flex; flex-direction: column; min-width: 0; } .log.tall { height: 62vh; }
+.log .rows { flex: 1; min-height: 0; overflow: auto; } .log table { font-size: 13px; } .log td.num { text-align: left; } .log th, .log td { padding: 4px 14px; } .log td .why { white-space: normal; } .log th { position: sticky; top: 0; background: var(--panel); z-index: 1; box-shadow: 0 1px var(--line-soft); }
+.logbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 14px; border-bottom: 1px solid var(--line-soft); font-size: 13px; } .logbar h2 { font-size: 14px; } .logbar .sp { flex: 1; }
+.logbar input[type=search], .logbar select { width: auto; max-width: 190px; min-height: 26px; padding: 2px 8px; } .logbar label.check { padding: 0; }
+.btn.small { padding: 2px 9px; font-size: 13px; } .older { padding: 8px 14px; }
+.log .node { white-space: nowrap; } .lnk { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; color: inherit; } tr.go:hover .lnk, .meta .lnk, dd .lnk { text-decoration: underline; } .meta .lnk, dd .lnk { color: var(--accent); }
+.going { display: flex; align-items: center; gap: 8px; } .going .t { width: 70px; height: 6px; flex: none; border-radius: 3px; background: var(--line); overflow: hidden; } .going .f { display: block; height: 100%; background: var(--s1); } .going .at { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); } dd .going .at { max-width: none; white-space: normal; }
+.going .any { width: 35%; animation: slide 1.6s ease-in-out infinite alternate; } @keyframes slide { to { transform: translateX(186%); } }
+.mark { flex: none; display: inline-block; width: 12px; height: 12px; position: relative; } .mark::before { content: ""; position: absolute; }
+.mark.passed::before { left: 4px; top: 0; width: 4px; height: 8px; border: solid var(--good); border-width: 0 2px 2px 0; transform: rotate(42deg); }
+.mark.failed::before { inset: 0; background: linear-gradient(var(--bad) 0 0) center / 12px 2px no-repeat, linear-gradient(var(--bad) 0 0) center / 2px 12px no-repeat; transform: rotate(45deg); }
+.mark.running::before { inset: 0; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--s1); animation: turn .9s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
+.mark.waiting::before { inset: 1px; border-radius: 50%; border: 2px solid var(--line); } .mark.canceled::before, .mark.skipped::before { left: 1px; right: 1px; top: 5px; height: 2px; background: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .mark.running::before, .going .any { animation-duration: 6s; } }
+dialog.task { width: min(980px, calc(100vw - 32px)); } .task .did { margin-top: 14px; } .task h3 { margin: 16px 0 6px; } .task .actions { position: sticky; bottom: -1px; margin: 14px -18px -18px; padding: 10px 18px; background: var(--panel); border-top: 1px solid var(--line-soft); } .task a.btn { color: inherit; text-decoration: none; }
+.step { border: 1px solid var(--line-soft); border-radius: 5px; margin-bottom: 6px; } .step.failed { border-color: var(--bad); } .step.skipped .name, .step.waiting .name { color: var(--muted); }
+.stephead { display: flex; width: 100%; align-items: center; gap: 10px; padding: 8px 12px; border: 0; background: none; text-align: left; cursor: pointer; } .stephead:disabled { cursor: default; } .stephead:hover:not(:disabled) { background: var(--hover); } .stephead .name { flex: 1; min-width: 0; overflow-wrap: anywhere; } .stephead .muted { font-size: 13px; }
+.stephead[aria-expanded]::after { content: ""; width: 6px; height: 6px; margin: 0 4px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); } .stephead[aria-expanded=true]::after { transform: rotate(-135deg); }
+.stepin { padding: 2px 12px 10px 34px; } .cmds { list-style: none; margin: 0; padding: 0; } .cmd { padding: 8px 0; border-top: 1px solid var(--line-soft); } .cmd:first-child { border-top: 0; }
+.line1 { display: flex; gap: 10px; align-items: flex-start; } .line1 .mark { margin-top: 4px; } .line1 code { flex: 1; min-width: 0; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.cmd .meta { color: var(--muted); font-size: 13px; margin-left: 22px; } .cmd > .fail { margin-left: 22px; } .cmd pre.out { margin: 6px 0 0 22px; }
 .fail { color: var(--bad); }
 
 dialog { border: 1px solid var(--line); border-radius: 7px; padding: 0; background: var(--panel); color: var(--text); width: min(600px, calc(100vw - 32px)); }
@@ -157,7 +176,7 @@ dialog form .row { grid-template-columns: 140px minmax(0, 1fr); }
 .login label { display: block; margin-bottom: 5px; }
 .login .btn { width: 100%; margin-top: 12px; }
 
-#toasts { position: fixed; right: 16px; bottom: 166px; display: grid; gap: 8px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); }
+#toasts { position: fixed; right: 16px; bottom: 206px; display: grid; gap: 8px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); }
 .toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--good); border-radius: 4px; padding: 10px 14px; box-shadow: 0 4px 14px #0003; }
 .toast.bad { border-left-color: var(--bad); }
 
@@ -171,7 +190,7 @@ dialog form .row { grid-template-columns: 140px minmax(0, 1fr); }
   .where::after { content: ""; width: 7px; height: 7px; margin: 4px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); } .where[aria-expanded=true]::after { transform: translateY(4px) rotate(-135deg); }
   .tabs { display: none; width: auto; max-height: 55vh; border-right: 0; border-bottom: 1px solid var(--line); } .tabs.show { display: block; }
   .entry .name { padding-top: 9px; padding-bottom: 9px; } .entry .fold { width: 32px; }
-  .log { height: 90px; }
+  .log { height: 150px; } .logbar .sp, .logbar label.check { display: none; } .logbar input[type=search] { flex: 1; min-width: 90px; } .stepin { padding-left: 12px; } .cmd .meta, .cmd > .fail, .cmd pre.out { margin-left: 0; }
   form .row, dialog form .row { grid-template-columns: minmax(0, 1fr); }
   .view { padding: 12px; }
 }

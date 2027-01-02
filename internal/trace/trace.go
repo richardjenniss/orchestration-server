@@ -12,6 +12,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -246,13 +248,48 @@ func (c *Cmd) Start() error {
 
 func (c *Cmd) Wait() error {
 	err := c.Cmd.Wait()
+	c.collect()
 	c.run.End(err)
 	return err
 }
 
+// collect takes what the caller has buffered for itself.
+func (c *Cmd) collect() {
+	if c.run == nil {
+		return
+	}
+	for _, w := range []io.Writer{c.Stdout, c.Stderr} {
+		switch b := w.(type) {
+		case *bytes.Buffer:
+			c.run.Write(b.Bytes())
+		case *strings.Builder:
+			c.run.Write([]byte(b.String()))
+		}
+		if c.Stdout == c.Stderr {
+			break
+		}
+	}
+}
+
 func (c *Cmd) Run() error {
 	c.begin()
+	// Nobody wants the output but us. It goes through a file, because a pipe
+	// would make Wait wait for services that the command leaves behind.
+	var file *os.File
+	if c.run != nil && c.Stdout == nil && c.Stderr == nil {
+		if file, _ = os.CreateTemp("", "trace"); file != nil {
+			c.Stdout, c.Stderr = file, file
+			defer func() { file.Close(); os.Remove(file.Name()) }()
+		}
+	}
 	err := c.Cmd.Run()
+	if file != nil {
+		n, _ := file.Seek(0, io.SeekEnd)
+		file.Seek(max(0, n-MaxOutput), io.SeekStart)
+		io.Copy(c.run, io.LimitReader(file, MaxOutput))
+	} else {
+		c.collect()
+	}
 	c.run.End(err)
 	return err
 }
