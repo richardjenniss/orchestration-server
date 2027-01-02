@@ -126,7 +126,7 @@ type trialView struct {
 	Failed  string `json:"failed,omitempty"`
 }
 
-const noNewAddress = "The client didn't reach this server with the new address within a minute, so it went back to the old one. Nothing was changed"
+const noNewAddress = "The client didn't reach this server with the new address within a minute, so it went back to the old one. Nothing was changed. Check the address, its size and the gateway, and that no other machine has that address"
 
 func (t *netTrials) view(id int, now time.Time) *trialView {
 	t.mu.Lock()
