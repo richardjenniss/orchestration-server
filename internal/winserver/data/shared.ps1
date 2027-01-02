@@ -56,7 +56,7 @@ function ServeOnly($name) { # no name: on none
   if (($on -join '|') -ne "$name") { Stop-Service DHCPServer; Set-Service DHCPServer -StartupType Disabled; throw 'The adapters could not be set, so the DHCP service is off' }
 }
 function AllowDHCP($ip) {
-  Step 'DHCP groups' { netsh.exe dhcp add securitygroups | Out-Null; Restart-Service DHCPServer; 'Created' }
+  Step 'DHCP groups' { netsh.exe dhcp add securitygroups | Out-Null; Restart-Service DHCPServer; 'Ready' }
   if ($domain) { Step 'DHCP allowed by the domain' {
     $fqdn = "$env:COMPUTERNAME.$((Get-CimInstance Win32_ComputerSystem).Domain)"
     AsBoss "if (-not (Get-DhcpServerInDC | Where-Object DnsName -eq '$fqdn')) { Add-DhcpServerInDC -DnsName '$fqdn' -IPAddress $ip }"

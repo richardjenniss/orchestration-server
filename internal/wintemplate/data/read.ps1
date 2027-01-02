@@ -108,6 +108,9 @@ if ($dc -and (Has Get-ADDomain)) { Part 'Active Directory' {
     if ($more) { Note "Members of the group $($g.Name) are not put into it again on a new server: $($more -join ', ')." }
   }
   if ($users.Count -gt 5000) { Note 'There are more than 5000 users, so they are not in the template.' }
+  if (@(Get-ADFineGrainedPasswordPolicy -Filter * -Server localhost)) { Note 'Rules for passwords that are only for some people (fine-grained) are not in the template.' }
+  if (@(Get-ADReplicationSubnet -Filter * -Server localhost) -or @(Get-ADReplicationSite -Filter * -Server localhost).Count -gt 1) { Note 'The sites and subnets of Active Directory are not in the template.' }
+  if (@(Get-ADTrust -Filter * -Server localhost)) { Note 'The trust with other domains is not in the template.' }
   else { foreach ($u in $users) {
     $a = [ordered]@{}
     foreach ($f in 'givenName', 'sn', 'displayName', 'mail', 'telephoneNumber', 'title', 'department', 'company', 'physicalDeliveryOfficeName', 'homeDirectory', 'homeDrive', 'scriptPath', 'profilePath') { if ($u.$f) { $a[$f] = "$($u.$f)" } }
@@ -133,7 +136,7 @@ Part 'Group policies' {
       New-Item -ItemType Directory $dir | Out-Null
       Backup-GPO -Guid $g.Id -Path $dir -Server localhost | Out-Null
       # Old versions of Windows saved passwords in these files, and everybody can read them.
-      if (Get-ChildItem $dir -Recurse -Filter *.xml | Select-String -Pattern 'cpassword="[^"]+"' -Quiet) { Note "The group policy $($g.DisplayName) contains a saved password, so it is not in the template."; continue }
+      if (Get-ChildItem $dir -Recurse -Filter *.xml | Select-String -Pattern 'cpassword="[^"]+"' -List) { Note "The group policy $($g.DisplayName) contains a saved password, so it is not in the template."; continue }
       [xml]$x = Get-GPOReport -Guid $g.Id -ReportType Xml -Server localhost
       $text = ($x.GPO.Computer.ExtensionData | ForEach-Object OuterXml) + '|' + ($x.GPO.User.ExtensionData | ForEach-Object OuterXml)
       $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '').ToLower()
