@@ -58,7 +58,7 @@ export function bulkPanel(s, refresh) {
     const text = [r.running ? `${n('passed') + bad} of ${r.items.length} done` : `Done on ${n('passed')} of ${count(r.items.length, 'client')}`, n('failed') ? `${n('failed')} failed` : ''].filter(Boolean).join(', ');
     return panel(r.what, [h('div', { class: 'in listbar' }, h('span', { class: n('failed') ? 'fail' : '', role: 'status' }, text), h('span', { class: 'muted' }, when(r.at))),
       h('div', { class: 'planlist' }, table(['Client', 'State', 'Details'], [...r.items].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.client - b.client).map(i => h('tr', {},
-        h('td', {}, h('a', { href: `#client/${i.client}/summary` }, `${i.client} (${i.name})`)), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (dots[i.state] || '') }), names[i.state])),
+        h('td', {}, h('a', { href: `#client/${i.client}` }, `${i.client} (${i.name})`)), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (dots[i.state] || '') }), names[i.state])),
         h('td', { class: i.error ? 'fail' : '' }, i.error ? sentence(i.error) : i.step))), ''))],
     !r.running && bad ? button('Retry failed', call('POST', `/bulk/${r.id}/retry`), 'primary', { 'data-k': 'retry' + r.id }) : null,
     button(r.running ? 'Cancel' : 'Close', call('DELETE', `/bulk/${r.id}`), r.running ? 'danger' : '', { 'data-k': 'end' + r.id, title: r.running ? 'Clients that restart already keep doing so' : null }));

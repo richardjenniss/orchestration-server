@@ -170,7 +170,7 @@ export function taskWindow(id, state, swap) {
   function draw() {
     const t = data.task, on = t.state === 'running';
     title.textContent = t.what;
-    const link = t.ref?.startsWith('deploy:') && on ? h('a', { href: `#client/${t.client}/summary`, onclick: () => d.close() }, 'To cancel, open the client') : null;
+    const link = t.ref?.startsWith('deploy:') && on ? h('a', { href: `#client/${t.client}`, onclick: () => d.close() }, 'To cancel, open the client') : null;
     swap(head, list([
       ['Status', h('span', { class: 'st' + (t.state === 'failed' ? ' fail' : '') }, mark(t.state), h('span', {}, result(t)))],
       on ? ['Progress', progress(t)] : null,

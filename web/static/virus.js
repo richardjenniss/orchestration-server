@@ -71,7 +71,7 @@ export const virusPage = {
       swap(el,
         runs.filter(r => r.state === 'running').map(r => runPanel(s, r, refresh)),
         panel('Infected files', h('div', {}, tools.length ? h('div', { class: 'in' }, h('div', { class: 'chips', style: 'margin:0' }, tools)) : null,
-          table(['', 'Client', 'File', 'Virus', 'State', 'Found'], shown.map(f => h('tr', {}, h('td', {}, tick(f)), h('td', {}, f.client < 0 ? h('a', { href: '#server/hardware' }, 'This server') : h('a', { href: `#client/${f.client}/summary` }, `${f.client} (${f.clientName})`)),
+          table(['', 'Client', 'File', 'Virus', 'State', 'Found'], shown.map(f => h('tr', {}, h('td', {}, tick(f)), h('td', {}, f.client < 0 ? h('a', { href: '#server/hardware' }, 'This server') : h('a', { href: `#client/${f.client}` }, `${f.client} (${f.clientName})`)),
             h('td', { style: 'overflow-wrap:anywhere' }, f.path, h('div', { class: 'muted' }, [f.volumeName, f.size ? bytes(f.size) : '', f.system ? 'belongs to the system' : ''].filter(Boolean).join(', '))),
             h('td', { style: 'overflow-wrap:anywhere' }, f.virus), h('td', {}, h('span', { class: f.state === 'found' ? 'fail' : '' }, states[f.state] || f.state), f.detail ? h('div', { class: 'muted' }, sentence(f.detail)) : null), h('td', {}, when(f.seen)))),
           s.findings.length ? 'Nothing is open.' : 'No virus was found so far.')),
