@@ -44,7 +44,7 @@ func chronyConfig(s *State) string {
 		b.WriteString("server " + x + " iburst\n")
 	}
 	// rtcsync also tells the kernel that the clock is right, which clockUnsure asks.
-	b.WriteString("driftfile /var/lib/chrony/chrony.drift\nntsdumpdir /var/lib/chrony\nleapsectz right/UTC\nrtcsync\nmakestep 1 3\nlocal stratum 10\n")
+	b.WriteString("driftfile /var/lib/chrony/chrony.drift\nntsdumpdir /var/lib/chrony\nleapseclist /usr/share/zoneinfo/leap-seconds.list\nrtcsync\nmakestep 1 3\nlocal stratum 10\n")
 	for _, l := range s.Settings.lans() {
 		b.WriteString("allow " + l.prefix.String() + "\n")
 	}
