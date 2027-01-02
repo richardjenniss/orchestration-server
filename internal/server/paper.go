@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/label"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
@@ -72,6 +73,8 @@ type PaperJob struct {
 	Doc   *Document `json:"doc,omitempty"` // gone once it is printed
 	After time.Time `json:"after,omitzero"`
 	Tries int       `json:"tries,omitempty"` // that broke off on the way
+
+	Labels []label.Label `json:"labels,omitempty"` // instead of Doc, for the label printer
 }
 
 const (
@@ -337,6 +340,17 @@ func (s *Server) startPaper(ctx context.Context, now time.Time) {
 			continue
 		}
 		busy[j.Printer] = true
+		if j.Printer == labelPrinter {
+			if s.labelDevice() == nil {
+				j.Error, j.After = errNoLabelPrinter.Error(), now.Add(labelRetry)
+				continue
+			}
+			j.State = proto.JobRunning
+			jctx, cancel := context.WithCancel(ctx)
+			m.stop[j.ID] = cancel
+			go s.doLabels(jctx, cancel, *j)
+			continue
+		}
 		p := s.store.Get().reportPrinter(j.Printer)
 		if p == nil {
 			j.State, j.Ended, j.Error = proto.JobFailed, now, errNoPaper.Error()
@@ -376,19 +390,12 @@ func (s *Server) doPaper(ctx context.Context, cancel context.CancelFunc, p *Repo
 		sent = true
 		return s.paper.send(tctx, p, file, title)
 	}()
-	m := &s.paper
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	canceled := ctx.Err() != nil && s.ctx.Err() == nil
 	if canceled {
 		err = errors.New("canceled")
 	}
 	t.end(err)
-	delete(m.stop, id)
-	for _, j := range m.jobs {
-		if j.ID != id {
-			continue
-		}
+	s.endPaper(id, func(j *PaperJob) {
 		j.Error = errText(err)
 		switch {
 		case err == nil:
@@ -400,6 +407,19 @@ func (s *Server) doPaper(ctx context.Context, cancel context.CancelFunc, p *Repo
 			j.State, j.After = proto.JobWaiting, time.Now().Add(paperRetry)
 		default:
 			j.State, j.Ended = proto.JobFailed, time.Now()
+		}
+	})
+}
+
+// endPaper notes how a try to print ended.
+func (s *Server) endPaper(id string, f func(*PaperJob)) {
+	m := &s.paper
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.stop, id)
+	for _, j := range m.jobs {
+		if j.ID == id {
+			f(j)
 		}
 	}
 	s.savePaper()
@@ -532,6 +552,21 @@ func (s *Server) sendPaper(ctx context.Context, p *ReportPrinter, file, title st
 	return err
 }
 
+// sharedTurn is where to wait for a printer that everybody can use. It is own
+// for one that isn't shared.
+func (s *Server) sharedTurn(ref proto.USBRef, own chan struct{}) chan struct{} {
+	for _, x := range s.store.Get().Printers {
+		if x.Device.Same(ref) {
+			s.printers.mu.Lock()
+			if y := s.printers.m[x.ID]; y != nil {
+				own = y.turn
+			}
+			s.printers.mu.Unlock()
+		}
+	}
+	return own
+}
+
 func sendRaw(ctx context.Context, addr string, f io.Reader) error {
 	c, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
 	if err != nil {
@@ -551,16 +586,7 @@ func sendRaw(ctx context.Context, addr string, f io.Reader) error {
 // sendUSB waits for the turn of the printer, and then does what it does for the
 // computers of others.
 func (s *Server) sendUSB(ctx context.Context, p *ReportPrinter, f io.Reader) error {
-	port := &printerPort{id: p.ID, turn: make(chan struct{}, 1), last: &printJob{}}
-	for _, x := range s.store.Get().Printers {
-		if x.Device.Same(*p.USB) {
-			s.printers.mu.Lock()
-			if y := s.printers.m[x.ID]; y != nil {
-				port.turn = y.turn
-			}
-			s.printers.mu.Unlock()
-		}
-	}
+	port := &printerPort{id: p.ID, turn: s.sharedTurn(*p.USB, make(chan struct{}, 1)), last: &printJob{}}
 	select {
 	case port.turn <- struct{}{}:
 	case <-ctx.Done():
@@ -780,7 +806,7 @@ func (s *Server) paperView(st *State) paperView {
 	defer s.paper.mu.Unlock()
 	for _, j := range slices.Backward(s.paper.jobs) {
 		x := *j
-		x.Doc = nil
+		x.Doc, x.Labels = nil, nil
 		v.Jobs = append(v.Jobs, x)
 	}
 	return v
@@ -937,7 +963,7 @@ func (s *Server) paperRoutes(mux *http.ServeMux) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		for _, j := range m.jobs {
-			if j.ID == r.PathValue("id") && j.Doc != nil && m.stop[j.ID] == nil {
+			if j.ID == r.PathValue("id") && (j.Doc != nil || j.Labels != nil) && m.stop[j.ID] == nil {
 				j.State, j.Error, j.After, j.Ended, j.Tries = proto.JobWaiting, "", time.Time{}, time.Time{}, 0
 				s.savePaper()
 				m.wake()

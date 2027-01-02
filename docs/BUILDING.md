@@ -23,6 +23,7 @@ Go must be at least the version named in `go.mod`. After changing only the Go co
 | `cmd/orch-linuxagent`, `internal/debinst` | The agent for Linux, and what it does inside the Debian installer |
 | `internal/image` | What a drive backup looks like, for both sides |
 | `internal/glpi`, `internal/netscan` | Writes assets to GLPI, reads network devices over SNMP |
+| `internal/label` | Draws asset labels and prints them on a Brother PT-E550W |
 | `internal/svc` | What runs in the containers of the server's own services (LDAP, GLPI, MediaWiki), certificates, LDAP directory |
 | `internal/switches` | Sets VLANs on the ports of switches: SNMP, MikroTik, UniFi |
 | `internal/winread`, `internal/regf` | Read a Windows installation from its files |

@@ -712,6 +712,20 @@ everybody take turns.
 - The HP LaserJet P1102w uses foo2zjs. It may show up as a CD drive first (03f0:002a). The udev rules of usb-modeswitch switch it.
 - To see what a page looks like without the printer, give the data to `zjsdecode -d`. `dummy_hcd` with the configfs function `printer` is a USB printer for Linux, and `ippeveprinter` one in the network.
 
+## Asset labels
+
+`internal/label` draws a label, a QR code with the address of the asset in GLPI and its name, and speaks Brother's raster commands for the PT-E550W.
+The PT-P750W and PT-P710BT share its command reference and are accepted too, but none of the three was tested with a real device here. `labels.go` in the server
+finds the asset in GLPI and puts labels on the list of `paper.go`, where they wait like documents.
+
+- The printer needs no setup. The first one with a USB number of `label.Models` on this server is used, over the way of `agent.OpenPrinter`.
+- The printer says which tape is in it. Labels need 12 mm or more, because a square of the QR code must not be smaller than 2 dots (0.28 mm). One that doesn't say it needs the width in the settings.
+- The PT-E550W cuts only if the data is compressed.
+- A label waits while the printer is off, open or without tape. Once data was sent, it is never printed a second time by itself.
+- The address on a label has GLPI's name and never an IP address (`labelBase`). That is `Login.Link`, or the address that was entered if it has a name. Our own GLPI service fills it in.
+- For another GLPI, `LinkDNS` adds the name to BIND: a record in our own domain, or a zone for just that one name (`glpiRecord`).
+- To test the USB part, `dummy_hcd` with the configfs function `printer` and the numbers 04f9:2060 is such a printer for Linux. It has to answer `ESC i S` with 32 bytes.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual

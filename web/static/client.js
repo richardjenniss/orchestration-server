@@ -5,6 +5,7 @@ import { deployWindows, windowsPC, deployState, installing } from './windows.js'
 import { deployLinux, linuxPC } from './linux.js';
 import { osOf, winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
 import { sendClients } from './glpi.js';
+import { labelButton, printLabels } from './labels.js';
 import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton, waiting } from './boot.js';
 import { bitLockerPanel, keysMissing } from './bitlocker.js';
 import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
@@ -184,7 +185,7 @@ const summary = {
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
           list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
             c.test && ['Hardware test', h('a', { href: `#client/${c.id}/hardware/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/hardware` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
-          refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), button('Delete client', () => deleteClient(c, refresh), 'danger')),
+          refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), labelButton(state, () => printLabels({ clients: [c.id] }, () => c.online ? sendClients([c], state, refresh, true) : toast('Turn the client on first, so that its hardware can be read', true)), { 'data-k': 'print-label' }), button('Delete client', () => deleteClient(c, refresh), 'danger')),
           panel('Virtual machines and containers', h('div', { class: 'in' }, list([
             ...c.vms.map(v => { const r = runningVM(c, v.id); return [h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), r ? [r.state === 'paused' ? 'Paused' : `Running for ${duration(r.uptimeSec)}`, h('div', { class: 'muted' }, `Processor ${pct(r.cpuPercent)}, memory ${bytes(r.memTotal)}`)] : vm ? 'Stopped' : c.online ? 'Not available in this mode' : 'Unknown']; }),
             c.containers.length > 0 && [h('a', { href: `#client/${c.id}/containers` }, 'Containers'), ctNames(c) ? `${ctNames(c)} running` : `None of ${c.containers.length} running`]])))),

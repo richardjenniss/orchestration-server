@@ -97,7 +97,7 @@ func TestServerDeployment(t *testing.T) {
 	if b, _ := json.Marshal(st.Clients); strings.Contains(string(b), "Secret-12345") || strings.Contains(string(b), "Passw0rd!") {
 		t.Error("the client still has a password")
 	}
-	if _, local, _, _ := bindFiles(st); !strings.Contains(local, `zone "ad.example.com" { type forward; forward only; forwarders { 10.77.0.10; }; };`) {
+	if _, local, _, _, _ := bindFiles(st); !strings.Contains(local, `zone "ad.example.com" { type forward; forward only; forwarders { 10.77.0.10; }; };`) {
 		t.Error(local)
 	}
 
