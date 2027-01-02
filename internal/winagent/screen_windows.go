@@ -128,26 +128,26 @@ func readLine(r *bufio.Reader, limit int) ([]byte, error) {
 	}
 }
 
-// start runs the copy in the person's session, with nothing of the service's
+// startCopy runs the copy in the person's session, with nothing of the service's
 // own rights: only the two ends of the pipes are handed over.
-func (h *screenHelper) start(token windows.Token, id uint32) error {
+func startCopy(token windows.Token, what string) (proc windows.Handle, in, out *os.File, err error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return 0, nil, nil, err
 	}
 	var inR, inW, outR, outW windows.Handle
 	sa := &windows.SecurityAttributes{InheritHandle: 1}
 	sa.Length = uint32(unsafe.Sizeof(*sa))
 	if err := windows.CreatePipe(&inR, &inW, sa, 0); err != nil {
-		return err
+		return 0, nil, nil, err
 	}
 	defer windows.CloseHandle(inR)
 	if err := windows.CreatePipe(&outR, &outW, sa, 0); err != nil {
 		windows.CloseHandle(inW)
-		return err
+		return 0, nil, nil, err
 	}
 	defer windows.CloseHandle(outW)
-	in, out := os.NewFile(uintptr(inW), "in"), os.NewFile(uintptr(outR), "out")
+	in, out = os.NewFile(uintptr(inW), "in"), os.NewFile(uintptr(outR), "out")
 	windows.SetHandleInformation(inW, windows.HANDLE_FLAG_INHERIT, 0)
 	windows.SetHandleInformation(outR, windows.HANDLE_FLAG_INHERIT, 0)
 
@@ -169,7 +169,7 @@ func (h *screenHelper) start(token windows.Token, id uint32) error {
 		si.Cb = uint32(unsafe.Sizeof(si))
 		si.Desktop, _ = windows.UTF16PtrFromString(`winsta0\default`)
 		si.Flags, si.StdInput, si.StdOutput = windows.STARTF_USESTDHANDLES, inR, outW
-		cmd, _ := windows.UTF16PtrFromString(syscall.EscapeArg(exe) + " " + screenArg)
+		cmd, _ := windows.UTF16PtrFromString(syscall.EscapeArg(exe) + " " + what)
 		err = windows.CreateProcessAsUser(token, nil, cmd, nil, nil, true,
 			windows.CREATE_NO_WINDOW|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, env, nil, &si.StartupInfo, &pi)
 		runtime.KeepAlive(give)
@@ -177,11 +177,19 @@ func (h *screenHelper) start(token windows.Token, id uint32) error {
 	if err != nil {
 		in.Close()
 		out.Close()
-		return err
+		return 0, nil, nil, err
 	}
 	windows.CloseHandle(pi.Thread)
+	return pi.Process, in, out, nil
+}
+
+func (h *screenHelper) start(token windows.Token, id uint32) error {
+	proc, in, out, err := startCopy(token, screenArg)
+	if err != nil {
+		return err
+	}
 	log.Print("the administrator looks at the screen")
-	h.session, h.proc, h.in, h.out, h.lines = id, pi.Process, in, out, bufio.NewReaderSize(out, 64<<10)
+	h.session, h.proc, h.in, h.out, h.lines = id, proc, in, out, bufio.NewReaderSize(out, 64<<10)
 	return nil
 }
 
