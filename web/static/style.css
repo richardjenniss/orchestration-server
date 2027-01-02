@@ -334,6 +334,8 @@ optgroup { font-style: normal; }
 .labels figure { margin: 0; }
 .labels img { display: block; max-width: 100%; height: auto; max-height: 120px; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
 .labels figcaption { margin-top: 4px; overflow-wrap: anywhere; }
+.swport { order: 9; flex: 1 1 100%; display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; } .swport > .check { margin: 0; }
+.swplan ul { padding-left: 20px; }
 
 /* The console: a page, a window of its own, and its drawer */
 .conwin { overflow: hidden; } .conwin #app { height: 100%; display: flex; } .conwin #toasts { bottom: 16px; }

@@ -235,7 +235,7 @@ func (s *Server) doLabels(ctx context.Context, cancel context.CancelFunc, j Pape
 	defer cancel()
 	var t *work
 	err := s.printLabels(ctx, j.Labels, func() context.Context {
-		tctx, x := s.events.begin(by(ctx, j.By), 0, "Print "+lowerFirst(j.Title))
+		tctx, x := s.events.begin(by(ctx, j.By), 0, "Print "+lowerTitle(j.Title))
 		t = x
 		return tctx
 	})
@@ -264,7 +264,7 @@ func (s *Server) doLabels(ctx context.Context, cancel context.CancelFunc, j Pape
 
 const labelRetry = 10 * time.Second // somebody stands at the printer with the tape
 
-func lowerFirst(s string) string { return strings.ToLower(s[:1]) + s[1:] }
+func lowerTitle(s string) string { return strings.ToLower(s[:1]) + s[1:] }
 
 // ---- the address on the label ----
 

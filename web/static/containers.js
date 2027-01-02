@@ -8,6 +8,7 @@ import { runningVMs } from './client.js';
 import { targetPicker, label, count } from './groups.js';
 import { usbEditor, usbText } from './usb.js';
 import { vlanPicker, vlanNote, vlanText, silentNote } from './security.js';
+import { switchPreview, switchNotes, switchText } from './switchports.js';
 import { send } from './storage.js';
 import { sendClients, ctMachine } from './glpi.js';
 import { consolePane, openConsole } from './console.js';
@@ -58,9 +59,9 @@ function editContainer(state, c, x, refresh, lead) {
   const nicRow = n => {
     const on = select(n.adapter, choices.some(a => a[0] === n.adapter) ? choices : [...choices, [n.adapter, `Missing: ${n.adapter}`]], { class: 'wide', 'aria-label': 'Connected to' });
     const mac = c ? text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }) : null;
-    const vlan = vlanPicker(s, n.vlan, () => vlans.draw()), row = h('div', { class: 'line' }, on, vlan.els, mac, button('Remove', () => { row.remove(); vlans.draw(); }, 'danger'));
-    row.vlan = vlan;
-    row.read = () => ({ adapter: on.value, mac: mac?.value || '', vlan: vlan.value });
+    const vlan = vlanPicker(s, n.vlan, n.switch, () => c && on.value, () => vlans.draw()), row = h('div', { class: 'line' }, on, vlan.els, mac, button('Remove', () => { row.remove(); vlans.draw(); }, 'danger'));
+    row.vlan = vlan; on.addEventListener('change', vlan.sync);
+    row.read = () => ({ adapter: on.value, mac: mac?.value || '', vlan: vlan.value, switch: vlan.follow });
     nics.append(row);
   };
   v.nics.forEach(nicRow); vlans.draw();
@@ -93,7 +94,10 @@ function editContainer(state, c, x, refresh, lead) {
       noScreen: !local.input.checked, desktop: on, screen: size.value, usb: usb.get(), user: user.value.trim(), packages: apt() ? pkgs.value : '' };
     if (!c && disk?.kind === 'file' && !disk.file.includes('{') && !await confirmBox('One disk for all clients', `The file ${disk.file} has no {id} in its name, so all clients share it, and only one client at a time can run this container.`, 'Save anyway')) return;
     if (config.privileged && !v.privileged && !await confirmBox('Make it privileged', 'Whoever is root in this container can read and change everything on the client, its drives included.', 'Make it privileged', true)) return;
+    const after = !c && isNew ? async () => {} : await switchPreview(state(), isNew ? [] : v.nics, { client: c?.id || 0, profile: !c, kind: 'ct', id: x?.id || '', new: isNew, nics: config.nics });
+    if (!after) return;
     await api(isNew ? 'POST' : 'PUT', (c ? `/clients/${c.id}/containers` : '/ct-profiles') + (isNew ? '' : '/' + x.id), { name: name.value, config, password: pw.value });
+    await after();
     d.close(); toast(c ? active(liveOf(c, x?.id)) ? 'Saved. The container uses it from its next start' : 'Container saved' : 'Container profile saved'); refresh();
   }, c ? 'Save container' : 'Save container profile', [button('Cancel', () => d.close())]));
   d.classList.add('wide');
@@ -143,7 +147,7 @@ function saveAs(s, c, x, refresh) {
 }
 
 // profileOf makes a container fit for other clients.
-const profileOf = (c, x) => ({ name: x.name + ' profile', config: { ...structuredClone(x.config), disk: {}, nics: x.config.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', mac: '', vlan: n.vlan })) } });
+const profileOf = (c, x) => ({ name: x.name + ' profile', config: { ...structuredClone(x.config), disk: {}, nics: x.config.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', mac: '', vlan: n.vlan, switch: n.switch })) } });
 
 const hardwareOf = v => JSON.stringify({ ...v, nics: v.nics.map(n => [n.adapter, n.mac]), autoStart: null, password: null, noScreen: null, usb: null });
 
@@ -156,14 +160,14 @@ function card(s, c, x, refresh, latest) {
     : l?.setup === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The desktop or a package could not be installed: ' + sentence(l.setupError)), button('Try again', act(c, x.id, 'setup', refresh), '', key('setup'))) : null;
   return panel(h('span', { class: 'st' }, dot(l), x.name), h('div', { class: 'in' },
     l?.error ? h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(l.error))) : null, setup,
-    silentNote(s, on && l.silentVlans),
+    silentNote(s, on && l.silentVlans), switchNotes(s, c, 'ct', x.id, refresh),
     on && l.config && hardwareOf(l.config) !== hardwareOf(x.config) ? h('div', { class: 'note warn' }, h('span', {}, 'The settings were changed after this container started. Stop it and start it again to use them.')) : null,
     on ? [meter('Processor', `${pct(l.cpuPercent)} of the client`, l.cpuPercent / 100),
       meter('Memory', limit ? `${bytes(l.memory)} of ${bytes(limit * MB)}` : bytes(l.memory), l.memory / ((limit || c.maxMemoryMb) * MB)),
       l.diskSize ? meter(x.config.disk.kind ? 'Disk' : 'Changes in memory', `${bytes(l.diskUsed)} of ${bytes(l.diskSize)}`, l.diskUsed / l.diskSize) : null] : null,
     list([['State', (states[l?.state] || (c.online ? 'Stopped' : 'Unknown')) + (run ? `, for ${duration(l.uptimeSec)}` : '')],
       on && ['Address', l.address ? h('span', { class: 'mono' }, l.address) : 'None yet'], on && ['Network', `${speed(l.netRxPs)} received, ${speed(l.netTxPs)} sent`],
-      x.config.nics.some(n => n.vlan) && ['VLAN', x.config.nics.map(n => vlanText(s, n.vlan) || 'None').join('; ')],
+      x.config.nics.some(n => n.vlan) && ['VLAN', x.config.nics.map(n => vlanText(s, n.vlan) || 'None').join('; ')], switchText(s, c, 'ct', x.id) && ['Switch', switchText(s, c, 'ct', x.id)],
       ['Template', t?.name || h('span', { class: 'fail' }, 'Missing')], ['Disk', x.config.disk.kind ? x.diskName : 'None, changes are lost at the stop'], ['Name on the network', x.host],
       (x.config.usb || []).length && ['USB devices', x.config.usb.map(d => h('div', {}, d.name, h('div', { class: 'hint' }, usbText(s, c, 'ct:' + x.id, d, run, 'container'))))], x.config.autoStart && ['Starts', 'With the client'], x.config.privileged && ['Privileged', 'Yes'], x.profile && ['Comes from', h('a', { href: '#server/containers' }, 'A container profile')]]),
     h('div', { class: 'actions', style: 'flex-wrap:wrap' },

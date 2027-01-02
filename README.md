@@ -205,7 +205,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Reports | Hardware, health, tests, virus findings, backups, the network map and a summary, printed by the server or saved as a PDF. Problems and a regular summary can be printed automatically. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | TPM and Secure Boot | A virtual TPM 2.0 and Secure Boot for VMs that start with UEFI, as Windows 11 wants them. On by default for new Windows 11 and Windows Server VMs. Each VM and each copy of a root image has a TPM of its own. Or, as an experiment, the client's own TPM. |
-| VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. |
+| VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. With **Set up the switch**, this server also sets the switch port of the client: switches with SNMP, MikroTik and UniFi. |
 | Several VMs | A client can have several VMs and runs one at a time, or several at once when you allow it on its Hypervisor page. Each has its own line in the boot menu, its own console and its own start box. Deploy new VM makes one from an ISO file, a root image or a VM profile. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
 | Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
@@ -228,8 +228,8 @@ A paused VM's memory is not saved to disk. See
 
 ## Adding a switch to the network map
 
-Open **Network map**, press **Add switch** and enter the switch's address and how to sign in to it over SNMP. Reading is
-enough, nothing is ever changed on it. On a MikroTik, SNMP is off at first. Turn it on under **IP > SNMP**, and limit the
+Open **Network map**, press **Add switch** and choose its kind. For **SNMP**, enter the switch's address and how to sign in to it. Reading is
+enough, and nothing is changed on it. On a MikroTik, SNMP is off at first. Turn it on under **IP > SNMP**, and limit the
 community to this server's address. Then click the switch on the map and choose the **Port to the internet**.
 
 Some switches leave out what their chip moves by itself. The map compares the switch's numbers with those of the clients,
@@ -277,7 +277,7 @@ If you choose **None** later, the server keeps the contents, and **Virtual TPM 2
 
 ## VLANs for VMs and containers
 
-1. Set the switch port of the client: the VLAN **tagged**, and the client network **untagged** as before.
+1. Set the switch port of the client: the VLAN **tagged**, and the client network **untagged** as before. Or let this server do it, see below.
 2. Give the VLAN a name under **Server**, **Settings**, **Network**, if you like.
 3. Choose it beside the network adapter of the VM or container, or in the profile. This works at once, also while it runs.
 
@@ -287,6 +287,22 @@ to reach this server. The console always works. If nothing ever comes back from 
 
 An adapter drops frames that the VM or container tags itself, also without a VLAN. So a VM can't be a router for several VLANs
 over one adapter. Give it one adapter for each.
+
+### Let the server set the switch
+
+1. Under **Network map**, press **Add switch**:
+   - **UniFi**: the address of the controller, and an API key or a local administrator. Its switches appear by themselves. UniFi has no official
+     way for this, so an update of UniFi can break it.
+   - **MikroTik**: the address and a user of its own with the rights `read,write,api`. The window shows the two commands that make one.
+   - **SNMP**: add the switch, click it on the map and press **Allow changes**. It needs write access over SNMP and the standard VLAN table.
+   **Test** tells whether it works and changes nothing.
+2. Beside the VLAN of a VM or container, tick **Set up the switch**. The port of the client is shown there. Tick **Also on the way to the router** if the
+   ports between the switches and to the router should carry the VLAN too. For that, choose the **Port to the internet** of the switch at the router, on the map.
+3. Press **Save**. You see what changes on which port before anything happens.
+
+The server adds the VLAN with its tag and leaves the network without a tag alone. Then it watches for a minute, and takes the change back if the client
+or the switch stops answering. The box stays ticked: another VLAN, or the client on another port, is set by itself. In a profile it counts for every client.
+When nothing needs a VLAN on a port any more, the network map offers to take it off.
 
 ## A client as a thin client
 

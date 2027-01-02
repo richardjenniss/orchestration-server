@@ -170,7 +170,7 @@ func (s *Server) machineNames(st *State) map[string]leaseView {
 	n := &s.net
 	n.mu.Lock()
 	for id, p := range n.devices {
-		if d := st.netDevice(id); d != nil {
+		if d := st.mapDevice(id); d != nil {
 			for _, x := range p.own {
 				known[strings.ToLower(x)] = leaseView{Kind: "device", Name: cmp.Or(p.name, d.Name, d.Address)}
 			}
