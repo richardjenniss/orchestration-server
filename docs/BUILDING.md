@@ -20,11 +20,12 @@ Go must be at least the version named in `go.mod`. After changing only the Go co
 | `cmd/orchd`, `internal/server` | The server: web interface, API, DHCP/DNS/TFTP configuration, console dialog |
 | `cmd/orch-agent`, `internal/agent` | The client's agent: hardware list, status, QEMU, hardware tests, backup and restore |
 | `cmd/orch-winagent`, `internal/winagent` | The agent for Windows PCs, built with `GOOS=windows` and handed out by the server |
+| `cmd/orch-signin`, `internal/signin` | Checks people with the LDAP server for programs in the containers of services that can't do that |
 | `cmd/orch-linuxagent`, `internal/debinst` | The agent for Linux, and what it does inside the Debian installer |
 | `internal/image` | What a drive backup looks like, for both sides |
 | `internal/glpi`, `internal/netscan` | Writes assets to GLPI, reads network devices over SNMP |
 | `internal/label` | Draws asset labels and prints them on a Brother PT-E550W |
-| `internal/svc` | What runs in the containers of the server's own services (LDAP, GLPI, MediaWiki, Wazuh, NetFlow), certificates, LDAP directory |
+| `internal/svc` | What runs in the containers of the server's own services (LDAP, GLPI, MediaWiki, Wazuh, NetFlow, MQTT, Node-RED, Home Assistant), certificates, LDAP directory |
 | `internal/nettest`, `internal/netflow`, `internal/rawnet` | Network tests, NetFlow reports, and reading frames from an adapter |
 | `internal/switches` | Sets VLANs on the ports of switches: SNMP, MikroTik, UniFi |
 | `internal/winread`, `internal/regf` | Read a Windows installation from its files |

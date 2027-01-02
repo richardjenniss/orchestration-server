@@ -47,6 +47,8 @@ type Config struct {
 	WinAgent   string // the agent for PCs that run Windows
 	LinuxAgent string // and for Linux that this server installed
 	NFSen      string // archive with nfsen-ng, for the NetFlow server
+	NodeRED    string // archive with Node-RED and its Node.js
+	SignIn     string // orch-signin, for services that can't ask an LDAP server
 }
 
 type Server struct {
@@ -66,7 +68,8 @@ type Server struct {
 	limitMu     sync.Mutex
 	beyond      map[string]time.Time // when a value went past its limit, see limits.go
 	cutMu       sync.Mutex
-	cutting     bool // machines shut down or start because of a power cut
+	cutting     bool      // machines shut down or start because of a power cut
+	zabbix      zabbixHub // see zabbixsync.go
 	auth        *sessions
 	shares      smbShares
 	paper       paperManager
@@ -373,6 +376,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchReadings()
 	go s.watchUPS()
 	go s.watchProbes()
+	go s.watchZabbix()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

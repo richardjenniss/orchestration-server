@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"slices"
 	"strings"
 	"time"
@@ -280,7 +281,10 @@ func (s *Server) act(x *Sensor, r SensorRule, subject, text string) {
 	if r.Ticket {
 		tctx, step := s.events.begin(ctx, 0, "Create a ticket in GLPI")
 		tctx, cancel := context.WithTimeout(tctx, time.Minute)
-		err := s.withGLPI(tctx, func(c *glpi.Client) error { _, err := c.AddTicket(tctx, subject, text); return err })
+		err := s.withGLPI(tctx, func(c *glpi.Client) error {
+			_, _, err := c.OpenTicket(tctx, subject, "<p>"+strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")+"</p>", 3)
+			return err
+		})
 		cancel()
 		step.end(err)
 		errs = append(errs, err)

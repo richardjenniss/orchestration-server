@@ -246,6 +246,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | LDAP, GLPI and a wiki on the server | Deploys an LDAP server, GLPI and MediaWiki on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to all of them, and to this web interface, with one account. |
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | NetFlow server | Deploys nfsen-ng with nfdump the same way. Clients find it by themselves, and a MikroTik router can be told to report to it. |
+| Zabbix on the server | Deploys Zabbix 7.0 the same way. It measures your network devices over SNMP, keeps the numbers of sensors, clients and this server for years, and its alarms go out through the notifications of this server. |
+| MQTT, Node-RED and Home Assistant | Deploys an MQTT broker for sensors and buttons, with a login for each device, and Node-RED and Home Assistant that are connected to it by themselves. People sign in with their LDAP accounts. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Power | Reads UPSs by USB, on the server or a client, and by network card (SNMP). In a long power cut it shuts the clients and itself down in order, and starts the clients when the power is back. |
 | Measured values | Temperature, humidity, voltage and any other number that an SNMP device has, with graphs, limits and alerts. |
@@ -301,6 +303,29 @@ Tick two earlier tests of the same kind and press **Compare** to see what a new 
 
 A client only sees its own traffic and that of its VMs. To see the whole network, either let the router report (on the page **Who reports** of the NetFlow server, with one click for a MikroTik
 router that is on the network map), or mirror the router's port of the switch to a second adapter of a client and tick **Only listens** there. A hEX reports what it routes, not what its switch chip moves from port to port.
+
+## Measuring over years
+
+1. Deploy **Zabbix** under **Server services**. It needs 4 GB of memory and up to 80 GB on the storage, which is enough for about 100 devices.
+2. Enter your switches, routers, printers and UPS with SNMP on the **GLPI** page of the server or on the **Network map**, if they are not there yet. Within a few minutes each one is in Zabbix, with the
+   template that fits it. SNMP v1 and v2c have no encryption, so use v3 where the device has it.
+3. Open **What is measured** on the page of Zabbix. It shows who answers, the problems of now, and the history of each value. **Change** chooses another template for a device, or leaves it out.
+
+Every value is kept for 31 days, and the lowest, average and highest of each hour for 5 years. Both can be changed, as well as from which severity on a problem raises an alarm, and
+whether it opens a ticket in GLPI. Who gets the alarms is under **Notifications**, as "Zabbix finds a problem".
+
+Your own dashboards, hosts and alarms belong in Zabbix itself, behind **Open in Zabbix**. This server only changes the hosts that it has added. While Zabbix is off, this server keeps the values of
+sensors and clients, up to 100,000 of them, and hands them over later. What Zabbix asks by SNMP has a gap then.
+
+## Sensors, buttons and automations
+
+1. Under **Server services**, deploy the **LDAP server** if you have none yet, then the **MQTT broker**. After that, deploy **Node-RED**, **Home Assistant** or both. They find the broker by themselves, also when you deploy it later.
+2. Open the page **Devices** of the MQTT broker and press **Add a device**. Enter the server, port, user and password that it shows in the sensor. A device that announces itself under `homeassistant/`, as many do, then appears in Home Assistant.
+3. In Home Assistant, enter where you are under **Settings > System > General**, so that sunrise and weather are right.
+4. In Node-RED, drag **mqtt in** into a flow and choose **MQTT broker of the server**. The topic `#` shows every message.
+
+A Zigbee stick needs a program such as Zigbee2MQTT on another machine, which then reports to the broker. Give it a login with the topics `zigbee2mqtt/#` and `homeassistant/#`.
+Home Assistant needs the router under **Network** to load what many devices need, and about 700 MB for each new version.
 
 ## Clients in another network
 
@@ -635,10 +660,20 @@ Everything here is on the server under **Monitoring**.
 
 1. Plug the UPS into the server or a client by USB, or its network card into the switch. Open **Power**. A UPS on USB appears by itself: press
    **Set up**. For a network card press **Add UPS with a network card** and enter its address and its SNMP access. Reading is enough.
+   A UPS with both needs only one of them here. USB is the better one: it works without the switch, and only then can the UPS turn its output
+   off and on again after the server. The card's own web page works beside it.
 2. Enter the **Circuit** that feeds it. With UPSs on two circuits, a report can tell a power cut of the building from a blown fuse.
 3. Tick **Shut down in order before the battery is empty**, choose what is plugged into this UPS, and when it shuts down. The switch needs the UPS too.
 4. In the BIOS of the server, set it to turn on when the power returns, and Wake-on-LAN on the clients.
 5. Try it once: pull the plug of the UPS, with a limit of 1 minute.
+
+**CyberPower RMCARD205:** the card knows SNMP v3 and v1, not v2c, and newer firmware has both turned off. On the card's web page open **System**,
+**Network Service**, **SNMPv3 Service**. Set **Allow Access** to **Enable**, and open one of the users: a name, **SHA** with a password and **AES** with another
+password, each of 16 to 31 characters, and this server's address as **IP Address**. Enter the same here, with AES-128. For v1, give a community of your own
+the access type **Read Only**, and set the others to **Forbidden**. The **Test battery** button needs **Write/Read** with v1.
+
+Choose the limits by how long the battery lasts at your load, which the page **Power** shows. Shutting down can take 8 minutes, so a small battery needs a
+limit of 1 or 2 minutes, or fewer machines on it.
 
 Under **Measured values**, **Add a device** reads the temperature sensor of a network card, a switch or any other SNMP device. Click a value for its
 graph and to enter limits.

@@ -34,6 +34,7 @@ const (
 	AlertPower    = "power"    // a power cut, or a UPS that needs attention
 	AlertClimate  = "climate"  // a measured value is outside its limits
 	AlertSmoke    = "smoke"    // smoke, gas or water
+	AlertZabbix   = "zabbix"   // Zabbix found a problem, or does not work itself
 	// What the rules of sensors report, see sensorrules.go.
 	AlertDoor   = "door"
 	AlertMotion = "motion"
@@ -42,7 +43,7 @@ const (
 	AlertSensor = "sensor" // a sensor is silent, or its battery is nearly empty
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertDoor, AlertMotion, AlertButton, AlertBadge, AlertSensor}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertZabbix, AlertDoor, AlertMotion, AlertButton, AlertBadge, AlertSensor}
 
 // How the connection to the mail server is protected.
 const (

@@ -27,7 +27,8 @@ function planFields(s, u, from) {
   const minutes = number(p.minutes || '', { min: 0, max: 1440, placeholder: 'Never' }), charge = number(p.charge || '', { min: 0, max: 95, placeholder: 'Never' }), left = number(p.left || '', { min: 0, max: 1440, placeholder: 'Never' });
   const wake = check('Start the clients again when the power is back', p.wake), wakeCharge = number(p.wakeCharge ?? 30, { min: 0, max: 100 }), cut = check('Let the UPS turn its output off after this server, and on again with the power', p.cut);
   const cutRow = h('div', {}, cut, h('p', { class: 'hint' }, 'Without this, a server that has shut down stays off when the power comes back before the battery is empty. Everything on this UPS loses its power, about 2 minutes after this server began to shut down. Turn on "Restore on AC power loss" in the BIOS of the server.'));
-  const box = h('div', {}, h('div', { class: 'lab' }, 'What is plugged into this UPS'), h('div', { class: 'grid' }, boxes.map(b => b[1])), server, h('h3', { style: 'margin-top:14px' }, 'When'), h('p', { class: 'hint' }, 'What comes first counts. A PC that is on two UPSs shuts down only when both of them say so.'),
+  const lasts = s.readings.find(x => x.key === `ups:${u.id}/battery.runtime`)?.value, short = lasts > 0 && lasts < 12 ? h('p', { class: 'fail' }, `This UPS says that its battery lasts only ${Math.round(lasts)} minutes at the present load. Plug less into it, or shut down after 1 or 2 minutes.`) : null;
+  const box = h('div', {}, h('div', { class: 'lab' }, 'What is plugged into this UPS'), h('div', { class: 'grid' }, boxes.map(b => b[1])), server, h('h3', { style: 'margin-top:14px' }, 'When'), h('p', { class: 'hint' }, 'What comes first counts. A PC that is on two UPSs shuts down only when both of them say so. Shutting down can take 8 minutes: up to 6 for the clients with their VMs, and then this server.'), short,
     field('Minutes on battery', minutes), field('Battery charge (%)', charge), field('Minutes left, as the UPS says', left), h('h3', {}, 'Afterwards'), wake, field('Wait for a charge of (%)', wakeCharge, 'Otherwise the next power cut finds an empty battery.'), cutRow);
   const sync = () => { box.style.display = on.input.checked ? '' : 'none'; cutRow.style.display = server.input.checked && from() === 0 ? '' : 'none'; };
   for (const c of [on, server]) c.input.addEventListener('change', sync);
@@ -39,9 +40,9 @@ function planFields(s, u, from) {
 
 function editUPS(s, u, found, refresh) {
   const isNew = !u;
-  u = u || { name: found?.maker ? `${found.maker.split(' ')[0] === 'Cyber' ? 'CyberPower' : found.maker.split(' ')[0]} UPS` : '', room: '', circuit: '', usb: found?.usb, plan: { on: false, clients: [], wake: true, wakeCharge: 30, minutes: 10, charge: 40 } };
+  u = u || { name: found?.maker ? `${found.maker.split(' ')[0] === 'Cyber' ? 'CyberPower' : found.maker.split(' ')[0]} UPS` : '', room: '', circuit: '', usb: found?.usb, plan: { on: false, clients: [], wake: true, wakeCharge: 30, minutes: 5, charge: 50, left: 8 } };
   const name = text(u.name, { required: true, placeholder: 'UPS in the rack' }), room = text(u.room, { placeholder: 'Optional' }), circuit = text(u.circuit, { placeholder: 'For example 7, or north wall' });
-  const snmp = u.usb ? null : snmpFields(u.snmp, u);
+  const snmp = u.usb ? null : snmpFields(u.snmp, u, true);
   const plan = planFields(s, u, () => u.usb ? u.usb.from : -1);
   const d = modal(isNew ? 'Add UPS' : u.name, form([u.usb ? h('p', { class: 'lead' }, `${u.usb.name || 'UPS'}, plugged into ${machine(s, u.usb.from)} by USB.${u.usb.from ? ' It can be read while that PC runs our Linux.' : ''}`) : h('p', { class: 'lead' }, 'The UPS needs a network card, for example CyberPower\'s RMCARD. Plug the card into the same switch as this server.'),
     field('Name', name), field('Room', room), field('Circuit', circuit, 'The fuse or outlet that feeds it. With UPSs on two circuits, a report can tell a power cut of the whole building from a blown fuse.'), snmp?.el, plan.el], async () => {

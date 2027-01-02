@@ -645,6 +645,7 @@ var alarmTexts = map[string][2]string{ // one and several
 	AlertNetwork:  {"A network link is full", "%d network links are full"},
 	AlertVirus:    {"A virus scan found something or failed", "%d virus scans found something or failed"},
 	AlertFirmware: {"The firmware or hardware of a machine needs attention", "The firmware or hardware of %d machines needs attention"},
+	AlertZabbix:   {"Zabbix reports a problem", "Zabbix reports %d problems"},
 	AlertInternet: {"The internet or DNS stopped working", "The internet and DNS stopped working"},
 	AlertDoor:     {"A door or window was opened or closed", "%d doors or windows were opened or closed"},
 	AlertMotion:   {"A sensor noticed somebody", "Sensors noticed somebody %d times"},

@@ -246,27 +246,60 @@ func (s *State) flowSetup(v *Service) (svc.Vars, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := svc.Vars{"USER": v.App.User, "PASSWORD": pw, "DAYS": strconv.Itoa(v.Flow.Days), "GB": strconv.Itoa(v.Flow.GB), "NAMES": s.flowNames(), "LDAP_URL": "", "LDAP_USER": "", "LDAP_PASSWORD": "", "GROUPS_ALLOWED": ""}
-	if l := s.ldap(); l != nil {
-		if in["LDAP_PASSWORD"], err = s.unseal(v.Bind); err != nil {
-			return nil, err
-		}
-		in["LDAP_USER"] = (&svc.Directory{Base: l.LDAP.Base}).Service(v.Kind)
-		in["LDAP_URL"] = "ldaps://" + s.fqdn(l) + ":636/ou=people," + l.LDAP.Base + "?uid?one?(objectClass=posixAccount)"
-		for _, r := range v.Flow.Rights {
-			in["GROUPS_ALLOWED"] += "cn=" + r.Group + ",ou=groups," + l.LDAP.Base + "\n"
-		}
+	in, err := s.apacheSignIn(v)
+	if err != nil {
+		return nil, err
+	}
+	in["USER"], in["PASSWORD"], in["DAYS"], in["GB"], in["NAMES"] = v.App.User, pw, strconv.Itoa(v.Flow.Days), strconv.Itoa(v.Flow.GB), s.flowNames()
+	return in, nil
+}
+
+// apacheSignIn is for a page that Apache itself protects with the LDAP server.
+func (s *State) apacheSignIn(v *Service) (in svc.Vars, err error) {
+	in = svc.Vars{"LDAP_URL": "", "LDAP_USER": "", "LDAP_PASSWORD": "", "GROUPS_ALLOWED": ""}
+	l := s.ldap()
+	if l == nil {
+		return in, nil
+	}
+	if in["LDAP_PASSWORD"], err = s.unseal(v.Bind); err != nil {
+		return nil, err
+	}
+	in["LDAP_USER"] = (&svc.Directory{Base: l.LDAP.Base}).Service(v.Kind)
+	in["LDAP_URL"] = "ldaps://" + s.fqdn(l) + ":636/ou=people," + l.LDAP.Base + "?uid?one?(objectClass=posixAccount)"
+	for _, r := range *v.rights() {
+		in["GROUPS_ALLOWED"] += "cn=" + r.Group + ",ou=groups," + l.LDAP.Base + "\n"
 	}
 	return in, nil
 }
 
-// flowArchive is nfsen-ng, which comes with this server.
-func (s *Server) flowArchive() (*os.File, error) {
-	f, err := os.Open(s.cfg.NFSen)
+// builtIn is the archive of a program that comes with this server.
+func (s *Server) builtIn(kind string) (*os.File, error) {
+	at, what := s.cfg.NFSen, "nfsen-ng, the program of the NetFlow server"
+	if kind == svcNodeRED {
+		at, what = s.cfg.NodeRED, "Node-RED"
+	}
+	f, err := os.Open(at)
 	if err != nil {
-		return nil, errors.New("this server was built without nfsen-ng, the program of the NetFlow server")
+		return nil, errors.New("this server was built without " + what)
 	}
 	return f, nil
+}
+
+// webClient opens the page of a service by its name, without asking our DNS.
+func (s *State) webClient(v *Service) *http.Client {
+	pool := x509.NewCertPool()
+	if v.OwnCert {
+		if p, err := x509.SystemCertPool(); err == nil {
+			pool = p
+		}
+		pool.AppendCertsFromPEM([]byte(v.Cert))
+	} else if s.ServiceCA != nil {
+		pool.AppendCertsFromPEM([]byte(s.ServiceCA.Cert))
+	}
+	return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: s.fqdn(v), MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(v.Address, "443"))
+		}}}
 }
 
 // pingFlow tells whether the page opens with the local login, and the collector runs.
@@ -275,19 +308,7 @@ func (s *Server) pingFlow(ctx context.Context, st *State, v *Service) error {
 	if err != nil {
 		return err
 	}
-	pool := x509.NewCertPool()
-	if v.OwnCert {
-		if p, err := x509.SystemCertPool(); err == nil {
-			pool = p
-		}
-		pool.AppendCertsFromPEM([]byte(v.Cert))
-	} else if st.ServiceCA != nil {
-		pool.AppendCertsFromPEM([]byte(st.ServiceCA.Cert))
-	}
-	c := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: st.fqdn(v), MinVersion: tls.VersionTLS12},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(v.Address, "443"))
-		}}}
+	c := st.webClient(v)
 	r, err := http.NewRequestWithContext(ctx, "GET", "https://"+st.fqdn(v)+"/", nil)
 	if err != nil {
 		return err

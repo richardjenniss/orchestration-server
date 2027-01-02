@@ -306,3 +306,24 @@ func TestLimits(t *testing.T) {
 		t.Error(w.Body)
 	}
 }
+
+// TestPowerFlicker has a small battery whose time left is below the limit from the start.
+func TestPowerFlicker(t *testing.T) {
+	a := snmpUPS("0000000a", "1")
+	a.Plan = PowerPlan{On: true, Clients: []int{100}, Left: 8}
+	s := upsServer(t, a)
+	p := &playedUPS{s: s, r: proto.UPSReport{ID: a.ID, Run: "r"}}
+	now := time.Now()
+	p.say(now.Add(-time.Hour), "OL", "120", "100", "280")
+	p.say(now.Add(-10*time.Second), "OB", "0", "99", "270")
+	if why := s.planReached(a, now); why != "" {
+		t.Error("too early: ", why)
+	}
+	if why := s.planReached(a, now.Add(25*time.Second)); why == "" {
+		t.Error("not reached")
+	}
+	p.say(now, "OB LB", "0", "20", "60")
+	if s.planReached(a, now) == "" {
+		t.Error("an empty battery has to wait")
+	}
+}

@@ -44,7 +44,6 @@ func TestDriver(t *testing.T) {
 	}
 	write("ups.status: OL\nups.model: CP1500PFCLCD\ninput.voltage: 121.0\nbattery.charge: 100\n")
 	r := New(filepath.Join(dir, "run"))
-	os.Mkdir(r.Dir, 0o755)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cfg := []proto.UPSConfig{{ID: "a1", Driver: "dummy-ups", Options: map[string]string{"port": dev, "mode": "dummy-loop", "pollinterval": "1"}}}

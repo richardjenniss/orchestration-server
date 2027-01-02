@@ -248,7 +248,10 @@ func conf(c proto.UPSConfig) []byte {
 func (u *unit) once(ctx context.Context) error {
 	dir := filepath.Join(u.r.Dir, u.cfg.ID)
 	os.RemoveAll(dir)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil { // the driver's user goes through this one
+		return err
+	}
+	if err := os.Mkdir(dir, 0o750); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "ups.conf"), conf(u.cfg), 0o640); err != nil { // it can hold a password

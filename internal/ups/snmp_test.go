@@ -100,7 +100,6 @@ func TestCyberPowerCard(t *testing.T) {
 	defer os.RemoveAll(dir)
 	os.Chmod(dir, 0o755)
 	r := New(filepath.Join(dir, "run"))
-	os.Mkdir(r.Dir, 0o755)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	r.Set(ctx, []proto.UPSConfig{{ID: "c1", Driver: "snmp-ups", Options: map[string]string{"port": "127.0.0.1:" + strconv.Itoa(c.serve(t)), "mibs": "auto", "snmp_version": "v1", "community": "ups", "pollfreq": "2", "pollinterval": "1", "snmp_retries": "1", "snmp_timeout": "1"}}})
