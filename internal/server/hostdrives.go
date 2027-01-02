@@ -32,6 +32,7 @@ var hostPatterns = map[string]bool{
 	"POST /api/clients/{id}/shares": true, "DELETE /api/clients/{id}/shares/{share}": true,
 	"GET /api/clients/{id}/usage": true, "POST /api/clients/{id}/folders": true,
 	"PUT /api/clients/{id}/bitlocker": true, "POST /api/clients/{id}/cancel": true,
+	"POST /api/clients/{id}/nettest": true,
 }
 
 func newHost() *Client { return &Client{ID: hostID, Name: "server"} }
@@ -90,6 +91,8 @@ func (s *Server) localStatus() {
 		return
 	}
 	st := a.local.Status()
+	s.trackNet(hostID, st.NetTest)
+	st.NetTest = st.NetTest.Short()
 	a.mu.Lock()
 	a.status = &st
 	a.mu.Unlock()

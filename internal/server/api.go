@@ -727,6 +727,7 @@ func (s *Server) api() http.Handler {
 	s.scheduleRoutes(mux)
 	s.scanRoutes(mux)
 	s.healthRoutes(mux)
+	s.netTestRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {

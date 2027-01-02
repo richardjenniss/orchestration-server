@@ -492,7 +492,8 @@ type Status struct {
 	Shares  []ShareStatus  `json:"shares,omitempty"`
 	RDP     *RDPStatus     `json:"rdp,omitempty"`
 
-	Containers []CTStatus `json:"containers,omitempty"`
+	Containers []CTStatus     `json:"containers,omitempty"`
+	NetTest    *NetTestStatus `json:"netTest,omitempty"`
 }
 
 // Running lists the VMs that run.

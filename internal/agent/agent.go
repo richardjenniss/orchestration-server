@@ -56,6 +56,7 @@ type Agent struct {
 	ct     *ctManager
 	stats  *statReader
 	jobs   *jobManager
+	nets   *netTests
 	san    *sanManager
 	shares *shareManager
 	lent   lentUSB
@@ -99,7 +100,7 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	vm := newVMManager(runDir, b.MAC, screen)
 	vm.identity = strings.Trim(b.UUID+"-"+strings.ReplaceAll(b.MAC, ":", ""), "-")
 	a := &Agent{boot: b, runDir: runDir, picks: make(chan string), vm: vm, stats: newStatReader(),
-		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
+		jobs: &jobManager{changed: vm.notify}, nets: &netTests{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
 		shares: newShares(filepath.Join(runDir, "share"), vm.notify), http: client}
 	vm.monitorSize = func() string { a.awaitGraphics(); return monitorSize() }
 	vm.cardMoved = func() {
@@ -442,7 +443,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				res.Err = err.Error()
 			}
 			reports.Flush(sendTrace) // before the answer, which ends the task
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "nettest.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -489,10 +490,10 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 }
 
 // quietCmds are asked all the time, or carry what somebody types.
-var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true}
+var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true}
 
 func (a *Agent) status() proto.Status {
-	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), Containers: a.ct.status()}
 	a.vms.fill(&st)
 	return st
 }
@@ -947,6 +948,8 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.makeLocalDisk(ctx, &in)
+	case proto.CmdNetTest, proto.CmdNetAnswer, proto.CmdNetStop, proto.CmdNetDone:
+		return a.nets.do(ctx, m)
 	case proto.CmdJobCancel:
 		return a.jobs.stop()
 	case proto.CmdSetDNS:

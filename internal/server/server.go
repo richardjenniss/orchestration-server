@@ -59,6 +59,7 @@ type Server struct {
 	auth        *sessions
 	shares      smbShares
 	paper       paperManager
+	nettests    netTestStore
 	labelling   labelState
 	win         winHub
 	leaving     sync.Map // of vmKey: restarts that wait for VMs, see power.go
@@ -152,6 +153,7 @@ func New(cfg Config) (*Server, error) {
 			}
 			return nil
 		}}}
+	s.nettests.load(filepath.Join(cfg.DataDir, "nettests"))
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()

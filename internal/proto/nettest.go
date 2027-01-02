@@ -34,6 +34,16 @@ type NetTestStatus struct {
 	Result  *NetResult `json:"result,omitempty"`
 }
 
+// Short leaves the result out.
+func (n *NetTestStatus) Short() *NetTestStatus {
+	if n == nil {
+		return nil
+	}
+	x := *n
+	x.Result = nil
+	return &x
+}
+
 func (n *NetTestStatus) Running() bool { return n != nil && n.State == JobRunning }
 
 // The kinds of network tests.
@@ -306,4 +316,3 @@ type NetSample struct {
 	Delay float64 `json:"delay"` // ms, there and back
 	Lost  uint64  `json:"lost"`  // since the sample before
 }
-

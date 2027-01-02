@@ -41,6 +41,7 @@ const (
 	ReportBackups  = "backups"
 	ReportNetwork  = "network"
 	ReportSummary  = "summary"
+	ReportNetTest  = "nettest-" // and the ID of the test
 )
 
 //go:embed report.html
@@ -99,6 +100,9 @@ func (s *Server) report(kind string, client int) (*Document, error) {
 		} else {
 			d.About = fmt.Sprintf("Client %d (%s)", c.ID, c.Name)
 		}
+	}
+	if test, ok := strings.CutPrefix(kind, ReportNetTest); ok {
+		return s.netTestReport(test)
 	}
 	switch kind {
 	case ReportHardware:

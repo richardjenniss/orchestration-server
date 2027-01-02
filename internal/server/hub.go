@@ -398,6 +398,8 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		case proto.MsgStatus:
 			var st proto.Status
 			if json.Unmarshal(in.Data, &st) == nil {
+				s.trackNet(cl.ID, st.NetTest)
+				st.NetTest = st.NetTest.Short() // the pages get this every few seconds
 				conn.mu.Lock()
 				before := conn.status
 				conn.status = &st
