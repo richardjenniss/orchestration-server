@@ -3,22 +3,20 @@
 # NAME PROXY, ARCHIVE: that of image/15-nfsen-ng.sh, or empty
 at=/usr/local/share/nfsen-ng
 data=/var/lib/netflow
-step "Installing nfdump, PHP and Apache"
-wanted='apache2 nfdump php8.4-cli php8.4-curl php8.4-mbstring php8.4-sqlite3 php8.4-rrd php8.4-inotify libbrotli1 bind9-host'
+step "Installing PHP and Apache"
+wanted='apache2 php8.4-cli php8.4-curl php8.4-mbstring php8.4-sqlite3 php8.4-rrd php8.4-inotify libbrotli1 libbz2-1.0 liblz4-1 libzstd1 bind9-host'
 missing=
 for p in $wanted; do installed "$p" || missing=1; done
 [ -z "$missing" ] || install_packages $wanted
 getent group ssl-cert >/dev/null || groupadd --system ssl-cert
 id netflow >/dev/null 2>&1 || useradd --system --user-group --home-dir "$data" --no-create-home --shell /usr/sbin/nologin --comment "NetFlow server" netflow
-# Debian's own collector has other folders.
-systemctl disable --now nfdump.service nfdump@default.service >/dev/null 2>&1 || :
 
 if [ -n "${ARCHIVE:-}" ]; then
   step "Unpacking nfsen-ng"
   rm -rf "$at.new"; mkdir -p "$at.new"
   tar -xzf "$ARCHIVE" -C "$at.new" --strip-components=1 --no-same-owner || fail "the archive of nfsen-ng is damaged"
   rm -f "$ARCHIVE"
-  [ -f "$at.new/backend/app.php" ] && [ -f "$at.new/swoole/openswoole.so" ] || fail "the archive does not hold nfsen-ng"
+  [ -f "$at.new/backend/app.php" ] && [ -f "$at.new/swoole/openswoole.so" ] && [ -x "$at.new/nfdump/nfcapd" ] || fail "the archive does not hold nfsen-ng"
   chown -R root:root "$at.new"; chmod -R u+rwX,go+rX,go-w "$at.new"
   systemctl stop nfsen-ng.service >/dev/null 2>&1 || :
   rm -rf "$at.old"; [ ! -d "$at" ] || mv "$at" "$at.old"; mv "$at.new" "$at"; rm -rf "$at.old"
@@ -46,7 +44,7 @@ Group=netflow
 UMask=0027
 # File names have the time in them, which must not jump in spring and autumn.
 Environment=TZ=UTC
-ExecStart=/usr/bin/nfcapd -M $data/flows/live -z=lz4 -S 1 -p 9995 -t 300
+ExecStart=$at/nfdump/nfcapd -M $data/flows/live -z=lz4 -S 1 -p 9995 -t 300
 Restart=always
 RestartSec=3
 NoNewPrivileges=yes
@@ -78,7 +76,7 @@ TZ=UTC
 NFCAPD_TZ=UTC
 NFSEN_SOURCES=$list
 NFSEN_PORTS=22,53,80,443,445,3389
-NFSEN_NFDUMP_BINARY=/usr/bin/nfdump
+NFSEN_NFDUMP_BINARY=/usr/local/share/nfsen-ng/nfdump/nfdump
 NFSEN_NFDUMP_PROFILES=$data/flows
 NFSEN_RRD_PATH=$data/graphs
 NFSEN_STATE_DIR=$data/state

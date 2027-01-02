@@ -51,6 +51,7 @@ func (e *engine) quick() error {
 	e.step = "Measuring the delay"
 	idle := Flow{Size: 128, Rate: 100, Probe: 5, VLAN: e.t.VLAN, Prio: e.t.Priority}
 	var quiet []outcome
+	e.idle = true
 	for _, g := range groups {
 		o, err := e.trial(g, []Flow{idle}, 2*sec/time.Duration(len(groups)))
 		if err != nil {
@@ -58,6 +59,7 @@ func (e *engine) quick() error {
 		}
 		quiet = append(quiet, o...)
 	}
+	e.idle = false
 	best, worst := math.Inf(1), 0.0
 	run := func(g []way, name string, d time.Duration) error {
 		f := e.flow(1518, e.link)
@@ -79,7 +81,7 @@ func (e *engine) quick() error {
 				}
 				before = ms(quiet[k].delay[0].Avg)
 			}
-			title := w.name
+			title := w.id
 			if len(g) > 1 {
 				title += ", both at once"
 			}
@@ -152,7 +154,7 @@ func (e *engine) rfc2544() error {
 		if len(g) > 1 {
 			return "Both at once"
 		}
-		return g[0].name
+		return g[0].id
 	}
 	type key struct{ g, size int }
 	through := map[key]float64{}
@@ -226,7 +228,7 @@ func (e *engine) rfc2544() error {
 				}
 				for i, w := range g {
 					x := o[i].delay[0]
-					row("", w.name, fmt.Sprint(size), ms(x.Min), ms(x.Avg), ms(x.P99), ms(x.Max), ms(o[i].got.Services[0].variation()))
+					row("", w.id, fmt.Sprint(size), ms(x.Min), ms(x.Avg), ms(x.P99), ms(x.Max), ms(o[i].got.Services[0].variation()))
 				}
 			}
 		}
@@ -351,7 +353,7 @@ func (e *engine) y1564() error {
 		return Flow{Size: s.Size, Rate: mb * 1e6 / 8 / float64(s.Size), VLAN: s.VLAN, Prio: s.Priority, Probe: probe}
 	}
 	wire := func(f Flow) float64 { return wireMb(f.Rate, f.Size, 1e9) }
-	row := e.table("Services", "Rates count the data of the frames, without the gaps between them.", 1, "Service", "Committed rate", "Excess rate", "Frame size", "VLAN", "Priority", "Allowed: loss", "Delay", "Variation")
+	row := e.table("Services", "Rates count the data of the frames, without the gaps between them.", 1, "Service", "Committed rate", "Excess rate", "Frame size", "VLAN", "Priority", "Allowed loss", "Allowed delay", "Allowed variation")
 	for i := range t.Services {
 		s := &t.Services[i]
 		vlan := "none"
@@ -399,7 +401,7 @@ func (e *engine) y1564() error {
 				f := flow(s, x.mb)
 				if wire(f) > e.link {
 					for _, w := range g {
-						row("", s.Name, w.name, x.name, "not possible at the speed of this link", "", "", "", "", "")
+						row("", s.Name, w.id, x.name, "not possible at the speed of this link", "", "", "", "", "")
 					}
 					e.done += d.Seconds()
 					continue
@@ -424,7 +426,7 @@ func (e *engine) y1564() error {
 						failed = true
 						bad = append(bad, fmt.Sprintf("%s, %s, %s", s.Name, w.name, x.name))
 					}
-					row(state, append([]string{s.Name, w.name, x.name}, cells...)...)
+					row(state, append([]string{s.Name, w.id, x.name}, cells...)...)
 				}
 				if failed && x.kind == 0 {
 					break // faster doesn't get better
@@ -467,7 +469,7 @@ func (e *engine) y1564() error {
 					if g := float64(o[k].got.Services[i].Gap) / 1e9; g >= 10 {
 						away = g
 					}
-					row(verdict(ok), append([]string{s.Name, w.name}, append(cells, trim(100-away/float64(t.Perform)*100, 3)+" %")...)...)
+					row(verdict(ok), append([]string{s.Name, w.id}, append(cells, trim(100-away/float64(t.Perform)*100, 3)+" %")...)...)
 				}
 			}
 		}
@@ -525,7 +527,7 @@ func (e *engine) bert() error {
 			pc := x.got.Drops + x.got.NIC.Missed
 			ok := c.Frames > 0 && c.Bits == 0 && x.lost(0) <= pc && x.got.NIC.CRC == 0
 			good = good && ok
-			row(verdict(ok), w.name, fmt.Sprintf("%.3g", n), frames(c.Bits), ber, fmt.Sprintf("%s (%s)", frames(x.lost(0)), percent(x.lossOf(0))), frames(x.got.NIC.CRC), frames(c.Late), ms(float64(c.Gap)/1e6), ms(x.delay[0].Avg))
+			row(verdict(ok), w.id, fmt.Sprintf("%.3g", n), frames(c.Bits), ber, fmt.Sprintf("%s (%s)", frames(x.lost(0)), percent(x.lossOf(0))), frames(x.got.NIC.CRC), frames(c.Late), ms(float64(c.Gap)/1e6), ms(x.delay[0].Avg))
 		}
 	}
 	e.r.Notes = append(e.r.Notes, "A network adapter throws away a damaged frame, and a switch does too. So bit errors on a cable show as lost and damaged frames here, and wrong bits only when something changes a frame on its way.")

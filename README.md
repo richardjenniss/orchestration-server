@@ -238,9 +238,12 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32, LVM thin storage for VM disks) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
 | Network of a client | Under **Network** on a client: what DHCP gave it, a static address, its DNS servers, the addresses of its VMs, and a test of the connection to this server. |
+| Network tests | Between two clients, or a client and the server: RFC 2544, Y.1564 (EtherSAM), bit errors (EtherBERT), a quick test, a cable and a path check. A client can also be the loopback end for a real tester. With a live graph, a comparison, and a report to print or send to GLPI. |
+| NetFlow | Clients report who talks to whom, how much and when, to the NetFlow server on this server or to others: for the PC, for single VMs, or for a whole network through a mirror port. |
 | Clients in another network | Another network or VLAN of your own can start its clients from this server, through the DHCP relay of its router. |
 | LDAP, GLPI and a wiki on the server | Deploys an LDAP server, GLPI and MediaWiki on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to all of them, and to this web interface, with one account. |
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
+| NetFlow server | Deploys nfsen-ng with nfdump the same way. Clients find it by themselves, and a MikroTik router can be told to report to it. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Memory | A new VM gets about half of the client's memory. A VM that leaves too little for the client itself gets a warning with a button that corrects it. |
 | Diagnostics | Text about the server, clients, Windows and Linux machines, to copy or save when something doesn't work. |
@@ -269,6 +272,29 @@ cases. For a static address, choose **Static address** and enter it with the len
 
 The client still asks DHCP when it starts from the network, because that can't do without. The server keeps the address for it, so it is the same one.
 This is about our Linux on the client. Windows or Linux on the client's own drive has its own network settings.
+
+## Testing the network
+
+Open **Network tests** below **Network** in the menu of a client. Choose the test and the **far end**: another client that is on, or this server.
+
+- Start with the **Quick test**. It takes 20 seconds and shows the speed each way, the delay and lost frames.
+- **RFC 2544** and **Y.1564** are for accepting a line or a cable. With the settings as they come, RFC 2544 takes from about 15 minutes to an hour. Fewer frame sizes make it shorter.
+- **Bit errors** is for a cable, plug or fiber module that fails now and then. Let it run for hours or overnight. You can close the page meanwhile.
+- **Smart loopback** is for a real tester, such as an EXFO: the client sends back what the tester sends. Enter the client's MAC address in the tester as the far end.
+
+A test fills the network. Enter a **speed limit** under **More settings** while others work. If VMs or a backup run on one of the two machines, you are asked first. The results
+follow the standards, but two PCs measured them and not a certified tester. Above 1 Gbit/s a PC can be the limit. The result then says so.
+
+Tick two earlier tests of the same kind and press **Compare** to see what a new cable or switch changed.
+
+## Seeing the traffic
+
+1. Deploy the **NetFlow server** under **Server services**. It needs 2 GB of memory and 40 GB on the storage for about a month.
+2. Open **NetFlow** below **Network** in the menu of a client, tick what it should watch, and **Report the traffic of this client**. Press **Send a test** after saving.
+3. Open the page of the NetFlow server. The first graph appears after about 10 minutes.
+
+A client only sees its own traffic and that of its VMs. To see the whole network, either let the router report (on the page **Who reports** of the NetFlow server, with one click for a MikroTik
+router that is on the network map), or mirror the router's port of the switch to a second adapter of a client and tick **Only listens** there. A hEX reports what it routes, not what its switch chip moves from port to port.
 
 ## Clients in another network
 

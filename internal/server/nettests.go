@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/agent"
+	"github.com/richardjenniss/orchestration-server/internal/glpi"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
@@ -241,10 +244,11 @@ func (s *Server) netEnd(st *State, id int, mac string) (e netEnd, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if x := a.status; x != nil {
-		if n := x.Net; n != nil && strings.EqualFold(n.Adapter, mac) {
+		if n := x.Net; n != nil && n.Address != "" && strings.EqualFold(n.Adapter, mac) {
 			e.ip, e.gateway = strings.Split(n.Address, "/")[0], n.Gateway
 		}
-		if x.NetTest.Running() {
+		// What a machine said may be older than the end of its last test.
+		if t := x.NetTest; t.Running() && !s.nettests.over(t.ID) {
 			return e, fmt.Errorf("a network test is already running on %s", e.name)
 		}
 		var l []string
@@ -283,6 +287,12 @@ func (s *Server) netVia(st *State, a, b netEnd) (string, error) {
 	return a.gateway, nil
 }
 
+// over says that a test is known, and not running anymore.
+func (x *netTestStore) over(id string) bool {
+	t := x.get(id)
+	return t != nil && t.State != proto.JobRunning
+}
+
 var noteRE = regexp.MustCompile(`^[^\x00-\x1f]{0,200}$`)
 
 func (s *Server) startNetTest(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +326,7 @@ func (s *Server) startNetTest(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
-	x := &NetTest{ID: randomHex(8), At: time.Now(), By: s.auth.account(r).User, Client: id, Name: a.name, Note: in.Note, State: proto.JobRunning, Step: "Starting", Spec: &t}
+	x := &NetTest{ID: randomHex(8), At: time.Now(), By: originOf(r.Context()).user, Client: id, Name: a.name, Note: in.Note, State: proto.JobRunning, Step: "Starting", Spec: &t}
 	t.ID, t.Name, t.NIC, t.IP, t.PeerIP, t.Via, t.PeerMAC, t.Peer, t.Key = x.ID, a.name, a.nic.MAC, "", "", "", "", "", nil
 	var warn []string
 	if a.beside != "" {
@@ -444,6 +454,15 @@ func (s *Server) netTestRoutes(mux *http.ServeMux) {
 		s.events.add(r.Context(), t.Client, "Delete the result of a network test", nil)
 		writeJSON(w, ok)
 	}))
+	mux.HandleFunc("POST /api/nettests/{test}/glpi", one(func(w http.ResponseWriter, r *http.Request, t *NetTest) {
+		names, err := s.netTestToGLPI(r.Context(), t)
+		s.events.add(r.Context(), t.Client, "Send a network test to GLPI", err)
+		if err != nil {
+			httpError(w, http.StatusConflict, err)
+			return
+		}
+		writeJSON(w, map[string]any{"names": names})
+	}))
 	mux.HandleFunc("POST /api/nettests/{test}/stop", one(func(w http.ResponseWriter, r *http.Request, t *NetTest) {
 		var err error
 		if t.State == proto.JobRunning {
@@ -482,7 +501,7 @@ func (s *Server) netTestReport(id string) (*Document, error) {
 		word = "Not finished: " + t.Error
 	}
 	d.Sections = append(d.Sections, DocSection{Facts: [][2]string{{"Result", cmp.Or(word, "Measured")}, {"In words", t.Result.Text}, {"Started", t.At.In(st.zone()).Format("2006-01-02 15:04")},
-		{"Took", lasted(time.Duration(t.Seconds) * time.Second)}, {"Started by", t.By}, {"Note", t.Note}, {"Ran at the same time", t.Beside}}})
+		{"Took", took(t.Seconds)}, {"Started by", t.By}, {"Note", t.Note}, {"Ran at the same time", t.Beside}}})
 	d.Sections = append(d.Sections, DocSection{Title: "Setup", Facts: append(slices.Clone(t.Result.Facts), setupFacts(t.Spec)...)})
 	for _, x := range t.Result.Tables {
 		y := DocSection{Title: x.Title, Text: x.Text, Head: slices.Clone(x.Head), Empty: "Not measured."}
@@ -505,6 +524,54 @@ func (s *Server) netTestReport(id string) (*Document, error) {
 	}
 	d.Sections = append(d.Sections, DocSection{Title: "Notes", Text: strings.Join(notes, "\n")})
 	return d, nil
+}
+
+func took(seconds int64) string {
+	if seconds < 120 {
+		return fmt.Sprintf("%d s", seconds)
+	}
+	return lasted(time.Duration(seconds) * time.Second)
+}
+
+// netTestToGLPI attaches the report to the machines of a test, as far as GLPI has
+// them. It returns their names.
+func (s *Server) netTestToGLPI(ctx context.Context, t *NetTest) (names []string, err error) {
+	d, err := s.netTestReport(t.ID)
+	if err != nil {
+		return nil, err
+	}
+	st := s.store.Get()
+	err = s.withGLPI(ctx, func(c *glpi.Client) error {
+		var ids []int
+		for _, id := range []int{t.Client, t.Peer} {
+			var hw proto.Hardware
+			name := "the server"
+			if id == hostID {
+				hw = agent.LocalHardware(ctx)
+			} else if x := st.client(id); x != nil {
+				hw, name = x.hostHardware(), x.Name
+			} else {
+				continue
+			}
+			m, err := c.FindComputer(ctx, &hw)
+			if err != nil {
+				return err
+			}
+			if m != nil {
+				ids, names = append(ids, m.ID), append(names, name)
+			}
+		}
+		if len(ids) == 0 {
+			return errors.New("GLPI has none of these machines yet. Send them to GLPI first, on their Hardware page")
+		}
+		pdf, err := s.reportPDF(ctx, d)
+		if err != nil {
+			return err
+		}
+		_, err = c.SendDocument(ctx, d.Title+", "+d.About, t.Note, d.fileName(st), pdf, ids)
+		return err
+	})
+	return names, err
 }
 
 // netTestBasis says what a test is, and what it isn't.

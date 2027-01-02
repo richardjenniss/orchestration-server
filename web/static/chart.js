@@ -1,4 +1,4 @@
-// A line chart over the last hour: one axis, crosshair and tooltip.
+// Line charts with one axis, a crosshair and a tooltip: over the last hour, and over the time of a test.
 import { h } from './ui.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -73,4 +73,58 @@ export function chart(title, series, opts) {
   svg.addEventListener('pointerleave', () => { hover = null; draw(); });
   new ResizeObserver(draw).observe(box);
   return { el, update(d) { data = d; draw(); } };
+}
+
+const clock = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}${s < 3600 ? ' min' : ''}`;
+
+// lineChart is over the seconds since a start, d.at. Negative values are gaps, and
+// update(data, series) may bring other lines each time.
+export function lineChart(title, { format, base = 10 }) {
+  const svg = s('svg', { role: 'img', 'aria-label': title }), tip = h('div', { class: 'tip', hidden: true }), legend = h('div', { class: 'legend' }), box = h('div', { class: 'chart' }, svg, tip);
+  const el = h('section', { class: 'panel' }, h('header', {}, h('h3', {}, title), h('span', { class: 'sp' }), legend), box);
+  let data = [], series = [], hover = null;
+  function draw() {
+    const W = box.clientWidth - 20, H = 170, L = 76, R = 14, T = 8, B = 20;
+    if (W <= 0) return;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.replaceChildren();
+    tip.hidden = true;
+    const end = Math.max(1, data.at(-1)?.at || 0), top = niceMax(Math.max(0, ...data.flatMap(d => series.map(q => d[q.key]))), base);
+    const x = t => L + t / end * (W - L - R), y = v => T + (1 - Math.min(v, top) / top) * (H - T - B);
+    for (let i = 0; i <= 4; i++) {
+      svg.append(s('line', { x1: L, x2: W - R, y1: y(top * i / 4), y2: y(top * i / 4), stroke: 'var(--line-soft)' }));
+      if (i % 2 === 0) svg.append(s('text', { x: L - 6, y: y(top * i / 4) + 4, 'text-anchor': 'end' }, format(top * i / 4)));
+      svg.append(s('text', { x: x(end * i / 4), y: H - 5, 'text-anchor': i === 0 ? 'start' : i === 4 ? 'end' : 'middle' }, clock(end * i / 4)));
+    }
+    for (const q of series) {
+      let path = '', pen = false;
+      data.forEach((d, i) => {
+        if (d[q.key] < 0) { pen = false; return; }
+        const at = `${x(d.at).toFixed(1)} ${y(d[q.key]).toFixed(1)}`;
+        path += `${pen ? 'L' : 'M'}${at}`;
+        if (!pen && !(data[i + 1]?.[q.key] >= 0)) path += `L${at}`; // a dot, for a value alone
+        pen = true;
+      });
+      svg.append(s('path', { d: path, fill: 'none', stroke: q.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    }
+    if (hover === null || !data.length) return;
+    const want = (hover - L) / (W - L - R) * end, d = data.reduce((a, b) => Math.abs(b.at - want) < Math.abs(a.at - want) ? b : a);
+    svg.append(s('line', { x1: x(d.at), x2: x(d.at), y1: T, y2: H - B, stroke: 'var(--muted)' }));
+    const some = series.filter(q => d[q.key] >= 0);
+    for (const q of some) svg.append(s('circle', { cx: x(d.at), cy: y(d[q.key]), r: 4, fill: q.color, stroke: 'var(--panel)', 'stroke-width': 2 }));
+    tip.replaceChildren(h('div', { class: 'muted' }, clock(d.at)), ...some.map(q => h('div', {}, h('i', { style: `background:${q.color}` }), `${q.name} `, h('b', { class: 'num' }, format(d[q.key])))),
+      d.lost ? h('div', {}, `${d.lost} frames lost`) : '');
+    tip.hidden = false;
+    const left = x(d.at) + 22;
+    tip.style.top = '14px';
+    tip.style.left = (left + tip.offsetWidth > W ? x(d.at) - tip.offsetWidth - 2 : left) + 'px';
+  }
+  svg.addEventListener('pointermove', e => { hover = e.clientX - svg.getBoundingClientRect().left; draw(); });
+  svg.addEventListener('pointerleave', () => { hover = null; draw(); });
+  new ResizeObserver(draw).observe(box);
+  return { el, update(d, l) {
+    data = d; series = l;
+    legend.replaceChildren(...l.length > 1 ? l.map(q => h('span', {}, h('i', { style: `background:${q.color}` }), q.name)) : []);
+    draw();
+  } };
 }

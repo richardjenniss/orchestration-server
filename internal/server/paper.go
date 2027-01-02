@@ -998,34 +998,37 @@ func (s *Server) paperRoutes(mux *http.ServeMux) {
 		if d == nil {
 			return
 		}
-		st, paper := s.store.Get(), papers[0]
-		if st.Paper != nil {
-			if p := st.reportPrinter(st.Paper.Printer); p != nil {
-				paper = p.Paper
-			}
-		}
-		b, err := func() ([]byte, error) {
-			dir, err := os.MkdirTemp("", "orch-paper-")
-			if err != nil {
-				return nil, err
-			}
-			defer os.RemoveAll(dir)
-			ctx, cancel := context.WithTimeout(r.Context(), paperConvert)
-			defer cancel()
-			f, err := s.makePDF(ctx, d, paper, dir)
-			if err != nil {
-				return nil, err
-			}
-			return os.ReadFile(f)
-		}()
+		b, err := s.reportPDF(r.Context(), d)
 		if err != nil {
 			httpError(w, http.StatusInternalServerError, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+d.fileName(st)+`"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+d.fileName(s.store.Get())+`"`)
 		w.Write(b)
 	})
+}
+
+// reportPDF is a report as a file, on the paper of the printer for reports.
+func (s *Server) reportPDF(ctx context.Context, d *Document) ([]byte, error) {
+	st, paper := s.store.Get(), papers[0]
+	if st.Paper != nil {
+		if p := st.reportPrinter(st.Paper.Printer); p != nil {
+			paper = p.Paper
+		}
+	}
+	dir, err := os.MkdirTemp("", "orch-paper-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(ctx, paperConvert)
+	defer cancel()
+	f, err := s.makePDF(ctx, d, paper, dir)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(f)
 }
 
 func (s *Server) answerPrint(w http.ResponseWriter, r *http.Request, printer string, d *Document) {

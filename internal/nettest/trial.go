@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -37,20 +38,25 @@ type engine struct {
 	done    float64 // seconds of the plan that are over
 	plan    float64
 	pcDrops uint64 // frames that a PC could not count
+	idle    bool   // only the delay matters now, not the speed
 	slow    bool   // a PC could not send as fast as it was asked to
 }
 
 // way is one of the two ways.
 type way struct {
 	name string
+	id   string // the name without what is in brackets, for tables
 	tx   end
 	rx   end
 	back bool
 }
 
+var bracketRE = regexp.MustCompile(` \([^()]*\)$`)
+
 func (e *engine) ways() [][]way {
-	out := way{name: e.r.Forward, tx: e.near, rx: e.far}
-	back := way{name: e.r.Reverse, tx: e.far, rx: e.near, back: true}
+	a, b := bracketRE.ReplaceAllString(e.t.Name, ""), bracketRE.ReplaceAllString(e.t.Peer, "")
+	out := way{name: e.r.Forward, id: a + " to " + b, tx: e.near, rx: e.far}
+	back := way{name: e.r.Reverse, id: b + " to " + a, tx: e.far, rx: e.near, back: true}
 	switch e.t.Way {
 	case proto.WayOut:
 		return [][]way{{out}}
@@ -184,6 +190,9 @@ func (e *engine) trial(l []way, flows []Flow, d time.Duration) ([]outcome, error
 			if other != nil && other.Delay >= 0 {
 				s.Delay = max(s.Delay, round(other.Delay, 3))
 			}
+		}
+		if e.idle {
+			s.Out, s.Back = -1, -1
 		}
 		e.live(s)
 	}
