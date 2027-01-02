@@ -284,6 +284,9 @@ func (r *winRequest) job(sw *Software) (string, proto.WinJob, error) {
 			return "", j, errors.New("enter the time of the restart, such as 03:00")
 		}
 		j.Updates = u
+		if u.OnlyDrivers && u.CheckOnly {
+			return "Look for Windows drivers", j, nil
+		}
 		if u.CheckOnly {
 			return "Look for Windows updates", j, nil
 		}

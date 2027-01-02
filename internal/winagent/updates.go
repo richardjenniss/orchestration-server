@@ -34,6 +34,9 @@ type updateEvent struct {
 // at the top level there.
 func updateCriteria(o proto.WinUpdateOptions) string {
 	const base = "IsInstalled=0 and IsHidden=0 and "
+	if o.OnlyDrivers {
+		return base + "Type='Driver'"
+	}
 	l := []string{base + "Type='Software' and BrowseOnly=0"}
 	if o.Optional {
 		l = append(l, base+"Type='Software' and BrowseOnly=1")

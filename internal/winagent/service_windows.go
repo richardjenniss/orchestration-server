@@ -83,6 +83,8 @@ func Main() {
 		err = serveFiles()
 	case resolutionArg: // the same, see resolution_windows.go
 		err = setResolution(fs.Arg(0))
+	case trayArg: // the same, see tray_windows.go
+		err = showTray()
 	case "version":
 		fmt.Println(Version)
 	default:
@@ -303,6 +305,7 @@ func (service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- svc.S
 	}
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
+	go a.trays(ctx)
 	st <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for {
 		select {
