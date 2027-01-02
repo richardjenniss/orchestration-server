@@ -18,3 +18,9 @@ chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-net 
 ln -sf orch-agent "$r/usr/local/bin/drive-image" # what the partclone commands call
 # FreeRDP runs as this user, see internal/agent/rdp.go.
 chroot "$r" useradd --system --no-create-home --shell /usr/sbin/nologin --groups audio orchrdp
+# VMs with Secure Boot also accept what Microsoft signs with its keys of 2023, as
+# new PCs do. Debian's firmware only knows those of 2011, which expired in 2026.
+k=$(dirname "$0")/secure-boot ms=77fa9abd-0359-4d32-bd60-28f4e78f784b v=$r/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+virt-fw-vars -l ERROR -i "$v" -o "$v.new" --add-kek $ms "$k/MicrosoftCorporationKEK2KCA2023.pem" \
+  --add-db $ms "$k/WindowsUEFICA2023.pem" --add-db $ms "$k/MicrosoftUEFICA2023.pem"
+mv "$v.new" "$v"

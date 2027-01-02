@@ -31,6 +31,7 @@ type driveJob struct {
 	rec       *JobRecord
 	data      func(share *proto.ISOSource) any
 	vmDisk    *proto.VMDiskJob // a disk of the VM in place of a drive
+	tpm       *tpmBack         // for the VM after a restore
 	plan      string           // of a backup: the command to offer again
 	drives    []string         // of the client, that nothing else may use meanwhile
 }
@@ -152,6 +153,18 @@ func (s *Server) runDriveJob(ctx context.Context, id int, j *driveJob, r driveRe
 		return err
 	}
 	j.rec.Storage, j.rec.Drives = storage, j.drives
+	if j.tpm != nil {
+		if err := s.store.Update(func(st *State) error {
+			if c := st.client(id); c != nil {
+				c.TPMBack = j.tpm
+			}
+			return nil
+		}); err != nil {
+			s.closeShare(id)
+			back()
+			return err
+		}
+	}
 	if err := s.startJob(ctx, id, j.cmd, j.what, j.data(share), j.rec); err != nil {
 		s.closeShare(id)
 		back()

@@ -19,7 +19,8 @@ const (
 	MsgHello   = "hello"   // agent -> server, first message
 	MsgWelcome = "welcome" // server -> agent, answer to hello
 	MsgStatus  = "status"  // agent -> server, periodic
-	MsgNVRAM   = "nvram"   // agent -> server, UEFI variables changed
+	MsgNVRAM   = "nvram"   // agent -> server, UEFI variables changed. Only from agents up to version 1.9
+	MsgVMStore = "vmstore" // agent -> server, what a VM keeps outside of its disks changed (VMStore)
 	MsgCommand = "command" // server -> agent
 	MsgResult  = "result"  // agent -> server
 
@@ -37,6 +38,7 @@ const (
 	CmdVMPause     = "vm.pause"
 	CmdVMResume    = "vm.resume"
 	CmdVMTestDrive = "vm.testdrive" // VMTestDrive
+	CmdVMNet       = "vm.net"       // NetChange
 	CmdVNCOpen     = "vnc.open"
 	CmdSetDNS      = "dns.set"
 	CmdReboot      = "host.reboot"
@@ -240,6 +242,10 @@ type VMConfig struct {
 	Screen    string   `json:"screen"` // one of ScreenSizes, ScreenAuto or ScreenFull
 	USB       []USBRef `json:"usb,omitempty"`
 
+	// Both need UEFI.
+	TPM        string `json:"tpm,omitempty"`        // TPMVirtual, TPMHost or empty for none
+	SecureBoot bool   `json:"secureBoot,omitempty"` // with Microsoft's keys, as on a PC that is sold with Windows
+
 	// Only in settings from before CD/DVD drives were part of Disks, see Migrate.
 	OldBoot string  `json:"boot,omitempty"`
 	OldISO  *ISORef `json:"iso,omitempty"`
@@ -254,6 +260,28 @@ type VMNIC struct {
 	Adapter string `json:"adapter"` // MAC of the client's physical adapter it is bridged to
 	Model   string `json:"model"`   // "e1000e" or "virtio"
 	MAC     string `json:"mac"`
+	VLAN    int    `json:"vlan,omitempty"` // 0 for none, see NetChange
+}
+
+// Where the TPM of a VM comes from.
+const (
+	TPMVirtual = "virtual" // TPM 2.0 in software, its own for each VM
+	TPMHost    = "host"    // the chip of the client, for one VM at a time
+)
+
+// VMStore is what a VM keeps outside of its disks. A part that did not change is empty.
+type VMStore struct {
+	VM         string `json:"vm,omitempty"`
+	SecureBoot bool   `json:"secureBoot,omitempty"` // NVRAM belongs to the firmware with Secure Boot
+	NVRAM      []byte `json:"nvram,omitempty"`      // UEFI variables
+	TPM        []byte `json:"tpm,omitempty"`        // of a virtual TPM
+}
+
+// NetChange puts the network adapters of a VM or container that runs into other
+// VLANs. Frames in a VLAN have its tag on the cable, and none in the VM or container.
+type NetChange struct {
+	ID    string         `json:"id"`    // StartVM.VMID or StartCT.ID
+	VLANs map[string]int `json:"vlans"` // by the adapter's MAC address in the VM or container
 }
 
 // ISOSource tells the client how to reach an ISO.
@@ -279,6 +307,7 @@ type StartVM struct {
 	// Sources say how to open the disks that are not whole local drives, by VMDisk.ID.
 	Sources map[string]*DiskSource `json:"sources,omitempty"`
 	NVRAM   []byte                 `json:"nvram,omitempty"`
+	TPM     []byte                 `json:"tpm,omitempty"` // contents of the virtual TPM, empty for a new one
 	// Install makes this a temporary VM that installs an operating system on
 	// the client's own drive. It ends when the installer wants to restart.
 	Install *Install `json:"install,omitempty"`
@@ -531,6 +560,8 @@ type StartBackup struct {
 	Schedule string `json:"schedule,omitempty"`
 
 	VMDisk *VMDiskJob `json:"vmDisk,omitempty"` // in place of a drive. Then Source is VMDiskDevice
+
+	TPM []byte `json:"tpm,omitempty"` // of the VM with this drive, encrypted by the server
 }
 
 // StartRestore writes a backup to a drive, with a command like StartBackup's.
@@ -635,6 +666,8 @@ type VMStatus struct {
 	Unlock *Unlock  `json:"unlock,omitempty"` // the last BitLocker recovery screen since the VM started
 	Screen string   `json:"screen,omitempty"` // the client's own monitor, see below
 	Sound  string   `json:"sound,omitempty"`  // name of the client's sound output that the VM uses
+
+	SilentVLANs []int `json:"silentVlans,omitempty"` // in which it sent something and nothing ever came back
 }
 
 // What the client's own monitor shows while a VM runs.

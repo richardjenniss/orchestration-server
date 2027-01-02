@@ -4,7 +4,7 @@
 # 25-remote-desktop.sh makes the same with more: [output name] [more packages] [more options...]
 . "$(dirname "$0")/common.sh"
 mmrootfs "$WORK/${1:-client-base}" \
-  "$BASE,$FIRMWARE,linux-image-amd64/trixie-backports,qemu-system-x86,qemu-block-extra,qemu-utils,ovmf,seabios,systemd-zram-generator,stress-ng,memtester,smartmontools,genisoimage,efibootmgr,ntfs-3g,cryptsetup-bin,alsa-utils,firmware-sof-signed,firmware-intel-sound,firmware-cirrus,partclone,nvme-cli,clamav-daemon,fwupd,fwupd-signed,udisks2,lxc,lxcfs,apparmor,e2fsprogs,samba,nfs-kernel-server${2:+,$2}" \
+  "$BASE,$FIRMWARE,linux-image-amd64/trixie-backports,qemu-system-x86,qemu-block-extra,qemu-utils,ovmf,seabios,swtpm,swtpm-tools,systemd-zram-generator,stress-ng,memtester,smartmontools,genisoimage,efibootmgr,ntfs-3g,cryptsetup-bin,alsa-utils,firmware-sof-signed,firmware-intel-sound,firmware-cirrus,partclone,nvme-cli,clamav-daemon,fwupd,fwupd-signed,udisks2,lxc,lxcfs,apparmor,e2fsprogs,samba,nfs-kernel-server${2:+,$2}" \
   --dpkgopt='path-include=/usr/lib/modules/*/kernel/sound/*' \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libLLVM*' \
   --dpkgopt='path-exclude=/usr/lib/x86_64-linux-gnu/libgallium*' \

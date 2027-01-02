@@ -324,6 +324,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 	}()
 
+	for _, v := range a.vms.all() { // the last message of the old connection can be lost
+		v.sendTPM()
+	}
 	go func() {
 		defer cancel()
 		t := time.NewTicker(2 * time.Second)
@@ -331,17 +334,21 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		for {
 			b, _ := json.Marshal(a.status())
 			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
-			err := wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
+			// Before the status, so that no VM counts as off while this is missing.
+			var err error
 			for _, v := range a.vms.all() {
 				if err != nil {
 					break
 				}
-				if nv := v.takeNVRAM(); nv != nil {
-					b, _ := json.Marshal(nv)
-					if err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgNVRAM, Name: v.vmID, Data: b}); err != nil {
-						v.returnNVRAM()
+				if x := v.takeStore(); x != nil {
+					b, _ := json.Marshal(x)
+					if err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgVMStore, Data: b}); err != nil {
+						v.returnStore(x)
 					}
 				}
+			}
+			if err == nil {
+				err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
 			}
 			if err == nil {
 				err = ws.Ping(wctx) // notices a server that vanished without a word
@@ -652,6 +659,19 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return v.testDrive(ctx, in.On)
+	case proto.CmdVMNet, proto.CmdCTNet:
+		var in proto.NetChange
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		if m.Name == proto.CmdCTNet {
+			return a.ct.changeNet(ctx, in.ID, in.VLANs)
+		}
+		v, err := a.vms.get(in.ID)
+		if err != nil {
+			return err
+		}
+		return v.changeNet(ctx, in.VLANs)
 	case proto.CmdVNCOpen:
 		var in proto.VNCOpen
 		if err := json.Unmarshal(m.Data, &in); err != nil {

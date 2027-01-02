@@ -40,6 +40,9 @@ system is copied, the boot file leads to the installation and the choice can't b
 the server makes that drive the choice by itself (`installReport`, `linuxDone`), so that the installation goes on after each
 restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` follow this from the request to the end.
 
+The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
+allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
+
 ## iSCSI storage
 
 The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the
@@ -653,6 +656,38 @@ The boot adapter becomes a port of the bridge `br0`, which carries the client's 
 adapter that shares it. Every other adapter gets a bridge of its own when a VM uses it, and the hypervisor
 takes no address there.
 
+### VLANs
+
+`internal/vlan` uses the VLAN filter of the Linux bridge. The client's end of an adapter (the tap of a VM, the veth of a container) is an
+access port: what comes in gets the VLAN, what goes out loses the tag, and frames that carry a tag already are dropped. The real
+adapter carries exactly the VLANs that are in use on that bridge, tagged, and VLAN 1, the bridge's own number for frames without a tag.
+That is why 1 can't be chosen. A bridge starts to filter when its first VM or container starts.
+
+A change while the machine runs (`vm.net`, `ct.net`) moves the port and pulls the virtual cable for two seconds, so that the system inside asks
+for an address again. A container that restarts itself gets a new veth from LXC, which doesn't know about the change. So LXC runs a small
+script for each adapter, written anew at each change.
+
+The client counts the packets of each adapter in a VLAN. When it sent at least five within 30 seconds and none came back, the web interface asks to
+check the switch port. Names of VLANs exist only on the server (`State.VLANs`).
+
+## TPM and Secure Boot of a VM
+
+**Virtual TPM.** `swtpm` runs as a systemd unit beside the VM and ends with it. The client compares its file with the last copy when
+it polls the VM, and sends changes to the server (`vmstore`), before the message that the VM has stopped. The server
+encrypts the contents with a key of its own (`State.TPMKey`, AES-256-GCM) and hands them back at the next start. The TPM belongs to one VM of
+one client, so a VM profile gives each client a TPM of its own, and **Start fresh** of a copy makes a new one. If a client loses power, changes
+since the last poll are lost.
+
+A drive backup writes the encrypted contents into its description file. So they open only on a server that has the same key, which
+a settings backup with a password contains. Restoring settings keeps the contents that the server has for the same VM, as they are newer.
+
+**The client's own TPM** goes through QEMU's passthrough, without PPI, to one running VM. BitLocker must have a saved recovery key on every
+encrypted drive of the client, because the VM can clear the chip. The measurements in it are those of the client's start, not of the VM's.
+
+**Secure Boot** uses OVMF's build with SMM and Microsoft's keys. Debian's file of variables has only the keys of 2011, so the image
+build adds those of 2023 (`image/secure-boot`). The server keeps a VM's UEFI
+variables with Secure Boot apart from those without, and the first start with it begins with that file.
+
 ## Drives of the VM
 
 A VM has a list of hard disks and CD/DVD drives (`proto.VMDisk`), in its boot order. Each has an ID that never
@@ -922,6 +957,15 @@ what an entry can have.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
 
+## The top bar and its lamps
+
+`web/static/topbar.js` draws the top bar as a drawer that slides away; the browser remembers it. While it is hidden, the handle
+shows the worst yellow or red lamp. `internal/server/lamps.go` works out the lamps for the internet, DNS, saving the settings and
+the storage. A check returns a `finding`, and `lampMemory` turns it into a color from what happened before: yellow for a fault
+that is new or was not long ago, red for one that lasts, or for something that has not worked once since the server started.
+Settings that can't be saved and a missing or failing drive are red at once, a network share only when the fault lasts. To add
+a lamp, call `set` in `lamps()` and add an icon to `kinds`.
+
 ## The task list
 
 Everything that somebody or the server does is a task, with its steps and the exact commands. `internal/server/tasks.go` keeps
@@ -989,6 +1033,10 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   key made by Argon2id). Deleting a client deletes the keys of its drives.
 - The product key built into a PC is stored readable with its hardware list. The web interface gets it only when
   somebody presses **Show key** or sends the client to GLPI, and a settings backup contains it only when it has a password.
+- The contents of virtual TPMs are encrypted in the save area and in drive backups, but the key is in the save area too. This
+  protects the backups, not a stolen drive of the server. A running VM's client has them readable in its memory.
+- A VLAN keeps a VM or container away from other networks only as well as the client does. Whoever controls the client reaches every VLAN that its
+  switch port carries, so let the port carry only those you need.
 - Anyone at the client can use the VM on its monitor and keyboard. Turn that off under **Monitor and sound** in the
   client's console if they shouldn't.
 - Saved passwords of remote desktops are stored readable in the save area, and a client gets the one it uses. A settings backup

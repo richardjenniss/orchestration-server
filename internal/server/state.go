@@ -46,6 +46,7 @@ type State struct {
 	Software *Software      `json:"software,omitempty"`
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
+	TPMKey    []byte          `json:"tpmKey,omitempty"` // encrypts the TPMs of the VMs, see tpm.go
 
 	LinuxProfiles []*LinuxProfile `json:"linuxProfiles,omitempty"`
 	LinuxSoftware *LinuxSoftware  `json:"linuxSoftware,omitempty"`
@@ -73,9 +74,11 @@ type State struct {
 	Findings    []*FoundFile `json:"findings,omitempty"`    // of virus scans
 	VirusAction string       `json:"virusAction,omitempty"` // what scans do by themselves, empty: report
 
-	Groups []*Group `json:"groups,omitempty"`
+	Groups []*Group   `json:"groups,omitempty"`
+	VLANs  []VLANName `json:"vlans,omitempty"` // that have a name, by number
 
 	TaskLimits *TaskLimits `json:"taskLimits,omitempty"` // of the task list, see tasks.go
+	LampRules  *LampRules  `json:"lampRules,omitempty"`  // of the top bar, see lamps.go
 
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
@@ -129,6 +132,9 @@ type Client struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
+	SecureNVRAM   []byte           `json:"secureNvram,omitempty"` // the same with Secure Boot, which has its own
+	TPM           []byte           `json:"tpmData,omitempty"`     // encrypted
+	TPMBack       *tpmBack         `json:"tpmBack,omitempty"`
 	VMName        string           `json:"vmName,omitempty"`
 	MoreVMs       []*ClientVM      `json:"moreVms,omitempty"` // besides VM, see profiles.go
 	Containers    []*ClientCT      `json:"containers,omitempty"`
@@ -357,6 +363,7 @@ type Store struct {
 	cur  atomic.Pointer[State]
 
 	closed error // why nothing is saved any more
+	failed error // why the last save didn't work
 }
 
 func OpenStore(dir string) (*Store, error) {
@@ -438,7 +445,8 @@ func (s *Store) Update(fn func(*State) error) error {
 	if b, err = json.Marshal(next); err != nil {
 		return err
 	}
-	if err := writeAtomic(s.path, b, 0o600); err != nil {
+	if s.failed = writeAtomic(s.path, b, 0o600); s.failed != nil {
+		err := s.failed
 		return fmt.Errorf("could not save the settings: %w", err)
 	}
 	s.cur.Store(next)

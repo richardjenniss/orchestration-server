@@ -8,7 +8,7 @@ To build on your own Debian 13 or Ubuntu 24.04 machine, with about 5 GB of free 
 
 ```sh
 sudo apt install mmdebstrap debian-archive-keyring squashfs-tools rsync mtools dosfstools xorriso \
-  grub-pc-bin grub-common liblzma-dev build-essential curl xz-utils golang
+  grub-pc-bin grub-common liblzma-dev build-essential curl xz-utils python3-virt-firmware golang
 sudo image/build.sh      # results in dist/
 ```
 

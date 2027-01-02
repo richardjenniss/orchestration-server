@@ -22,7 +22,14 @@ const endSession = (c, refresh) => button('Disconnect', async () => {
 export function rdpNotes(c, refresh) {
   const r = rdpOf(c);
   if (!r) return [];
-  if (r.state === 'waiting') return r.lastError ? [h('div', { class: 'note bad' }, h('span', {}, `The remote desktop ${r.name} ended: ${r.lastError}.`))] : [];
+  if (r.state === 'waiting') {
+    if (!r.lastError) return [];
+    const saved = c.desktops.find(x => x.id === r.id)?.saved;
+    return [h('div', { class: 'note bad' }, h('span', {}, `The remote desktop ${r.name} is not connected: ${r.lastError}. `, saved ? '' : 'The person at the client can try again in the sign-in form.'), saved ? button('Try again now', async () => {
+      try { await api('POST', `/clients/${c.id}/action`, { action: 'rdp-retry' }); toast('The client connects again'); } catch (e) { toast(e.message, true); }
+      refresh();
+    }, '', { 'data-k': 'rdp-retry' }) : null)];
+  }
   const who = r.user ? ` as ${r.user}` : '';
   return [h('div', { class: 'note' }, h('span', {}, r.state === 'connected' ? `This client shows the remote desktop of ${r.host}${who}, for ${duration(r.seconds || 0)}.` : `This client connects to ${r.host}${who}.`), endSession(c, refresh))];
 }
@@ -40,9 +47,11 @@ export function displayPanel(c, refresh) {
   return panel('Picture of remote desktops', h('div', { class: 'in' }, f));
 }
 
-async function edit(s, x, refresh) {
+// edit resolves to the ID of the connection, or null if it was not saved. A new one is for client, if given.
+async function edit(s, x, refresh, client) {
   const isNew = !x, kb = await loadKeyboards();
-  x = x || { sound: true, groups: [], clients: [] };
+  x = x || { sound: true, groups: [], clients: client ? [client] : [] };
+  let id = null;
   const secret = had => h('input', { type: 'password', autocomplete: 'new-password', placeholder: had ? 'Unchanged' : '' });
   const name = text(x.name, { required: true, maxlength: 40, placeholder: 'Office server' }), host = text(x.host, { placeholder: 'pc7.example.com' });
   const own = check('The person at the client can enter another address', x.askHost), user = text(x.user, { placeholder: 'DOMAIN\\name' });
@@ -71,17 +80,58 @@ async function edit(s, x, refresh) {
     field('Keyboard layout', layout), field('At the client', h('div', {}, sound.el, mic.el, mons.el, usb.el, prn.el)), rows.driver,
     field('Who can use it', who.el, 'It appears in the boot menu of these clients, and in the menu on their own monitor if that is on.')], async () => {
     const o = gw.value.trim() && gwOwn.input.checked;
-    await api(isNew ? 'POST' : 'PUT', '/desktops' + (isNew ? '' : '/' + x.id), { name: name.value, host: host.value, askHost: own.input.checked, user: user.value, password: how.value === 'saved' ? pass.value : '', noPassword: how.value !== 'saved',
-      gateway: gw.value, gatewayUser: o ? gwUser.value : '', gatewayPassword: o ? gwPass.value : '', layout: layout.value, sound: sound.b.input.checked, microphone: mic.b.input.checked, monitors: mons.b.input.checked, usbDrives: usb.b.input.checked, printers: prn.b.input.checked, printerDriver: driver.value, ...who.value });
+    ({ id } = await api(isNew ? 'POST' : 'PUT', '/desktops' + (isNew ? '' : '/' + x.id), { name: name.value, host: host.value, askHost: own.input.checked, user: user.value, password: how.value === 'saved' ? pass.value : '', noPassword: how.value !== 'saved',
+      gateway: gw.value, gatewayUser: o ? gwUser.value : '', gatewayPassword: o ? gwPass.value : '', layout: layout.value, sound: sound.b.input.checked, microphone: mic.b.input.checked, monitors: mons.b.input.checked, usbDrives: usb.b.input.checked, printers: prn.b.input.checked, printerDriver: driver.value, ...who.value }));
     d.close(); toast('Remote desktop saved'); refresh();
   }, 'Save', [button('Cancel', () => d.close())]);
   f.addEventListener('input', sync); f.addEventListener('change', sync); sync();
   const d = modal(isNew ? 'Add remote desktop' : `Remote desktop ${x.name}`, f);
   d.classList.add('wide');
   name.focus();
+  return new Promise(resolve => d.addEventListener('close', () => resolve(id)));
 }
 
-const open = (...a) => edit(...a).catch(e => toast(e.message, true));
+const open = (...a) => edit(...a).catch(e => { toast(e.message, true); return null; });
+export const addDesktop = (s, client, refresh) => open(s, null, refresh, client);
+
+// desktopChoice is the line of the boot menu for remote desktops. It lists all
+// connections of the server, because choosing one allows it for the client.
+export function desktopChoice(s, c, refresh, radio, changed) {
+  const now = [c.orchestration].find(x => x.startsWith('rdp:'))?.slice(4) || '';
+  const pick = select('', [], { 'aria-label': 'Connection' }), hint = h('div', { class: 'hint' });
+  let wanted = now || c.desktops[0]?.id || '', known = '';
+  const line = radio('choice', 'rdp', 'Remote desktop (RDP)', 'Shows the desktop of another computer on this client\'s monitor, as a thin client.', !!now), on = line.querySelector('input');
+  const say = () => {
+    const x = s.desktops.find(y => y.id === pick.value);
+    hint.textContent = !x ? '' : x.hasPassword ? 'The client connects by itself, and keeps trying if the computer can\'t be reached.' : 'Somebody at the client has to sign in, because no password is saved.';
+  };
+  const fill = state => {
+    s = state;
+    const k = JSON.stringify(s.desktops.map(x => [x.id, x.name, x.host, x.hasPassword]));
+    if (k === known) return;
+    known = k;
+    const keep = s.desktops.some(x => x.id === wanted) ? wanted : pick.value;
+    pick.replaceChildren(...s.desktops.map(x => h('option', { value: x.id }, `${x.name}, ${x.host || 'address entered at the client'}${x.hasPassword ? ', password saved' : ''}`)));
+    pick.value = keep;
+    if (pick.selectedIndex < 0 && s.desktops.length) pick.selectedIndex = 0;
+    pick.hidden = !s.desktops.length;
+    say();
+  };
+  const add = async () => {
+    const id = await addDesktop(s, c.id, () => {});
+    if (!id) return '';
+    wanted = id; known = '';
+    fill(await api('GET', '/state'));
+    return id;
+  };
+  pick.addEventListener('change', () => { wanted = pick.value; on.checked = true; say(); changed(); });
+  fill(s);
+  return {
+    fill, node: h('div', { class: 'beside' }, line, h('div', { class: 'rdppick' }, h('div', { class: 'actions tight' }, pick, button('Add connection', async () => { if (await add()) { on.checked = true; changed(); } })), hint)),
+    // value is the boot choice. With nothing saved yet, it asks for a connection first.
+    value: async () => { const id = pick.value || await add(); return id ? 'rdp:' + id : ''; },
+  };
+}
 
 async function certificates(x, refresh) {
   const text = h('div', {}, h('p', { style: 'margin-top:0' }, 'The certificate that a computer shows at the first connection is saved here. Later, clients refuse to connect if it shows another one, because that can be somebody who wants the passwords. Forget them if the computer was set up again.'), h('ul', {}, x.certificates.map(c => h('li', { class: 'mono' }, c))));

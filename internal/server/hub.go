@@ -382,6 +382,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 
 	if !reg.mustBoot {
 		go s.sendDesktop(cl.ID, conn)
+		if !hello.FirstBoot && mode == proto.ModeHypervisor {
+			go s.repeatVLANs(cl.ID, conn)
+		}
 	}
 
 	for {
@@ -426,6 +429,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					s.events.add(ctx, cl.ID, "Save UEFI settings", err)
 				}
+			}
+		case proto.MsgVMStore:
+			var x proto.VMStore
+			if json.Unmarshal(in.Data, &x) == nil {
+				s.saveVMStore(cl.ID, &x)
 			}
 		case proto.MsgMenu:
 			var m proto.MenuPick
@@ -530,7 +538,18 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	}
 	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: c.console(), Several: c.Several, Monitor: c.LastMonitor, Unlock: st.unlockKeys(c, ref.Config)}
 	if ref.Config.Firmware == "uefi" {
-		req.NVRAM = *ref.NVRAM
+		req.NVRAM = *ref.vars(ref.Config.SecureBoot)
+	}
+	switch ref.Config.TPM {
+	case proto.TPMVirtual:
+		var err error
+		if req.TPM, err = st.openTPM(*ref.TPM); err != nil {
+			return fail(err)
+		}
+	case proto.TPMHost:
+		if err := st.checkHostTPM(c); err != nil {
+			return fail(err)
+		}
 	}
 	if !slices.ContainsFunc(ref.Config.Disks, func(d proto.VMDisk) bool { return !d.Empty() }) {
 		return fail(errors.New("the VM has nothing to start from. Add a drive or insert a disc, under Hardware of the VM"))

@@ -202,6 +202,9 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 	if vd != nil {
 		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd, Container: ctOfDrive(in.Drive)}
 	}
+	if r := c.tpmVM(in.Drive); r != nil {
+		req.TPM = *r.TPM
+	}
 	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Backup of " + name, storage: t.storage, write: true, drives: jobDrives(in.Drive, vd != nil, t.Drive),
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Path: in.Drive, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req },
@@ -285,6 +288,9 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
+	for i := range l {
+		l[i].HasTPM, l[i].TPM = len(l[i].TPM) > 0, nil
+	}
 	writeJSON(w, l)
 }
 
@@ -331,6 +337,7 @@ type restoreRequest struct {
 	DriveBytes uint64 `json:"driveBytes"` // what the administrator saw and confirmed
 	DriveModel string `json:"driveModel"`
 	Command    string `json:"command"`
+	TPM        bool   `json:"tpm"` // give the VM the TPM from the backup too
 }
 
 func (s *Server) handleRestoreDrive(w http.ResponseWriter, r *http.Request) {
@@ -397,7 +404,19 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 	if vd != nil {
 		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd, Container: ctOfDrive(in.Drive)}
 	}
-	return &driveJob{cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Restore of " + in.File + " to " + name, storage: t.storage, drives: jobDrives(in.Drive, vd != nil, t.Drive),
+	var tpm *tpmBack
+	if in.TPM {
+		r := c.tpmVM(in.Drive)
+		if r == nil {
+			return nil, errors.New("no VM with a virtual TPM has that drive. Turn the TPM of the VM on first, or restore the drive without it")
+		}
+		b, err := s.tpmFromBackup(st, id, t, in.File)
+		if err != nil {
+			return nil, err
+		}
+		tpm = &tpmBack{req.ID, r.ID, b}
+	}
+	return &driveJob{tpm: tpm, cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Restore of " + in.File + " to " + name, storage: t.storage, drives: jobDrives(in.Drive, vd != nil, t.Drive),
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Path: in.Drive, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req }}, nil
 }

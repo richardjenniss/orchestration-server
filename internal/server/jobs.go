@@ -167,6 +167,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 				if kind == proto.JobBackup && end.State == proto.JobPassed {
 					c.backedUp(&end)
 				}
+				c.restoreTPM(&end)
 			}
 			return nil
 		})
