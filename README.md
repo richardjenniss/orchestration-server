@@ -130,11 +130,21 @@ a client's share becomes a storage for ISO files or backups. Nothing that is sha
 The drive that the server runs from can only be tested and scanned. To share a whole drive that is in use under **Storage**, remove it
 there first. Its files can be shared without that.
 
+The **Used** column shows how full each drive is, yellow over 85% and red over 95% for a partition. **Partitions** shows what is on a drive, to scale and
+as a table, and how much a partition grew in the last month. **Biggest folders** finds out what takes the space. VMs' virtual drives have the same button
+on the VM's **Hardware** page. This only looks: partitions can't be changed here. For BitLocker, save the recovery key first.
+
 ### Sharing USB devices and printers
 
 The **Hardware** page of a client shows its USB devices and what uses them. **Share** there gives a device to a VM or
-container of this client or another one. From the other side: open **Hardware** of the VM, then **Add**, **USB device**,
-and choose it from the list. In a VM profile it works the same way, and for a container you find it under **Edit**. The VM starts without the device if it is missing, and
+container of this client or another one. From the other side: press **Connect shared USB**. It lists the devices of all machines and who uses them,
+and is in the drawer of the console, on the **Hardware** pages of the VM, the client and the server, and for a container under **Edit**. In the console,
+a device is connected only until the VM stops, unless you tick **Connect it at every start**. **Take over** takes it from whoever has it now.
+
+On the **Hardware** page of a client or the server, a USB drive can also go to that machine itself. It then shows up under **Drives** like one of its own,
+for backups, shares and, on the server, as a storage. Disconnect it before you unplug it.
+
+A VM profile can have devices too. The VM starts without the device if it is missing, and
 gets it as soon as it is plugged in. **USB and printers** on the server shows every device and who uses it. The client with the
 device has to run our Linux, and so does the one with the VM. Webcams and sound devices usually don't work over the network. USB drives and network adapters work
 only in VMs, not in containers.
@@ -199,7 +209,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Files | Drop files or folders on the screen of a client, and **Get file** brings some back. With our agent in Windows they go into the folder below the pointer. A VM without the agent gets them on a small extra drive, also during an installation. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | Hidden start | The client's monitor stays black, or shows your own picture, until the VM starts, so that it looks like an ordinary PC. **F12** shows the client's text and menu while no VM runs. As an option, the PC turns off when Windows in its VM is shut down. |
-| USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
+| USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. **Connect shared USB** in the console and on the Hardware pages connects one while the VM runs, for now or at every start. Clients and the server can use USB drives of other machines themselves. One machine at a time uses a device. |
+| Partitions | What is on each drive, how full it is, how much it grew, and its biggest folders, also for VMs' virtual drives. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
 | Asset labels | Prints a QR code with the asset's address in GLPI and its name, for clients, the server and network devices, on a Brother PT-E550W at the server. |

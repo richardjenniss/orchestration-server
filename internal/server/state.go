@@ -186,6 +186,8 @@ type Client struct {
 	// What is known about its drives, see shares.go and jobs.go.
 	Backups map[string]LastBackup `json:"backups,omitempty"` // the last of each drive, by its path
 	Shares  []*Share              `json:"shares,omitempty"`  // folders and drives that other computers can use
+
+	USB []proto.USBRef `json:"usb,omitempty"` // drives of other machines that its own Linux uses, see usbconnect.go
 }
 
 type Storage struct {

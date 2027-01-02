@@ -10,6 +10,7 @@ import { mainVM } from './hypervisor.js';
 import { terminal } from './containers.js';
 import RFB from './novnc/core/rfb.js';
 import { keyboardPanel, loadKeyboards } from './keyboard.js';
+import { connectUSB, targetsOf } from './usbconnect.js';
 import { dropped, sendFiles, getFiles } from './transfer.js';
 
 const speeds = [['5', 'Slow, 5 characters per second'], ['25', 'Normal, 25 per second'], ['60', 'Fast, 60 per second']];
@@ -170,7 +171,7 @@ let actual = false; // show the screen without scaling, kept while the page is o
 // consolePane shows target in el. windowed: this is all there is in the window.
 export function consolePane(el, { id, target, refresh, swap, windowed, head, page, onSize }) {
   const status = h('span', { class: 'muted' }), msg = h('p', {}, 'Connecting...'), stage = h('div', { class: 'screen' }, msg), typing = h('div'), keys = h('div', { hidden: true }), box = h('div'), hint = h('div', { class: 'drophint', hidden: true }, h('b', {}, 'Drop to send'));
-  let s = null, c = null, now = { kind: 'none' }, conn = null, connected = false, wait = 0, closed = false, kb = null, kbLayout = '', usbList = null, stopped = false;
+  let s = null, c = null, now = { kind: 'none' }, conn = null, connected = false, wait = 0, closed = false, kb = null, kbLayout = '', stopped = false;
   const rfb = () => conn?.rfb, focus = () => conn?.focus?.();
   const send = (sym, code, down) => { rfb()?.sendKey(sym, code, down); };
 
@@ -178,7 +179,7 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
     cad: button('Ctrl+Alt+Del', () => { rfb()?.sendCtrlAltDel(); focus(); }),
     keys: button('Keyboard', () => { keys.hidden = !keys.hidden; b.keys.setAttribute('aria-pressed', String(!keys.hidden)); showKeys(); }, '', { 'aria-pressed': 'false' }),
     paste: button('Paste text', () => (now.kind === 'vm' ? pasteText(c, now.vm, rfb()) : pasteHere(t => (now.kind === 'shell' ? conn?.paste(t) : rfb() && typeHere(rfb(), t))))),
-    usb: button('USB devices', () => openUSB()),
+    usb: button('Connect shared USB', () => openUSB()),
     send: button('Send file', () => sendFiles({ s, c, at: now.files, name: now.name, refresh })),
     get: button('Get file', () => getFiles({ c, at: now.files, name: now.name })),
     unlock: button('Type BitLocker key', async () => { try { await api('POST', `/clients/${id}/action`, { action: 'unlock', vm: now.vm }); } catch (e) { toast(e.message, true); } refresh(); }),
@@ -231,22 +232,10 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
     }
   }
 
-  function openUSB() {
-    const list = h('div'), vm = now.vm;
-    const d = modal('USB devices', [h('p', { style: 'margin-top:0' }, 'Give devices that are plugged into the client to the running VM. The client can\'t use them in the meantime. They come back when you take them back or when the VM stops.'), list, h('div', { class: 'actions' }, button('Close', () => d.close(), 'primary'))]);
-    usbList = () => {
-      const has = runningVM(c, vm)?.usb || [], devs = (c.inventory?.devices || []).filter(x => x.bus === 'usb' && !/\bHub\b/.test(x.class));
-      const lost = has.filter(x => !devs.some(y => y.id === x)).map(x => ({ id: x, name: 'Unplugged device', class: '' }));
-      swap(list, table(['Device', 'Kind', ''], [...devs, ...lost].map(x => h('tr', {}, h('td', {}, x.name), h('td', {}, x.class || 'Other'), h('td', { class: 'num' },
-        button(has.includes(x.id) ? 'Take back' : 'Give to VM', async e => {
-          e.currentTarget.disabled = true;
-          try { await api('POST', `/clients/${id}/usb?vm=${vm}`, { id: x.id, attach: !has.includes(x.id) }); } catch (err) { toast(err.message, true); }
-          refresh();
-        }, '', { 'data-k': 'usb-' + x.id })))), 'No USB devices are plugged into this client.'));
-    };
-    d.addEventListener('close', () => { usbList = null; });
-    usbList();
-  }
+  const openUSB = () => {
+    const user = now.kind === 'vm' ? now.vm : 'ct:' + target.split('/')[1];
+    connectUSB({ state: () => s, targets: targetsOf(c).filter(t => t.user === user), now: true, refresh });
+  };
 
   // ---- connections ----
 
@@ -305,7 +294,7 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
     const k = now.kind, on = connected && !!rfb();
     const set = (x, ok, why) => { x.disabled = !ok; x.title = ok ? '' : why || ''; };
     const own = k === 'own' ? 'Only for a running VM. This is the client\'s own screen' : k === 'ct' || k === 'shell' ? 'Only for VMs' : '';
-    set(b.cad, on && k === 'vm', own); set(b.usb, on && k === 'vm', own);
+    set(b.cad, on && k === 'vm', own); set(b.usb, k === 'vm' || k === 'ct' || k === 'shell', k === 'own' ? own : '');
     set(b.keys, on); set(b.paste, on || k === 'shell' && !!conn);
     set(b.send, !!now.files || k === 'own'); set(b.get, !!now.files, k === 'own' ? 'The client itself keeps no files. Those of the server are under Storage' : '');
     set(b.size, on); set(b.settings, k !== 'pc' && !!c?.online);
@@ -345,7 +334,7 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
     swap(typing, t ? h('div', { class: 'typing' }, h('div', { style: 'flex:1' }, meter(u?.state === 'typing' ? 'Typing the BitLocker recovery key' : 'Typing', `${t.done} of ${t.total} characters`, t.done / t.total)),
       button('Stop', async () => { try { await api('DELETE', `/clients/${id}/type?vm=${now.vm}`); } catch (e) { toast(e.message, true); } refresh(); }, 'danger', { 'data-k': 'stop-typing' }))
       : vm && (u?.state === 'refused' || u?.state === 'failed') ? h('div', { class: 'typing fail' }, `BitLocker: ${sentence(u.error)}`) : null);
-    showKeys(); usbList?.(); if (connected) info();
+    showKeys(); if (connected) info();
     return now;
   }
   return {

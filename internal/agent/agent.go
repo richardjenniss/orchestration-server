@@ -474,6 +474,10 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 		data, err = a.diskQuestion(ctx, m)
 	} else if m.Name == proto.CmdScreen {
 		data, err = a.screenPicture(m.Data)
+	} else if m.Name == proto.CmdLayout {
+		data, err = a.readLayout(ctx, m.Data)
+	} else if m.Name == proto.CmdFolders {
+		data, err = a.readFolders(ctx, m.Data)
 	} else if m.Name == proto.CmdDiagnose {
 		data, err = a.diagnose(ctx)
 	} else if m.Name == proto.CmdUSBShare {
@@ -485,7 +489,7 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 }
 
 // quietCmds are asked all the time, or carry what somebody types.
-var quietCmds = map[string]bool{proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true}
+var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true}
 
 func (a *Agent) status() proto.Status {
 	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
@@ -908,6 +912,12 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.useUSB(ctx, &in)
+	case proto.CmdUSBIdle:
+		var in proto.USBUse
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.borrowedIdle(ctx, in.Link)
 	case proto.CmdPrint:
 		var in proto.USBPrint
 		if err := json.Unmarshal(m.Data, &in); err != nil {

@@ -1,7 +1,7 @@
 // What Linux finds in a machine, the same for clients and for the server itself.
 import { h, bytes, panel, list, table } from './ui.js';
 
-export const driveType = d => d.transport === 'usb' ? 'USB drive' : `${(d.transport || '').toUpperCase()} ${d.rotational ? 'hard disk' : 'solid state'}`.trim();
+export const driveType = d => d.borrowed ? 'USB drive of another machine' : d.transport === 'usb' ? 'USB drive' : `${(d.transport || '').toUpperCase()} ${d.rotational ? 'hard disk' : 'solid state'}`.trim();
 export const partitionText = d => d.partitions.map(p => `${p.name}${p.fsType ? ' ' + p.fsType : ''}${p.label ? ` "${p.label}"` : ''}`).join(', ') || 'None';
 
 export const machinePanel = (i, extra = []) => panel('Machine', h('div', { class: 'in' }, list([['Model', `${i.vendor} ${i.product}`.trim() || 'Unknown'], ['Mainboard', i.board || 'Unknown'], ['Serial number', i.serial || 'None'], ...extra, ['Firmware', [i.firmware.toUpperCase(), i.bios].filter(Boolean).join(', ')]])));

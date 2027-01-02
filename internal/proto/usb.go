@@ -12,6 +12,7 @@ const (
 	CmdUSBUse   = "vm.usb.use"
 	CmdCTUSB    = "ct.usb"    // CTUSB
 	CmdPrint    = "usb.print" // USBPrint
+	CmdUSBIdle  = "usb.idle"  // USBUse with the link of a drive. Fails while something on this machine uses it
 )
 
 // USBRef names a USB device so that it is found again after it was unplugged.
@@ -63,10 +64,11 @@ type USBInfo struct {
 	Speed int    `json:"speed"` // as the kernel numbers them
 }
 
-// USBUse gives such a device to the running VM, or to a container.
+// USBUse gives such a device to the running VM, to a container, or to the client's own Linux.
 type USBUse struct {
 	CT     string  `json:"ct,omitempty"` // the ID of the container
 	VM     string  `json:"vm,omitempty"`
+	Own    bool    `json:"own,omitempty"`
 	Link   string  `json:"link"`
 	Tunnel string  `json:"tunnel"`
 	Info   USBInfo `json:"info"`

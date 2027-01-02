@@ -30,7 +30,7 @@ func devices() []proto.Device {
 	}
 	out = append(out, usbDevices("/sys/bus/usb/devices")...)
 	for _, d := range blockDevices() {
-		if d.Type == "rom" {
+		if d.Type == "rom" && !borrowed("/sys/class/block/"+d.Name) {
 			out = append(out, proto.Device{Bus: "other", ID: d.Name, Class: "Optical drive", Name: strings.TrimSpace(d.Model)})
 		}
 	}

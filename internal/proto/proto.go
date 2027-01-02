@@ -183,7 +183,8 @@ type Disk struct {
 	SizeBytes  uint64      `json:"sizeBytes"`
 	Transport  string      `json:"transport"` // sata, nvme, usb...
 	Rotational bool        `json:"rotational"`
-	BootDrive  bool        `json:"bootDrive"` // the client's own iPXE drive
+	BootDrive  bool        `json:"bootDrive"`          // the client's own iPXE drive
+	Borrowed   bool        `json:"borrowed,omitempty"` // a USB drive that is plugged into another machine
 	Partitions []Partition `json:"partitions"`
 
 	Table     string `json:"table"`     // partition table: gpt, dos or nothing

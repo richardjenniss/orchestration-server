@@ -430,6 +430,14 @@ func (a *Agent) useUSB(ctx context.Context, in *proto.USBUse) error {
 	if in.CT != "" {
 		return a.useUSBInCT(in)
 	}
+	if in.Own {
+		t, err := a.tunnel(in.Tunnel)
+		if err != nil {
+			return err
+		}
+		_, err = a.borrowDrive(in.Link, in.Info, t)
+		return err
+	}
 	v, err := a.vms.get(in.VM)
 	if err != nil {
 		return err
@@ -478,6 +486,7 @@ func (a *Agent) endUSB() {
 		v.returnUSB()
 	}
 	a.ct.returnUSB()
+	borrowedDrives.closeAll()
 	a.lent.prints.Range(func(k, _ any) bool { k.(net.Conn).Close(); return true })
 	a.lent.closeAll()
 }

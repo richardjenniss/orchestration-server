@@ -430,7 +430,7 @@ export const windowsKeys = (s, c) => [s.answers, c.windowsKey, c.inventory?.disk
 // windowsInstall is the form that installs Windows, or what has to be done
 // before. It remembers in keep what was chosen. With v, it goes on a drive of that VM.
 export function windowsInstall(s, c, refresh, keep = {}, v = null) {
-  const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive), d0 = c.deploy && !c.deploy.linux && (c.deploy.vm?.id ?? null) === (v ? v.id : null) ? c.deploy : null, answers = s.answers.filter(a => !a.draft);
+  const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive && !d.borrowed), d0 = c.deploy && !c.deploy.linux && (c.deploy.vm?.id ?? null) === (v ? v.id : null) ? c.deploy : null, answers = s.answers.filter(a => !a.draft);
   if (!inv) return h('div', { class: 'note' }, 'Installing Windows from here becomes possible after the client has started once from its iPXE drive.');
   if (!answers.length) return h('div', { class: 'note' }, h('span', {}, 'Windows is installed with an answer file. The wizard makes one.'), button('Open the wizard', () => { location.hash = 'server/windows'; }, 'primary'));
   if (v && !targetsOf(v).length) return noTarget(c, v);
