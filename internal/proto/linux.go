@@ -17,6 +17,8 @@ type LinuxSetup struct {
 	Name   string `json:"name"` // what it was called then, such as sda
 	Serial string `json:"serial"`
 	Bytes  uint64 `json:"bytes"`
+	// Only means that it runs in a VM that has no other drive.
+	Only bool `json:"only,omitempty"`
 
 	Agent *WinAgentConfig `json:"agent,omitempty"` // the new system gets the agent
 }

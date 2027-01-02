@@ -22,7 +22,7 @@ export function diskText(s, c, d) {
   if (d.kind === 'clone') return `Copy of ${s.images.find(x => x.id === d.image)?.name || 'a missing root image'}`;
   return s.connections.find(x => x.id === d.connection)?.name || 'Missing connection';
 }
-const kinds = { drive: 'Whole drive of this client', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN', clone: 'Own copy of a root image' };
+const kinds = { drive: 'Whole drive of this client', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN', clone: 'Copy of a root image' };
 export const diskKind = d => d.cdrom ? 'CD/DVD' : kinds[d.kind];
 
 // pickLocal lets the administrator choose a file on one of the client's own drives.
@@ -76,7 +76,7 @@ export function addDrive(s, c, used, fileName, ct) {
     let out = null;
     const inv = c?.inventory, parts = localParts(inv), places = s.storages.filter(t => t.live.online && t.use !== 'backups');
     const drives = (inv?.disks || []).filter(d => !d.bootDrive && !used.some(x => x.kind === 'drive' && x.path === d.path));
-    const opts = [!ct && drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection'], !ct && readyImages(s).length && ['clone', 'Own copy of a root image']].filter(Boolean);
+    const opts = [!ct && drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection'], !ct && readyImages(s).length && ['clone', kinds.clone]].filter(Boolean);
     const where = select(opts.find(o => o[0] === 'file')?.[0] || opts[0]?.[0], opts);
     const drive = select('', drives.map(d => [d.path, `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]));
     const place = select('', places.map(t => [t.id, `${t.name} (${bytes(t.live.free)} free)`])), part = select('', parts);

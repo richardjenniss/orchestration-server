@@ -2,7 +2,7 @@
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 
 import { agentPanels, isUpdate } from './winagent.js';
-import { stagesPart, notesPart, stepButtons, finishing, confirmErase, driveName } from './deploy.js';
+import { stagesPart, notesPart, stepButtons, finishing, confirmErase, confirmEraseVM, driveName, diskName, targetsOf, noTarget, inVM } from './deploy.js';
 import { pickDrivers, cleanDrivers, virtioBox, virtioPanel, virtioPC, pausePanel } from './drivers.js';
 import { stepServerNetwork, stepDomain, stepRoles, stepFeatures, serverReview, askFor, serverPanel } from './winserver.js';
 
@@ -410,32 +410,33 @@ export function deployState(c) {
 const helpFor = (c, d) => ({
   waiting: c.online ? 'The client gets ready.' : 'Turn the client on, or restart it. The installation then starts by itself.',
   installing: d.paused ? 'Setup waits before it erases the drive.' : 'This usually takes 5 to 20 minutes. Keep the client turned on.',
-  starting: d.inVm ? 'The VM restarts a few times. Open the console to watch it. When its setup is done, it goes on with the roles, updates and software you chose.' : 'The client restarts a few times and shows its progress on its own screen. When its setup is done, it goes on with the updates and software you chose.',
+  starting: inVM(d) ? 'The VM restarts a few times. Open the console to watch it. When its setup is done, it goes on with the roles, updates and software you chose.' : 'The client restarts a few times and shows its progress on its own screen. When its setup is done, it goes on with the updates and software you chose.',
   finishing: 'Windows can be used already. It restarts by itself when updates need it. You can cancel a step under Jobs, or all of them here.',
-  ready: d.inVm ? 'Windows runs in this client\'s VM. Open the console to use it.' : 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose something else in its boot menu.',
+  ready: inVM(d) ? 'Windows runs in this client\'s VM. Open the console to use it.' : 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose something else in its boot menu.',
   failed: '"Install again" uses the same answers. You can change them below first.', canceled: '"Install again" uses the same answers. You can change them below first.',
 }[d.stage]);
 
-function progress(c, refresh, again) {
+export function windowsProgress(c, refresh, again) {
   const d = c.deploy;
   if (!d || d.linux) return null;
   return panel('Installation', h('div', { class: 'in' }, stagesPart(c), finishing(c), h('p', {}, helpFor(c, d)), notesPart(d),
     list([['Windows', d.edition], ['Answer file', d.name], ['Drive', d.diskName], d.drivers && ['Added drivers', String(d.drivers)], ['Requested', when(d.started)], ['Last change', when(d.changed)]]),
-    stepButtons(c, refresh, again, d.stage === 'installing' ? button('Open console', () => { location.hash = `client/${c.id}/console`; }, '', { 'data-k': 'console' }) : null)));
+    stepButtons(c, refresh, again, d.stage === 'installing' ? button('Open console', () => { location.hash = `client/${c.id}/screen`; }, '', { 'data-k': 'console' }) : null)));
 }
 
 // windowsKeys changes when the form below has to be drawn again.
 export const windowsKeys = (s, c) => [s.answers, c.windowsKey, c.inventory?.disks, installing(c), c.deploy?.id, c.deploy?.stage === 'canceled'];
 
 // windowsInstall is the form that installs Windows, or what has to be done
-// before. It remembers in keep what was chosen.
-export function windowsInstall(s, c, refresh, keep = {}) {
-  const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive), d0 = c.deploy?.linux ? null : c.deploy, answers = s.answers.filter(a => !a.draft);
+// before. It remembers in keep what was chosen. With v, it goes on a drive of that VM.
+export function windowsInstall(s, c, refresh, keep = {}, v = null) {
+  const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive), d0 = c.deploy && !c.deploy.linux && (c.deploy.vm?.id ?? null) === (v ? v.id : null) ? c.deploy : null, answers = s.answers.filter(a => !a.draft);
   if (!inv) return h('div', { class: 'note' }, 'Installing Windows from here becomes possible after the client has started once from its iPXE drive.');
   if (!answers.length) return h('div', { class: 'note' }, h('span', {}, 'Windows is installed with an answer file. The wizard makes one.'), button('Open the wizard', () => { location.hash = 'server/windows'; }, 'primary'));
+  if (v && !targetsOf(v).length) return noTarget(c, v);
   const again = d0 && ['canceled', 'failed'].includes(d0.stage);
   const ans = select(keep.answer ?? d0?.answer, [['', 'Choose an answer file'], ...answers.map(a => [a.id, `${a.name} (${a.edition})`])], { required: true });
-  const disk = select(keep.disk ?? (again ? d0.disk : ''), [['', 'Choose a drive'], ...disks.filter(d => d.sizeBytes >= MIN_DRIVE).map(d => [d.path, driveName(d)])], { required: true });
+  const disk = v ? select(keep.disk ?? (again ? d0.vm.disk : targetsOf(v)[0].id), targetsOf(v).map(d => [d.id, diskName(v, d)])) : select(keep.disk ?? (again ? d0.disk : ''), [['', 'Choose a drive'], ...disks.filter(d => d.sizeBytes >= MIN_DRIVE).map(d => [d.path, driveName(d)])], { required: true });
   const productKey = h('div'), extra = h('div'), where = select(keep.where ?? (again && d0.inVm ? 'vm' : ''), [['', 'On the machine itself, without the hypervisor'], ['vm', 'In this client\'s VM, with a console in this web interface']]);
   let more = null;
   const about = () => {
@@ -450,10 +451,10 @@ export function windowsInstall(s, c, refresh, keep = {}) {
   const f = form([
     field('Answer file', ans, [h('span', {}, 'Made with the wizards on the server, for ', h('a', { href: '#server/windows' }, 'Windows 11'), ' and ', h('a', { href: '#server/windows-server' }, 'Server'), '.'), productKey]),
     field('Drive', disk, 'Everything on this drive is erased. It needs at least 32 GB.'),
-    field('Windows then runs', where, 'For the VM, its hardware is set up for this drive, and it starts together with the client. You can change that later.'), extra], async () => {
+    v ? null : field('Windows then runs', where, 'For the VM, its hardware is set up for this drive, and it starts together with the client. You can change that later.'), extra], async () => {
     const d = disks.find(x => x.path === disk.value), a = answers.find(x => x.id === ans.value);
-    if (!await confirmErase(c, d, a.edition, 'Windows', c.online ? null : h('p', {}, 'The client is offline. The installation starts the next time it starts from its iPXE drive.'))) return;
-    await api('POST', `/clients/${c.id}/windows`, { answer: ans.value, disk: disk.value, inVm: where.value === 'vm', ...more?.get() });
+    if (v ? !await confirmEraseVM(c, v, disk.value, a.edition, 'Windows') : !await confirmErase(c, d, a.edition, 'Windows', c.online ? null : h('p', {}, 'The client is offline. The installation starts the next time it starts from its iPXE drive.'))) return;
+    await api('POST', `/clients/${c.id}/windows`, { answer: ans.value, ...(v ? { vm: { id: v.id, disk: disk.value } } : { disk: disk.value, inVm: where.value === 'vm' }), ...more?.get() });
     for (const k of Object.keys(keep)) delete keep[k];
     toast('Installation requested'); refresh();
   }, 'Install Windows');
@@ -464,7 +465,7 @@ export function windowsInstall(s, c, refresh, keep = {}) {
 // windowsPC is the page of a PC or VM whose Windows has our agent.
 export const windowsPC = {
   open(el, { refresh, swap }) {
-    return { update(s, c) { swap(el, agentPanels(s, c, refresh) || h('div', { class: 'note' }, 'No agent has connected from this client yet.'), serverPanel(s, c, refresh), virtioPC(s, c, refresh), ['ready', 'canceled'].includes(c.deploy?.stage) ? null : progress(c, refresh)); } };
+    return { update(s, c) { swap(el, agentPanels(s, c, refresh) || h('div', { class: 'note' }, 'No agent has connected from this client yet.'), serverPanel(s, c, refresh), virtioPC(s, c, refresh), ['ready', 'canceled'].includes(c.deploy?.stage) ? null : windowsProgress(c, refresh)); } };
   },
 };
 
@@ -477,7 +478,7 @@ export const deployWindows = {
     return {
       update(s, c) {
         pause.update(s, c);
-        swap(top, progress(c, refresh, () => bottom.querySelector('form')?.requestSubmit()));
+        swap(top, windowsProgress(c, refresh, c.deploy?.vm ? null : () => bottom.querySelector('form')?.requestSubmit()));
         const key = JSON.stringify(windowsKeys(s, c));
         if (key === shown) return;
         shown = key;

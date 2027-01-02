@@ -32,6 +32,13 @@ a { color: var(--accent); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
 .btn.danger { color: var(--bad); }
+.icons { display: flex; gap: 4px; flex: none; }
+.icon { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); color: inherit; cursor: pointer; }
+.icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.icon:hover:not(:disabled) { background: var(--hover); border-color: var(--muted); } .icon:disabled { opacity: .35; cursor: default; }
+.icon.go:not(:disabled) { color: var(--good, var(--accent)); } .icon.danger:not(:disabled) { color: var(--bad); }
+.guests { display: grid; } .guest { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); } .guest:first-child { border-top: 0; padding-top: 0; } .guest:last-child { padding-bottom: 0; }
+.guest .what { flex: 1; min-width: 0; overflow-wrap: anywhere; } .guest .dot { flex: none; }
 
 .shell { display: grid; height: 100%; grid-template: auto minmax(0, 1fr) auto / 250px minmax(0, 1fr); }
 .drawer { grid-column: 1 / -1; position: relative; z-index: 12; display: grid; grid-template-rows: 1fr; transition: grid-template-rows .22s ease; } .drawer.shut { grid-template-rows: 0fr; }
@@ -257,6 +264,7 @@ label.check .hint { margin-top: 1px; }
 .slider { display: flex; gap: 14px; align-items: center; } .slider .track { flex: 1; min-width: 0; } .slider input { width: 100%; margin: 8px 0 0; accent-color: var(--accent); display: block; }
 .slider .size { width: 92px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .slider .ticks { display: flex; justify-content: space-between; padding: 2px 8px 0; } .slider .ticks i { width: 1px; height: 5px; background: var(--muted); }
+.choices .under { margin: 0 0 8px 29px; max-width: 560px; }
 .beside { display: flex; gap: 4px 32px; flex-wrap: wrap; align-items: flex-start; }
 .btn.link { border: 0; background: none; padding: 0; color: var(--accent); white-space: normal; text-align: left; } .btn.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 .crumbs { margin: 4px 0 8px; } .files td .btn + .btn { margin-left: 8px; } .files .scroll { max-height: 50vh; overflow: auto; }

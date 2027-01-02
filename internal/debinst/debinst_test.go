@@ -125,10 +125,21 @@ func TestPickDisk(t *testing.T) {
 		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone", Bytes: 51200}, ""}, // two fit
 		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone", Bytes: 153600}, "/dev/sdc"},
 		{proto.LinuxSetup{Disk: "/dev/disk/by-id/gone"}, ""},
+		{proto.LinuxSetup{Only: true}, ""}, // there are three
 	} {
 		if got, err := pickDisk(&c.LinuxSetup, root); got != c.want || (err == nil) != (c.want != "") {
 			t.Errorf("%+v: %q %v", c.LinuxSetup, got, err)
 		}
+	}
+}
+
+func TestPickOnlyDisk(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{"vda", "sr0", "loop0"} {
+		write(t, filepath.Join(root, "sys/block", n, "size"), "100\n")
+	}
+	if got, err := pickDisk(&proto.LinuxSetup{Only: true}, root); got != "/dev/vda" || err != nil {
+		t.Error(got, err)
 	}
 }
 

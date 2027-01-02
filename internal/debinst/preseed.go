@@ -26,6 +26,9 @@ type Options struct {
 	User         string
 	PasswordHash string // for /etc/shadow
 	GrubPassword string // the installer's own script needs it readable
+	// Removable also puts the boot loader where a UEFI without entries looks for
+	// it, as that of a VM after the installation.
+	Removable bool
 }
 
 var (
@@ -158,6 +161,9 @@ func preseed(disc string, o *Options) (string, error) {
 		{"cdrom-detect/hybrid", "boolean", "true"},
 		{"preseed/early_command", "string", "sh /orch/early.sh"},
 		{"preseed/late_command", "string", "sh /orch/late.sh"},
+	}
+	if o.Removable {
+		ours = append(ours, answer{"grub-installer/force-efi-extra-removable", "boolean", "true"})
 	}
 	if o.Address != "" {
 		p := netip.MustParsePrefix(o.Address)

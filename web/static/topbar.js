@@ -1,14 +1,7 @@
 // The top bar, which slides away, with the lamps that say how the server is
 // doing, and the page with their rules.
-import { h, api, toast, button, panel, field, number, form, sentence, when } from './ui.js';
+import { h, svg, api, toast, button, panel, field, number, form, sentence, when } from './ui.js';
 
-const svg = paths => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('aria-hidden', 'true');
-  for (const d of paths) { const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); }
-  return s;
-};
 const kinds = [
   ['internet', 'Internet', ['M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0', 'M3.5 9h17', 'M3.5 15h17', 'M12 3c-5 5.5 -5 12.500 0 18', 'M12 3c5 5.5 5 12.500 0 18']],
   ['dns', 'DNS', ['M4 4h16v6h-16z', 'M4 14h16v6h-16z', 'M7.500 7h.01', 'M7.500 17h.01', 'M12 7h5', 'M12 17h5']],

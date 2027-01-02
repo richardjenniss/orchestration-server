@@ -35,7 +35,9 @@ func (c *Client) cancelDeploy() error {
 			c.Orchestration, c.Next = OrchHypervisor, nil
 		}
 		if d.At == DeployStarting && d.InVM {
-			c.VM.AutoStart = false
+			if r := c.vm(d.vmID()); r != nil {
+				r.Config.AutoStart = false
+			}
 		}
 	case DeployFinishing:
 		if c.Windows == nil {
@@ -84,9 +86,13 @@ func (s *Server) handleCancelDeploy(w http.ResponseWriter, r *http.Request) {
 	s.events.add(r.Context(), id, d.system()+" installation canceled", nil)
 	s.endDeploy(id)
 	switch {
-	case d.At == DeployInstalling && !d.linux(), d.At == DeployStarting && d.InVM:
+	case d.At == DeployInstalling && !d.netboot(), d.At == DeployStarting && d.InVM:
 		if s.hub.get(id) != nil { // otherwise stopCanceled does it later
-			go s.vmCommand(r.Context(), id, "", "Stop Windows Setup", proto.CmdVMStop)
+			vm := "" // an installation always runs as the first one
+			if d.At == DeployStarting {
+				vm = d.vmID()
+			}
+			go s.vmCommand(r.Context(), id, vm, "Stop "+d.system()+" Setup", proto.CmdVMStop)
 		}
 	case d.At == DeployStarting && s.windowsOnline(id):
 		go s.windowsPower(r.Context(), id, true, true)
@@ -106,6 +112,6 @@ func (s *Server) stopCanceled(id int, in *proto.InstallStatus) {
 	}
 	go func() {
 		defer s.stopping.drop(id)
-		s.vmCommand(s.ctx, id, "", "Stop Windows Setup", proto.CmdVMStop)
+		s.vmCommand(s.ctx, id, "", "Stop "+c.Deploy.system()+" Setup", proto.CmdVMStop)
 	}()
 }

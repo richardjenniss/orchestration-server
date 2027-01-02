@@ -43,6 +43,11 @@ restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` f
 The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
 allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
 
+**The boot menu of a VM** (`web/static/vmboot.js`) is only on the main VM, because it decides which VM that is. It saves the
+same boot choice as the client's own menu. A VM profile that the client does not have yet is added first. The VM from before
+stays with its drives. "Save and start now" shuts down the VM that runs and starts the chosen one, with the command `vm-start`
+for many clients (`bulk.go`), so the browser can be closed meanwhile.
+
 ## iSCSI storage
 
 The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the
@@ -456,6 +461,22 @@ what it did. One that fails doesn't stop the others.
 - **NPS** gets its RADIUS clients and is registered in the domain. No policy is made that lets anyone in. In a test,
   Server 2025 build 26100.1742 without updates accepted MS-CHAP v2 sign-ins with a wrong password, with its own policies too.
 - The hardening commands are for Windows 10 and 11 and are refused on servers.
+
+### Installing on a VM's own disk
+
+Windows and Linux can also go on a disk of a VM that is a file or block storage, from the boot menu of the main VM
+(`internal/server/deployvm.go`, `Deploy.VM`). Whole drives of the client and copies of root images are refused.
+
+1. The installer runs in a temporary VM that has only this disk, and the UUID and firmware of the real one. Windows Setup works as
+   above. Debian's installer is the one for real clients: the client loads kernel and archives from the server and hands them to
+   QEMU (`Install.Linux`). `LinuxSetup.Only` tells our program there that it takes the only drive, and refuses when there is another.
+2. The temporary VM ends when the installer restarts. The server believes that Linux is finished only when the installer has
+   said so before (`DeployVM.Done`).
+3. `startsDeployed` puts the disk first, turns on the start box, makes the VM the main one and clears its UEFI variables and TPM.
+   The new UEFI variables have no entries, so Debian also gets its boot loader at the usual place (`Options.Removable`). Then the VM starts.
+
+VMs from a VM profile keep their settings, so there the disk must be the first already. The disk stays reserved for the client
+during all of this, and the VM can't be started. The installer for Linux runs from memory and needs a client with 6 GB.
 
 ## Linux on a client's own drive
 
@@ -950,6 +971,9 @@ has versions, and a copy stays on its version until somebody starts it fresh. Th
 | Ceph | RBD image with a protected snapshot | RBD clone |
 | Other SAN, or not the same place | | full copy, made by the client's `qemu-img` |
 
+**Where the buttons are.** On the Hardware page of a VM, beside each of its drives: Make root image, or for a copy its image and
+version with Start fresh (`rootImage` in `drives.js`).
+
 **Making an image.** The server asks the Windows agent in the VM to run sysprep, or trusts that somebody did. When the VM has
 shut down, the client copies the disk. It opens the disk read-only first and looks at Windows' own `State.ini`: an image that was
 not generalized is refused, because all copies would be the same computer.
@@ -1196,12 +1220,15 @@ what an entry can have.
 - The `id` is the address after `#server/` or `#client/101/`. What follows it goes to the page as `ctx.sub`. IDs stay when an
   entry moves, and `clientAddress` translates the addresses from before, such as `#client/101/console`.
 - The pages of a VM are `vm/<ID>`, `/summary`, `/settings`, `/boot` and `/hardware`, and get its ID as `ctx.vm`. The first VM has an empty ID and
-  the address `vm/first`. `vm/main` leads to the main VM of whichever client is open. All of them are in `hypervisor.js`.
+  the address `vm/first`. `vm/main` leads to the main VM of whichever client is open. All of them are in `hypervisor.js`, except the boot menu, which only the main VM has.
 - The main VM is not saved anywhere. It is the one that the client's boot choice starts, or the first one.
 - `hidden` entries, such as the installation of Windows, are opened from another page and are in the menu only meanwhile.
 - Choosing iSCSI storage in the boot menu before it is set up opens its setup. The boot choice is saved only after the
   setup was, so canceling changes nothing.
 - The browser remembers which sections are open (`localStorage`).
+- "OS in the main VM" or "OS on this PC" is under Summary while our agent in that system is connected, and only then Summary has an
+  arrow (`unfold`). Its address always works, so the page stays open when the VM stops and says so. A client has one such agent.
+- The icons on the Summary (`guests.js`) follow the same rules as the buttons at the top, from `vmActions` in `client.js`.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
 

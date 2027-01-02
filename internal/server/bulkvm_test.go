@@ -98,3 +98,32 @@ func TestBulkStartProfile(t *testing.T) {
 		t.Errorf("%+v", it)
 	}
 }
+
+// The boot menu of a VM starts one that only this client has, such as its first one, which has no ID.
+func TestBulkStartOwn(t *testing.T) {
+	s, url := bulkServer(t)
+	s.store.Update(func(st *State) error {
+		c := st.client(100)
+		c.VM.Disks = []proto.VMDisk{{ID: "disk1", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path, Bus: "sata"}}
+		c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: "a0000001", Name: "Second", Config: proto.VMConfig{Cores: 1, MemoryMB: 512, Firmware: "bios"}})
+		return nil
+	})
+	pc := connectClient(t, s, url, false, false)
+	pc.runs("a0000001")
+	until(t, "no status", func() bool { return s.hub.get(100).vmState() == proto.VMRunning })
+	h := s.localOnly(s.api())
+	if w := do(t, h, "POST", "/api/bulk/plan", `{"clients":[100],"action":"vm-start","choice":"vm:a0000009"}`); w.Code == 200 {
+		t.Error("an unknown VM was accepted")
+	}
+	if _, err := s.startBulk(t.Context(), only(bulkRequest{Action: bulkVMStart, Choice: "vm:"})); err != nil {
+		t.Fatal(err)
+	}
+	if n := pc.command(nil); n != proto.CmdVMShutdown {
+		t.Fatal(n)
+	}
+	pc.vm(proto.VMStopped)
+	var v proto.StartVM
+	if n := pc.command(&v); n != proto.CmdVMStart || v.VMID != "" {
+		t.Fatal(n, v.VMID)
+	}
+}

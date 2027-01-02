@@ -5,6 +5,7 @@ import { vmOf, nameOfVM, runningVM, runningVMs } from './client.js';
 import { isStorage } from './boot.js';
 import { winOnly, osOf } from './winagent.js';
 import { rdpBusy } from './rdp.js';
+import { setupRuns } from './deploy.js';
 import { mainVM } from './hypervisor.js';
 import { terminal } from './containers.js';
 import RFB from './novnc/core/rfb.js';
@@ -70,6 +71,9 @@ export function consoleSettings(c, refresh) {
   }).catch(e => toast(e.message, true));
 }
 
+// shownVM is the VM of the console "main". An installer runs in a temporary VM with the ID of the first one.
+const shownVM = c => setupRuns(c) ? '' : mainVM(c).id;
+
 // resolve tells what a console shows now. target is "main" for the main VM, and the client's
 // own screen while that is off, "vm/first", "vm/<id>", "ct/<id>/screen" or "ct/<id>/shell".
 // The answer changes its key when another screen has to be opened, and has a note instead when there is none.
@@ -84,7 +88,7 @@ export function resolve(s, c, target) {
     if (!shell && !live.desktop) return no(live.setup === 'running' ? `${sentence(live.setupStep || 'The desktop is being installed')} This can take several minutes.` : live.setup === 'failed' ? 'The desktop could not be installed: ' + sentence(live.setupError) : 'The desktop is starting.');
     return { kind: shell ? 'shell' : 'ct', key: target, name, files: 'ct:' + id, url: `/api/clients/${c.id}/containers/${id}/${shell ? 'shell' : 'screen'}` };
   }
-  const main = target === 'main', vm = main ? mainVM(c).id : id === 'first' ? '' : id, name = nameOfVM(c, vm), run = runningVM(c, vm);
+  const main = target === 'main', vm = main ? shownVM(c) : id === 'first' ? '' : id, name = main && setupRuns(c) ? 'the installation' : nameOfVM(c, vm), run = runningVM(c, vm);
   const no = note => ({ kind: 'none', name: main ? c.name : name, note });
   if (run) return { kind: 'vm', key: 'vm/' + vm, vm, run, name, files: 'vm:' + vm, url: `/api/clients/${c.id}/console?vm=${vm}` };
   if (!main) {
@@ -108,7 +112,7 @@ const kiosk = () => document.documentElement.classList.contains('kiosk');
 export function openConsole(c, target, page) {
   const key = `${c.id}/${target}`, old = windows.get(key);
   if (old && !old.closed) { old.focus(); return; }
-  const run = target.startsWith('ct') ? null : runningVM(c, target === 'main' ? mainVM(c).id : target.slice(3).replace(/^first$/, ''));
+  const run = target.startsWith('ct') ? null : runningVM(c, target === 'main' ? shownVM(c) : target.slice(3).replace(/^first$/, ''));
   const w = Math.min(run?.width || 1100, screen.availWidth - 20), ht = Math.min(run?.height || 700, screen.availHeight - 80);
   const win = kiosk() ? null : open(`console.html#${key}`, `orch-${key.replace(/\W/g, '-')}`, `popup,width=${w},height=${ht},left=${Math.max(0, (screen.availWidth - w) / 2)},top=${Math.max(0, (screen.availHeight - ht) / 2 - 20)}`);
   if (win) { windows.set(key, win); return; }

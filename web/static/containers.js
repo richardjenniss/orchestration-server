@@ -17,6 +17,7 @@ import { FitAddon } from './xterm/addon-fit.mjs';
 
 const liveOf = (c, id) => (c.online && c.mode === 'hypervisor' && c.status?.containers || []).find(x => x.id === id);
 const active = x => !!x && x.state !== 'stopped';
+export { liveOf as ctLive };
 export const ctRunning = c => (c.containers || []).filter(x => active(liveOf(c, x.id)));
 export const ctNames = c => ctRunning(c).map(x => x.name).join(', ');
 export const ctFront = c => (c.status?.containers || []).find(x => x.front)?.id;
@@ -119,7 +120,8 @@ const act = (c, x, action, refresh) => async () => {
   refresh();
 };
 
-async function start(c, x, refresh) {
+export const ctAct = (c, x, action, refresh) => act(c, x.id, action, refresh)();
+export async function startCT(c, x, refresh) {
   const have = reservedMB(c), more = x.config.memoryMb;
   if (have + more > c.maxMemoryMb && !await confirmBox('Not enough memory', `The running VM and containers may already use ${bytes(have * MB)}. With ${x.name} that would be ${bytes((have + more) * MB)}, and this client has ${bytes(c.maxMemoryMb * MB)} for them. If all of them really use that much, Linux ends a program to free memory, which can be the VM.`, 'Start anyway')) return;
   await act(c, x.id, 'start', refresh)();
@@ -179,7 +181,7 @@ function card(s, c, x, refresh, latest) {
       x.config.disk.kind ? button('Backups', now((c2, y) => { const m = modal(`Backups of ${y.name}`, vmDrivesPanel(s, c2, { ...y, ct: true }, () => [latest().state, latest().client], refresh) || 'Its disk is not known yet.'); m.classList.add('wide'); }), '', key('bak')) : null,
       x.profile ? null : button('Save as profile', now((c2, y) => editContainer(() => latest().state, null, profileOf(c2, y), refresh, 'Many clients can have a container profile. Choose a disk with {id} in its name, so that each of them gets a disk of its own.')), '', key('prof')),
       on ? null : button(x.profile ? 'Take off this client' : 'Delete', now((c2, y) => remove(c2, y, refresh)), 'danger', key('del')))),
-  on ? button('Stop', act(c, x.id, 'stop', refresh), '', { disabled: !run, ...key('stop') }) : button('Start', now((c2, y) => start(c2, y, refresh)), 'primary', { disabled: !can, ...key('start') }),
+  on ? button('Stop', act(c, x.id, 'stop', refresh), '', { disabled: !run, ...key('stop') }) : button('Start', now((c2, y) => startCT(c2, y, refresh)), 'primary', { disabled: !can, ...key('start') }),
   on ? button('Stop at once', async () => { if (await confirmBox(`Stop ${x.name} at once`, 'This is like pulling the power plug. Unsaved work in the container is lost.', 'Stop at once', true)) act(c, x.id, 'kill', refresh)(); }, 'danger', key('kill')) : null,
   open('shell'), x.config.desktop ? open('screen') : null);
 }
@@ -247,7 +249,7 @@ function consoleView(el, { id, refresh, swap, sub: [ct, kind] }) {
     update(s, c) {
       const x = c.containers.find(y => y.id === ct), l = x && liveOf(c, ct);
       swap(info, x ? [dot(l), h('strong', {}, x.name), h('span', { class: 'muted' }, l?.address || '')] : null);
-      swap(tools, x && !active(l) ? button('Start', () => start(c, x, refresh), 'primary', { 'data-k': 'start' }) : null,
+      swap(tools, x && !active(l) ? button('Start', () => startCT(c, x, refresh), 'primary', { 'data-k': 'start' }) : null,
         x?.config.desktop ? button(kind === 'shell' ? 'Desktop' : 'Terminal', () => { location.hash = `client/${id}/containers/${ct}/${kind === 'shell' ? 'screen' : 'shell'}`; }, '', { 'data-k': 'other' }) : null);
       pane.update(s, c);
     },
