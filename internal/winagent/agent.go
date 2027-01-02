@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/richardjenniss/orchestration-server/internal/diag"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
@@ -38,6 +39,9 @@ type machine interface {
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
 	tempDir() string
 	screen(ctx context.Context, width int) (*proto.ScreenPicture, error)
+	noFastStartup() error
+	// resolution changes the size of the desktop, such as to 1920x1080.
+	resolution(ctx context.Context, size string) error
 	// files opens a connection for one request about files, as whoever is signed in.
 	files() (io.ReadWriteCloser, error)
 	// record describes the system and its programs for an asset record.
@@ -184,6 +188,9 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 	}
 	go a.jobs.trace.Run(ctx, sendTrace)
 
+	if w.Screen != "" {
+		go a.followScreen(ctx, w.Screen)
+	}
 	main := adapterTo(addr)
 	update := make(chan error, 1)
 	if w.SHA256 != "" && w.SHA256 != hello.SHA256 && a.exe != "" {
@@ -258,6 +265,10 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 			go a.sendRecord(ctx, ws, res)
 			continue
 		}
+		if m.Name == proto.CmdDiagnose {
+			go a.sendDiagnosis(ctx, ws, res)
+			continue
+		}
 		if err := a.command(a.jobs.trace.With(ctx, "cmd:"+m.ID, nil), &m); err != nil {
 			res.Err = err.Error()
 		}
@@ -299,6 +310,40 @@ func (a *Agent) sendRecord(ctx context.Context, ws *websocket.Conn, res proto.Me
 		res.Err = err.Error()
 	}
 	wsjson.Write(ctx, ws, res)
+}
+
+// sendDiagnosis reads the state of the system. It is no job, so that it works
+// beside one that hangs.
+func (a *Agent) sendDiagnosis(ctx context.Context, ws *websocket.Conn, res proto.Message) {
+	ctx, cancel := context.WithTimeout(ctx, diag.Limit+10*time.Second)
+	defer cancel()
+	l, err := a.diagnose(ctx)
+	if err == nil {
+		res.Data, err = json.Marshal(l)
+	}
+	if err != nil {
+		res.Err = err.Error()
+	}
+	wsjson.Write(ctx, ws, res)
+}
+
+func (a *Agent) diagnose(ctx context.Context) ([]diag.Section, error) {
+	if a.m.build() == 0 {
+		return diag.Linux(ctx)
+	}
+	tctx, cancel := context.WithTimeout(ctx, diag.Limit)
+	defer cancel()
+	var b strings.Builder
+	_, err := a.jobs.powershell(tctx, nil, diag.WindowsScript, func(l string) { b.WriteString(l + "\n") })
+	l := diag.Parse(b.String())
+	if len(l) == 0 && err == nil {
+		err = errors.New("PowerShell printed nothing. It may be blocked on this PC")
+	}
+	if len(l) > 0 && err != nil {
+		l = append(l, diag.Section{Name: "Not complete", Text: "Reading the rest took too long, or failed: " + err.Error(), Keep: diag.KeepFirst, Lines: 1})
+		err = nil
+	}
+	return l, err
 }
 
 // ports lists the network adapters that are on, with their addresses.

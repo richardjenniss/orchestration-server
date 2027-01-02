@@ -496,13 +496,13 @@ func (c *Client) localScript(choice, fallback string) string {
 func (c *Client) startScript(ip, fingerprint, choice string, once bool) string {
 	what := fmt.Sprintf("Client %d: %s", c.ID, c.choiceName(choice))
 	if bootsLocally(choice) {
-		return c.localScript(choice, linuxScript("Client "+fmt.Sprint(c.ID)+": fallback", ip, fingerprint, proto.ModeHypervisor, c.Token, "orch.fallback=1"))
+		return c.localScript(choice, c.linuxScript("Client "+fmt.Sprint(c.ID)+": fallback", ip, fingerprint, proto.ModeHypervisor, "orch.fallback=1"))
 	}
 	var extra []string
 	if once {
 		extra = append(extra, "orch.once=1")
 	}
-	return linuxScript(what, ip, fingerprint, bootMode(choice), c.Token, extra...)
+	return c.linuxScript(what, ip, fingerprint, bootMode(choice), extra...)
 }
 
 const startEvery = "every"
@@ -510,10 +510,10 @@ const startEvery = "every"
 // bootScript is the client's own boot file.
 func (c *Client) bootScript(ip, fingerprint string) string {
 	if c.Deploy.active() && c.Deploy.linux() {
-		return c.linuxStart(ip, linuxScript(fmt.Sprintf("Client %d: fallback", c.ID), ip, fingerprint, proto.ModeHypervisor, c.Token))
+		return c.linuxStart(ip, c.linuxScript(fmt.Sprintf("Client %d: fallback", c.ID), ip, fingerprint, proto.ModeHypervisor))
 	}
 	if c.Deploy.active() {
-		return linuxScript(fmt.Sprintf("Client %d: Windows installation", c.ID), ip, fingerprint, proto.ModeHypervisor, c.Token)
+		return c.linuxScript(fmt.Sprintf("Client %d: Windows installation", c.ID), ip, fingerprint, proto.ModeHypervisor)
 	}
 	every := c.startScript(ip, fingerprint, c.Orchestration, false)
 	if c.Next == nil && !c.startsLocally() {

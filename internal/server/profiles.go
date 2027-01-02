@@ -250,7 +250,7 @@ func (c *Client) derive(p *Profile, old *proto.VMConfig, keepDiscs bool) proto.V
 	var other []string
 	if inv := c.Inventory; inv != nil {
 		v.Cores = min(v.Cores, max(1, inv.Threads))
-		v.MemoryMB = min(v.MemoryMB, maxVMMemory(inv))
+		v.MemoryMB = min(v.MemoryMB, goodVMMemory(inv))
 		for _, n := range inv.NICs {
 			if n.MAC != c.BootMAC {
 				other = append(other, n.MAC)
@@ -799,7 +799,8 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 // LocalMenu lets whoever sits at a client choose what it runs.
 type LocalMenu struct {
 	On      bool `json:"on"`
-	Seconds int  `json:"seconds"` // until the usual choice starts
+	Hidden  bool `json:"afterF12"` // it only comes up after F12
+	Seconds int  `json:"seconds"`  // until the usual choice starts
 }
 
 const (
@@ -810,7 +811,7 @@ const (
 // menuFor lists what can be chosen at the client. Every entry has an ID that
 // only the server understands, so new kinds of entries need no change there.
 func (s *State) menuFor(c *Client) proto.Menu {
-	m := proto.Menu{}
+	m := proto.Menu{Hidden: c.Menu.Hidden}
 	if !c.Menu.On {
 		return m
 	}

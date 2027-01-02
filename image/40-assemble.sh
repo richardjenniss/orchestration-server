@@ -59,6 +59,12 @@ pack intel "$D/i915" "$D/xe" firmware/i915 firmware/xe
 pack amd "$D/amd" "$D/radeon" firmware/amdgpu firmware/radeon
 mksquashfs "$A/remote-desktop" "$A/client-boot/remote-desktop.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
 
+echo "== drivers"
+KV=$(echo "$WORK"/client-base/usr/lib/modules/*)
+"$(dirname "$0")/check-drivers.sh" "snd_usb_audio snd_hda_intel" "$KV"
+"$(dirname "$0")/check-drivers.sh" "i915 xe" "$KV" "$A/graphics/intel"
+"$(dirname "$0")/check-drivers.sh" "amdgpu radeon" "$KV" "$A/graphics/amd"
+
 echo "== ISO image"
 # The folder name is unique, so that the kernel can't take another drive with
 # an older version for its own.

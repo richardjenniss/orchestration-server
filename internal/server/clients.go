@@ -151,9 +151,25 @@ func (s *State) isVM(uuid string) bool {
 	})
 }
 
-// maxVMMemory leaves room for the hypervisor, which runs from memory.
+// maxVMMemory is the most that a VM can be set to. It leaves the hypervisor,
+// which runs from memory, just enough to go on.
 func maxVMMemory(inv *proto.Inventory) int {
 	return max(256, int(inv.MemoryBytes>>20)-1536)
+}
+
+// goodVMMemory is the most that a VM should have. What is left is for the
+// client's own Linux, including QEMU's own needs, which grow with the VM:
+// 4 GB on a big PC, an eighth on smaller ones, but never less than 1.5 GB.
+func goodVMMemory(inv *proto.Inventory) int {
+	total := int(inv.MemoryBytes >> 20)
+	return max(256, (total-min(4096, max(1536, total/8)))/256*256)
+}
+
+// newVMMemory is what a new VM gets: half of the memory, but 4 GB if the
+// client has them, because Windows needs that much.
+func newVMMemory(inv *proto.Inventory) int {
+	good := goodVMMemory(inv)
+	return min(good, max(4096, int(inv.MemoryBytes>>20)/2/256*256))
 }
 
 func defaultVM(c *Client) proto.VMConfig {
@@ -163,7 +179,7 @@ func defaultVM(c *Client) proto.VMConfig {
 		fw = "uefi"
 	}
 	return proto.VMConfig{
-		UUID: newUUID(), Cores: max(1, inv.Threads), MemoryMB: maxVMMemory(inv) / 256 * 256,
+		UUID: newUUID(), Cores: max(1, inv.Threads), MemoryMB: newVMMemory(inv),
 		// Local drives are never given to the VM until the administrator picks them.
 		Firmware: fw, Screen: proto.ScreenAuto, Disks: []proto.VMDisk{{ID: "cd0", CDROM: true}},
 		NICs: []proto.VMNIC{{Adapter: c.BootMAC, Model: "e1000e", MAC: newMAC()}},

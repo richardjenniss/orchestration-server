@@ -23,6 +23,9 @@ mmrootfs() {
     --dpkgopt='path-exclude=/usr/share/info/*' \
     --dpkgopt='path-exclude=/usr/lib/modules/*/kernel/sound/*' \
     --dpkgopt='path-exclude=/usr/lib/modules/*/kernel/drivers/media/*' \
+    --dpkgopt='path-include=/usr/lib/modules/*/kernel/drivers/media/cec/core/*' \
+    --dpkgopt='path-include=/usr/lib/modules/*/kernel/drivers/media/rc/rc-core.ko*' \
+    --dpkgopt='path-include=/usr/lib/modules/*/kernel/drivers/media/mc/*' \
     --dpkgopt='path-exclude=/usr/lib/modules/*/kernel/drivers/staging/*' \
     --dpkgopt='path-exclude=/usr/lib/modules/*/kernel/drivers/iio/*' \
     --dpkgopt='path-exclude=/usr/lib/modules/*/kernel/drivers/net/wireless/*' \

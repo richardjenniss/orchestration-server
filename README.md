@@ -208,6 +208,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Console window | A live picture on the client's **Summary** page. A click opens it in a window without the browser's tabs and menus, which can fill the whole screen. The buttons are in a drawer that stays out of the way. It shows the main VM, and the client's own screen while that is off. |
 | Files | Drop files or folders on the screen of a client, and **Get file** brings some back. With our agent in Windows they go into the folder below the pointer. A VM without the agent gets them on a small extra drive, also during an installation. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
+| Hidden start | The client's monitor stays black, or shows your own picture, until the VM starts, so that it looks like an ordinary PC. **F12** shows the client's text and menu while no VM runs. As an option, the PC turns off when Windows in its VM is shut down. |
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. **Connect shared USB** in the console and on the Hardware pages connects one while the VM runs, for now or at every start. Clients and the server can use USB drives of other machines themselves. One machine at a time uses a device. |
 | Partitions | What is on each drive, how full it is, how much it grew, and its biggest folders, also for VMs' virtual drives. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
@@ -234,6 +235,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | LDAP, GLPI and a wiki on the server | Deploys an LDAP server, GLPI and MediaWiki on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to all of them, and to this web interface, with one account. |
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
+| Memory | A new VM gets about half of the client's memory. A VM that leaves too little for the client itself gets a warning with a button that corrects it. |
+| Diagnostics | Text about the server, clients, Windows and Linux machines, to copy or save when something doesn't work. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
 
 A paused VM's memory is not saved to disk. See
@@ -319,6 +322,26 @@ What to expect, from reports of other people. None of these cards was tested by 
 
 Shut the VM down from inside. **Stop** and **Reset** are harder on the card. Graphics chips that are built into the processor or the
 mainboard can't be given to a VM.
+
+## A client that looks like an ordinary PC
+
+People at a client see only the system in its VM. This is on by default. The settings are under **Boot menu**, in
+**The client's own monitor**:
+
+- **Hide the start and this client's own text**: the monitor stays black until the VM starts. **Start picture** puts your
+  own picture there, for all clients. Press **F12** while no VM runs to see the client's text and its menu, and again to hide them.
+- **Turn this client off when the system in its VM is shut down there**: off by default. It stays on while other VMs, containers, backups
+  or shares use it, and after **Shut down** or **Stop** on the website.
+- **Fill the whole monitor** and **Size of the monitor** are for a client whose graphics chip has no driver. The client's **Hardware**
+  page tells when that is so, and why.
+- In the menu on the client's monitor, **Only after F12** hides the menu too. Its countdown goes on.
+
+Give the VM the screen size **Automatic**, so that it fits the monitor exactly. Windows needs our agent for that. The agent
+changes the desktop's size once after the monitor's size changed, and turns off Fast Startup.
+
+Not hidden are the logo of the PC's own BIOS, the lines of the network start after it, and the first text of a VM that starts with BIOS
+instead of UEFI. Turn the option off to use the boot menu of a VM's firmware (Esc), or to see why a client doesn't start.
+Until then, Ctrl+Alt+F3 shows the messages of the client's start.
 
 ## VLANs for VMs and containers
 
@@ -511,6 +534,19 @@ The server can move from its USB drive to a drive inside the machine. Choose **I
 menu or in the menu on the server's screen, and confirm the drive. **Everything on it is erased.** It needs at least
 18 GB, and the rest can become storage for ISO files and backups. The settings move along. Take the USB drive out
 afterwards and keep it: the same menu entry can **repair** the installed server later, and its settings and storage stay.
+
+When the server started from something that can't be written to, such as a disc or a remote console's virtual drive, its
+settings are gone after a restart. A red warning on every page then says why, with **Download backup** and **Install on a
+local drive**. In the web interface the installation asks for your password again.
+
+## Diagnostics
+
+**Diagnostics** on the Summary of the server and of each client, and on the page of its Windows or Linux, collects text that helps to find a
+fault: versions, hardware, memory by program, drives, network, VM settings, errors and the last tasks. Tick the machines, press
+**Collect**, look through the text, then copy it or save it as a file. There is a short version for a chat, and names and
+addresses can be left out. Passwords, keys and serial numbers are always left out.
+
+For a Windows or Linux machine without our agent, the same window has one command to run on that machine.
 
 ## The server's own screen
 

@@ -441,3 +441,6 @@ func (f *fake) screen(context.Context, int) (*proto.ScreenPicture, error) {
 func (f *fake) record(context.Context) (proto.Windows, []string, error) {
 	return proto.Windows{Product: "Windows 11 Pro"}, nil, nil
 }
+
+func (f *fake) noFastStartup() error                     { return nil }
+func (f *fake) resolution(context.Context, string) error { return nil }

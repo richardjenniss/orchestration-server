@@ -20,6 +20,7 @@ import { machinePanel, processorPanel, devicePanels } from './machine.js';
 import { clientUSB } from './usb.js';
 import { openConsole, consolePane, consolePreview } from './console.js';
 import { reportButtons } from './paper.js';
+import { diagButton } from './diag.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health?.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
@@ -110,6 +111,21 @@ export function clientBar(c, refresh, page) {
 
 const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode', card: 'The one at the graphics card shows the VM' };
 
+const memory = mb => bytes(mb * 2 ** 20);
+async function lessMemory(c, v, refresh) {
+  try { await api('PATCH', '/clients/' + c.id, { vmId: v.id, vm: { ...v.config, memoryMb: c.goodMemoryMb } }); toast(`${v.name} has ${memory(c.goodMemoryMb)} now`); } catch (e) { toast(e.message, true); }
+  refresh();
+}
+
+// memoryMeter shows who has the memory of the client.
+function memoryMeter(c, hst) {
+  const own = c.status.containers || [], both = runningVMs(c).reduce((n, v) => n + v.memHost, 0) + own.reduce((n, x) => n + x.memory, 0), guests = Math.min(both, hst.memUsed), linux = hst.memUsed - guests;
+  const names = own.some(x => x.state === 'running') ? 'VMs and containers' : 'VMs', parts = [['var(--s1)', 'Client\'s own Linux', linux], ['var(--s2)', names, guests]];
+  return h('div', { class: 'meter' }, h('div', { class: 'l' }, h('span', {}, 'Memory'), h('span', { class: 'num' }, `${bytes(hst.memUsed)} of ${bytes(hst.memTotal)}`)),
+    h('div', { class: 't parts' }, parts.filter(x => x[2]).map(([color, name, n]) => h('div', { class: 'f', title: `${name}: ${bytes(n)}`, style: `width:${n / hst.memTotal * 100}%;background:${color}` }))),
+    h('div', { class: 'legend' }, parts.map(([color, name, n]) => h('span', {}, h('i', { style: `background:${color}` }), `${name} `, h('span', { class: 'num' }, bytes(n)))), h('span', {}, h('i', { class: 'free' }), 'Free ', h('span', { class: 'num' }, bytes(hst.memTotal - hst.memUsed)))));
+}
+
 // hardwareOf leaves out what has no effect on a running VM.
 const hardwareOf = vm => JSON.stringify({ ...vm, autoStart: null, usb: null });
 
@@ -139,6 +155,8 @@ export function notes(c, refresh) {
     if (r.config && hardwareOf(r.config) !== hardwareOf(v.config)) out.push(h('div', { class: 'note warn' }, h('span', {}, `The hardware${of(id) || ' of the VM'} was changed after it started. Shut it down and start it again to use the new settings.`)));
     if (u && (u.state === 'refused' || u.state === 'failed')) out.push(h('div', { class: 'note warn' }, h('span', {}, `BitLocker${of(id)}: ${sentence(u.error)}`), button('Open console', () => { location.hash = `client/${c.id}/${vmAddress({ id })}`; })));
   }
+  for (const v of c.vms) if (c.goodMemoryMb && v.config.memoryMb > c.goodMemoryMb && !v.profile) out.push(h('div', { class: 'note warn' }, h('span', {}, `${v.name} is set to ${memory(v.config.memoryMb)}, which leaves the client's own Linux too little memory. Up to ${memory(c.goodMemoryMb)} is fine on this client.${runningVM(c, v.id) ? ' The change counts after the VM was shut down and started again.' : ''}`),
+    button(`Set to ${memory(c.goodMemoryMb)}`, () => lessMemory(c, v, refresh), 'primary', { 'data-k': 'less-memory-' + v.id })));
   const mem = c.online && c.status?.host;
   if (c.several && runningVMs(c).length > 1 && mem?.memTotal && mem.memUsed / mem.memTotal > 0.92) out.push(h('div', { class: 'note warn' }, h('span', {}, `The memory of this client is almost full: ${bytes(mem.memUsed)} of ${bytes(mem.memTotal)} are in use. Shut down a VM, or Linux ends one when nothing is left.`)));
   if (c.mode === 'hypervisor' && inv && !inv.kvm) out.push(h('div', { class: 'note warn' }, h('span', {}, 'Hardware virtualization is off, so the VM will be very slow. Turn on VT-x or AMD-V in this machine\'s BIOS setup.')));
@@ -181,11 +199,11 @@ const summary = {
         swap(top, notes(c, refresh), h('div', { class: 'cols' },
           panel('Client', h('div', { class: 'in' }, hst ? [
             meter('Processor', `${pct(hst.cpuPercent)} of ${c.inventory.threads} threads`, hst.cpuPercent / 100),
-            meter('Memory', `${bytes(hst.memUsed)} of ${bytes(hst.memTotal)}, ${bytes(hst.memTotal - hst.memUsed)} available`, hst.memUsed / hst.memTotal),
+            memoryMeter(c, hst),
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
           list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
             c.test && ['Hardware test', h('a', { href: `#client/${c.id}/hardware/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/hardware` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
-          refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), labelButton(state, () => printLabels({ clients: [c.id] }, () => c.online ? sendClients([c], state, refresh, true) : toast('Turn the client on first, so that its hardware can be read', true)), { 'data-k': 'print-label' }), button('Delete client', () => deleteClient(c, refresh), 'danger')),
+          diagButton(state, c, 'client'), refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), labelButton(state, () => printLabels({ clients: [c.id] }, () => c.online ? sendClients([c], state, refresh, true) : toast('Turn the client on first, so that its hardware can be read', true)), { 'data-k': 'print-label' }), button('Delete client', () => deleteClient(c, refresh), 'danger')),
           panel('Virtual machines and containers', h('div', { class: 'in' }, list([
             ...c.vms.map(v => { const r = runningVM(c, v.id); return [h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), r ? [r.state === 'paused' ? 'Paused' : `Running for ${duration(r.uptimeSec)}`, h('div', { class: 'muted' }, `Processor ${pct(r.cpuPercent)}, memory ${bytes(r.memTotal)}`)] : vm ? 'Stopped' : c.online ? 'Not available in this mode' : 'Unknown']; }),
             c.containers.length > 0 && [h('a', { href: `#client/${c.id}/containers` }, 'Containers'), ctNames(c) ? `${ctNames(c)} running` : `None of ${c.containers.length} running`]])))),
@@ -222,7 +240,7 @@ const hardware = {
           h('div', { class: 'cols' }, machinePanel(i, [['UUID', h('span', { class: 'mono' }, c.uuid || 'None')]]), processorPanel(i, [['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.']])),
           drivesPanel(s, c, () => [state, state.clients.find(x => x.id === c.id)], refresh, d => usedBy(c, d.bootDrive ? 'iPXE start' : c.san?.drives.includes(d.path) ? h('a', { href: `#client/${c.id}/boot/iscsi` }, 'iSCSI storage') : null, v => hasDrive(v, d))),
           lastPanel(c, refresh),
-          panel('Monitors', table(['Name', 'Best size', 'Connector'], (i.monitors || []).map(m => h('tr', {}, h('td', {}, monitorName(m)), h('td', {}, `${m.width} x ${m.height}`), h('td', {}, m.port || 'Unknown'))), 'No monitor was found, or its size is not known. VMs with an automatic screen size use the size of the last one.')),
+          panel('Monitors', [i.graphicsProblem ? h('div', { class: 'in' }, h('div', { class: 'note warn', style: 'margin:0' }, h('span', {}, i.graphicsProblem), button('Set the size', () => { location.hash = `client/${c.id}/boot`; }))) : null, table(['Name', 'Best size', 'Connector'], (i.monitors || []).map(m => h('tr', {}, h('td', {}, monitorName(m)), h('td', {}, `${m.width} x ${m.height}`), h('td', {}, m.port || 'Unknown'))), 'No monitor was found, or its size is not known. VMs with an automatic screen size use the size of the last one.')]),
           windowsKeyPanel(c), bitLockerPanel(c, refresh),
           panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used by'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.speedMb > 0 ? `${n.speedMb} Mb/s` : ''),
             h('td', {}, usedBy(c, n.boot || n.mac === c.bootMac ? 'Hypervisor' : null, v => v.config.nics.some(x => x.adapter === n.mac))))), 'None')),

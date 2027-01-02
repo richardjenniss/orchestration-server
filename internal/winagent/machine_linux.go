@@ -189,8 +189,10 @@ func (l *linuxPC) build() int { return 0 }
 func (l *linuxPC) runLine(context.Context, func(string), string, string) (int, error) {
 	return 0, errors.New("this agent can't install files")
 }
-func (l *linuxPC) wingetPath() (string, []string) { return "", nil }
-func (l *linuxPC) userApps() map[string]bool      { return nil }
+func (l *linuxPC) wingetPath() (string, []string)           { return "", nil }
+func (l *linuxPC) userApps() map[string]bool                { return nil }
+func (l *linuxPC) noFastStartup() error                     { return nil }
+func (l *linuxPC) resolution(context.Context, string) error { return nil } // it follows by itself
 func (l *linuxPC) screen(context.Context, int) (*proto.ScreenPicture, error) {
 	return &proto.ScreenPicture{Note: "Linux shows no picture here"}, nil
 }

@@ -22,6 +22,7 @@ import { lampsPage } from './topbar.js';
 import { vlanPanel } from './security.js';
 import { servicesPage } from './services.js';
 import { directoryPage } from './directory.js';
+import { downloadBackup } from './saving.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
@@ -130,10 +131,7 @@ const admin = {
     el.replaceChildren(version,
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
         form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote desktops and the saved logins of the server services are left out.')], async () => {
-          if (!seal.value) { h('a', { href: '/api/backup', download: '' }).click(); return; }
-          const data = await api('POST', '/backup', { password: seal.value }), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
-          h('a', { href: url, download: `orchestration-backup-${new Date().toISOString().slice(0, 10)}.json` }).click();
-          setTimeout(() => URL.revokeObjectURL(url), 60000); seal.value = '';
+          await downloadBackup(seal.value); seal.value = '';
         }, 'Download backup'))),
       panel('Restore', h('div', { class: 'in' }, form([field('Backup file', file, 'Replaces everything saved on this server. Your current password stays.'), field('Password', unseal, 'Only for a backup that was made with one.')], async () => {
         if (!file.files[0]) throw new Error('choose a backup file first');

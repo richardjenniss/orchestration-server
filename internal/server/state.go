@@ -54,6 +54,9 @@ type State struct {
 	// StartGUI opens the web interface on the server's own screen at each start.
 	StartGUI bool `json:"startGui,omitempty"`
 
+	// StartPicture is what clients show while they start, a JPEG picture.
+	StartPicture []byte `json:"startPicture,omitempty"`
+
 	GLPI       *GLPISettings  `json:"glpi,omitempty"`
 	NetDevices []*NetDevice   `json:"netDevices,omitempty"` // to scan over SNMP
 	NetLimits  *NetLimits     `json:"netLimits,omitempty"`
@@ -166,6 +169,7 @@ type Client struct {
 	Back          *WayBack         `json:"back,omitempty"`    // what it returns to after that
 	Windows       *WinPC           `json:"windows,omitempty"` // when our agent runs in it
 	Console       proto.Console    `json:"console"`
+	Own           proto.OwnScreen  `json:"own"`            // what its own monitor shows, see ownmonitor.go
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
 	LastStart     *LastStart       `json:"lastStart,omitempty"`
 	SAN           *SAN             `json:"san,omitempty"`

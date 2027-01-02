@@ -439,37 +439,30 @@ func (s *Server) copySettings(mount func(dev, dir string) error, part map[int]st
 // ---- routes ----
 
 func (s *Server) installRoutes(mux *http.ServeMux) {
-	// Only on the server's own screen, because whoever installs has to take out
-	// the USB drive afterwards.
-	local := func(h http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if !isLocal(r) {
-				http.NotFound(w, r)
-				return
-			}
-			h(w, r)
-		}
-	}
-	mux.HandleFunc("GET /api/install", local(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/install", func(w http.ResponseWriter, r *http.Request) {
 		drives, err := s.serverDrives()
 		if err != nil {
 			httpError(w, http.StatusInternalServerError, err)
 			return
 		}
 		writeJSON(w, installView{Targets: installTargets(drives), Task: s.install.get()})
-	}))
-	mux.HandleFunc("POST /api/install", local(func(w http.ResponseWriter, r *http.Request) {
-		var in installRequest
-		if !readJSON(w, r, &in) {
+	})
+	// It can erase a drive, so the web interface asks for the password again.
+	mux.HandleFunc("POST /api/install", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			installRequest
+			Password string `json:"password"`
+		}
+		if !readJSON(w, r, &in) || !s.confirm(w, r, in.Password) {
 			return
 		}
-		err := s.install.start(s.ctx, r.Context(), "Install", "Install the server on "+in.Model+" ("+in.Device+")", func(ctx context.Context) error { return s.installSystem(ctx, &in) })
+		err := s.install.start(s.ctx, r.Context(), "Install", "Install the server on "+in.Model+" ("+in.Device+")", func(ctx context.Context) error { return s.installSystem(ctx, &in.installRequest) })
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
 		writeJSON(w, map[string]bool{"ok": true})
-	}))
+	})
 }
 
 type installView struct {

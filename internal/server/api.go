@@ -265,6 +265,7 @@ type clientView struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	MaxMemoryMB   int              `json:"maxMemoryMb"`
+	GoodMemoryMB  int              `json:"goodMemoryMb"` // the most that leaves enough for the client itself
 	HasNVRAM      bool             `json:"hasNvram"`
 	// VM is the one that runs, or else the usual one. All of them are in VMs.
 	VMID          string         `json:"vmId"`
@@ -305,6 +306,7 @@ type clientView struct {
 
 	BitLockerKeys []BitLockerKeyView `json:"bitLockerKeys"`
 	Console       proto.Console      `json:"console"`
+	Own           proto.OwnScreen    `json:"own"`
 	WindowsKey    *windowsKeyView    `json:"windowsKey"` // built into the PC
 
 	// Of its own drives.
@@ -492,14 +494,14 @@ func (s *Server) view() stateView {
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
 			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, Shares: c.shareViews(), Backups: c.Backups}
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, Shares: c.shareViews(), Backups: c.Backups}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
 		cv.Several, cv.MonitorVM, cv.LastMonitor = c.Several, c.MonitorVM, c.LastMonitor
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
-			cv.MaxMemoryMB = maxVMMemory(c.Inventory)
+			cv.MaxMemoryMB, cv.GoodMemoryMB = maxVMMemory(c.Inventory), goodVMMemory(c.Inventory)
 		}
 		if a := s.hub.get(c.ID); a != nil {
 			cv.Online, cv.Mode, cv.Kernel = true, a.mode, a.kernel
@@ -715,6 +717,7 @@ func (s *Server) api() http.Handler {
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
+	s.ownMonitorRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/test", s.handleTest)
 	s.backupRoutes(mux)
 	s.shareRoutes(mux)
@@ -1026,6 +1029,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
 		err = s.windowsPower(r.Context(), id, in.Action == "reboot", in.Force)
+	} else if in.Action == "system-restart" { // of Windows in the VM, while the client stays on
+		err = s.windowsPower(r.Context(), id, true, in.Force)
 	} else if in.Action == "cancel" && s.cancelWaiting(id) {
 		// It had not reached the client yet.
 	} else if c, known := cmds[in.Action]; known {
