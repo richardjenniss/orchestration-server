@@ -1,4 +1,4 @@
-import { h, api, toast, button, form } from './ui.js';
+import { h, api, toast, button, form, check } from './ui.js';
 import { startKiosk } from './kiosk.js';
 import { findPage, showPage, drawMenu } from './menu.js';
 import { serverMenu } from './server.js';
@@ -12,7 +12,7 @@ import { topBar } from './topbar.js';
 const pages = { screens: screensPage, 'network-map': networkPage };
 
 const app = document.getElementById('app');
-let state = null, view = null, shell = null, timer = 0;
+let me = {}, state = null, view = null, shell = null, timer = 0;
 
 // The address after # says what is open: #server/clients, #client/101/vm/first/hardware or #screens
 function route() {
@@ -27,18 +27,26 @@ function login(info) {
   clearTimeout(timer);
   view?.close?.(); view = shell = null;
   const pw = h('input', { type: 'password', id: 'pw', autocomplete: 'current-password', required: true });
+  // With an LDAP server people have their own accounts. The box is for the first administrator, and ticks itself while LDAP is down.
+  const user = h('input', { type: 'text', id: 'user', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
+  const who = h('div', {}, h('label', { for: 'user' }, 'User name'), user), label = h('label', { for: 'pw' });
+  const local = check('Local login', !!info.ldapDown, { onchange: () => { mode(); (local.input.checked ? pw : user).focus(); } });
+  const down = h('p', { class: 'hint', hidden: !info.ldapDown }, 'The LDAP server does not answer, so use the password of this server.');
+  const mode = () => { const ldap = info.ldap && !local.input.checked; who.hidden = !ldap; user.required = ldap; label.textContent = ldap ? 'Password' : 'Administrator password'; };
+  local.hidden = !info.ldap; mode();
   const body = info.setupDone
-    ? form([h('label', { for: 'pw' }, 'Administrator password'), pw], async () => {
-      await api('POST', '/login', { password: pw.value });
+    ? form([who, label, pw, local, down], async () => {
+      const ldap = info.ldap && !local.input.checked;
+      await api('POST', '/login', ldap ? { user: user.value, password: pw.value } : { password: pw.value, local: true });
       start();
     }, 'Sign in')
     : h('p', {}, 'Choose the administrator password on the server\'s own screen first. Then reload this page.');
   app.replaceChildren(h('main', { class: 'login' }, h('section', { class: 'panel' },
     h('header', {}, h('img', { src: 'icon.svg', alt: '' }), h('h2', {}, 'Orchestration Server')), h('div', { class: 'in' }, body))));
-  pw.focus();
+  (who.hidden ? pw : user).focus();
 }
 
-function buildShell() {
+function buildShell(info) {
   const s = {
     tree: h('nav', { class: 'tree', 'aria-label': 'Clients' }), bar: h('div', { class: 'bar' }),
     tabs: h('nav', { class: 'tabs', 'aria-label': 'Pages' }), view: h('div', { class: 'view' }), tasks: tasksPanel(swap),
@@ -46,7 +54,8 @@ function buildShell() {
   const showMenu = on => { s.tabs.classList.toggle('show', on); s.where.setAttribute('aria-expanded', String(on)); };
   s.where = h('button', { type: 'button', class: 'where', 'aria-expanded': 'false', onclick: () => showMenu(!s.tabs.classList.contains('show')) }); // on small screens
   s.closeMenu = () => showMenu(false);
-  s.top = topBar(() => s.root.classList.toggle('open'), () => s.root.classList.remove('open'), async () => { await api('POST', '/logout').catch(() => {}); start(); });
+  s.top = topBar(() => s.root.classList.toggle('open'), () => s.root.classList.remove('open'), async () => { await api('POST', '/logout').catch(() => {}); start(); },
+    (info.user || '') + (info.readOnly ? ' (read only)' : ''));
   s.root = h('div', { class: 'shell' },
     s.top.node,
     s.tree, h('main', { class: 'main' }, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.tasks.node);
@@ -106,7 +115,7 @@ async function refresh() {
   clearTimeout(timer);
   try {
     state = await api('GET', '/state');
-    if (!shell) shell = buildShell();
+    if (!shell) shell = buildShell(me);
     shell.lost?.remove(); shell.lost = null;
     drawFrame();
   } catch (e) {
@@ -126,6 +135,7 @@ async function start() {
   try {
     const info = await api('GET', '/session');
     startKiosk(info, start);
+    me = info;
     if (info.signedIn) return refresh();
     login(info);
   } catch (e) {

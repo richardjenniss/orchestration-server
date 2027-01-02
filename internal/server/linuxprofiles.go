@@ -157,6 +157,11 @@ func (s *State) fixedAddress(c *Client, fixed bool, address string) (string, err
 			return "", fmt.Errorf("the address %s is kept for another machine, under Network, DHCP", a)
 		}
 	}
+	for _, x := range s.Services {
+		if x.Address == a.String() && !slices.Contains(c.MACs, x.MAC) {
+			return "", fmt.Errorf("the address %s belongs to %s on this server", a, x.name())
+		}
+	}
 	for _, x := range s.Clients {
 		if x.ID != c.ID && (x.LastIP == a.String() || x.hasFixed(a.String())) {
 			return "", fmt.Errorf("the address %s already belongs to %s", a, x.Name)

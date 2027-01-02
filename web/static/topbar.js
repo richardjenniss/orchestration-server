@@ -19,8 +19,8 @@ const words = { green: 'Works', yellow: 'Needs attention', red: 'Does not work',
 const mbps = n => { const x = n * 8 / 1e6; return x >= 99.95 ? String(Math.round(x)) : x.toFixed(1); };
 const key = 'orch-top';
 
-// topBar makes the drawer. menu opens the list of clients on small screens, closed hides it.
-export function topBar(menu, closed, signOut) {
+// topBar makes the drawer. menu opens the list of clients on small screens, closed hides it. who is signed in.
+export function topBar(menu, closed, signOut, who) {
   let worst = '';
   const lamps = kinds.map(([id, name, icon]) => {
     const led = h('span', { class: 'led' }), tip = h('span', { class: 'lamptip', 'aria-hidden': 'true' });
@@ -33,7 +33,7 @@ export function topBar(menu, closed, signOut) {
   const led = h('span', { class: 'led', hidden: true });
   const handle = h('button', { type: 'button', class: 'handle', onclick: () => flip(!node.classList.contains('shut')) }, led);
   const bar = h('header', { class: 'top' }, button('Menu', menu, 'menu'), h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Orchestration Server'),
-    h('div', { class: 'lamps', role: 'group', 'aria-label': 'Status of the server' }, lamps.map(l => l.node), net), h('span', { class: 'sp' }), button('Sign out', signOut));
+    h('div', { class: 'lamps', role: 'group', 'aria-label': 'Status of the server' }, lamps.map(l => l.node), net), h('span', { class: 'sp' }), h('span', { class: 'me' }, who), button('Sign out', signOut));
   const node = h('div', { class: 'drawer' }, h('div', { class: 'slide' }, bar), handle);
   // The hints reach out of the bar, so it is clipped only while it moves.
   node.addEventListener('transitionend', e => { if (e.target === node) node.classList.remove('moving'); });

@@ -58,6 +58,8 @@ func Main() {
 		if err = uninstall(); err == nil {
 			fmt.Println("The Orchestration Agent was removed.")
 		}
+	case filesArg: // started by the service, see transfer_linux.go
+		err = serveFiles(os.Args[2:])
 	case "version":
 		fmt.Println(Version)
 	default:

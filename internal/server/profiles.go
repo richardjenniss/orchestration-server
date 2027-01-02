@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
-	"github.com/richardjenniss/orchestration-server/internal/vlan"
 )
 
 // A client has one or more VMs and runs one of them at a time, or several, see
@@ -371,7 +370,7 @@ func (s *State) putProfile(p *Profile) error {
 		if x.Model != "e1000e" && x.Model != "virtio" {
 			return errors.New("unknown network adapter model")
 		}
-		if err := vlan.Check(x.VLAN); err != nil {
+		if err := checkVLAN(x.VLAN, &x.Switch); err != nil {
 			return err
 		}
 		x.MAC = ""

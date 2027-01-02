@@ -151,3 +151,19 @@ func TestRelativeMouse(t *testing.T) {
 		t.Error(ev)
 	}
 }
+
+func TestDropFirmwareScreen(t *testing.T) {
+	root := t.TempDir()
+	d := filepath.Join(root, "devices", "0000:03:00.0", "efi-framebuffer.0", "driver")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unbind := filepath.Join(d, "unbind")
+	os.WriteFile(unbind, nil, 0o600)
+	for addr, want := range map[string]string{"0000:04:00.0": "", "0000:03:00.0": "efi-framebuffer.0"} {
+		os.Truncate(unbind, 0)
+		if err := dropFirmwareScreen(t.Context(), root, addr); err != nil || readFile(unbind) != want {
+			t.Errorf("%s: %q, %v", addr, readFile(unbind), err)
+		}
+	}
+}

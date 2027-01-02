@@ -1,0 +1,21 @@
+{
+	"name": "OrchestrationServer",
+	"author": "Orchestration Server",
+	"descriptionmsg": "orchestration-desc",
+	"type": "other",
+	"manifest_version": 2,
+	"requires": { "MediaWiki": ">= 1.43.0", "platform": { "ext-ldap": "*" } },
+	"MessagesDirs": { "OrchestrationServer": [ "i18n" ] },
+	"AutoloadClasses": {
+		"MediaWiki\\Extension\\OrchestrationServer\\Directory": "Directory.php",
+		"MediaWiki\\Extension\\OrchestrationServer\\SignIn": "SignIn.php"
+	},
+	"AuthManagerAutoConfig": {
+		"primaryauth": {
+			"OrchestrationServer": {
+				"class": "MediaWiki\\Extension\\OrchestrationServer\\SignIn",
+				"sort": 50
+			}
+		}
+	}
+}

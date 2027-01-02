@@ -77,7 +77,10 @@ type container struct {
 	peek, unclean bool
 }
 
+type keyLock = sync.Mutex
+
 type ctManager struct {
+	host    bool // this is the server itself, see Host
 	bootMAC string
 	tty     string
 	notify  func()
@@ -89,9 +92,9 @@ type ctManager struct {
 
 	mu    sync.Mutex
 	list  map[string]*container
-	ops   map[string]*sync.Mutex // one start or stop of a container at a time
-	front string                 // what is on the monitor: the ID of a container, frontVM or nothing
-	pick  string                 // what somebody chose for it
+	ops   map[string]*keyLock // one start or stop of a container at a time
+	front string              // what is on the monitor: the ID of a container, frontVM or nothing
+	pick  string              // what somebody chose for it
 	shown onMonitor
 	hide  context.CancelFunc
 	slots sync.Mutex // finding a free NBD device
@@ -102,7 +105,7 @@ type ctManager struct {
 const frontVM = "vm"
 
 func newCTManager(vm *vmSet, tty string) *ctManager {
-	m := &ctManager{vm: vm, bootMAC: vm.first.bootMAC, tty: tty, notify: vm.first.notify, list: map[string]*container{}, ops: map[string]*sync.Mutex{}}
+	m := &ctManager{vm: vm, bootMAC: vm.first.bootMAC, tty: tty, notify: vm.first.notify, list: map[string]*container{}, ops: map[string]*keyLock{}}
 	vm.front = func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -116,7 +119,7 @@ func (m *ctManager) lock(id string) func() {
 	m.mu.Lock()
 	l := m.ops[id]
 	if l == nil {
-		l = &sync.Mutex{}
+		l = &keyLock{}
 		m.ops[id] = l
 	}
 	m.mu.Unlock()
@@ -165,6 +168,17 @@ func (m *ctManager) running() int {
 		}
 	}
 	return n
+}
+
+// left lists the containers that ran before the agent restarted.
+func (m *ctManager) left() (ids []string) {
+	l, _ := filepath.Glob(ctBase + "/*/session.json")
+	for _, f := range l {
+		if id := filepath.Base(filepath.Dir(f)); ctIDRE.MatchString(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // recover finds the containers that ran before the agent restarted.
@@ -246,7 +260,7 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 	if err := os.WriteFile(c.file("session.json"), b, 0o600); err != nil {
 		return err
 	}
-	if err := c.run(ctx); err != nil {
+	if err := c.run(ctx, m.host); err != nil {
 		return err
 	}
 	c.look()
@@ -258,13 +272,22 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 }
 
 // run starts LXC. The files of the container are mounted already.
-func (c *container) run(ctx context.Context) error {
+func (c *container) run(ctx context.Context, host bool) error {
 	logf := c.file("lxc.log")
 	os.Remove(logf)
 	// A unit of its own, so that it survives a restart of this agent.
-	err := run(ctx, "systemd-run", "--quiet", "--collect", "--unit="+c.unit(), "--description=Container "+c.in.Name, "--service-type=forking",
-		"-p", "PIDFile="+c.file("pid"), "-p", "Delegate=yes", "-p", "TasksMax=infinity", "-p", "LimitNOFILE=524288", "-p", "TimeoutStartSec=25", "-p", "KillMode=mixed", "--",
-		"lxc-start", "-P", ctLXC, "-n", c.in.ID, "-f", c.file("config"), "-d", "-p", c.file("pid"), "-o", logf, "-l", "WARN")
+	args := []string{"--quiet", "--collect", "--unit=" + c.unit(), "--description=Container " + c.in.Name, "--service-type=forking",
+		"-p", "PIDFile=" + c.file("pid"), "-p", "Delegate=yes", "-p", "TasksMax=infinity", "-p", "LimitNOFILE=524288", "-p", "TimeoutStartSec=25", "-p", "KillMode=mixed"}
+	if host {
+		// A server that shuts down ends the container properly, and only then its
+		// disk and the storage below that.
+		args = append(args, "-p", "RequiresMountsFor="+c.file("root"), "-p", "After="+c.unit()+"-disk.service", "-p", fmt.Sprintf("TimeoutStopSec=%d", ctStopTime+10),
+			"-p", fmt.Sprintf("ExecStop=-/usr/bin/lxc-stop -P %s -n %s -t %d", ctLXC, c.in.ID, ctStopTime),
+			// Without this the disk would go away while its file system is mounted.
+			"-p", fmt.Sprintf(`ExecStopPost=-/bin/sh -c '[ "$$(systemctl is-system-running)" = stopping ] || exit 0; for i in 1 2 3 4 5 6 7 8; do umount %s && break; sleep 1; done; umount %s || sync'`, c.file("root"), c.file("rw")))
+	}
+	err := run(ctx, "systemd-run", append(args, "--",
+		"lxc-start", "-P", ctLXC, "-n", c.in.ID, "-f", c.file("config"), "-d", "-p", c.file("pid"), "-o", logf, "-l", "WARN")...)
 	if err != nil {
 		return fmt.Errorf("the container did not start: %s", lxcError(readFile(logf), err))
 	}
@@ -435,7 +458,11 @@ func (m *ctManager) connect(ctx context.Context, c *container, args []string) (s
 		os.WriteFile(c.file("device"), []byte(dev), 0o600)
 		os.Remove(logf)
 		a := []string{"--quiet", "--collect", "--unit=" + c.unit() + "-disk", "--description=Disk of the container " + c.in.Name, "--service-type=forking",
-			"-p", "StandardOutput=file:" + logf, "-p", "StandardError=file:" + logf, "-p", "OOMScoreAdjust=-500", "--", "qemu-nbd", "--fork", "--connect=" + dev}
+			"-p", "StandardOutput=file:" + logf, "-p", "StandardError=file:" + logf, "-p", "OOMScoreAdjust=-500"}
+		if m.host && c.in.Source != nil && c.in.Source.Local != "" {
+			a = append(a, "-p", "RequiresMountsFor="+c.in.Source.Local)
+		}
+		a = append(a, "--", "qemu-nbd", "--fork", "--connect="+dev)
 		if err := run(ctx, "systemd-run", append(a, args...)...); err != nil {
 			why := strings.TrimSpace(strings.ReplaceAll(readFile(logf), "qemu-nbd: ", ""))
 			if strings.Contains(why, "lock") {
@@ -764,7 +791,7 @@ func (m *ctManager) endedItself(c *container) {
 		exec.Command("systemctl", "reset-failed", c.unit()+".service").Run()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		if err = c.run(ctx); err == nil {
+		if err = c.run(ctx, m.host); err == nil {
 			c.look()
 			go m.prepare(c)
 			return

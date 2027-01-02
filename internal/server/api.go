@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/svc"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
@@ -54,16 +56,17 @@ const (
 type sessions struct {
 	mu    sync.Mutex
 	m     map[string]time.Time
+	who   map[string]account
 	view  map[string]bool // those that may only look, see ownscreen.go
 	fails int
 	until time.Time
 }
 
 func newSessions() *sessions {
-	return &sessions{m: map[string]time.Time{}, view: map[string]bool{}}
+	return &sessions{m: map[string]time.Time{}, view: map[string]bool{}, who: map[string]account{}}
 }
 
-func (a *sessions) create() string {
+func (a *sessions) create(who account) string {
 	t := randomHex(32)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -72,9 +75,10 @@ func (a *sessions) create() string {
 		if now.After(exp) {
 			delete(a.m, k)
 			delete(a.view, k)
+			delete(a.who, k)
 		}
 	}
-	a.m[t] = now.Add(sessionLife)
+	a.m[t], a.who[t] = now.Add(sessionLife), who
 	return t
 }
 
@@ -95,7 +99,7 @@ func (a *sessions) valid(r *http.Request) bool {
 
 func (a *sessions) clear() {
 	a.mu.Lock()
-	a.m, a.view = map[string]time.Time{}, map[string]bool{}
+	a.m, a.view, a.who = map[string]time.Time{}, map[string]bool{}, map[string]account{}
 	a.mu.Unlock()
 }
 
@@ -146,8 +150,15 @@ func (s *Server) requireLogin(h http.Handler) http.Handler {
 			httpError(w, http.StatusForbidden, errors.New("request from another site refused"))
 			return
 		}
+		// Before the check, as a session that ends in between has no account any more
+		// and would count as the first administrator.
+		who := s.auth.account(r)
 		if !open[r.URL.Path] && !s.auth.valid(r) {
 			httpError(w, http.StatusUnauthorized, errors.New("please sign in"))
+			return
+		}
+		if !open[r.URL.Path] && who.ReadOnly && !readOnlyRoute(r) {
+			httpError(w, http.StatusForbidden, errors.New("your account may only look. Someone in the group Administrators can do this"))
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -155,7 +166,10 @@ func (s *Server) requireLogin(h http.Handler) http.Handler {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Password string }
+	var in struct {
+		User, Password string
+		Local          bool // the first administrator account, although there is an LDAP server
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -168,13 +182,27 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusTooManyRequests, errors.New("too many attempts. Wait a few seconds and try again"))
 		return
 	}
-	ok := bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) == nil
-	s.auth.result(ok)
-	if !ok {
-		httpError(w, http.StatusForbidden, errors.New("wrong password"))
-		return
+	who := account{}
+	if s.store.Get().LDAPSignIn && !in.Local && !onServer(r) {
+		var err error
+		if who, err = s.ldapSignIn(r, in.User, in.Password); err != nil {
+			code := http.StatusForbidden
+			if errors.Is(err, svc.ErrDown) {
+				code = http.StatusServiceUnavailable
+			}
+			httpError(w, code, err)
+			return
+		}
+	} else {
+		ok := bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) == nil
+		s.auth.result(ok)
+		if !ok {
+			s.events.add(by(r.Context(), userLocal), 0, "Sign-in", fmt.Errorf("wrong password, from %s", peer(r)))
+			httpError(w, http.StatusForbidden, errors.New("wrong password"))
+			return
+		}
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: s.auth.create(), Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: s.auth.create(who), Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -364,6 +392,7 @@ type stateView struct {
 	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
 	VLANs      []VLANName       `json:"vlans"`
+	Switches   switchesView     `json:"switches"`
 
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
@@ -379,6 +408,7 @@ type stateView struct {
 	USBNotes    []usbNote        `json:"usbNotes"`
 	Printers    []printerView    `json:"printers"`
 	Paper       paperView        `json:"paper"`
+	Labels      labelView        `json:"labels"`
 	Reach       reachView        `json:"reach"` // the internet and DNS
 }
 
@@ -443,8 +473,10 @@ func (s *Server) view() stateView {
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	v.Paper = s.paperView(st)
+	v.Labels = s.labelView(st)
 	v.Reach = s.reachView(st.Settings)
 	v.VLANs = append([]VLANName{}, st.VLANs...)
+	v.Switches = s.switchesView(st)
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -525,7 +557,14 @@ func (s *Server) api() http.Handler {
 	ok := map[string]bool{"ok": true}
 
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]bool{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": s.store.Get().AdminHash != "", "onServer": onServer(r)})
+		st, who := s.store.Get(), s.auth.account(r)
+		v := map[string]any{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": st.AdminHash != "", "onServer": onServer(r), "ldap": st.LDAPSignIn && !onServer(r)}
+		if v["signedIn"] == true {
+			v["user"], v["readOnly"] = cmp.Or(who.User, userLocal), who.ReadOnly
+		} else if v["ldap"] == true {
+			v["ldapDown"] = s.ldapDown()
+		}
+		writeJSON(w, v)
 	})
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/server/close-screen", s.closeScreen)
@@ -534,6 +573,7 @@ func (s *Server) api() http.Handler {
 			s.auth.mu.Lock()
 			delete(s.auth.m, c.Value)
 			delete(s.auth.view, c.Value)
+			delete(s.auth.who, c.Value)
 			s.auth.mu.Unlock()
 		}
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
@@ -565,7 +605,11 @@ func (s *Server) api() http.Handler {
 			return
 		}
 		s.reachSaved()
-		if s.save(w, func(st *State) error { st.Settings = in; return nil }) {
+		if s.save(w, func(st *State) error {
+			in.Bridge = st.Settings.Bridge
+			st.Settings = in
+			return st.servicesFit()
+		}) {
 			s.events.add(r.Context(), 0, "Network settings changed", nil)
 			s.storage.Kick()
 			writeJSON(w, ok)
@@ -643,6 +687,8 @@ func (s *Server) api() http.Handler {
 	s.softwareRoutes(mux)
 	s.linuxRoutes(mux)
 	s.glpiRoutes(mux)
+	s.serviceRoutes(mux)
+	s.directoryRoutes(mux)
 	s.groupRoutes(mux)
 	s.connectionRoutes(mux)
 	s.diskRoutes(mux)
@@ -653,8 +699,10 @@ func (s *Server) api() http.Handler {
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
 	s.paperRoutes(mux)
+	s.labelRoutes(mux)
 	s.imageRoutes(mux)
 	s.vlanRoutes(mux)
+	s.switchRoutes(mux)
 	s.poolRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
@@ -752,6 +800,9 @@ func (s *Server) api() http.Handler {
 					return fmt.Errorf("Linux is being installed on %s from this storage", c.Name)
 				}
 			}
+			if v := st.serviceFile(id, ""); v != "" {
+				return fmt.Errorf("the disk of %s is on this storage", v)
+			}
 			if t := st.templateOn(id, ""); t != "" {
 				return fmt.Errorf("the container template %q is on this storage", t)
 			}
@@ -780,6 +831,7 @@ func (s *Server) api() http.Handler {
 	s.updateRoutes(mux)
 	s.guiRoutes(mux)
 	s.screenRoutes(mux)
+	s.transferRoutes(mux)
 	mux.HandleFunc("POST /api/storages/rescan", func(w http.ResponseWriter, r *http.Request) { s.storage.Kick(); writeJSON(w, ok) })
 
 	// ---- backup and power ----
@@ -848,6 +900,9 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Name != nil {
 			n := strings.ToLower(strings.TrimSpace(*in.Name))
+			if x := st.serviceNamed(n); x != nil {
+				return fmt.Errorf("the name %s belongs to %s on this server", n, x.name())
+			}
 			if !nameRE.MatchString(n) || n == "server" {
 				return errors.New("a name can use letters, digits and dashes, because it is also the client's DNS name")
 			}
@@ -1050,6 +1105,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		in.keepBitLockerKeys(st)
 		in.keepTPMs(st)
 		in.keepDesktopPasswords(st)
+		in.forgetServices(st)
 		*st = *in
 		return nil
 	}) {
@@ -1142,7 +1198,13 @@ func checkBackup(s *State) error {
 	if err := s.checkImages(); err != nil {
 		return err
 	}
+	if err := s.checkServices(); err != nil {
+		return err
+	}
 	if err := s.checkVLANs(); err != nil {
+		return err
+	}
+	if err := s.checkSwitches(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {

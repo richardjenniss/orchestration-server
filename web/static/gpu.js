@@ -23,7 +23,7 @@ export function gpuFields(v, fw, c, mark) {
     if (off) pick.value = '';
     more.hidden = !pick.value;
     hint.replaceChildren(...(off ? ['Needs UEFI firmware.'] : [
-      x?.main ? 'This client shows its own screen on this card. That screen and the menu go dark while the VM has the card, and can stay dark until the client restarts.'
+      x?.main ? 'This client shows its own screen on this card. That screen and the menu go dark when the VM starts, and usually stay dark until the client restarts.'
         : pick.value ? 'Connect a monitor to this card. Restart the client once after you save, so that it keeps the card free for the VM.' : 'Experimental. The VM gets a real graphics card for itself, for games and 3D programs. For everyday use, Windows installed directly on the PC is the better choice.',
       ...cards.filter(y => y.problem).map(y => h('div', {}, `${y.name}: ${y.problem}`)),
       c && !cards.length ? h('div', {}, 'No graphics card of this client is known yet. Restart the client once.') : '']));
@@ -49,6 +49,6 @@ export async function gpuWarning(c, was, next) {
     h('li', {}, 'It may not work again after the VM has stopped or restarted, until you restart the client.'),
     h('li', {}, 'The whole client can freeze, with everything else that runs on it. Shut the VM down from inside, and don\'t use Stop or Reset if you can avoid it.'),
     h('li', {}, 'The maker\'s driver in the VM may refuse to work.'),
-    main || !c ? h('li', {}, c ? 'The client\'s own screen and menu go dark while the VM has the card.' : 'On a client with one card, its own screen and menu go dark while the VM has the card.') : null),
+    main || !c ? h('li', {}, c ? 'The client\'s own screen and menu go dark when the VM starts, and usually stay dark until the client restarts.' : 'On a client with one card, its own screen and menu go dark when the VM starts, and usually stay dark until the client restarts.') : null),
   h('p', {}, 'Save your work in other VMs and containers of this client before the first try.')), 'Use the card');
 }

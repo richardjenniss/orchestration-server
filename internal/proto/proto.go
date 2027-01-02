@@ -267,6 +267,9 @@ type VMNIC struct {
 	Model   string `json:"model"`   // "e1000e" or "virtio"
 	MAC     string `json:"mac"`
 	VLAN    int    `json:"vlan,omitempty"` // 0 for none, see NetChange
+	// Switch says whether the server sets the port of the network switch to match
+	// the VLAN. The client doesn't use it.
+	Switch string `json:"switch,omitempty"`
 }
 
 // Where the TPM of a VM comes from.
@@ -282,6 +285,12 @@ type VMStore struct {
 	NVRAM      []byte `json:"nvram,omitempty"`      // UEFI variables
 	TPM        []byte `json:"tpm,omitempty"`        // of a virtual TPM
 }
+
+// What VMNIC.Switch can be, besides empty for nothing.
+const (
+	SwitchPort   = "port"   // the port of the client
+	SwitchRouter = "router" // and all ports on the way to the router
+)
 
 // NetChange puts the network adapters of a VM or container that runs into other
 // VLANs. Frames in a VLAN have its tag on the cable, and none in the VM or container.
@@ -436,6 +445,7 @@ type InstallStatus struct {
 
 type VNCOpen struct {
 	VM     string `json:"vm,omitempty"`
+	Own    bool   `json:"own,omitempty"` // whatever is on the client's own monitor
 	Tunnel string `json:"tunnel"`
 }
 
@@ -613,7 +623,8 @@ type HostStatus struct {
 
 // ScreenRequest asks for a small picture of a screen.
 type ScreenRequest struct {
-	VM    *string `json:"vm,omitempty"` // left out, whatever is on the monitor
+	VM    *string `json:"vm,omitempty"`  // left out, a VM or a container's desktop
+	Own   bool    `json:"own,omitempty"` // whatever is on the client's own monitor, also text
 	Width int     `json:"width"`
 }
 
@@ -669,6 +680,7 @@ type VMStatus struct {
 
 	USB    []string `json:"usb,omitempty"` // IDs of the client's USB devices that the VM has
 	Typing *Typing  `json:"typing,omitempty"`
+	Files  string   `json:"files,omitempty"`  // where the extra drive for files is, empty without one
 	Unlock *Unlock  `json:"unlock,omitempty"` // the last BitLocker recovery screen since the VM started
 	Screen string   `json:"screen,omitempty"` // the client's own monitor, see below
 	Sound  string   `json:"sound,omitempty"`  // name of the client's sound output that the VM uses

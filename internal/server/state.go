@@ -54,9 +54,11 @@ type State struct {
 	// StartGUI opens the web interface on the server's own screen at each start.
 	StartGUI bool `json:"startGui,omitempty"`
 
-	GLPI       *GLPISettings `json:"glpi,omitempty"`
-	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
-	NetLimits  *NetLimits    `json:"netLimits,omitempty"`
+	GLPI       *GLPISettings  `json:"glpi,omitempty"`
+	NetDevices []*NetDevice   `json:"netDevices,omitempty"` // to scan over SNMP
+	NetLimits  *NetLimits     `json:"netLimits,omitempty"`
+	Switches   []*SwitchLogin `json:"switches,omitempty"`  // whose ports this server may change, see switches.go
+	PortVLANs  []*PortVLAN    `json:"portVlans,omitempty"` // that it has set on them
 
 	Reservations []*Reservation `json:"reservations,omitempty"` // addresses, see leases.go
 
@@ -90,11 +92,18 @@ type State struct {
 	Pools      []*Pool      `json:"pools,omitempty"`      // thin storages
 	Images     []*RootImage `json:"images,omitempty"`     // root images
 	Copies     []*DiskCopy  `json:"copies,omitempty"`     // and the clients' copies of them
+	// Services run in containers on this server, see services_state.go.
+	Services   []*Service `json:"services,omitempty"`
+	ServiceKey []byte     `json:"serviceKey,omitempty"` // encrypts their passwords
+	ServiceCA  *serviceCA `json:"serviceCa,omitempty"`  // signs their certificates
+	// LDAPSignIn makes this server ask its LDAP server who may sign in.
+	LDAPSignIn bool `json:"ldapSignIn,omitempty"`
 	// NewClients is the VM profile that every new client gets and starts.
 	NewClients string `json:"newClients,omitempty"`
 
 	ReportPrinters []*ReportPrinter `json:"reportPrinters,omitempty"` // that this server prints on, see paper.go
 	Paper          *PaperRules      `json:"paper,omitempty"`
+	Labels         *LabelSettings   `json:"labels,omitempty"` // see labels.go
 }
 
 type Settings struct {
@@ -108,6 +117,8 @@ type Settings struct {
 	Router       string   `json:"router"`      // default gateway for clients, optional
 	UpstreamDNS  []string `json:"upstreamDns"` // where BIND forwards outside names
 	Uplink       Uplink   `json:"uplink"`
+	// Bridge puts the address on a bridge that the services of this server share.
+	Bridge bool `json:"bridge,omitempty"`
 }
 
 // Uplink is an optional second adapter that reaches another network, for
@@ -425,6 +436,15 @@ func (s *Store) Erase() error {
 	return nil
 }
 
+func (s *State) clone() (*State, error) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	next := &State{}
+	return next, json.Unmarshal(b, next)
+}
+
 // Update applies fn to a copy of the state, saves it and makes it current.
 // When fn or the save fails, nothing changes.
 func (s *Store) Update(fn func(*State) error) error {
@@ -433,19 +453,16 @@ func (s *Store) Update(fn func(*State) error) error {
 	if s.closed != nil {
 		return s.closed
 	}
-	b, err := json.Marshal(s.cur.Load())
+	next, err := s.cur.Load().clone()
 	if err != nil {
-		return err
-	}
-	next := &State{}
-	if err := json.Unmarshal(b, next); err != nil {
 		return err
 	}
 	if err := fn(next); err != nil {
 		return err
 	}
 	next.followDesktops()
-	if b, err = json.Marshal(next); err != nil {
+	b, err := json.Marshal(next)
+	if err != nil {
 		return err
 	}
 	if s.failed = writeAtomic(s.path, b, 0o600); s.failed != nil {

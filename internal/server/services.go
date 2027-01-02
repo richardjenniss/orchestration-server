@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/agent"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
@@ -79,9 +80,17 @@ func (y *System) Apply(s *State) error {
 }
 
 func (y *System) applyNetwork(c Settings) error {
+	match, dev, port := fmt.Sprintf("MACAddress=%s\nType=ether", c.Interface), "", ""
+	if c.Bridge {
+		// The bridge has the same address and type, but a kind, unlike a real adapter.
+		port = fmt.Sprintf("[Match]\n%s\nKind=!*\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=%s\nLinkLocalAddressing=no\n", match, agent.HostBridge)
+		// The same MAC address as before, so that nothing changes for others. The
+		// adapters of containers may come and go without the bridge losing it.
+		dev = fmt.Sprintf("[NetDev]\nName=%s\nKind=bridge\nMACAddress=%s\n\n[Bridge]\nSTP=no\nForwardDelaySec=0\n", agent.HostBridge, c.Interface)
+		match = "Name=" + agent.HostBridge
+	}
 	lan := fmt.Sprintf(`[Match]
-MACAddress=%s
-Type=ether
+%s
 
 [Link]
 RequiredForOnline=no
@@ -92,7 +101,7 @@ LinkLocalAddressing=no
 IPv6AcceptRA=no
 ConfigureWithoutCarrier=yes
 IgnoreCarrierLoss=yes
-`, c.Interface, c.Address)
+`, match, c.Address)
 	if c.Router != "" {
 		// A direct uplink wins over the router when both exist.
 		lan += fmt.Sprintf("\n[Route]\nGateway=%s\nMetric=2048\n", c.Router)
@@ -130,7 +139,15 @@ IgnoreCarrierLoss=yes
 			return err
 		}
 	}
-	if ch1 || ch2 {
+	ch4, err := y.put("/etc/systemd/network/10-orch-bridge.netdev", dev, 0o644)
+	if err != nil {
+		return err
+	}
+	ch5, err := y.put("/etc/systemd/network/05-orch-bridge-port.network", port, 0o644)
+	if err != nil {
+		return err
+	}
+	if ch1 || ch2 || ch4 || ch5 {
 		// A restart also drops addresses that are no longer configured.
 		if _, err := y.run("systemctl", "restart", "systemd-networkd"); err != nil {
 			return err
@@ -276,7 +293,7 @@ func (y *System) applyKea(s *State) error {
 	ifname := "eth0"
 	if !y.Dev {
 		var err error
-		if ifname, err = ifaceByMAC(s.Settings.Interface); err != nil {
+		if ifname, err = s.Settings.iface(); err != nil {
 			return err
 		}
 	}
@@ -306,11 +323,19 @@ func dnsNames(s *State) map[string]string {
 			out[c.Name] = a.String()
 		}
 	}
+	if name, _, a := s.glpiRecord(); name != "" {
+		out[name] = a
+	}
+	for _, v := range s.Services {
+		if a, err := netip.ParseAddr(v.Address); err == nil && ip.Contains(a) {
+			out[v.Host] = a.String()
+		}
+	}
 	out["server"] = ip.Addr().String()
 	return out
 }
 
-func bindFiles(s *State) (options, local, fwd, rev string) {
+func bindFiles(s *State) (options, local, fwd, rev, glpi string) {
 	c := s.Settings
 	p, _ := netip.ParsePrefix(c.Address)
 	var b strings.Builder
@@ -332,6 +357,10 @@ func bindFiles(s *State) (options, local, fwd, rev string) {
 	revZone := fmt.Sprintf("%d.%d.%d.in-addr.arpa", o[2], o[1], o[0])
 	local = fmt.Sprintf("zone \"%s\" { type primary; file \"/var/lib/bind/orch.zone\"; };\nzone \"%s\" { type primary; file \"/var/lib/bind/orch.rev\"; };\n", c.Domain, revZone)
 	local += forwardZones(s.Domains)
+	_, glpiZone, glpiAddress := s.glpiRecord()
+	if glpiZone != "" {
+		local += fmt.Sprintf("zone \"%s\" { type primary; file \"/var/lib/bind/orch.glpi\"; };\n", glpiZone)
+	}
 
 	names := dnsNames(s)
 	keys := make([]string, 0, len(names))
@@ -349,11 +378,18 @@ func bindFiles(s *State) (options, local, fwd, rev string) {
 			rev += fmt.Sprintf("%d IN PTR %s.%s.\n", a[3], k, c.Domain)
 		}
 	}
-	return b.String(), local, fwd, rev
+	if glpiZone != "" { // a zone for this one name, so that the rest of its domain is still asked elsewhere
+		glpi = head + "@ IN A " + glpiAddress + "\n"
+	}
+	return b.String(), local, fwd, rev, glpi
 }
 
 func (y *System) applyBIND(s *State) error {
-	options, local, fwd, rev := bindFiles(s)
+	options, local, fwd, rev, glpi := bindFiles(s)
+	zones := map[string]string{"/var/lib/bind/orch.zone": fwd, "/var/lib/bind/orch.rev": rev}
+	if glpi != "" {
+		zones["/var/lib/bind/orch.glpi"] = glpi
+	}
 	conf, err := y.put("/etc/bind/named.conf.options", options, 0o644)
 	if err != nil {
 		return err
@@ -362,15 +398,15 @@ func (y *System) applyBIND(s *State) error {
 	if err != nil {
 		return err
 	}
-	zones := false
+	changed := false
 	serial := fmt.Sprint(uint32(time.Now().Unix()))
-	for name, body := range map[string]string{"/var/lib/bind/orch.zone": fwd, "/var/lib/bind/orch.rev": rev} {
+	for name, body := range zones {
 		ch, err := y.put(name+".src", body, 0o644)
 		if err != nil {
 			return err
 		}
 		if ch {
-			zones = true
+			changed = true
 			if _, err := y.put(name, strings.Replace(body, "SERIAL", serial, 1), 0o644); err != nil {
 				return err
 			}
@@ -381,10 +417,19 @@ func (y *System) applyBIND(s *State) error {
 			return err
 		}
 		_, err = y.run("systemctl", "restart", "named")
-	} else if zones {
+	} else if changed {
 		_, err = y.run("rndc", "reload")
 	}
 	return err
+}
+
+// iface is the network device with the address on the client network.
+func (c *Settings) iface() (string, error) {
+	name, err := ifaceByMAC(c.Interface)
+	if err == nil && c.Bridge {
+		name = agent.HostBridge
+	}
+	return name, err
 }
 
 func ifaceByMAC(mac string) (string, error) {

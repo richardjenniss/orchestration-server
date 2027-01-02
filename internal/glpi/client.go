@@ -32,10 +32,11 @@ type Login struct {
 	User        string `json:"user"`
 	Password    string `json:"password"`
 	AppToken    string `json:"appToken"`
-	CACert      string `json:"caCert"`      // PEM, trusted besides the usual authorities
-	Fingerprint string `json:"fingerprint"` // SHA-256 of the one certificate to accept
-	AllowHTTP   bool   `json:"allowHttp"`   // send the password without encryption
-	Entity      int    `json:"entity"`      // where new entries go, -1 for the account's first entity
+	CACert      string `json:"caCert"`         // PEM, trusted besides the usual authorities
+	Fingerprint string `json:"fingerprint"`    // SHA-256 of the one certificate to accept
+	AllowHTTP   bool   `json:"allowHttp"`      // send the password without encryption
+	Link        string `json:"link,omitempty"` // what people open, when it is not Address
+	Entity      int    `json:"entity"`         // where new entries go, -1 for the account's first entity
 }
 
 // Error is an answer of the API that reports a failure.
@@ -97,6 +98,7 @@ func (e *PlainError) Error() string {
 
 type Client struct {
 	base     string
+	shown    string // Login.Link
 	http     *http.Client
 	token    string
 	appToken string
@@ -405,7 +407,7 @@ func Open(ctx context.Context, l Login) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{cache: map[string]int{}, http: &http.Client{Transport: t,
+	c := &Client{shown: strings.TrimSuffix(l.Link, "/"), cache: map[string]int{}, http: &http.Client{Transport: t,
 		// Never forward credentials to another address.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if err := c.locate(ctx, &l); err != nil {
@@ -490,7 +492,22 @@ func (c *Client) Entities() []Entity { return c.entities }
 
 // URL is the address of GLPI itself, for links and messages.
 func (c *Client) URL() string {
+	if c.shown != "" {
+		return c.shown
+	}
 	return strings.TrimSuffix(strings.TrimSuffix(c.base, "/apirest.php"), "/api.php/v1")
+}
+
+// AppURL is the address that GLPI itself puts into its links and QR codes, from
+// its settings. It is empty when GLPI doesn't say.
+func (c *Client) AppURL(ctx context.Context) string {
+	var in struct {
+		Conf Row `json:"cfg_glpi"`
+	}
+	if c.call(ctx, "GET", "getGlpiConfig", nil, &in, nil) != nil {
+		return ""
+	}
+	return strings.TrimSuffix(in.Conf.Str("url_base"), "/")
 }
 
 func (c *Client) link(page string, id int) string {

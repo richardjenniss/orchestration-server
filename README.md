@@ -25,7 +25,7 @@ iSCSI storage, all controlled from one web interface.
 6. Under **Storage**, format a drive in the server, or add a drive, NAS or Windows share that already holds your ISO files.
    **Upload** copies ISO files there from your browser.
 7. Open the client, then **Hypervisor**, **Main**, **Settings**, **Hardware**. There insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
-   **Console**.
+   **Console**. It opens in a window of its own.
 
 To install Windows on a client's own drive instead:
 
@@ -149,6 +149,16 @@ the printer needs a driver, and print a test page. **Print** and **PDF** are on 
 network map. Under **Notifications**, tick **Print** beside each problem that should come out on paper, and under **Printer** set up a regular
 summary. If the printer is off, the documents wait for it. The same printer can also be shared with everyone.
 
+### Printing asset labels
+
+Plug a **Brother PT-E550W** into a USB port of the server and turn it on. It needs no setup. A tape of 24 mm is best, 12 mm is the smallest that works.
+
+**Print label** is on the **Summary** page of each client and of the server, and on the **GLPI** page for network devices and for several clients at once. The label has a QR code
+with the asset's address in GLPI, followed by its name. Scan it with a phone to open the asset, where you can add a ticket, problem or change. If the asset is not in GLPI yet, it is sent there first.
+
+The labels need a name for GLPI, such as `glpi.orch.lan`. A GLPI that this server deployed has one. For another GLPI, enter it on the **GLPI** page under **Change**, **Name for people**, and tick
+the box to add it to the server's DNS. The phone has to find that name, so its network has to use this server's DNS or know the name itself.
+
 ## What it does
 
 | Part | How |
@@ -185,15 +195,18 @@ summary. If the printer is off, the documents wait for it. The same printer can 
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
 | Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
+| Console window | A live picture on the client's **Summary** page. A click opens it in a window without the browser's tabs and menus, which can fill the whole screen. The buttons are in a drawer that stays out of the way. It shows the main VM, and the client's own screen while that is off. |
+| Files | Drop files or folders on the screen of a client, and **Get file** brings some back. With our agent in Windows they go into the folder below the pointer. A VM without the agent gets them on a small extra drive, also during an installation. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
+| Asset labels | Prints a QR code with the asset's address in GLPI and its name, for clients, the server and network devices, on a Brother PT-E550W at the server. |
 | Reports | Hardware, health, tests, virus findings, backups, the network map and a summary, printed by the server or saved as a PDF. Problems and a regular summary can be printed automatically. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | TPM and Secure Boot | A virtual TPM 2.0 and Secure Boot for VMs that start with UEFI, as Windows 11 wants them. On by default for new Windows 11 and Windows Server VMs. Each VM and each copy of a root image has a TPM of its own. Or, as an experiment, the client's own TPM. |
 | Graphics card for a VM | Experimental and off by default. A VM gets a graphics card of its client for itself, for games and 3D programs. The picture is on the monitor at that card. |
-| VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. |
+| VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. With **Set up the switch**, this server also sets the switch port of the client: switches with SNMP, MikroTik and UniFi. |
 | Several VMs | A client can have several VMs and runs one at a time, or several at once when you allow it on its Hypervisor page. Each has its own line in the boot menu, its own console and its own start box. Deploy new VM makes one from an ISO file, a root image or a VM profile. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
 | Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
@@ -207,6 +220,7 @@ summary. If the printer is off, the documents wait for it. The same printer can 
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32, LVM thin storage for VM disks) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
+| LDAP, GLPI and a wiki on the server | Deploys an LDAP server, GLPI and MediaWiki on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to all of them, and to this web interface, with one account. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
 
@@ -215,8 +229,8 @@ A paused VM's memory is not saved to disk. See
 
 ## Adding a switch to the network map
 
-Open **Network map**, press **Add switch** and enter the switch's address and how to sign in to it over SNMP. Reading is
-enough, nothing is ever changed on it. On a MikroTik, SNMP is off at first. Turn it on under **IP > SNMP**, and limit the
+Open **Network map**, press **Add switch** and choose its kind. For **SNMP**, enter the switch's address and how to sign in to it. Reading is
+enough, and nothing is changed on it. On a MikroTik, SNMP is off at first. Turn it on under **IP > SNMP**, and limit the
 community to this server's address. Then click the switch on the map and choose the **Port to the internet**.
 
 Some switches leave out what their chip moves by itself. The map compares the switch's numbers with those of the clients,
@@ -277,8 +291,11 @@ the better choice: a card can stop working until the client restarts, or freeze 
 The client's keyboard and mouse belong to the VM while it runs. **Ctrl+Alt+F12** takes them away and gives them back. The VM sees
 a second, simple monitor, which the web console shows. You can turn that off once the card works.
 
-If the client has only this card, its own screen and menu are dark while the VM runs. Afterwards they come back with Intel and AMD cards
-that work again, and with NVIDIA only after a restart of the client.
+If the client has only this card, its own screen and menu go dark when the VM starts. Expect to restart the client before they
+come back: they return by themselves only when the client has a working driver of its own for the card. Use the web interface meanwhile.
+
+With graphics built into the processor as well, connect a second monitor or cable to the mainboard, and choose the built-in graphics
+as the primary display in the BIOS setup. The client then keeps its own screen there while the VM runs.
 
 What to expect, from reports of other people. None of these cards was tested by us:
 
@@ -293,7 +310,7 @@ mainboard can't be given to a VM.
 
 ## VLANs for VMs and containers
 
-1. Set the switch port of the client: the VLAN **tagged**, and the client network **untagged** as before.
+1. Set the switch port of the client: the VLAN **tagged**, and the client network **untagged** as before. Or let this server do it, see below.
 2. Give the VLAN a name under **Server**, **Settings**, **Network**, if you like.
 3. Choose it beside the network adapter of the VM or container, or in the profile. This works at once, also while it runs.
 
@@ -303,6 +320,22 @@ to reach this server. The console always works. If nothing ever comes back from 
 
 An adapter drops frames that the VM or container tags itself, also without a VLAN. So a VM can't be a router for several VLANs
 over one adapter. Give it one adapter for each.
+
+### Let the server set the switch
+
+1. Under **Network map**, press **Add switch**:
+   - **UniFi**: the address of the controller, and an API key or a local administrator. Its switches appear by themselves. UniFi has no official
+     way for this, so an update of UniFi can break it.
+   - **MikroTik**: the address and a user of its own with the rights `read,write,api`. The window shows the two commands that make one.
+   - **SNMP**: add the switch, click it on the map and press **Allow changes**. It needs write access over SNMP and the standard VLAN table.
+   **Test** tells whether it works and changes nothing.
+2. Beside the VLAN of a VM or container, tick **Set up the switch**. The port of the client is shown there. Tick **Also on the way to the router** if the
+   ports between the switches and to the router should carry the VLAN too. For that, choose the **Port to the internet** of the switch at the router, on the map.
+3. Press **Save**. You see what changes on which port before anything happens.
+
+The server adds the VLAN with its tag and leaves the network without a tag alone. Then it watches for a minute, and takes the change back if the client
+or the switch stops answering. The box stays ticked: another VLAN, or the client on another port, is set by itself. In a profile it counts for every client.
+When nothing needs a VLAN on a port any more, the network map offers to take it off.
 
 ## A client as a thin client
 
@@ -340,6 +373,31 @@ container's page you can choose another one. At the client, **Ctrl+Alt+F12** swi
 container without a desktop these are **Ctrl+Alt+F8** and **Ctrl+Alt+F1**.
 
 Containers share the kernel of the client. So they only run Linux, and can't use the client's real graphics chip.
+
+## LDAP, GLPI and a wiki on the server
+
+The server can run an LDAP server, GLPI and a wiki by itself, each in a Linux container. It needs a storage drive that is not formatted with FAT32, about 4 GB of
+free memory for LDAP and GLPI and 2 GB for the wiki, and the internet while it deploys them: set a router under **Network** first. Start with LDAP.
+
+1. Open **Server**, **Deployments**, **Server services** and press **Deploy** beside the LDAP server. Choose its name, its address and your
+   own account, which becomes the first administrator.
+2. Do the same for GLPI. At the end, people sign in to GLPI with their accounts of the LDAP server, and the **GLPI** page of this server is filled in.
+   GLPI starts empty. If you deployed GLPI first, it is connected when the LDAP server comes.
+3. Add people under **Settings**, **Users and groups**. The group **administrators** may do everything, **readonly** may look, and **users** and
+   **technicians** only matter for GLPI and the wiki. Which group gets which rights there is in the settings of each.
+4. Deploy **MediaWiki** for notes, guides and an internal start page. **users** can read and write, **readonly** can read, and **administrators** manage it.
+   Nobody reads it without signing in, unless you tick that in its settings. The main page links to GLPI and this server, and machines in GLPI link to their
+   page in the wiki. **Make a readable copy** on its page gives you all pages in a ZIP file that opens without the wiki.
+
+From then on this web interface asks for your LDAP account too. Tick **Local login** to sign in with the password from the first start.
+It is ticked by itself when the LDAP server doesn't answer.
+
+Each service has a page to start, stop, update, back up and restore it, and a terminal. Its **Settings** have the name, address, memory and certificate,
+and the **Notes** with two local logins: one of the Linux in the container and one of the program. They show after you enter your password.
+**Change password** changes the login and the note together. For regular backups, press **New service backup** under **Protection**, **Schedules**.
+
+The name works for every machine that uses this server as its DNS. Phones and PCs elsewhere need it in their own DNS. Browsers warn about the
+certificate until you install the one under **Certificate authority** on them, or upload a certificate of your own.
 
 ## One Windows for many clients
 

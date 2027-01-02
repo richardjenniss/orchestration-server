@@ -317,6 +317,9 @@ func (s *Server) removeFile(id, p string) error {
 			return fmt.Errorf("a VM or container of %s still uses this file", c.Name)
 		}
 	}
+	if v := st.serviceFile(id, p); v != "" {
+		return fmt.Errorf("it is the disk of %s on this server", v)
+	}
 	if t := st.templateOn(id, p); t != "" {
 		return fmt.Errorf("it belongs to the container template %q. Delete that instead", t)
 	}

@@ -214,6 +214,50 @@ monitor, and the server turns them into a size at each start:
 - `auto` is the default for new VMs and profiles. Those from before keep their size.
 - A VM or container from a profile can have its own size on one client (`ClientVM.Screen`, `ClientCT.Screen`).
 
+## The console window
+
+`web/static/console.js`, `console.html`, `conwindow.js`. Every console is the same `consolePane`: in a page of the
+client, or alone in a window that `openConsole` opens without the browser's tabs and menus. The browser keeps its title
+bar, and the address under it, because no page may hide them outside of full screen. Where windows are blocked, and on the server's own
+screen, the console opens in the page.
+
+- `resolve` decides what a console shows. `main` is the main VM while it runs, and the client's own screen otherwise.
+  The pane asks for the state every two seconds and connects again when the answer changes. The other targets are one VM, or the
+  desktop or terminal of one container.
+- In the window and in full screen the buttons are in a drawer. Its handle can be dragged along all four edges, and
+  the browser remembers the place. Buttons that only make sense for a VM are greyed out on other screens.
+- The window takes the size of the picture, also when that changes, until somebody gives it another size.
+- The preview on the Summary page uses the pictures of the **Screens** page (`?console=1`), one about every three seconds while the
+  page is in view.
+
+**The client's own screen** (`internal/agent/ownscreen.go`) is a text console. The agent reads its characters, colors and font
+from the kernel (`/dev/vcsa`, `KDFONTOP`), draws the picture itself and serves it as a small VNC server, only while
+somebody looks. Keys go into the terminal with `TIOCSTI`, as if typed there. So the menu on the client works
+from the browser, but Ctrl+Alt+Del and switching terminals don't. While a remote desktop is open on
+the client, there is no picture, because what its user sees is private.
+
+## Files to and from a client
+
+`internal/files` is the protocol: one tunnel (`openTunnel`) for each request, a line of JSON and then the content in pieces with
+a SHA-256 at the end. A file gets its name only when it has arrived complete, until then it ends in `.orch-part`. A folder comes back as
+a ZIP file. The browser sends each file in a request of its own (`web/static/transfer.js`), and the server passes it on without keeping it.
+Each transfer is a task with the names and the folder, which can be stopped there too.
+
+| Where | How | Whose file |
+|---|---|---|
+| Windows with our agent | A helper in the session of whoever is signed in, with that person's rights. It finds the folder window or the desktop below the pointer. When it finds none, the page asks. | the person's |
+| Linux with our agent | A helper that gives up root for the person at the screen | the person's |
+| Container | The client's agent opens the folders with `openat2` inside the container's root, so links can't lead out | as the folder |
+| VM without our agent | An extra drive | |
+| The client's own screen | It keeps no files. The page offers the upload to a storage of the server. | |
+
+**The extra drive** is a FAT32 image in the client's memory, which appears in the VM as a USB drive named FILES. Windows setup sees it too. Only one
+side has it at a time: the agent takes it out of the VM before it writes or reads, and puts it back afterwards. A file on it can have up to
+4 GB, all of them half of the client's free memory. It goes away when the VM stops.
+
+The server doesn't trust names from either side. All paths are opened below a folder that is already open (`os.Root`), and names
+that Windows can't store are refused there.
+
 ## Typing text
 
 Pasted text goes to the agent, which turns it into key presses for the keyboard layout that Windows uses in the VM.
@@ -517,7 +561,8 @@ links together and keeps an hour of them in memory.
 
 - The numbers come from the machine itself where possible: our Linux on the client, the agent in Windows or Linux, and this
   server. Only without these does the port of the switch count. Each link says its source.
-- Devices on the map are those of the GLPI page with `onMap`. Reading uses IF-MIB, and BRIDGE-MIB or Q-BRIDGE-MIB for the
+- Devices on the map are those of the GLPI page with `onMap`, and the switches of a UniFi controller or MikroTik that was added there
+  (`SwitchLogin.Found`), which are read through their own API. Reading uses IF-MIB, and BRIDGE-MIB or Q-BRIDGE-MIB for the
   addresses behind each port. A machine is on the port with the fewest other addresses, because all switches on the way know it.
   Two switches are connected if they see each other and no third one is between them.
 - RouterOS may count what the switch chip moves only in `mtxrInterfaceStatsTable`. For each port the larger number is used.
@@ -667,6 +712,20 @@ everybody take turns.
 - The HP LaserJet P1102w uses foo2zjs. It may show up as a CD drive first (03f0:002a). The udev rules of usb-modeswitch switch it.
 - To see what a page looks like without the printer, give the data to `zjsdecode -d`. `dummy_hcd` with the configfs function `printer` is a USB printer for Linux, and `ippeveprinter` one in the network.
 
+## Asset labels
+
+`internal/label` draws a label, a QR code with the address of the asset in GLPI and its name, and speaks Brother's raster commands for the PT-E550W.
+The PT-P750W and PT-P710BT share its command reference and are accepted too, but none of the three was tested with a real device here. `labels.go` in the server
+finds the asset in GLPI and puts labels on the list of `paper.go`, where they wait like documents.
+
+- The printer needs no setup. The first one with a USB number of `label.Models` on this server is used, over the way of `agent.OpenPrinter`.
+- The printer says which tape is in it. Labels need 12 mm or more, because a square of the QR code must not be smaller than 2 dots (0.28 mm). One that doesn't say it needs the width in the settings.
+- The PT-E550W cuts only if the data is compressed.
+- A label waits while the printer is off, open or without tape. Once data was sent, it is never printed a second time by itself.
+- The address on a label has GLPI's name and never an IP address (`labelBase`). That is `Login.Link`, or the address that was entered if it has a name. Our own GLPI service fills it in.
+- For another GLPI, `LinkDNS` adds the name to BIND: a record in our own domain, or a zone for just that one name (`glpiRecord`).
+- To test the USB part, `dummy_hcd` with the configfs function `printer` and the numbers 04f9:2060 is such a printer for Linux. It has to answer `ESC i S` with 32 bytes.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual
@@ -686,6 +745,38 @@ script for each adapter, written anew at each change.
 
 The client counts the packets of each adapter in a VLAN. When it sent at least five within 30 seconds and none came back, the web interface asks to
 check the switch port. Names of VLANs exist only on the server (`State.VLANs`).
+
+### VLANs on the switch
+
+`internal/server/switches.go` (what to do), `switchesapi.go`, `internal/switches` (how each kind of switch is changed), `web/static/switchports.js`.
+
+An adapter of a VM or container with `switch: "port"` wants its VLAN, tagged, on the switch port of its client. With `"router"` it also wants it on
+both ends of every cable up to the device whose port to the internet is set on the map, and on that port, or on the router itself when that is the
+device. The server compares what is wanted with what the switches say: after each change of settings, and every ten seconds. So a client that
+moves to another port, a new client of a profile and a switch that forgot its settings are all handled by the same code.
+
+- **Finding the port**: the network map's own rule (`where`), first with the address of the client's adapter, then with that of the VM. A client that
+  is off keeps the port it had.
+- **One change** is a task: read, change, read again, watch for a minute, and undo if the client (25 seconds) or the switch stops answering.
+  Ports that carry the VLAN already are left alone, without a task. What failed waits for **Try again**, a new access, or the switch coming back.
+- **Undo** takes back only what was really done (`switches.Done`). `State.PortVLANs` keeps it, so that the web interface can offer to take a VLAN
+  off when nothing needs it any more. This never happens by itself.
+- The network without a tag of a port is never changed. A VLAN that is that network is refused.
+
+How each kind is changed:
+
+- **SNMP**: the standard table of Q-BRIDGE-MIB. There is no standard way to save the running configuration, so a switch may forget the change at its
+  restart. The server sees that and sets it again. The test writes one value that is there already. Many Cisco models don't have that table.
+- **MikroTik**: RouterOS can't change VLANs over SNMP (only the name, scripts and a restart), so the server speaks its API. Entries that we add under
+  Bridge > VLANs have the comment "Orchestration Server". An entry for several VLANs is not touched, because the port would get all of them. A bridge
+  without `vlan-filtering` passes every tag, so there is nothing to change, and the server never turns the filter on. VLANs in the old menu of the
+  switch chip are reported, not changed.
+- **UniFi**: the official API (as of 10.3) has no VLANs of ports. The server uses the same addresses as UniFi's web page. A new VLAN becomes a
+  network "VLAN only". Ports that allow all VLANs get it at once. The controller adds it to the exceptions of the other ports a moment later,
+  so the driver waits two seconds before it changes a port. A port with a port profile is not changed, because others may share the profile. UniFi
+  allows VLANs up to 4018.
+
+`TestLive` in `internal/switches` changes a real switch and changes it back. Its comment says how to run it.
 
 ## TPM and Secure Boot of a VM
 
@@ -923,6 +1014,63 @@ and passes the keyboard and mouse on, as it does for the VM.
 
 Not possible: the client's real graphics chip in a container, because the client's image has no drivers for graphics chips.
 
+## Services of the server
+
+The server itself can run services in Linux containers: an LDAP server, GLPI and MediaWiki. `internal/server/services_*.go` decide what has to be
+done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
+
+**A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
+(`services_deploy.go`), a script in `internal/svc/data`, and its text in `web/static/services.js`. What the LDAP groups may do in it is
+in `Profiles` and `Rights` of the same entry. The container, address, name,
+certificate, hardening, logins, notes, backups and updates are the same for all.
+
+**Deployment** (`services_deploy.go`). One task with a step for each part: network, Debian template, container, updates, program,
+hardening, file check, restart as a test, and a real sign-in at the end. GLPI also gets a test record through its API, which is removed
+again. A deployment that failed stays in the list with its reason, and **Try again** starts over with an empty disk.
+
+**What belongs into a container** is worked out from the settings, in parts (`wanted`): network, DNS names, sign-in, certificate, connection
+to LDAP, and the program's settings. `Service.Applied` holds a checksum of each part that was brought in. Every five seconds the
+server compares them (`lookAtServices`) and brings in what differs. So changes may happen in any order, also while a service is off: GLPI
+deployed before LDAP is connected once the LDAP server is there, and a restored container gets today's address and passwords.
+
+**Network.** With the first service, the adapter of the client network becomes a port of the bridge `br0` (`Settings.Bridge`), which takes
+over its MAC address and address. The network stops for a few seconds then. A service has a fixed address outside the range of the DHCP server and a name in
+BIND. There is no VLAN for a service: this server has no address in a VLAN, so it could not reach the service, nor the service its DNS.
+
+**Packages** come through a small proxy in the server (`svc.Proxy`), so the client network needs no router. It is open only for the
+container of a running deployment or update, and only to Debian's package servers. GLPI's own package is loaded by the server
+and compared with the checksum that GitHub gives, or uploaded.
+
+**Certificates.** The server is a certificate authority for its services (`svc/ca.go`). Certificates are renewed by themselves 60 days
+before they end. An own certificate takes the place of one for a service with a web page.
+
+**Hardening.** `data/harden.sh` applies the rules of the CIS benchmark for Debian 13, Level 1, as far as they make sense in a container.
+`svc.LeftOut` lists those left out with the reason, and the web interface shows that list. AIDE records the files at the end.
+
+**The wiki** (`services_wiki.go`, `data/wiki.sh`, `data/wiki/`) is the MediaWiki 1.43 LTS of Debian, so **Update** brings its security fixes together with those of Debian.
+`LocalSettings.php` belongs to this server and is replaced with each update. `own-settings.php` beside it is for the administrator and is never changed.
+- *Sign-in.* A small extension of ours (`SignIn.php`, `Directory.php`) checks the password with the LDAP server and gives the account the wiki's groups reader, editor and sysop. There is one form for everybody,
+  and `Localadmin` is the only account with a password in the wiki. Every five minutes `sync.php` looks again, so whoever is switched off or leaves a group loses the rights
+  and is signed out. While the LDAP server is down, everybody keeps them.
+- *Reading* needs a sign-in unless the settings say otherwise. Uploaded files go through `img_auth.php`, which asks the same.
+- *Links.* `Template:Server services` and `Template:GLPI address` are written by this server when addresses change. All other starting pages are written once. GLPI gets a link from each machine to its page in the wiki.
+- *Readable copy.* `copy.php` writes all pages as plain web pages into one ZIP file, which stays in the container until the next one.
+- *MariaDB* runs with `innodb_snapshot_isolation = OFF`, because MediaWiki fails with error 1020 otherwise.
+
+**Sign-in.** People come from the LDAP directory (`svc/directory.go`), also on the console and over SSH in the container of a service: only the group
+`administrators` gets in, with `sudo`. Each container has two local logins that work without LDAP, one of its Linux and one of its program. They are
+in its **Notes**. The LDAP container has only local logins, because it must work when LDAP does not.
+
+Once LDAP is there and an administrator has signed in to it as a test, the web interface of this server asks for a name and password
+of the directory too (`signin.go`). `administrators` may do everything. `readonly` may look: `readOnlyRoute` lists what
+they can't even read, such as backups, keys and consoles. A session ends when its person is changed in the directory. **Local login** is
+the first administrator's password, and it is ticked when the directory doesn't answer. The text menu on the server's own
+screen always uses that one.
+
+**Backups** are in `services/` on a storage: a compressed copy of the disk, a description without passwords, and the template
+that the disk needs. The service is off meanwhile, for the same reason as other containers. A backup from elsewhere is refused
+when its disk refers to another file (`plainQcow2`), because it would be read as root.
+
 ## ISO files
 
 USB drives are mounted read-only and shared over NFS. Some file systems, exFAT among them, can't be shared
@@ -1046,9 +1194,18 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - While a VM has a disk on a storage of the server, its client can write to that whole storage. NFS recognizes the
   client only by its address. Keep files that matter to others, such as ISO files, on another one.
 - A VM with an adapter on the client network is on that network too.
+- The access to change switches is stored readable in the save area. Whoever has it can change the network, so give this server a user of its own with no
+  more rights than needed. A settings backup without a password leaves it out. SNMP v1 and v2c and the API of a MikroTik without TLS
+  send it in the clear. The certificate of a UniFi controller or router is trusted when it is first seen, and another one is refused later.
 - Containers share the kernel of the client. A flaw in it can let a container out. A **privileged** container can take over the client, so leave
   that off for anything you don't trust. Templates from elsewhere are programs of others: use sources that you trust.
 - Everybody who is signed in to the web interface is root in every container. The passwords of containers are saved as bcrypt hashes.
+- Services of the server share its kernel. Their containers are unprivileged, but a flaw in the kernel can let one out, and then it has
+  the server. The passwords, keys and notes of services are encrypted in the save area, but the key is there too. This protects
+  settings backups without a password, which don't contain them, not a stolen drive of the server.
+- A backup of a service is not encrypted. It holds everything the service knows, such as GLPI's data or the directory with
+  hashed passwords.
+- Whoever is in the LDAP group `administrators` can do everything here, in GLPI and as root in the service containers.
 - Shared printers take jobs from everyone on the client network, without a password and without encryption, as network
   printers do. Borrowed USB devices are encrypted on their way, but their data passes through the server in the clear.
 - A USB device that a VM or container gets from another client can attack that client and the VM just like one that is plugged in there.
@@ -1075,6 +1232,9 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   key made by Argon2id). Deleting a client deletes the keys of its drives.
 - The product key built into a PC is stored readable with its hardware list. The web interface gets it only when
   somebody presses **Show key** or sends the client to GLPI, and a settings backup contains it only when it has a password.
+- Whoever is signed in to the web interface can read and write the files of a PC with our agent, with the rights of the person who is signed in
+  there, and all files of containers. Each transfer is in the task list.
+- A client reads the file system of the extra drive after a VM has written to it. A VM that you don't trust could attack the client that way, so don't get files from such a VM.
 - The contents of virtual TPMs are encrypted in the save area and in drive backups, but the key is in the save area too. This
   protects the backups, not a stolen drive of the server. A running VM's client has them readable in its memory.
 - A VM with a graphics card controls real hardware. The IOMMU keeps it away from the memory of the client and of other VMs, but it could change

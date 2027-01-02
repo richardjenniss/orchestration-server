@@ -45,8 +45,8 @@ const shortcuts = [['Ctrl+Alt+Del', 'ControlLeft', 'AltLeft', 'Delete'], ['Alt+T
 
 export function keyboardPanel(layout, send) {
   const held = new Set(), caps = {};
-  // A plain character has its own code as key symbol. The VM goes by the place.
-  const sym = k => XK[k] || layout.keys[k]?.[0].codePointAt(0) || 0;
+  // A plain character has its own code as key symbol. The VM goes by the place, text screens and containers by the character.
+  const sym = k => { const v = layout.keys[k]; const x = v && ((held.has('AltRight') ? v[2] : held.has('ShiftLeft') || held.has('ShiftRight') ? v[1] : 0) || v[0]).codePointAt(0); return XK[k] || (x > 0xff ? 0x1000000 + x : x) || 0; };
   const show = x => /\p{Mn}/u.test(x) ? '\u25cc' + x : x;
   const label = k => {
     const v = layout.keys[k];

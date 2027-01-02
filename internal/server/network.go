@@ -96,7 +96,7 @@ type netPoint struct {
 }
 
 type polled struct {
-	mon   *netscan.Monitor
+	mon   *netscan.Monitor // nil when a SwitchLogin reads it
 	a     netscan.Access
 	busy  bool
 	next  time.Time
@@ -107,6 +107,8 @@ type polled struct {
 	name  string
 	model string
 	noTab bool
+
+	last map[string][2]uint64 // without mon: the counters of each port
 
 	missed int // rounds in a row in which the switch counted far less than the machines did
 }
@@ -150,14 +152,16 @@ func (s *Server) pollDevices() {
 		n.devices = map[string]*polled{}
 	}
 	for id, p := range n.devices {
-		if d := st.netDevice(id); (d == nil || !d.OnMap || d.Access != p.a) && !p.busy {
-			p.mon.Close()
+		if d := st.mapDevice(id); (d == nil || !d.OnMap || d.Access != p.a || (p.mon == nil) != (st.fedBy(d) != nil)) && !p.busy {
+			if p.mon != nil {
+				p.mon.Close()
+			}
 			delete(n.devices, id)
 		}
 	}
-	for _, d := range st.NetDevices {
-		if !d.OnMap {
-			continue
+	for _, d := range st.mapDevices() {
+		if st.fedBy(d) != nil {
+			continue // see feedMap
 		}
 		p := n.devices[d.ID]
 		if p == nil {
@@ -422,7 +426,7 @@ func (s *Server) buildLinks(st *State, devs map[string]*polled, server []proto.N
 	}
 
 	out = append(out, outward(between(devs), sv.Device)...)
-	for _, d := range st.NetDevices {
+	for _, d := range st.mapDevices() {
 		if x := devs[d.ID]; x != nil && d.Uplink != "" {
 			for _, p := range x.ports {
 				if p.Name == d.Uplink {
@@ -524,7 +528,7 @@ func (s *Server) measureNetwork(now time.Time) {
 func (n *netMap) current(st *State, now time.Time) map[string]*polled {
 	out := map[string]*polled{}
 	for id, p := range n.devices {
-		if d := st.netDevice(id); d != nil && d.OnMap && p.fresh(now) {
+		if d := st.mapDevice(id); d != nil && d.OnMap && p.fresh(now) {
 			out[id] = p
 		}
 	}
@@ -535,7 +539,7 @@ func mbps(bytesPS float64) string { return fmt.Sprintf("%.1f Mbps", bytesPS*8/1e
 
 func (s *Server) linkName(st *State, l *netLink) string {
 	dev := func(id string) string {
-		if d := st.netDevice(id); d != nil {
+		if d := st.mapDevice(id); d != nil {
 			return cmp.Or(d.Name, d.Address)
 		}
 		return id
@@ -607,13 +611,13 @@ func (s *Server) networkView() netView {
 	}
 	for id, p := range n.devices {
 		for _, m := range p.own {
-			if d := st.netDevice(id); d != nil {
+			if d := st.mapDevice(id); d != nil {
 				known[m] = netMachine{Name: cmp.Or(p.name, d.Address)}
 			}
 		}
 	}
 	v := netView{Limits: st.netLimits(), Links: append([]netLink{}, n.links...), Devices: []mapDevice{}}
-	on := func(id string) bool { d := st.netDevice(id); return d != nil && d.OnMap }
+	on := func(id string) bool { d := st.mapDevice(id); return d != nil && d.OnMap }
 	v.Links = slices.DeleteFunc(v.Links, func(l netLink) bool { // what was removed since the last round
 		return l.Kind == linkClient && st.client(l.Client) == nil || l.Kind == linkSwitch && !(on(l.Device) && on(l.Peer)) || l.Kind == linkInternet && !on(l.Device)
 	})
@@ -622,10 +626,7 @@ func (s *Server) networkView() netView {
 			l.Device, l.Port = "", ""
 		}
 	}
-	for _, d := range st.NetDevices {
-		if !d.OnMap {
-			continue
-		}
+	for _, d := range st.mapDevices() {
 		x := mapDevice{ID: d.ID, Name: cmp.Or(d.Name, d.Address), Address: d.Address, Model: d.Model, Uplink: d.Uplink, State: "reading", Ports: []netPortView{}}
 		if p := n.devices[d.ID]; p != nil {
 			x.Name, x.Model = cmp.Or(p.name, x.Name), cmp.Or(p.model, x.Model)
@@ -698,7 +699,7 @@ func (s *Server) networkRoutes(mux *http.ServeMux) {
 			return
 		}
 		if s.save(w, func(st *State) error {
-			d := st.netDevice(r.PathValue("id"))
+			d := st.mapDevice(r.PathValue("id"))
 			if d == nil {
 				return errors.New("no such network device")
 			}

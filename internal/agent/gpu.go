@@ -244,6 +244,24 @@ func setDriver(ctx context.Context, root, addr, driver string) error {
 	return nil
 }
 
+// dropFirmwareScreen ends the picture that the PC's firmware left on the card. A
+// client without a driver for the card uses it for its own screen, and the VM
+// can't have the card's memory as long as it is there. It doesn't come back.
+func dropFirmwareScreen(ctx context.Context, root, addr string) error {
+	l, _ := filepath.Glob(filepath.Join(root, "devices", addr, "*-framebuffer.*"))
+	for _, d := range l {
+		if _, err := os.Stat(d + "/driver"); err != nil {
+			continue
+		}
+		err := writeSysTimed(d+"/driver/unbind", filepath.Base(d))
+		trace.Note(ctx, "Firmware's picture on "+addr+" ended", "", err)
+		if err != nil {
+			return fmt.Errorf("the client's own screen did not let go of the graphics card: %w", err)
+		}
+	}
+	return nil
+}
+
 func loadVFIO(ctx context.Context) error {
 	// Several cards don't wake up again from the deepest sleep.
 	return run(ctx, "modprobe", vfio, "disable_idle_d3=1", "disable_vga=1")
@@ -285,6 +303,9 @@ func (v *vmManager) takeCard(ctx context.Context, want *proto.GPURef) error {
 		defer func() { <-monitorFree }()
 	case <-time.After(15 * time.Second):
 		return errors.New("the client's own screen did not let go of the graphics card")
+	}
+	if err := dropFirmwareScreen(ctx, pciRoot, c.addr); err != nil {
+		return err
 	}
 	slices.Reverse(hold) // the sound needs the chip, so it goes first
 	for _, a := range hold {

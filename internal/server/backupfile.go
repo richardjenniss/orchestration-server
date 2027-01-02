@@ -14,7 +14,7 @@ import (
 
 // sealedBackup is a settings backup that is encrypted with a password. Only
 // this kind contains the BitLocker keys, the TPMs of VMs and the passwords of
-// remote desktops.
+// remote desktops and switches.
 type sealedBackup struct {
 	Format string `json:"format"`
 	Salt   []byte `json:"salt"`
@@ -83,8 +83,10 @@ func (s *Server) settingsBackup(password string) ([]byte, error) {
 	st := *s.store.Get()
 	if password == "" {
 		st.BitLocker, st.TPMKey = nil, nil
+		st.withoutServiceSecrets()
 		st.Desktops = withoutPasswords(st.Desktops)
 		st.Clients = withoutTPMs(st.Clients)
+		st.Switches = withoutSwitchSecrets(st.Switches)
 		for i, c := range st.Clients {
 			if c.Inventory != nil { // the clients send their product keys again
 				x := *c
