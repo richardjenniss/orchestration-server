@@ -76,6 +76,8 @@ type State struct {
 	Groups []*Group   `json:"groups,omitempty"`
 	VLANs  []VLANName `json:"vlans,omitempty"` // that have a name, by number
 
+	TaskLimits *TaskLimits `json:"taskLimits,omitempty"` // of the task list, see tasks.go
+
 	Profiles    []*Profile    `json:"profiles,omitempty"`    // VMs that many clients can have
 	Connections []*Connection `json:"connections,omitempty"` // block storage for VMs
 	Printers    []*Printer    `json:"printers,omitempty"`    // USB printers that everybody can use

@@ -33,7 +33,7 @@ type machine interface {
 	// because installers have their own rules about quotes.
 	runLine(ctx context.Context, line func(string), name, args string) (code int, err error)
 	build() int // of Windows, such as 26200
-	power(restart bool, delay time.Duration, why string) error
+	power(ctx context.Context, restart bool, delay time.Duration, why string) error
 	wingetPath() (exe string, path []string) // the newest winget, and folders with the libraries it needs
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
 	tempDir() string
@@ -174,6 +174,14 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 	}
 	log.Printf("connected to %s as client %d (%s)", addr, w.ClientID, w.Name)
 
+	sendTrace := func(t *proto.Trace) error {
+		b, _ := json.Marshal(t)
+		wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+		defer wc()
+		return wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgTrace, Data: b})
+	}
+	go a.jobs.trace.Run(ctx, sendTrace)
+
 	main := adapterTo(addr)
 	update := make(chan error, 1)
 	if w.SHA256 != "" && w.SHA256 != hello.SHA256 && a.exe != "" {
@@ -192,6 +200,7 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
 		for {
+			a.jobs.trace.Flush(sendTrace) // before the server learns that a job is over
 			st := a.m.status()
 			st.Job = a.jobs.status()
 			for i := range st.NICs {
@@ -236,9 +245,10 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 			go a.sendRecord(ctx, ws, res)
 			continue
 		}
-		if err := a.command(&m); err != nil {
+		if err := a.command(a.jobs.trace.With(ctx, "cmd:"+m.ID, nil), &m); err != nil {
 			res.Err = err.Error()
 		}
+		a.jobs.trace.Flush(sendTrace) // before the answer, which ends the task
 		wctx, wc := context.WithTimeout(ctx, 15*time.Second)
 		err := wsjson.Write(wctx, ws, res)
 		wc()
@@ -329,7 +339,7 @@ func remoteHost(addr string) string {
 }
 
 // command only starts things, so that the answer comes right away.
-func (a *Agent) command(m *proto.Message) error {
+func (a *Agent) command(ctx context.Context, m *proto.Message) error {
 	switch m.Name {
 	case proto.CmdWinJob:
 		var j proto.WinJob
@@ -352,7 +362,7 @@ func (a *Agent) command(m *proto.Message) error {
 		if p.Restart {
 			why = "The administrator restarts this PC from the orchestration server."
 		}
-		return a.m.power(p.Restart, time.Duration(p.Delay)*time.Second, why)
+		return a.m.power(ctx, p.Restart, time.Duration(p.Delay)*time.Second, why)
 	}
 	return fmt.Errorf("this agent does not know the command %q", m.Name)
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -261,7 +262,7 @@ func (s *Server) windowsRoutes(mux *http.ServeMux) {
 			if a.Draft {
 				what += " as a draft"
 			}
-			s.events.add(0, what, nil)
+			s.events.add(r.Context(), 0, what, nil)
 			writeJSON(w, map[string]string{"id": a.ID})
 		}
 	}
@@ -278,7 +279,7 @@ func (s *Server) windowsRoutes(mux *http.ServeMux) {
 			st.Answers = slices.DeleteFunc(st.Answers, func(a *Answer) bool { return a.ID == id })
 			return nil
 		}) {
-			s.events.add(0, "Answer file removed", nil)
+			s.events.add(r.Context(), 0, "Answer file removed", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -371,15 +372,73 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	s.events.add(id, "Windows installation requested", nil)
+	ctx, _ := s.beginDeploy(r.Context(), id)
 	if conn != nil && conn.mode == proto.ModeHypervisor {
-		go s.startInstall(id)
+		go s.startInstall(ctx, id)
 	} else if conn != nil {
-		go s.command(id, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
+		go s.command(ctx, id, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
 	} else if s.windowsOnline(id) {
-		go s.windowsPower(id, true, true) // the hypervisor then starts and installs the new Windows
+		go s.windowsPower(ctx, id, true, true) // the hypervisor then starts and installs the new Windows
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// Steps of an installation in the task list.
+const (
+	stepSetup   = "Start Windows Setup"
+	stepCopy    = "Copy Windows to the client's drive"
+	stepLinux   = "Install Linux on the client's drive"
+	stepFirst   = "First start of the new system"
+	stepRestart = "Restart client to start the new system"
+)
+
+// beginDeploy starts the task of a new installation. Everything about it is a
+// step of that task, until endDeploy.
+func (s *Server) beginDeploy(ctx context.Context, id int) (context.Context, *work) {
+	st := s.store.Get()
+	c := st.client(id)
+	if c == nil || c.Deploy == nil {
+		return ctx, nil
+	}
+	d := c.Deploy
+	ctx, t := s.events.begin(apart(ctx), id, "Install "+d.Name+" on "+d.DiskName)
+	if d.linux() {
+		t.plan(stepLinux)
+		if d.Linux.Agent {
+			t.plan(stepFirst)
+		}
+	} else {
+		t.plan(stepSetup, stepCopy, stepRestart, stepFirst)
+	}
+	if jobs, err := d.jobs(st.Software); err == nil {
+		for _, j := range jobs {
+			t.plan(j.Name)
+		}
+	}
+	t.follow("deploy:" + d.ID)
+	return ctx, t
+}
+
+// ofDeploy is the context for what happens in an installation.
+func (s *Server) ofDeploy(id int) context.Context {
+	if c := s.store.Get().client(id); c != nil && c.Deploy != nil {
+		ctx, _, _ := s.events.of(s.ctx, "deploy:"+c.Deploy.ID)
+		return ctx
+	}
+	return s.ctx
+}
+
+// endDeploy ends the task of an installation that is over.
+func (s *Server) endDeploy(id int) {
+	st := s.store.Get()
+	c := st.client(id)
+	if c == nil || c.Deploy == nil {
+		return
+	}
+	ref := "deploy:" + c.Deploy.ID
+	if over, err := st.refOver(&Task{Client: id, Ref: ref}); over {
+		s.events.done(ref, err)
+	}
 }
 
 // updateDeploy changes a client's deployment if it is still the one with this ID.
@@ -397,7 +456,7 @@ func (s *Server) updateDeploy(id int, deploy string, fn func(*Client, *Deploy) e
 	return err
 }
 
-func (s *Server) startInstall(id int) {
+func (s *Server) startInstall(ctx context.Context, id int) {
 	c := s.store.Get().client(id)
 	if c == nil || c.Deploy == nil || c.Deploy.linux() || c.Deploy.Stage != DeployWaiting {
 		return
@@ -415,9 +474,13 @@ func (s *Server) startInstall(id int) {
 	}
 	req, err := s.installRequest(id)
 	if err == nil {
-		err = s.command(id, "Start Windows Setup", proto.CmdVMStart, req, 2*time.Minute)
+		err = s.command(ctx, id, stepSetup, proto.CmdVMStart, req, 2*time.Minute)
 	} else {
-		s.events.add(id, "Start Windows Setup", err)
+		s.events.add(ctx, id, stepSetup, err)
+	}
+	if err == nil {
+		_, t := s.events.begin(ctx, id, stepCopy) // installReport ends it
+		t.note("Windows Setup runs these commands, now and at the first start:\n" + unattend.Commands(req.Install.Answer))
 	}
 	if err != nil {
 		s.updateDeploy(id, did, func(_ *Client, d *Deploy) error {
@@ -426,6 +489,7 @@ func (s *Server) startInstall(id int) {
 			}
 			return nil
 		})
+		s.endDeploy(id)
 	}
 }
 
@@ -504,21 +568,24 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 	if err == nil && in.State != proto.InstallDone {
 		err = errors.New(in.Error)
 	}
-	s.events.add(id, "Copy Windows to the client's drive", err)
+	ctx := s.ofDeploy(id)
+	s.events.add(ctx, id, stepCopy, err)
+	s.endDeploy(id) // after a failure
 	if err == nil {
 		// The boot file already points to the drive.
 		go func() {
 			// Setup made a new partition table, and the boot file names it.
-			s.command(id, "Refresh hardware", proto.CmdRefresh, nil, 40*time.Second)
+			s.command(ctx, id, "Refresh hardware", proto.CmdRefresh, nil, 40*time.Second)
 			c := s.store.Get().client(id)
 			if c != nil && c.Deploy != nil && c.Deploy.ID == in.ID && c.Deploy.Stage == DeployCanceled {
 				return
 			}
 			if c != nil && c.Deploy != nil && c.Deploy.InVM {
-				s.startVM(id)
-				return
+				s.events.add(ctx, id, stepRestart, s.startVM(ctx, id))
+			} else {
+				s.command(ctx, id, stepRestart, proto.CmdReboot, nil, 20*time.Second)
 			}
-			s.command(id, "Restart client to start Windows", proto.CmdReboot, nil, 20*time.Second)
+			s.events.begin(ctx, id, stepFirst) // deployReady ends it
 		}()
 	}
 }
@@ -537,12 +604,13 @@ func (s *Server) deployOnConnect(c *Client, mode string, firstBoot bool) {
 	case d.Stage == DeployInstalling && firstBoot:
 		err := errors.New("the client restarted before Windows was copied to its drive")
 		if s.updateDeploy(c.ID, d.ID, func(_ *Client, d *Deploy) error { d.fail(err); return nil }) == nil {
-			s.events.add(c.ID, "Copy Windows to the client's drive", err)
+			s.events.add(s.ofDeploy(c.ID), c.ID, stepCopy, err)
+			s.endDeploy(c.ID)
 		}
 	case d.Stage == DeployWaiting && mode == proto.ModeHypervisor:
-		go s.startInstall(c.ID)
+		go s.startInstall(s.ofDeploy(c.ID), c.ID)
 	case d.Stage == DeployWaiting:
-		go s.command(c.ID, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
+		go s.command(s.ofDeploy(c.ID), c.ID, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
 	}
 }
 

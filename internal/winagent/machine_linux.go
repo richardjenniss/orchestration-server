@@ -23,6 +23,7 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/linread"
 	"github.com/richardjenniss/orchestration-server/internal/netrate"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 type linuxPC struct {
@@ -149,20 +150,21 @@ func loggedIn(proc string) []string {
 
 const powerUnit = "orch-power" // the timer for a planned restart
 
-func (l *linuxPC) power(restart bool, delay time.Duration, why string) error {
+func (l *linuxPC) power(ctx context.Context, restart bool, delay time.Duration, why string) error {
 	kind, verb := "--poweroff", "poweroff"
 	if restart {
 		kind, verb = "--reboot", "reboot"
 	}
 	// One that was planned earlier gives way.
-	exec.Command("systemctl", "stop", powerUnit+".timer").Run()
+	trace.Plain(ctx, "systemctl", "stop", powerUnit+".timer").Run()
 	_, err := os.Stat("/run/dbus/system_bus_socket")
 	bus := err == nil
 	if bus {
-		exec.Command("shutdown", "-c").Run()
+		trace.Plain(ctx, "shutdown", "-c").Run()
 	}
 	if delay < time.Minute {
 		// The answer reaches the server first.
+		trace.Note(ctx, "systemctl "+verb, "", nil)
 		time.AfterFunc(delay, func() {
 			if out, err := exec.Command("systemctl", verb).CombinedOutput(); err != nil {
 				log.Printf("%s: %v: %s", verb, err, out)
@@ -170,10 +172,10 @@ func (l *linuxPC) power(restart bool, delay time.Duration, why string) error {
 		})
 		return nil
 	}
-	cmd := exec.Command("shutdown", kind, "+"+strconv.Itoa(int(delay.Minutes())), why) // also tells the people who are signed in
+	cmd := trace.Plain(ctx, "shutdown", kind, "+"+strconv.Itoa(int(delay.Minutes())), why) // also tells the people who are signed in
 	if !bus {
 		// On a small Linux without D-Bus, shutdown does not wait at all.
-		cmd = exec.Command("systemd-run", "--quiet", "--unit="+powerUnit, "--on-active="+strconv.Itoa(int(delay.Seconds())), "--timer-property=AccuracySec=1s", "systemctl", verb)
+		cmd = trace.Plain(ctx, "systemd-run", "--quiet", "--unit="+powerUnit, "--on-active="+strconv.Itoa(int(delay.Seconds())), "--timer-property=AccuracySec=1s", "systemctl", verb)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -215,11 +217,15 @@ func (l *linuxPC) script(ctx context.Context, text string, line func(string)) (i
 	if err := os.WriteFile(p, []byte(strings.ReplaceAll(text, "\r\n", "\n")+"\n"), 0o600); err != nil {
 		return 0, err
 	}
-	return l.run(ctx, []string{"HOME=/root", "LANG=C.UTF-8", "DEBIAN_FRONTEND=noninteractive", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, line, "/bin/bash", p)
+	return l.run(trace.Script(ctx, text), []string{"HOME=/root", "LANG=C.UTF-8", "DEBIAN_FRONTEND=noninteractive", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}, line, "/bin/bash", p)
 }
 
-func (l *linuxPC) run(ctx context.Context, env []string, line func(string), name string, args ...string) (int, error) {
+func (l *linuxPC) run(ctx context.Context, env []string, line func(string), name string, args ...string) (code int, err error) {
 	cmd := exec.Command(name, args...)
+	rec := trace.Begin(ctx, trace.Quote(cmd.Args))
+	defer func() { rec.Exit(code, err) }()
+	show := line
+	line = func(l string) { rec.Line(l); show(l) }
 	cmd.Env, cmd.Dir = append(os.Environ(), env...), "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a group of its own, so that all of it can be ended
 	pr, pw := io.Pipe()
@@ -241,7 +247,7 @@ func (l *linuxPC) run(ctx context.Context, env []string, line func(string), name
 	}()
 	stop := context.AfterFunc(ctx, func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	defer stop()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	pw.Close()
 	<-done
 	var ee *exec.ExitError

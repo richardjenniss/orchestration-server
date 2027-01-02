@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -318,7 +319,7 @@ func (s *Server) planClone(st *State, c *Client, vm string, d proto.VMDisk) (*di
 
 // prepareCopies makes the copies that a VM still lacks. When one takes longer,
 // because all of it has to be copied, later is true and the VM starts afterwards.
-func (s *Server) prepareCopies(id int, vm string) (later bool, err error) {
+func (s *Server) prepareCopies(ctx context.Context, id int, vm string) (later bool, err error) {
 	st := s.store.Get()
 	c := st.client(id)
 	for _, d := range c.vm(vm).Config.Disks {
@@ -334,7 +335,7 @@ func (s *Server) prepareCopies(id int, vm string) (later bool, err error) {
 				return false, err
 			}
 		}
-		later, err := s.makeCopy(st, c, vm, d)
+		later, err := s.makeCopy(ctx, st, c, vm, d)
 		if later || err != nil {
 			return later, err
 		}
@@ -342,7 +343,7 @@ func (s *Server) prepareCopies(id int, vm string) (later bool, err error) {
 	return false, nil
 }
 
-func (s *Server) makeCopy(st *State, c *Client, vm string, d proto.VMDisk) (later bool, err error) {
+func (s *Server) makeCopy(ctx context.Context, st *State, c *Client, vm string, d proto.VMDisk) (later bool, err error) {
 	x := st.image(d.Image)
 	if x == nil {
 		return false, errors.New("the root image of a drive was deleted. Change the drive under Hardware of the VM")
@@ -408,7 +409,7 @@ func (s *Server) makeCopy(st *State, c *Client, vm string, d proto.VMDisk) (late
 	if err := s.updateCopy(k.ID, func(k *DiskCopy) { k.Job = job }); err != nil {
 		return false, err
 	}
-	err = s.startCopy(c.ID, from, to, proto.CopyDisk{ID: job, Bytes: v.Bytes, Blank: kind != placeSAN},
+	err = s.startCopy(ctx, c.ID, from, to, proto.CopyDisk{ID: job, Bytes: v.Bytes, Blank: kind != placeSAN},
 		"Copy the root image "+x.Name, kind == placeSAN)
 	return err == nil, err
 }
@@ -425,7 +426,7 @@ func (s *Server) updateCopy(id string, f func(*DiskCopy)) error {
 }
 
 // startCopy lets a client copy one disk to another.
-func (s *Server) startCopy(id int, from, to *diskPlan, req proto.CopyDisk, what string, checkSize bool) error {
+func (s *Server) startCopy(ctx context.Context, id int, from, to *diskPlan, req proto.CopyDisk, what string, checkSize bool) error {
 	if s.held(id) {
 		return errHeld
 	}
@@ -442,7 +443,7 @@ func (s *Server) startCopy(id int, from, to *diskPlan, req proto.CopyDisk, what 
 			s.complete(st, p)
 		}
 		if checkSize {
-			n, err := s.diskBytes(id, to)
+			n, err := s.diskBytes(ctx, id, to)
 			if err != nil {
 				return err
 			}
@@ -455,7 +456,7 @@ func (s *Server) startCopy(id int, from, to *diskPlan, req proto.CopyDisk, what 
 			req.Read = *from.source
 		}
 		rec := &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobCopy}, File: what, Target: to.source.Label}
-		return s.startJob(id, proto.CmdDiskCopy, what, req, rec)
+		return s.startJob(ctx, id, proto.CmdDiskCopy, what, req, rec)
 	}()
 	if err != nil {
 		s.releaseUses(id, jobOwner)
@@ -464,7 +465,7 @@ func (s *Server) startCopy(id int, from, to *diskPlan, req proto.CopyDisk, what 
 }
 
 // diskBytes asks a client for the size of a disk that it can reach.
-func (s *Server) diskBytes(id int, p *diskPlan) (uint64, error) {
+func (s *Server) diskBytes(ctx context.Context, id int, p *diskPlan) (uint64, error) {
 	if p.disk.Kind == proto.DiskDrive {
 		if x := s.store.Get().client(id).disk(p.disk.Path); x != nil {
 			return x.SizeBytes, nil
@@ -474,7 +475,7 @@ func (s *Server) diskBytes(id int, p *diskPlan) (uint64, error) {
 	src := *p.source
 	src.ReadOnly = true
 	var info proto.DiskInfo
-	err := s.askClient(id, proto.CmdDiskTest, src, time.Minute, &info)
+	err := s.askClient(ctx, id, proto.CmdDiskTest, src, time.Minute, &info)
 	return info.Bytes, err
 }
 
@@ -506,7 +507,7 @@ func (s *Server) copyDone(id int, j *proto.JobStatus) {
 					v.State, v.Error = imageFailed, err.Error()
 				}
 			})
-			s.events.add(0, fmt.Sprintf("Root image %s, version %d", x.Name, v.N), err)
+			s.events.add(s.ctx, 0, fmt.Sprintf("Root image %s, version %d", x.Name, v.N), err)
 			return
 		}
 	}
@@ -516,13 +517,13 @@ func (s *Server) copyDone(id int, j *proto.JobStatus) {
 		}
 		if !ok {
 			if err := s.deleteCopy(k.ID); err != nil {
-				s.events.add(id, "Delete an unfinished copy", err)
+				s.events.add(s.ctx, id, "Delete an unfinished copy", err)
 			}
 			s.menuNote(id, "The VM was not started, because its disk could not be copied.")
 			return
 		}
 		if s.updateCopy(k.ID, func(k *DiskCopy) { k.State, k.Job, k.Start = imageReady, "", false }) == nil && k.Start {
-			s.startVMByID(id, k.VM)
+			s.startVMByID(s.ctx, id, k.VM)
 		}
 		return
 	}
@@ -638,7 +639,7 @@ if (-not (Test-Path "$dir\Sysprep_succeeded.tag")) {
 shutdown.exe /s /t 15
 `
 
-func (s *Server) requestImage(in imageRequest) (string, error) {
+func (s *Server) requestImage(ctx context.Context, in imageRequest) (string, error) {
 	st := s.store.Get()
 	c := st.client(in.Client)
 	if c == nil || c.vm(in.VM) == nil {
@@ -716,7 +717,7 @@ func (s *Server) requestImage(in imageRequest) (string, error) {
 		return "", err
 	}
 	if in.Run {
-		if err := s.queueWindows([]int{v.WinClient}, "Sysprep for a root image", proto.WinJob{Kind: proto.WinCommand, Script: sysprepScript, Minutes: 60}); err != nil {
+		if err := s.queueWindows(ctx, []int{v.WinClient}, "Sysprep for a root image", proto.WinJob{Kind: proto.WinCommand, Script: sysprepScript, Minutes: 60}); err != nil {
 			s.failVersion(id, v.N, err)
 			return "", err
 		}
@@ -731,7 +732,7 @@ func (s *Server) requestImage(in imageRequest) (string, error) {
 		s.updateVersion(id, v.N, func(v *ImageVersion) { v.WinJob = job })
 	}
 	if !runs {
-		go s.beginImage(id, v.N)
+		go s.beginImage(ctx, id, v.N)
 	}
 	return id, nil
 }
@@ -752,11 +753,11 @@ func (s *Server) failVersion(id string, n int, err error) {
 		name = x.Name
 	}
 	s.updateVersion(id, n, func(v *ImageVersion) { v.State, v.Error, v.Job = imageFailed, err.Error(), "" })
-	s.events.add(0, fmt.Sprintf("Root image %s, version %d", name, n), err)
+	s.events.add(s.ctx, 0, fmt.Sprintf("Root image %s, version %d", name, n), err)
 }
 
 // beginImage copies the disk once its VM is off.
-func (s *Server) beginImage(id string, n int) {
+func (s *Server) beginImage(ctx context.Context, id string, n int) {
 	job, mine := randomHex(8), false
 	if s.updateVersion(id, n, func(v *ImageVersion) {
 		if v.State == imageWaits {
@@ -786,7 +787,7 @@ func (s *Server) beginImage(id string, n int) {
 			return err
 		}
 		s.complete(st, from)
-		size, err := s.diskBytes(c.ID, from)
+		size, err := s.diskBytes(ctx, c.ID, from)
 		if err == nil && size == 0 {
 			err = errors.New("the drive is empty")
 		}
@@ -802,7 +803,7 @@ func (s *Server) beginImage(id string, n int) {
 		}
 		to, err := s.planVolume(s.store.Get(), c, v.Place, v.File, "", true)
 		if err == nil {
-			err = s.startCopy(c.ID, from, to, proto.CopyDisk{ID: job, Bytes: size, Blank: true, Sysprep: v.Sysprep}, "Make the root image "+x.Name, false)
+			err = s.startCopy(ctx, c.ID, from, to, proto.CopyDisk{ID: job, Bytes: size, Blank: true, Sysprep: v.Sysprep}, "Make the root image "+x.Name, false)
 		}
 		if err != nil {
 			s.releaseUses(c.ID, jobOwner)
@@ -859,7 +860,7 @@ func (s *Server) checkWaitingImages() {
 				}
 			}
 			if a := s.hub.get(c.ID); a != nil && a.vmState() == proto.VMStopped && !s.isStarting(c.ID) {
-				go s.beginImage(x.ID, v.N)
+				go s.beginImage(s.ctx, x.ID, v.N)
 			}
 		}
 	}
@@ -960,12 +961,12 @@ func (s *Server) imageRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		id, err := s.requestImage(in)
+		id, err := s.requestImage(r.Context(), in)
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		s.events.add(in.Client, "Root image requested", nil)
+		s.events.add(r.Context(), in.Client, "Root image requested", nil)
 		writeJSON(w, map[string]string{"id": id})
 	})
 	mux.HandleFunc("PUT /api/images/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -994,7 +995,7 @@ func (s *Server) imageRoutes(mux *http.ServeMux) {
 			name = x.Name
 		}
 		err := s.deleteVersion(r.PathValue("id"), n)
-		s.events.add(0, fmt.Sprintf("Delete version %d of the root image %s", n, name), err)
+		s.events.add(r.Context(), 0, fmt.Sprintf("Delete version %d of the root image %s", n, name), err)
 		if err != nil {
 			fail(w, err)
 			return
@@ -1010,7 +1011,7 @@ func (s *Server) imageRoutes(mux *http.ServeMux) {
 			return
 		}
 		n, err := s.freshCopies(func(k *DiskCopy) bool { return slices.Contains(in.IDs, k.ID) })
-		s.events.add(0, fmt.Sprintf("Deleted %d copies of root images", n), err)
+		s.events.add(r.Context(), 0, fmt.Sprintf("Deleted %d copies of root images", n), err)
 		if err != nil {
 			fail(w, err)
 			return
@@ -1028,7 +1029,7 @@ func (s *Server) imageRoutes(mux *http.ServeMux) {
 			st.NewClients = in.Profile
 			return nil
 		}) {
-			s.events.add(0, "Setting for new clients changed", nil)
+			s.events.add(r.Context(), 0, "Setting for new clients changed", nil)
 			writeJSON(w, ok)
 		}
 	})

@@ -107,7 +107,7 @@ func (s *Server) deployOne(ctx context.Context, c *Client, a *agentConn, r *bulk
 		return false, nil // it starts the VM by itself, because that is set
 	}
 	step("Starting the VM")
-	if err := s.startVMByID(c.ID, vm); err != nil {
+	if err := s.startVMByID(ctx, c.ID, vm); err != nil {
 		return false, err
 	}
 	step("VM started")

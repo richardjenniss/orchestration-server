@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Host runs containers on the server itself, for its services. It is the same
@@ -19,9 +20,7 @@ type Host struct{ m *ctManager }
 // NewHost expects the bridge br0 (HostBridge) at the adapter with this address.
 // changed is called whenever Status gives another answer.
 func NewHost(mac string, changed func()) *Host {
-	first := newVMManager(ctBase, mac, "")
-	first.notify = changed
-	return &Host{&ctManager{vm: &vmSet{first: first}, host: true, bootMAC: mac, notify: changed, list: map[string]*container{}, ops: map[string]*keyLock{}}}
+	return &Host{&ctManager{vm: &vmSet{first: newVMManager(ctBase, mac, "")}, host: true, bootMAC: mac, notify: changed, list: map[string]*container{}, ops: map[string]*keyLock{}}}
 }
 
 // HostBridge is where the containers are plugged in.
@@ -37,9 +36,9 @@ func (h *Host) Run(ctx context.Context) {
 // be asked before Run.
 func (h *Host) Recovered() []string { return h.m.left() }
 
-func (h *Host) Start(ctx context.Context, in proto.StartCT) error { return h.m.start(ctx, in) }
-func (h *Host) Stop(id string, kill bool) error                   { return h.m.stop(id, kill) }
-func (h *Host) Status() []proto.CTStatus                          { return h.m.status() }
+func (h *Host) Start(ctx context.Context, in proto.StartCT) error    { return h.m.start(ctx, in) }
+func (h *Host) Stop(ctx context.Context, id string, kill bool) error { return h.m.stop(ctx, id, kill) }
+func (h *Host) Status() []proto.CTStatus                             { return h.m.status() }
 
 // Running tells whether a container runs right now.
 func (h *Host) Running(id string) bool {
@@ -58,9 +57,10 @@ func (h *Host) Script(ctx context.Context, id, script string, line func(string))
 		return errNotRunning
 	}
 	cmd := c.attach(ctx, nil, "/bin/sh", "-s")
-	cmd.Stdin = strings.NewReader(script)
+	cmd.Stdin, cmd.Input = strings.NewReader(script), script
 	out := &lastLine{f: line}
-	cmd.Stdout, cmd.Stderr = out, out
+	both := io.MultiWriter(out, later(func(b []byte) { cmd.Trace().Write(b) }))
+	cmd.Stdout, cmd.Stderr = both, both
 	cmd.WaitDelay = 5 * time.Second // a service that it started can keep the output open
 	err := cmd.Run()
 	switch {
@@ -76,6 +76,10 @@ func (h *Host) Script(ctx context.Context, id, script string, line func(string))
 	return errors.New("the setup in the container ended with an error: " + out.last)
 }
 
+type later func([]byte)
+
+func (f later) Write(b []byte) (int, error) { f(b); return len(b), nil }
+
 // Ready waits until the system in the container has started.
 func (h *Host) Ready(ctx context.Context, id string) error {
 	c := h.m.get(id)
@@ -83,7 +87,7 @@ func (h *Host) Ready(ctx context.Context, id string) error {
 		if c == nil || c.pid() == 0 {
 			return errNotRunning
 		}
-		out, _ := c.attach(ctx, nil, "systemctl", "is-system-running").Output()
+		out, _ := c.attach(trace.Off(ctx), nil, "systemctl", "is-system-running").Output()
 		switch strings.TrimSpace(string(out)) {
 		case "running", "degraded":
 			return nil

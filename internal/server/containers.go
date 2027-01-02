@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -465,28 +466,29 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 	return &proto.StartCT{ID: x.ID, Name: x.Name, Host: ctHost(c, x.Name), Config: x.Config, Template: p.source, Source: src[x.Config.Disk.ID], Layout: c.Console.Layout, Monitor: c.LastMonitor}, nil
 }
 
-func (s *Server) startContainer(id int, ct string) error {
+func (s *Server) startContainer(ctx context.Context, id int, ct string) error {
 	if s.held(id) {
 		what := "Start container"
 		if x := s.store.Get().client(id).container(ct); x != nil {
 			what += " " + x.Name
 		}
-		s.events.add(id, what, errHeld)
+		s.events.add(ctx, id, what, errHeld)
 		return errHeld
 	}
-	return s.runContainer(id, ct)
+	return s.runContainer(ctx, id, ct)
 }
 
 var errCopiesCT = errors.New("its disk is being backed up or restored")
 
 // runContainer starts a container also while a scheduled job has the client.
-func (s *Server) runContainer(id int, ct string) error {
+func (s *Server) runContainer(ctx context.Context, id int, ct string) error {
 	c := s.store.Get().client(id)
 	x := c.container(ct)
 	what := "Start container"
 	if x != nil {
 		what += " " + x.Name
 	}
+	ctx, t := s.events.begin(ctx, id, what)
 	err := func() error {
 		if x == nil {
 			return errors.New("that container does not exist any more")
@@ -511,7 +513,8 @@ func (s *Server) runContainer(id int, ct string) error {
 		if err != nil {
 			return err
 		}
-		if err := s.askClient(id, proto.CmdCTStart, req, 4*time.Minute, nil); err != nil {
+		s.ctUsers.Store(ctRef(id, ct), originOf(ctx).user)
+		if err := s.askClient(ctx, id, proto.CmdCTStart, req, 4*time.Minute, nil); err != nil {
 			if a := s.hub.get(id); a != nil && !a.ctRuns(ct) {
 				s.releaseUses(id, ctOwner(ct))
 			}
@@ -519,11 +522,11 @@ func (s *Server) runContainer(id int, ct string) error {
 		}
 		return nil
 	}()
-	s.events.add(id, what, err)
+	t.end(err)
 	return err
 }
 
-func (s *Server) stopContainer(id int, ct string, kill bool) error {
+func (s *Server) stopContainer(ctx context.Context, id int, ct string, kill bool) error {
 	what := "Stop container"
 	if kill {
 		what = "Stop container at once"
@@ -531,14 +534,14 @@ func (s *Server) stopContainer(id int, ct string, kill bool) error {
 	if x := s.store.Get().client(id).container(ct); x != nil {
 		what += " " + x.Name
 	}
-	return s.command(id, what, proto.CmdCTStop, proto.CTAction{ID: ct, Kill: kill}, 2*time.Minute)
+	return s.command(ctx, id, what, proto.CmdCTStop, proto.CTAction{ID: ct, Kill: kill}, 2*time.Minute)
 }
 
 // startContainers is for a client that has just started. choice is what it booted.
-func (s *Server) startContainers(c *Client, choice string) {
+func (s *Server) startContainers(ctx context.Context, c *Client, choice string) {
 	for _, x := range c.Containers {
 		if x.Config.AutoStart || choiceCT+x.ID == choice {
-			s.startContainer(c.ID, x.ID) // one after the other, as they share the client's drives and network
+			s.startContainer(ctx, c.ID, x.ID) // one after the other, as they share the client's drives and network
 		}
 	}
 }
@@ -553,6 +556,41 @@ func (s *Server) ctReport(id int, st *proto.Status) {
 		if ct, ok := strings.CutPrefix(u.VM, choiceCT); ok && !st.RunsCT(ct) && !s.ctIsStarting(id, ct) && !c.copiesCT(ct) {
 			s.releaseUses(id, u.VM)
 		}
+	}
+	for _, x := range st.Containers {
+		s.ctSetupTask(c, &x)
+	}
+}
+
+// ctRef names the setup in a container for the task list.
+func ctRef(client int, ct string) string { return fmt.Sprintf("ct:%d:%s", client, ct) }
+
+// ctSetupTask keeps the task of what is installed in a container when it starts.
+func (s *Server) ctSetupTask(c *Client, x *proto.CTStatus) {
+	ref := ctRef(c.ID, x.ID)
+	_, t, ok := s.events.of(s.ctx, ref)
+	switch x.Setup {
+	case proto.CTSetupRunning:
+		if !ok {
+			what := "Set up container"
+			if y := c.container(x.ID); y != nil {
+				what += " " + y.Name
+			}
+			user, _ := s.ctUsers.Load(ref)
+			u, _ := user.(string)
+			_, t = s.events.begin(by(s.ctx, u), c.ID, what)
+			t.follow(ref)
+		}
+		t.progress(0, x.SetupStep)
+	case proto.CTSetupDone, proto.CTSetupFailed:
+		if !ok {
+			return
+		}
+		var err error
+		if x.Setup == proto.CTSetupFailed {
+			err = errors.New(cmp.Or(x.SetupError, "it failed"))
+		}
+		time.AfterFunc(2*time.Second, func() { t.end(err) }) // the last output may still be on its way
 	}
 }
 
@@ -665,8 +703,8 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 			x.Name, x.Config = n, in.Config
 			return nil
 		}) {
-			s.events.add(id, "Container "+in.Name+" saved", nil)
-			s.changeVLANs(before)
+			s.events.add(r.Context(), id, "Container "+in.Name+" saved", nil)
+			s.changeVLANs(r.Context(), before)
 			s.menuChanged(id)
 			writeJSON(w, map[string]string{"id": ct})
 		}
@@ -698,7 +736,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(id, "Container "+name+" deleted", nil)
+		s.events.add(r.Context(), id, "Container "+name+" deleted", nil)
 		s.menuChanged(id)
 		if r.URL.Query().Get("disks") != "" {
 			if err := s.deleteDisks(id, files); err != nil {
@@ -720,15 +758,15 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		err := errors.New("unknown action")
 		switch in.Action {
 		case "start":
-			err = s.startContainer(id, ct)
+			err = s.startContainer(r.Context(), id, ct)
 		case "stop":
-			err = s.stopContainer(id, ct, false)
+			err = s.stopContainer(r.Context(), id, ct, false)
 		case "kill":
-			err = s.stopContainer(id, ct, true)
+			err = s.stopContainer(r.Context(), id, ct, true)
 		case "front":
-			err = s.command(id, "Change what the client's monitor shows", proto.CmdCTFront, proto.CTAction{ID: ct}, 20*time.Second)
+			err = s.command(r.Context(), id, "Change what the client's monitor shows", proto.CmdCTFront, proto.CTAction{ID: ct}, 20*time.Second)
 		case "setup":
-			err = s.command(id, "Set up the container again", proto.CmdCTSetup, proto.CTAction{ID: ct}, 20*time.Second)
+			err = s.command(r.Context(), id, "Set up the container again", proto.CmdCTSetup, proto.CTAction{ID: ct}, 20*time.Second)
 		}
 		if err != nil {
 			fail(w, err)
@@ -742,7 +780,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		if !found || !readJSON(w, r, &in) {
 			return
 		}
-		if err := s.saveContainer(id, r.PathValue("ct"), in.Storage, in.Name); err != nil {
+		if err := s.saveContainer(r.Context(), id, r.PathValue("ct"), in.Storage, in.Name); err != nil {
 			fail(w, err)
 			return
 		}
@@ -774,8 +812,8 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 			}
 			return st.putCTProfile(&p, in.Password)
 		}) {
-			s.events.add(0, "Container profile "+p.Name+" saved", nil)
-			s.changeVLANs(before)
+			s.events.add(r.Context(), 0, "Container profile "+p.Name+" saved", nil)
+			s.changeVLANs(r.Context(), before)
 			s.menuChanged(0)
 			writeJSON(w, map[string]string{"id": p.ID})
 		}
@@ -834,7 +872,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(0, "Clients of the container profile "+name+" changed", nil)
+		s.events.add(r.Context(), 0, "Clients of the container profile "+name+" changed", nil)
 		s.menuChanged(0)
 		if in.Disks {
 			if err := s.deleteDisks(0, files); err != nil {
@@ -861,7 +899,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(0, "Container profile "+name+" deleted", nil)
+		s.events.add(r.Context(), 0, "Container profile "+name+" deleted", nil)
 		s.menuChanged(0)
 		if r.URL.Query().Get("disks") != "" {
 			if err := s.deleteDisks(0, files); err != nil {

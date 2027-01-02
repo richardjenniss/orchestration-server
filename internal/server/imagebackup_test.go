@@ -50,7 +50,7 @@ func TestImageBackup(t *testing.T) {
 	id := s.store.Get().Schedules[0].ID
 	backup := func() *Run {
 		t.Helper()
-		run, err := s.newRun(id, true)
+		run, err := s.newRun(t.Context(), id, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,17 +84,17 @@ func TestImageBackup(t *testing.T) {
 	}
 
 	// A lost image comes back, and only then.
-	if err := s.startPutBack("i00000001", 1, "s00000001", second, ""); err == nil || !strings.Contains(err.Error(), "still there") {
+	if err := s.startPutBack(t.Context(), "i00000001", 1, "s00000001", second, ""); err == nil || !strings.Contains(err.Error(), "still there") {
 		t.Error(err)
 	}
 	os.Remove(v1)
 	if r = backup(); r.State != proto.JobFailed || !strings.Contains(r.Items[0].Error, "missing") || len(vhdx()) != 1 {
 		t.Errorf("a missing image was backed up: %+v", r.Items[0])
 	}
-	if err := s.startPutBack("i00000001", 1, "s00000001", "../x.vhdx", ""); err == nil {
+	if err := s.startPutBack(t.Context(), "i00000001", 1, "s00000001", "../x.vhdx", ""); err == nil {
 		t.Error("any file was accepted")
 	}
-	if err := s.startPutBack("i00000001", 1, "s00000001", second, ""); err != nil {
+	if err := s.startPutBack(t.Context(), "i00000001", 1, "s00000001", second, ""); err != nil {
 		t.Fatal(err)
 	}
 	until(t, "not back", func() bool { _, busy := s.puttingBack.Load("image:i00000001/1"); return !busy })
@@ -107,10 +107,10 @@ func TestImageBackup(t *testing.T) {
 	s.storage.mu.Lock()
 	s.storage.live["s00000002"] = &StorageLive{Error: "not plugged in"}
 	s.storage.mu.Unlock()
-	if err := s.startPutBack("i00000001", 1, "s00000001", second, ""); err == nil {
+	if err := s.startPutBack(t.Context(), "i00000001", 1, "s00000001", second, ""); err == nil {
 		t.Error("it went to a storage that is not there")
 	}
-	if err := s.startPutBack("i00000001", 1, "s00000001", second, "s00000001"); err != nil {
+	if err := s.startPutBack(t.Context(), "i00000001", 1, "s00000001", second, "s00000001"); err != nil {
 		t.Fatal(err)
 	}
 	until(t, "not moved", func() bool { return s.store.Get().Images[0].Versions[0].Place == "s00000001" })

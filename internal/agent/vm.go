@@ -9,7 +9,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 const clockTick = 100
@@ -149,8 +149,8 @@ func (v *vmManager) recover() {
 		err = v.attach(&cfg)
 	}
 	if err != nil {
-		v.cleanup()
-		v.endInstall()
+		v.cleanup(context.Background())
+		v.endInstall(v.installTrace())
 		return
 	}
 	go v.pressKey() // does nothing when no installation runs
@@ -172,7 +172,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		q.c.Close()
 		return err
 	}
-	q.call("qom-set", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats-polling-interval", "value": 2})
+	q.call(context.Background(), "qom-set", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats-polling-interval", "value": 2})
 	v.mu.Lock()
 	v.q, v.cfg, v.rates, v.nets, v.input = q, cfg, map[string]*rate{}, map[string]*netWatch{}, input
 	if fi, err := os.Stat(v.file("vm.json")); err == nil {
@@ -218,8 +218,8 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 			v.returnUSB()
 			v.saveNVRAM()
 			v.saveTPM()
-			v.cleanup()
-			v.endInstall()
+			v.cleanup(context.Background())
+			v.endInstall(v.installTrace())
 			v.rereadTables()
 			v.mu.Lock()
 			v.cfg, v.st = nil, proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}
@@ -239,12 +239,12 @@ func (v *vmManager) pid() int {
 	return n
 }
 
-func (v *vmManager) cleanup() {
-	ctx := context.Background()
-	exec.Command("systemctl", "stop", v.unit()+".service").Run()
+func (v *vmManager) cleanup(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	trace.Plain(ctx, "systemctl", "stop", v.unit()+".service").Run()
 	v.stopTPM()
 	v.cleanNet(ctx)
-	v.closeDisks()
+	v.closeDisks(ctx)
 	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
 		os.Remove(v.file(n))
 	}
@@ -259,10 +259,10 @@ func (v *vmManager) conn() (*qmp, error) {
 	return v.q, nil
 }
 
-func (v *vmManager) simple(cmd string) error {
+func (v *vmManager) simple(ctx context.Context, cmd string) error {
 	q, err := v.conn()
 	if err == nil {
-		_, err = q.call(cmd, nil)
+		_, err = q.call(ctx, cmd, nil)
 	}
 	if err == nil {
 		v.poll()
@@ -270,27 +270,27 @@ func (v *vmManager) simple(cmd string) error {
 	return err
 }
 
-func (v *vmManager) shutdown() error {
+func (v *vmManager) shutdown(ctx context.Context) error {
 	v.mu.Lock()
 	paused := v.st.State == proto.VMPaused
 	v.mu.Unlock()
 	if paused {
 		return errors.New("the VM is paused. Resume it before you shut it down")
 	}
-	return v.simple("system_powerdown")
+	return v.simple(ctx, "system_powerdown")
 }
 
-func (v *vmManager) stop() error {
+func (v *vmManager) stop(ctx context.Context) error {
 	q, err := v.conn()
 	if err != nil {
 		return err
 	}
-	q.call("quit", nil) // the answer can get lost as QEMU ends
+	q.call(ctx, "quit", nil) // the answer can get lost as QEMU ends
 	for i := 0; i < 100 && v.pid() > 0; i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if v.pid() > 0 {
-		exec.Command("systemctl", "kill", "-s", "KILL", v.unit()+".service").Run()
+		trace.Plain(ctx, "systemctl", "kill", "-s", "KILL", v.unit()+".service").Run()
 	}
 	<-q.done
 	// Wait until everything is cleaned up, so that a start right after works.
@@ -303,7 +303,7 @@ func (v *vmManager) stop() error {
 	return errors.New("the VM ended, but the client is still cleaning up")
 }
 
-func (v *vmManager) start(in *proto.StartVM) (err error) {
+func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 	v.op.Lock()
 	defer v.op.Unlock()
 	if _, err := v.conn(); err == nil {
@@ -318,16 +318,16 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		v.mu.Unlock()
 		v.notify()
 	}()
-	ctx := context.Background()
-	v.cleanup()
+	ctx = context.WithoutCancel(ctx)
+	v.cleanup(ctx)
 	defer func() {
 		if err != nil {
-			v.cleanup()
+			v.cleanup(ctx)
 		}
 	}()
 
 	if in.Install != nil {
-		if err := v.prepareInstall(in); err != nil {
+		if err := v.prepareInstall(ctx, in); err != nil {
 			return err
 		}
 		defer func() {
@@ -408,7 +408,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 			break
 		}
 		// A first start over a slow network takes seconds until QEMU is loaded.
-		gone := i > 5 && v.pid() == 0 && exec.Command("systemctl", "is-active", "--quiet", v.unit()).Run() != nil
+		gone := i > 5 && v.pid() == 0 && trace.Plain(ctx, "systemctl", "is-active", "--quiet", v.unit()).Run() != nil
 		if gone || i > 100 {
 			if t := strings.TrimSpace(readFile(logf)); t != "" {
 				return fmt.Errorf("QEMU did not start: %s", startError(t, in.Sources))
@@ -432,12 +432,12 @@ func (v *vmManager) launch(ctx context.Context, logf string, args []string) erro
 }
 
 // checkFree refuses a drive that this client itself is using.
-func checkFree(path string) error {
+func checkFree(ctx context.Context, path string) error {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return fmt.Errorf("drive %s is not in this client any more", filepath.Base(path))
 	}
-	out, _ := exec.Command("lsblk", "-n", "-r", "-o", "MOUNTPOINT", real).Output()
+	out, _ := trace.Plain(ctx, "lsblk", "-n", "-r", "-o", "MOUNTPOINT", real).Output()
 	if strings.TrimSpace(string(out)) != "" {
 		return fmt.Errorf("drive %s is in use by the client itself", filepath.Base(path))
 	}
@@ -611,7 +611,7 @@ func (v *vmManager) poll() {
 	if q == nil || cfg == nil {
 		return
 	}
-	b, err := q.call("query-status", nil)
+	b, err := q.call(context.Background(), "query-status", nil)
 	if err != nil {
 		return
 	}
@@ -629,7 +629,7 @@ func (v *vmManager) poll() {
 	var bal struct {
 		Stats map[string]uint64 `json:"stats"`
 	}
-	if b, err := q.call("qom-get", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats"}); err == nil {
+	if b, err := q.call(context.Background(), "qom-get", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats"}); err == nil {
 		json.Unmarshal(b, &bal)
 	}
 	known := func(k string) uint64 { // QEMU says 2^64-1 for "not reported"
@@ -653,7 +653,7 @@ func (v *vmManager) poll() {
 			Wr uint64 `json:"wr_bytes"`
 		} `json:"stats"`
 	}
-	if b, err := q.call("query-blockstats", nil); err != nil {
+	if b, err := q.call(context.Background(), "query-blockstats", nil); err != nil {
 		log.Print("blockstats: ", err)
 	} else {
 		json.Unmarshal(b, &blk)

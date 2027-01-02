@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
@@ -118,7 +118,7 @@ func sizeMiB(s string) int {
 func output(ctx context.Context, name string, args ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	b, _ := exec.CommandContext(ctx, name, args...).Output()
+	b, _ := trace.Command(ctx, name, args...).Output()
 	return string(b)
 }
 
@@ -358,7 +358,7 @@ func readDrives(ctx context.Context, r *proto.Record, drives []block, keys []str
 // usable for the VM afterwards.
 func readVolume(ctx context.Context, r *proto.Record, v *proto.WinVolume, keys []string, read windowsReader) error {
 	bg := context.WithoutCancel(ctx) // cleaning up has to work after a timeout too
-	b, err := exec.CommandContext(ctx, "losetup", "--read-only", "--find", "--show", "--", v.Path).Output()
+	b, err := trace.Command(ctx, "losetup", "--read-only", "--find", "--show", "--", v.Path).Output()
 	dev := strings.TrimSpace(string(b))
 	if err != nil || dev == "" {
 		return errors.New("the drive can't be opened")
@@ -454,7 +454,7 @@ func unlockVolume(ctx context.Context, dev, name string, keys []string, write bo
 		if k == "" || strings.ContainsAny(k, "\r\n") {
 			continue
 		}
-		cmd := exec.CommandContext(ctx, "cryptsetup", args...)
+		cmd := trace.Command(ctx, "cryptsetup", args...)
 		cmd.Stdin = strings.NewReader(k)
 		if cmd.Run() == nil {
 			run(ctx, "udevadm", "settle", "--timeout=10")

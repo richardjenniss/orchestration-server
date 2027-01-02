@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -122,7 +123,7 @@ func (s *vmSet) hasUSB(port string) bool {
 }
 
 // start runs a VM, beside others only if the server allows that.
-func (s *vmSet) start(in *proto.StartVM) error {
+func (s *vmSet) start(ctx context.Context, in *proto.StartVM) error {
 	v, err := s.get(in.VMID)
 	if err != nil {
 		return err
@@ -160,7 +161,7 @@ func (s *vmSet) start(in *proto.StartVM) error {
 		}
 	}
 	s.setMonitor(in.Console.Monitor)
-	return v.start(in)
+	return v.start(ctx, in)
 }
 
 // wholeDrive is the block device of a drive, also for one of its partitions.

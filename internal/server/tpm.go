@@ -112,7 +112,7 @@ func (s *Server) saveVMStore(id int, x *proto.VMStore) {
 		return nil
 	})
 	if err != nil {
-		s.events.add(id, "Save UEFI settings and TPM of a VM", err)
+		s.events.add(s.ctx, id, "Save UEFI settings and TPM of a VM", err)
 	}
 }
 

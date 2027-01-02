@@ -140,6 +140,6 @@ func (v *vmManager) sendInput(events []any) error {
 	if q == nil {
 		return errors.New("the VM is not running")
 	}
-	_, err := q.call("input-send-event", obj{"events": events})
+	_, err := q.call(context.Background(), "input-send-event", obj{"events": events})
 	return err
 }

@@ -392,7 +392,7 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 			name, j, err = in.linuxJob(st.LinuxSoftware)
 		}
 		if err == nil {
-			err = s.queueJobs(in.Clients, name, j, in.Linux)
+			err = s.queueJobs(r.Context(), in.Clients, name, j, in.Linux)
 		}
 		if err != nil {
 			httpError(w, http.StatusBadRequest, err)
@@ -417,11 +417,10 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 		if !found {
 			return
 		}
-		if err := s.cancelWinJob(id, r.PathValue("job")); err != nil {
+		if err := s.cancelWinJob(r.Context(), id, r.PathValue("job")); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
-		s.events.add(id, "Cancel requested", nil)
 		writeJSON(w, ok)
 	})
 }

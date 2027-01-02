@@ -160,7 +160,7 @@ func (s *Server) watchUpdate() {
 		if err == nil {
 			err = os.WriteFile(confirmedAt, nil, 0o644)
 		}
-		s.events.add(0, "Updated to "+Version, err)
+		s.events.add(s.ctx, 0, "Updated to "+Version, err)
 		if err == nil {
 			os.Remove(filepath.Join(s.cfg.DataDir, saveBefore))
 		}
@@ -189,7 +189,7 @@ func (s *Server) watchUpdate() {
 	if err != nil {
 		log.Print("cleaning up after an update: ", err)
 	}
-	s.events.add(0, "Update to "+version, errors.New("it did not start properly, so the server went back to "+Version))
+	s.events.add(s.ctx, 0, "Update to "+version, errors.New("it did not start properly, so the server went back to "+Version))
 }
 
 // ---- preparing a version ----
@@ -197,14 +197,14 @@ func (s *Server) watchUpdate() {
 var errNotInstalled = errors.New("this server runs from a USB drive or disc. Install it on a local drive first, or write the new ISO to the USB drive")
 
 // startUpdate runs the last steps of an update. get puts the ISO file in place.
-func (s *Server) startUpdate(what string, get func(ctx context.Context, file string) error) error {
+func (s *Server) startUpdate(ctx context.Context, what string, get func(ctx context.Context, file string) error) error {
 	if runningSlot() == "" {
 		return errNotInstalled
 	}
 	if trying() {
 		return errors.New("the last update is being checked. Try again in a minute")
 	}
-	return s.install.start(s.ctx, what, func(ctx context.Context) error {
+	return s.install.start(s.ctx, ctx, what, what, func(ctx context.Context) error {
 		return s.withMedium(func(root string) error {
 			file := filepath.Join(root, updateISO)
 			defer os.Remove(file)
@@ -216,7 +216,7 @@ func (s *Server) startUpdate(what string, get func(ctx context.Context, file str
 			}
 			return s.prepare(ctx, root, file)
 		})
-	}, func(err error) { s.events.add(0, what, err) })
+	})
 }
 
 // makeRoom removes every version except those that are in use.
@@ -264,10 +264,10 @@ func (s *Server) prepare(ctx context.Context, root, file string) (err error) {
 	if err := os.MkdirAll(iso, 0o700); err != nil {
 		return err
 	}
-	if _, err := s.sys.run("mount", "-t", "iso9660", "-o", "loop,ro", file, iso); err != nil {
+	if _, err := s.sys.with(ctx).run("mount", "-t", "iso9660", "-o", "loop,ro", file, iso); err != nil {
 		return errors.New("this is not an ISO file of the orchestration server")
 	}
-	defer s.sys.run("umount", iso)
+	defer s.sys.with(ctx).run("umount", iso)
 	sys, err := findSystem(iso)
 	if err != nil {
 		return err
@@ -459,7 +459,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 			return
 		}
 		got := make(chan error, 1) // the request has to stay open until the file is here
-		err := s.startUpdate("Update from an uploaded ISO file", func(ctx context.Context, file string) error {
+		err := s.startUpdate(r.Context(), "Update from an uploaded ISO file", func(ctx context.Context, file string) error {
 			err := saveISO(ctx, file, r.Body, r.ContentLength, func(x float64) { s.install.step("Uploading", x/2) })
 			got <- err
 			return err
@@ -499,7 +499,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 		s.relMu.Unlock()
 		err := errors.New("look for a new version first")
 		if x != nil {
-			err = s.startUpdate("Update to "+x.Version, func(ctx context.Context, file string) error { return s.download(ctx, x, file) })
+			err = s.startUpdate(r.Context(), "Update to "+x.Version, func(ctx context.Context, file string) error { return s.download(ctx, x, file) })
 		}
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
@@ -517,7 +517,7 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
-		s.events.add(0, "Go back to "+v+" at the next start", nil)
+		s.events.add(r.Context(), 0, "Go back to "+v+" at the next start", nil)
 		writeJSON(w, ok)
 	})
 }

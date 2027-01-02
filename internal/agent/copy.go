@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/regf"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
@@ -45,7 +45,7 @@ func (a *Agent) copyDisk(ctx context.Context, j *job, in *proto.CopyDisk) error 
 	to := proto.VMDisk{ID: "to", Kind: proto.DiskFile, Format: in.To.Format}
 	disks, err := v.openDisks(ctx, []proto.VMDisk{in.From, to}, map[string]*proto.DiskSource{"from": &in.Read, "to": &in.To})
 	v.op.Unlock()
-	defer v.closeDisks()
+	defer v.closeDisks(ctx)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func (a *Agent) copyDisk(ctx context.Context, j *job, in *proto.CopyDisk) error 
 
 // attachNBD makes a disk a block device of this client, until detach is called.
 func (v *vmManager) attachNBD(ctx context.Context, d *vmDisk, write bool) (dev string, detach func() error, err error) {
-	if out, err := exec.Command("modprobe", "nbd", "max_part=16").CombinedOutput(); err != nil {
+	if out, err := trace.Plain(ctx, "modprobe", "nbd", "max_part=16").CombinedOutput(); err != nil {
 		return "", nil, fmt.Errorf("could not load the disk driver: %s", strings.TrimSpace(string(out)))
 	}
 	for i := range 16 {
@@ -126,17 +126,17 @@ func (v *vmManager) attachNBD(ctx context.Context, d *vmDisk, write bool) (dev s
 		return "", nil, err
 	}
 	defer f.Close()
-	cmd := exec.CommandContext(ctx, "qemu-nbd", append(append(args, objects...), name)...)
+	cmd := trace.Command(ctx, "qemu-nbd", append(append(args, objects...), name)...)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Run(); err != nil {
 		return "", nil, errors.New(qemuError(readFile(log)))
 	}
 	pid := "/sys/block/" + filepath.Base(dev) + "/pid"
 	detach = func() error {
-		bg := context.Background()
+		bg := context.WithoutCancel(ctx)
 		err := run(bg, "qemu-nbd", "--disconnect", dev)
 		for range 150 { // the VM can't open the disk before it is let go
-			if _, serr := os.Stat(pid); serr != nil && exec.Command("pgrep", "-f", "qemu-nbd --connect="+dev+" ").Run() != nil {
+			if _, serr := os.Stat(pid); serr != nil && trace.Plain(ctx, "pgrep", "-f", "qemu-nbd --connect="+dev+" ").Run() != nil {
 				return err
 			}
 			time.Sleep(200 * time.Millisecond)
@@ -167,7 +167,7 @@ func (v *vmManager) inWindows(ctx context.Context, d *vmDisk, write bool, f func
 		mode = "rw"
 	}
 	for _, p := range append(parts, dev) {
-		t, _ := exec.CommandContext(ctx, "blkid", "-p", "-o", "value", "-s", "TYPE", p).Output()
+		t, _ := trace.Command(ctx, "blkid", "-p", "-o", "value", "-s", "TYPE", p).Output()
 		switch strings.TrimSpace(string(t)) {
 		case "BitLocker":
 			locked = true
@@ -180,9 +180,9 @@ func (v *vmManager) inWindows(ctx context.Context, d *vmDisk, write bool, f func
 			}
 			if winread.IsSystem(dir) {
 				err := f(dir)
-				return true, errors.Join(err, unmount(dir))
+				return true, errors.Join(err, unmount(ctx, dir))
 			}
-			if err := unmount(dir); err != nil {
+			if err := unmount(ctx, dir); err != nil {
 				return false, err
 			}
 		}
@@ -193,10 +193,11 @@ func (v *vmManager) inWindows(ctx context.Context, d *vmDisk, write bool, f func
 	return false, nil
 }
 
-func unmount(dir string) error {
-	err := run(context.Background(), "umount", dir)
+func unmount(ctx context.Context, dir string) error {
+	ctx = context.WithoutCancel(ctx)
+	err := run(ctx, "umount", dir)
 	if err != nil {
-		exec.Command("umount", "-l", dir).Run()
+		trace.Plain(ctx, "umount", "-l", dir).Run()
 	}
 	return err
 }

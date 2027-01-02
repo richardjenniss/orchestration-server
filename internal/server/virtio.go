@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"net/http"
@@ -62,7 +63,7 @@ func (s *Server) handlePrepareVirtIO(w http.ResponseWriter, r *http.Request) {
 			return errProfileVM
 		}
 		if c.Windows.VirtIO {
-			s.events.add(id, "VM drives changed to VirtIO", s.useVirtIO(id))
+			s.events.add(r.Context(), id, "VM drives changed to VirtIO", s.useVirtIO(id))
 			return nil
 		}
 		if s.win.get(id) == nil || s.hub.get(id) == nil {
@@ -74,7 +75,7 @@ func (s *Server) handlePrepareVirtIO(w http.ResponseWriter, r *http.Request) {
 		if slices.ContainsFunc(c.Windows.Jobs, func(r *WinRecord) bool { return r.open() && r.Job.Builtin == virtioJob }) {
 			return errors.New("this is already running")
 		}
-		return s.queueWindows([]int{id}, "Prepare for VirtIO", proto.WinJob{Kind: proto.WinCommand, Builtin: virtioJob, VirtIO: true, Minutes: 30})
+		return s.queueWindows(r.Context(), []int{id}, "Prepare for VirtIO", proto.WinJob{Kind: proto.WinCommand, Builtin: virtioJob, VirtIO: true, Minutes: 30})
 	}()
 	if err != nil {
 		httpError(w, http.StatusBadRequest, err)
@@ -83,7 +84,7 @@ func (s *Server) handlePrepareVirtIO(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (s *Server) testDrive(id int, on bool) error {
+func (s *Server) testDrive(ctx context.Context, id int, on bool) error {
 	name := "Add a VirtIO test drive"
 	if !on {
 		name = "Remove the VirtIO test drive"
@@ -92,13 +93,13 @@ func (s *Server) testDrive(id int, on bool) error {
 	if c := s.store.Get().client(id); c != nil {
 		vm = c.windowsVM().ID
 	}
-	return s.command(id, name, proto.CmdVMTestDrive, proto.VMTestDrive{VM: vm, On: on}, 40*time.Second)
+	return s.command(ctx, id, name, proto.CmdVMTestDrive, proto.VMTestDrive{VM: vm, On: on}, 40*time.Second)
 }
 
 func (s *Server) virtioPrepared(id int, ok bool) {
-	s.testDrive(id, false)
+	s.testDrive(s.ctx, id, false)
 	if ok {
-		s.events.add(id, "VM drives changed to VirtIO. This counts from the next start of the VM", s.useVirtIO(id))
+		s.events.add(s.ctx, id, "VM drives changed to VirtIO. This counts from the next start of the VM", s.useVirtIO(id))
 	}
 }
 

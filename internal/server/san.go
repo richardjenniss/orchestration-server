@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -64,12 +65,12 @@ func (c *Client) sanConfig() *proto.SANConfig {
 	return out
 }
 
-func (s *Server) applySAN(id int) error {
+func (s *Server) applySAN(ctx context.Context, id int) error {
 	c := s.store.Get().client(id)
 	if c == nil {
 		return errors.New("no such client")
 	}
-	return s.command(id, "Export drives over iSCSI", proto.CmdSAN, c.sanConfig(), 60*time.Second)
+	return s.command(ctx, id, "Export drives over iSCSI", proto.CmdSAN, c.sanConfig(), 60*time.Second)
 }
 
 // handleSAN saves what to export. A client that runs as storage follows at once.
@@ -130,9 +131,9 @@ func (s *Server) handleSAN(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	s.events.add(id, "iSCSI settings saved", nil)
+	s.events.add(r.Context(), id, "iSCSI settings saved", nil)
 	if live {
-		if err := s.applySAN(id); err != nil {
+		if err := s.applySAN(r.Context(), id); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return
 		}

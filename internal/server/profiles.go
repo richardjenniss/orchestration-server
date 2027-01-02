@@ -487,7 +487,7 @@ func (s *Server) deleteDisks(client int, l []DiskUse) error {
 		if errors.Is(err, errNoFile) {
 			err = nil // it was never made
 		} else {
-			s.events.add(client, "Deleted "+f.File, err)
+			s.events.add(s.ctx, client, "Deleted "+f.File, err)
 		}
 		if err != nil {
 			failed = append(failed, f.File+": "+err.Error())
@@ -576,7 +576,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: vm, Name: n, Config: cfg})
 			return nil
 		}) {
-			s.events.add(id, "VM "+in.Name+" added", nil)
+			s.events.add(r.Context(), id, "VM "+in.Name+" added", nil)
 			s.menuChanged(id)
 			writeJSON(w, map[string]string{"id": vm})
 		}
@@ -614,7 +614,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			}
 			return nil
 		}) {
-			s.events.add(id, "VM name changed to "+in.Name, nil)
+			s.events.add(r.Context(), id, "VM name changed to "+in.Name, nil)
 			s.menuChanged(id)
 			writeJSON(w, ok)
 		}
@@ -640,7 +640,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(id, "VM "+name+" deleted", nil)
+		s.events.add(r.Context(), id, "VM "+name+" deleted", nil)
 		s.menuChanged(id)
 		if r.URL.Query().Get("disks") != "" {
 			err := s.deleteDisks(id, files)
@@ -673,8 +673,8 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			}
 			return st.putProfile(&p)
 		}) {
-			s.events.add(0, "VM profile "+p.Name+" saved", nil)
-			s.changeVLANs(before)
+			s.events.add(r.Context(), 0, "VM profile "+p.Name+" saved", nil)
+			s.changeVLANs(r.Context(), before)
 			s.menuChanged(0)
 			writeJSON(w, map[string]string{"id": p.ID})
 		}
@@ -730,7 +730,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(0, "Clients of the VM profile "+name+" changed", nil)
+		s.events.add(r.Context(), 0, "Clients of the VM profile "+name+" changed", nil)
 		s.menuChanged(0)
 		if in.Disks {
 			if err := errors.Join(s.deleteDisks(0, files), s.dropProfileCopies(id)); err != nil {
@@ -760,7 +760,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		}) {
 			return
 		}
-		s.events.add(0, "VM profile "+name+" deleted", nil)
+		s.events.add(r.Context(), 0, "VM profile "+name+" deleted", nil)
 		s.menuChanged(0)
 		if r.URL.Query().Get("disks") != "" {
 			if err := errors.Join(s.deleteDisks(0, files), s.dropProfileCopies(id)); err != nil {
@@ -788,7 +788,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			c.Menu = in
 			return nil
 		}) {
-			s.events.add(id, "Menu on the client's monitor changed", nil)
+			s.events.add(r.Context(), id, "Menu on the client's monitor changed", nil)
 			go s.sendMenu(id, false, "")
 			writeJSON(w, ok)
 		}
@@ -879,6 +879,7 @@ func (s *Server) menuChanged(id int) {
 
 // menuPicked does what somebody chose at the client.
 func (s *Server) menuPicked(id int, entry string) {
+	ctx := by(s.ctx, "Person at the client")
 	st := s.store.Get()
 	c := st.client(id)
 	if c == nil || !slices.ContainsFunc(st.menuFor(c).Entries, func(e proto.MenuEntry) bool { return e.ID == entry }) {
@@ -888,26 +889,26 @@ func (s *Server) menuPicked(id int, entry string) {
 	var err error
 	switch r, x := c.vmOf(entry), c.ctOf(entry); {
 	case r != nil:
-		err = s.startVMByID(id, r.ID)
+		err = s.startVMByID(ctx, id, r.ID)
 		if a := s.hub.get(id); a != nil && a.counted.CompareAndSwap(true, false) {
-			s.startOthers(id, r.ID)
+			s.startOthers(ctx, id, r.ID)
 		}
 	case showsDesktop(entry):
-		err = s.startDesktop(id, entry)
+		err = s.startDesktop(ctx, id, entry)
 	case x != nil && s.runsCT(id, x.ID):
-		s.command(id, "Show container "+x.Name+" on the client's monitor", proto.CmdCTFront, proto.CTAction{ID: x.ID}, 20*time.Second)
+		s.command(ctx, id, "Show container "+x.Name+" on the client's monitor", proto.CmdCTFront, proto.CTAction{ID: x.ID}, 20*time.Second)
 		s.sendMenu(id, false, x.Name+" is running.")
 	case x != nil:
-		if err = s.startContainer(id, x.ID); err == nil {
+		if err = s.startContainer(ctx, id, x.ID); err == nil {
 			s.sendMenu(id, false, x.Name+" is running.")
 		}
 	case entry == menuRestart:
-		err = s.command(id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
+		err = s.command(ctx, id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
 	case entry == menuPowerOff:
-		err = s.command(id, "Turn off client, chosen at its monitor", proto.CmdPowerOff, nil, 20*time.Second)
+		err = s.command(ctx, id, "Turn off client, chosen at its monitor", proto.CmdPowerOff, nil, 20*time.Second)
 	default:
-		if err = s.bootOnce(id, entry); err == nil {
-			err = s.command(id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
+		if err = s.bootOnce(ctx, id, entry); err == nil {
+			err = s.command(ctx, id, "Restart client, chosen at its monitor", proto.CmdReboot, nil, 20*time.Second)
 		}
 	}
 	if err != nil {

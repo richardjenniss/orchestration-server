@@ -2,6 +2,7 @@ package agent
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -202,7 +203,7 @@ func (v *vmManager) capture(q *qmp) *picture {
 	f := v.file("screen.ppm")
 	os.WriteFile(f, nil, 0o600)
 	defer os.Remove(f)
-	if _, err := q.call("screendump", obj{"filename": f}); err != nil {
+	if _, err := q.call(context.Background(), "screendump", obj{"filename": f}); err != nil {
 		return nil
 	}
 	b, err := os.ReadFile(f)

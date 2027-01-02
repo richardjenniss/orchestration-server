@@ -25,6 +25,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Version is set at build time.
@@ -139,7 +140,7 @@ func (a *Agent) pick(id string) bool {
 func (a *Agent) Run(ctx context.Context) error {
 	switchOnNICs(ctx)
 	allowWake(ctx)
-	exec.Command("modprobe", "edd").Run() // knows how the BIOS numbered the drives
+	trace.Plain(ctx, "modprobe", "edd").Run() // knows how the BIOS numbered the drives
 	a.vms.recover()
 	TakeBackUSB()
 	go a.vms.loop(ctx)
@@ -267,6 +268,14 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 	}()
 
+	sendTrace := func(t *proto.Trace) error {
+		b, _ := json.Marshal(t)
+		wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+		defer wc()
+		return wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgTrace, Data: b})
+	}
+	go reports.Run(ctx, sendTrace)
+
 	sendInventory := func(ctx context.Context) error {
 		next := CollectInventory(a.boot.MAC)
 		b, _ := json.Marshal(next)
@@ -348,6 +357,10 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			continue
 		}
 		go func() {
+			ctx := ctx
+			if !quietCmds[m.Name] {
+				ctx = reports.With(ctx, "cmd:"+m.ID, nil)
+			}
 			res := proto.Message{Type: proto.MsgResult, ID: m.ID}
 			var err error
 			if m.Name == proto.CmdRecord {
@@ -371,7 +384,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			} else if m.Name == proto.CmdScreen {
 				res.Data, err = a.screenPicture(m.Data)
 			} else if m.Name == proto.CmdUSBShare {
-				res.Data, err = a.shareUSB(m.Data)
+				res.Data, err = a.shareUSB(ctx, m.Data)
 			} else {
 				err = a.handle(ctx, m)
 			}
@@ -381,6 +394,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			if err != nil {
 				res.Err = err.Error()
 			}
+			reports.Flush(sendTrace) // before the answer, which ends the task
 			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
@@ -390,6 +404,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}()
 	}
 }
+
+// quietCmds are asked all the time, or carry what somebody types.
+var quietCmds = map[string]bool{proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdMenu: true, proto.CmdConsole: true}
 
 func (a *Agent) status() proto.Status {
 	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
@@ -451,7 +468,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 				return err
 			}
 		}
-		return a.vms.start(&in)
+		return a.vms.start(ctx, &in)
 	case proto.CmdCTStart:
 		var in proto.StartCT
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -484,7 +501,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		case proto.CmdCTSetup:
 			return a.ct.again(in.ID)
 		}
-		return a.ct.stop(in.ID, in.Kill)
+		return a.ct.stop(ctx, in.ID, in.Kill)
 	case proto.CmdInstallContinue:
 		var in proto.InstallContinue
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -495,7 +512,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 				return err
 			}
 		}
-		return a.vm.continueInstall(&in)
+		return a.vm.continueInstall(ctx, &in)
 	case proto.CmdMenu:
 		var in proto.Menu
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -529,15 +546,15 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		switch m.Name {
 		case proto.CmdVMShutdown:
-			return v.shutdown()
+			return v.shutdown(ctx)
 		case proto.CmdVMStop:
-			return v.stop()
+			return v.stop(ctx)
 		case proto.CmdVMReset:
-			return v.simple("system_reset")
+			return v.simple(ctx, "system_reset")
 		case proto.CmdVMPause:
-			return v.simple("stop")
+			return v.simple(ctx, "stop")
 		case proto.CmdVMResume:
-			return v.simple("cont")
+			return v.simple(ctx, "cont")
 		case proto.CmdUnlock:
 			return v.unlockNow()
 		}
@@ -551,7 +568,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err != nil {
 			return err
 		}
-		return v.testDrive(in.On)
+		return v.testDrive(ctx, in.On)
 	case proto.CmdVMNet, proto.CmdCTNet:
 		var in proto.NetChange
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -630,7 +647,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := a.jobs.busy(); err != nil {
 			return err
 		}
-		return a.san.apply(&in)
+		return a.san.apply(ctx, &in)
 	case proto.CmdRestore:
 		var in proto.StartRestore
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -689,13 +706,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := usbFree(usbDir(in.ID), nil, a.vms.drives()); err != nil && in.Attach {
 			return err
 		}
-		return v.usb(in.ID, in.Attach)
+		return v.usb(ctx, in.ID, in.Attach)
 	case proto.CmdCTUSB:
 		var in proto.CTUSB
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.ownUSB(&in)
+		return a.ownUSB(ctx, &in)
 	case proto.CmdUSBUse:
 		var in proto.USBUse
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -707,7 +724,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.print(&in)
+		return a.print(ctx, &in)
 	case proto.CmdConsole:
 		var in proto.Console
 		if err := json.Unmarshal(m.Data, &in); err != nil {
@@ -740,6 +757,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		return setDNS(ctx, in)
 	case proto.CmdReboot, proto.CmdPowerOff:
 		verb := strings.TrimPrefix(m.Name, "host.")
+		trace.Note(ctx, "systemctl "+verb, "", nil) // afterwards it is too late
 		go func() {
 			time.Sleep(500 * time.Millisecond) // let the answer out first
 			a.ct.stopAll()
@@ -779,7 +797,7 @@ func readFile(p string) string {
 func run(ctx context.Context, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := trace.Command(ctx, name, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s: %v: %s", name, err, strings.TrimSpace(string(out)))
 	}

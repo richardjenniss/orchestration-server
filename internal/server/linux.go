@@ -19,6 +19,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/debinst"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Installing Linux on a client's own drive:
@@ -258,9 +259,9 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.win.forget(id) // an agent of the old system has to introduce itself again
-	s.events.add(id, "Linux installation requested", nil)
+	ctx, _ := s.beginDeploy(r.Context(), id)
 	if s.hub.get(id) != nil {
-		go s.command(id, "Restart client to start the Linux installer", proto.CmdReboot, nil, 20*time.Second)
+		go s.command(ctx, id, "Restart client to start the Linux installer", proto.CmdReboot, nil, 20*time.Second)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -284,7 +285,8 @@ func (s *Server) failLinux(id int, deploy string, err error, log string) {
 		d.Linux.Log = log
 		return nil
 	}) == nil {
-		s.events.add(id, "Install Linux", err)
+		s.events.add(s.ofDeploy(id), id, stepLinux, err)
+		s.endDeploy(id)
 	}
 }
 
@@ -327,9 +329,11 @@ func (s *Server) handleLinuxBoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.linuxRuns.set(c.ID, linuxRun{deploy: d.ID, at: time.Now(), LinuxReport: proto.LinuxReport{Step: "Loading the installer"}})
-	s.events.add(c.ID, "Start the Linux installer", nil)
+	script := linuxInstallerScript(c.ID, s.store.Get().Settings.IP(), token)
+	ctx, _ := s.events.begin(s.ofDeploy(c.ID), c.ID, stepLinux) // linuxDone or failLinux end it
+	trace.Note(trace.Where(ctx, "iPXE"), strings.TrimSpace(script), "", nil)
 	w.Header().Set("Content-Type", "text/plain")
-	io.WriteString(w, linuxInstallerScript(c.ID, s.store.Get().Settings.IP(), token))
+	io.WriteString(w, script)
 }
 
 // linuxInstallerScript loads everything into memory. Without rootfstype the
@@ -395,7 +399,7 @@ func (s *Server) handleLinuxFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		s.events.add(c.ID, "Send the Linux installer to the client", err)
+		s.events.add(s.ofDeploy(c.ID), c.ID, "Send the Linux installer to the client", err)
 	}
 }
 
@@ -457,6 +461,8 @@ func (s *Server) handleLinuxReport(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent) // it asks again when it did not get the answer
 		return
 	}
+	s.events.heard("Client, installer", &proto.Trace{Key: "deploy:" + d.ID, Commands: in.Commands})
+	in.Commands = nil
 	in.Step, in.Percent = clip(in.Step, 100), max(0, min(in.Percent, 100))
 	switch in.State {
 	case proto.InstallFailed:
@@ -467,7 +473,7 @@ func (s *Server) handleLinuxReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if in.BootOrder != "" {
-			s.events.add(c.ID, "Keep the network first in the UEFI boot order", errors.New(clip(in.BootOrder, 200)+". Set it in the client's BIOS"))
+			s.events.add(s.ofDeploy(c.ID), c.ID, "Keep the network first in the UEFI boot order", errors.New(clip(in.BootOrder, 200)+". Set it in the client's BIOS"))
 		}
 	default:
 		in.Log = ""
@@ -499,7 +505,11 @@ func (s *Server) linuxDone(id int, d *Deploy, disk *proto.Disk) error {
 		return nil
 	})
 	if err == nil {
-		s.events.add(id, "Install Linux on the client's drive", nil)
+		ctx := s.ofDeploy(id)
+		s.events.add(ctx, id, stepLinux, nil)
+		if d.Linux.Agent {
+			s.events.begin(ctx, id, stepFirst) // deployReady ends it
+		}
 	}
 	return err
 }
@@ -522,7 +532,7 @@ func (s *Server) linuxOnConnect(c *Client, firstBoot bool) {
 		s.failLinux(c.ID, d.ID, errors.New("the client started the hypervisor instead of the installer. Its BIOS must start from the network or the iPXE drive first"), "")
 	case d.Stage == DeployWaiting:
 		s.updateDeploy(c.ID, d.ID, func(_ *Client, d *Deploy) error { d.Linux.Tries++; return nil })
-		go s.command(c.ID, "Restart client to start the Linux installer", proto.CmdReboot, nil, 20*time.Second)
+		go s.command(s.ofDeploy(c.ID), c.ID, "Restart client to start the Linux installer", proto.CmdReboot, nil, 20*time.Second)
 	}
 }
 

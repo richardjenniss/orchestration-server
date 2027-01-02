@@ -223,7 +223,7 @@ func (s *Server) poolRoutes(mux *http.ServeMux) {
 				err = s.lvm("pvremove", "-y", strings.TrimSpace(dev))
 			}
 		}
-		s.events.add(0, "Thin storage "+p.Name+" removed", err)
+		s.events.add(r.Context(), 0, "Thin storage "+p.Name+" removed", err)
 		if err != nil {
 			httpError(w, http.StatusConflict, fmt.Errorf("it is not in the list any more, but its drive could not be emptied: %w", err))
 			return
