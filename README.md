@@ -25,7 +25,7 @@ iSCSI storage, all controlled from one web interface.
 6. Under **Storage**, format a drive in the server, or add a drive, NAS or Windows share that already holds your ISO files.
    **Upload** copies ISO files there from your browser.
 7. Open the client, then **Hypervisor**, **Main**, **Settings**, **Hardware**. There insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
-   **Console**.
+   **Console**. It opens in a window of its own.
 
 To install Windows on a client's own drive instead:
 
@@ -195,6 +195,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
 | Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
+| Console window | A live picture on the client's **Summary** page. A click opens it in a window without the browser's tabs and menus, which can fill the whole screen. The buttons are in a drawer that stays out of the way. It shows the main VM, and the client's own screen while that is off. |
+| Files | Drop files or folders on the screen of a client, and **Get file** brings some back. With our agent in Windows they go into the folder below the pointer. A VM without the agent gets them on a small extra drive, also during an installation. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |

@@ -17,6 +17,19 @@ func (a *Agent) screenPicture(data json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(data, &in); err != nil {
 		return nil, err
 	}
+	if in.Own {
+		front, v := a.onMonitor()
+		if front == "text" || front == "rdp" {
+			p, err := a.textPicture(front, in.Width)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(p)
+		}
+		if v != nil {
+			in.VM = &v.vmID
+		}
+	}
 	v := a.vms.first
 	if in.VM != nil {
 		var err error

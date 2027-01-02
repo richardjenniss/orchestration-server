@@ -214,6 +214,50 @@ monitor, and the server turns them into a size at each start:
 - `auto` is the default for new VMs and profiles. Those from before keep their size.
 - A VM or container from a profile can have its own size on one client (`ClientVM.Screen`, `ClientCT.Screen`).
 
+## The console window
+
+`web/static/console.js`, `console.html`, `conwindow.js`. Every console is the same `consolePane`: in a page of the
+client, or alone in a window that `openConsole` opens without the browser's tabs and menus. The browser keeps its title
+bar, and the address under it, because no page may hide them outside of full screen. Where windows are blocked, and on the server's own
+screen, the console opens in the page.
+
+- `resolve` decides what a console shows. `main` is the main VM while it runs, and the client's own screen otherwise.
+  The pane asks for the state every two seconds and connects again when the answer changes. The other targets are one VM, or the
+  desktop or terminal of one container.
+- In the window and in full screen the buttons are in a drawer. Its handle can be dragged along all four edges, and
+  the browser remembers the place. Buttons that only make sense for a VM are greyed out on other screens.
+- The window takes the size of the picture, also when that changes, until somebody gives it another size.
+- The preview on the Summary page uses the pictures of the **Screens** page (`?console=1`), one about every three seconds while the
+  page is in view.
+
+**The client's own screen** (`internal/agent/ownscreen.go`) is a text console. The agent reads its characters, colors and font
+from the kernel (`/dev/vcsa`, `KDFONTOP`), draws the picture itself and serves it as a small VNC server, only while
+somebody looks. Keys go into the terminal with `TIOCSTI`, as if typed there. So the menu on the client works
+from the browser, but Ctrl+Alt+Del and switching terminals don't. While a remote desktop is open on
+the client, there is no picture, because what its user sees is private.
+
+## Files to and from a client
+
+`internal/files` is the protocol: one tunnel (`openTunnel`) for each request, a line of JSON and then the content in pieces with
+a SHA-256 at the end. A file gets its name only when it has arrived complete, until then it ends in `.orch-part`. A folder comes back as
+a ZIP file. The browser sends each file in a request of its own (`web/static/transfer.js`), and the server passes it on without keeping it.
+Each transfer is a task with the names and the folder, which can be stopped there too.
+
+| Where | How | Whose file |
+|---|---|---|
+| Windows with our agent | A helper in the session of whoever is signed in, with that person's rights. It finds the folder window or the desktop below the pointer. When it finds none, the page asks. | the person's |
+| Linux with our agent | A helper that gives up root for the person at the screen | the person's |
+| Container | The client's agent opens the folders with `openat2` inside the container's root, so links can't lead out | as the folder |
+| VM without our agent | An extra drive | |
+| The client's own screen | It keeps no files. The page offers the upload to a storage of the server. | |
+
+**The extra drive** is a FAT32 image in the client's memory, which appears in the VM as a USB drive named FILES. Windows setup sees it too. Only one
+side has it at a time: the agent takes it out of the VM before it writes or reads, and puts it back afterwards. A file on it can have up to
+4 GB, all of them half of the client's free memory. It goes away when the VM stops.
+
+The server doesn't trust names from either side. All paths are opened below a folder that is already open (`os.Root`), and names
+that Windows can't store are refused there.
+
 ## Typing text
 
 Pasted text goes to the agent, which turns it into key presses for the keyboard layout that Windows uses in the VM.
@@ -1116,6 +1160,9 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   key made by Argon2id). Deleting a client deletes the keys of its drives.
 - The product key built into a PC is stored readable with its hardware list. The web interface gets it only when
   somebody presses **Show key** or sends the client to GLPI, and a settings backup contains it only when it has a password.
+- Whoever is signed in to the web interface can read and write the files of a PC with our agent, with the rights of the person who is signed in
+  there, and all files of containers. Each transfer is in the task list.
+- A client reads the file system of the extra drive after a VM has written to it. A VM that you don't trust could attack the client that way, so don't get files from such a VM.
 - The contents of virtual TPMs are encrypted in the save area and in drive backups, but the key is in the save area too. This
   protects the backups, not a stolen drive of the server. A running VM's client has them readable in its memory.
 - A VLAN keeps a VM or container away from other networks only as well as the client does. Whoever controls the client reaches every VLAN that its
