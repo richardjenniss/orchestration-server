@@ -487,6 +487,11 @@ func (s *Server) agentPart(ctx context.Context, st *State, v *Service, want bool
 	if err := h.Script(ctx, v.ID, svc.WazuhAgent(true, vars), func(string) {}); err != nil {
 		return err
 	}
+	if want && v.Kind == svcSyslog {
+		if err := s.inService(ctx, v, nil, "syslog-feed"); err != nil {
+			return err
+		}
+	}
 	if v.State != svcReady {
 		return nil // the deployment records the files in the end
 	}

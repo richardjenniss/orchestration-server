@@ -61,6 +61,7 @@ type Server struct {
 	storage     *storageManager
 	events      *eventLog
 	timeline    *timeline     // see timeline.go
+	logs        logWatch      // see syslog.go
 	maint       maintainState // see maintainwork.go
 	readings    readings      // see readings.go
 	power       upsState      // see ups.go

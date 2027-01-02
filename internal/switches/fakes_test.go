@@ -57,6 +57,13 @@ func fakeROS(t *testing.T, tables map[string][]rosRow) Login {
 				out = append(out, re)
 			}
 		case "add":
+			for _, r := range tables["refuse"] { // parameters that an older version doesn't know
+				for k, why := range r {
+					if _, ok := set[k]; ok {
+						return [][]string{{"!trap", "=message=" + why}, {"!done"}}
+					}
+				}
+			}
 			next++
 			set[".id"] = fmt.Sprintf("*%X", next)
 			tables[menu] = append(tables[menu], set)
@@ -320,6 +327,37 @@ func TestReportFlows(t *testing.T) {
 	}
 	tables[target] = nil
 	if err := r.ReportFlows(t.Context(), "10.77.0.22", "9995", false); err != nil || tables["/ip/traffic-flow"][0]["enabled"] != "no" {
+		t.Error(err, tables)
+	}
+}
+
+func TestReportLogs(t *testing.T) {
+	const actions, rules = "/system/logging/action", "/system/logging"
+	tables := map[string][]rosRow{
+		actions: {{".id": "*0", "name": "memory", "target": "memory"}, {".id": "*1", "name": "other", "target": "remote", "remote": "10.0.0.9"}},
+		rules:   {{".id": "*1", "action": "memory", "topics": "info"}, {".id": "*2", "action": "other", "topics": "error"}},
+	}
+	s, err := Open(t.Context(), fakeROS(t, tables))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := s.(LogReporter)
+	for range 2 {
+		if err := r.ReportLogs(t.Context(), "10.77.0.30", "514", true); err != nil {
+			t.Fatal(err)
+		}
+		a := tables[actions]
+		if len(a) != 3 || a[2]["remote"] != "10.77.0.30" || a[2]["remote-log-format"] != "cef" || a[2]["remote-protocol"] != "tcp" || len(tables[rules]) != 6 || tables[rules][5]["action"] != a[2]["name"] {
+			t.Errorf("%v", tables)
+		}
+	}
+	if err := r.ReportLogs(t.Context(), "10.77.0.30", "514", false); err != nil || len(tables[actions]) != 2 || len(tables[rules]) != 2 {
+		t.Error(err, tables)
+	}
+	// A router that doesn't know the format.
+	tables["refuse"] = []rosRow{{"remote-log-format": "unknown parameter remote-log-format"}}
+	if err := r.ReportLogs(t.Context(), "10.77.0.30", "514", true); err != nil || len(tables[actions]) != 3 || tables[actions][2]["bsd-syslog"] != "yes" {
 		t.Error(err, tables)
 	}
 }

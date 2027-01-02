@@ -201,6 +201,14 @@ func (s *State) flowView(v *Service) *flowView {
 			x.Senders = append(x.Senders, flowSender{c.ID, c.Name})
 		}
 	}
+	x.Known = s.knownRouters(v.Flow.Routers)
+	return x
+}
+
+// knownRouters are the MikroTik routers that this server can sign in to. on are those
+// that it told to report.
+func (s *State) knownRouters(on []string) []flowRouter {
+	out := []flowRouter{}
 	for _, l := range s.Switches {
 		if l.Kind == switches.KindMikroTik {
 			name := l.Address
@@ -209,10 +217,10 @@ func (s *State) flowView(v *Service) *flowView {
 					name = d.Name
 				}
 			}
-			x.Known = append(x.Known, flowRouter{l.ID, name, slices.Contains(v.Flow.Routers, l.ID)})
+			out = append(out, flowRouter{l.ID, name, slices.Contains(on, l.ID)})
 		}
 	}
-	return x
+	return out
 }
 
 // flowNames are lines with the address and the name of each machine that may report.
@@ -481,7 +489,7 @@ func (s *Server) flowRoutes(mux *http.ServeMux) {
 			Login string `json:"login"`
 			On    bool   `json:"on"`
 		}
-		if v == nil || v.Kind != svcFlow {
+		if v == nil || v.Kind != svcFlow && v.Kind != svcSyslog {
 			httpError(w, http.StatusNotFound, errNoService)
 			return
 		}
@@ -496,8 +504,14 @@ func (s *Server) flowRoutes(mux *http.ServeMux) {
 		if in.On {
 			what = "Let the router report with NetFlow"
 		}
+		tell := s.flowRouter
+		if v.Kind == svcSyslog {
+			if tell, what = s.logRouter, "Stop the log messages of the router"; in.On {
+				what = "Let the router send its log"
+			}
+		}
 		ctx, t := s.events.begin(about(r.Context(), aboutService(v.ID)), 0, what)
-		err := s.flowRouter(ctx, v, in.Login, in.On)
+		err := tell(ctx, v, in.Login, in.On)
 		t.end(err)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
