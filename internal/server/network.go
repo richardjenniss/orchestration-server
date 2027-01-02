@@ -596,8 +596,11 @@ type netView struct {
 func (s *Server) networkView() netView {
 	st, now, n := s.store.Get(), time.Now(), &s.net
 	known := map[string]netMachine{}
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		for _, m := range append([]string{c.BootMAC}, c.MACs...) {
+			if c.ID == hostID { // see below
+				break
+			}
 			known[strings.ToLower(m)] = netMachine{Client: c.ID, Name: c.Name}
 		}
 		for _, x := range c.vmNICs() {

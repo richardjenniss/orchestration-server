@@ -54,6 +54,7 @@ func (s *Server) pathMachine(w http.ResponseWriter, r *http.Request) (k machineK
 	case q.Has("ct"):
 		k.guest = guestCT + q.Get("ct")
 		ok = c.container(q.Get("ct")) != nil
+	case id == hostID: // only its VMs
 	default:
 		return k, true
 	}

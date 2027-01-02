@@ -144,6 +144,10 @@ func (s *Server) screenRoutes(mux *http.ServeMux) {
 		if !ok {
 			return
 		}
+		if id == hostID && !r.URL.Query().Has("vm") {
+			httpError(w, http.StatusConflict, errors.New("the server itself has no picture of its screen"))
+			return
+		}
 		width, _ := strconv.Atoi(r.URL.Query().Get("width"))
 		// A few fixed sizes, so that several viewers can share a picture.
 		for _, x := range []int{320, 640, thumb.MaxWidth} {

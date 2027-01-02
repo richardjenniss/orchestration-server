@@ -55,7 +55,11 @@ func (v *vmManager) usb(ctx context.Context, id string, attach bool) error {
 	if driverOf(usbDir(id)) == usbipHost {
 		return errors.New("another client uses this device")
 	}
-	if err := usbFree(usbDir(id), []string{v.bootMAC}, v.drives()); err != nil {
+	own := []string{v.bootMAC}
+	if v.adapters != nil {
+		own = v.adapters()
+	}
+	if err := usbFree(usbDir(id), own, v.drives()); err != nil {
 		return err
 	}
 	return plugUSB(ctx, q, usbPrefix+id, id)

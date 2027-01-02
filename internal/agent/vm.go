@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,7 +41,9 @@ type vmManager struct {
 	bootMAC string
 	// identity tells this client apart from others at an NFS server.
 	identity string
-	changed  chan struct{} // wakes the status sender
+	changed  chan struct{}   // wakes the status sender
+	own      bool            // it runs on the server itself, see Local
+	adapters func() []string // in place of bootMAC there, see LocalHooks
 
 	containers  bool          // this one only opens the disk of a container
 	front       func() bool   // whether the VM may be on the client's monitor, nil for always
@@ -256,13 +259,16 @@ func (v *vmManager) pid() int {
 
 func (v *vmManager) cleanup(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
+	if v.own && v.pid() > 0 { // otherwise the unit would wait for the system in the VM, see launch
+		trace.Plain(ctx, "systemctl", "kill", "-s", "KILL", v.unit()+".service").Run()
+	}
 	trace.Plain(ctx, "systemctl", "stop", v.unit()+".service").Run()
 	v.stopTPM(ctx)
 	v.cleanNet(ctx)
 	v.closeDisks(ctx)
 	v.returnCard(ctx)
 	v.dropFiles()
-	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
+	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "stop.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
 		os.Remove(v.file(n))
 	}
 }
@@ -415,7 +421,9 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 			return err
 		}
 	}
-	setOwnScreen(in.Console.Own)
+	if !v.own {
+		setOwnScreen(in.Console.Own)
+	}
 	args := qemuArgs(&in.Config, disks, v.dir, hasKVM(), v.tap)
 	ses := session{VMID: in.VMID, Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
 	for _, d := range disks {
@@ -451,7 +459,10 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 	}
 	logf := v.file("vm.log")
 	os.Remove(logf)
-	if err := v.launch(ctx, logf, args); err != nil {
+	if v.own {
+		args = append(args, "-qmp", "unix:"+v.file("stop.sock")+",server=on,wait=off")
+	}
+	if err := v.launch(ctx, logf, args, localDirs(sources)); err != nil {
 		return err
 	}
 	cfg := in.Config
@@ -485,11 +496,66 @@ func bootArgs(show bool) []string {
 	return []string{"-boot", "menu=off"}
 }
 
-func (v *vmManager) launch(ctx context.Context, logf string, args []string) error {
+func (v *vmManager) launch(ctx context.Context, logf string, args, mounts []string) error {
 	a := []string{"--quiet", "--collect", "--unit=" + v.unit(), "--description=Virtual machine",
-		"-p", "StandardOutput=file:" + logf, "-p", "StandardError=file:" + logf,
-		"-p", "OOMScoreAdjust=-500", "-p", "LimitNOFILE=65536", "--", "qemu-system-x86_64"}
-	return run(ctx, "systemd-run", append(a, args...)...)
+		"-p", "StandardOutput=file:" + logf, "-p", "StandardError=file:" + logf, "-p", "LimitNOFILE=65536"}
+	if v.own {
+		// A server that restarts or turns off in any way lets its VMs shut down
+		// first, while its network and storages are still there.
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		a = append(a, "-p", "ExecStop="+exe+" vm-stop "+v.dir, "-p", fmt.Sprintf("TimeoutStopSec=%d", int((OwnShutdown+30*time.Second).Seconds())),
+			"-p", "After=network.target systemd-networkd.service")
+		for _, d := range mounts {
+			a = append(a, "-p", "WantsMountsFor="+d)
+		}
+	} else {
+		a = append(a, "-p", "OOMScoreAdjust=-500")
+	}
+	return run(ctx, "systemd-run", append(append(a, "--", "qemu-system-x86_64"), args...)...)
+}
+
+// localDirs are the folders of the server's storages that hold disks of a VM.
+func localDirs(src map[string]*proto.DiskSource) (l []string) {
+	for _, s := range src {
+		if s != nil && s.Local != "" && !slices.Contains(l, s.Local) {
+			l = append(l, s.Local)
+		}
+	}
+	slices.Sort(l)
+	return l
+}
+
+// OwnShutdown is how long the system in a VM of the server has to shut down when
+// the server does.
+const OwnShutdown = 3 * time.Minute
+
+// StopVM asks the system in a VM to shut down, and ends the VM when that takes
+// too long. dir is the folder of the VM. Nothing is done when it is off already.
+func StopVM(dir string) error {
+	q, err := dialQMP(filepath.Join(dir, "stop.sock"), func(string) {})
+	if err != nil {
+		return nil
+	}
+	defer q.c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), OwnShutdown)
+	defer cancel()
+	q.call(ctx, "cont", nil) // one that is paused can't shut down
+	for {
+		if _, err := q.call(ctx, "system_powerdown", nil); err != nil && ctx.Err() == nil {
+			return nil
+		}
+		select {
+		case <-q.done:
+			return nil
+		case <-ctx.Done():
+			q.call(context.Background(), "quit", nil)
+			return errors.New("the system in the VM did not shut down in time")
+		case <-time.After(20 * time.Second): // some miss the first signal
+		}
+	}
 }
 
 // checkFree refuses a drive that this client itself is using.

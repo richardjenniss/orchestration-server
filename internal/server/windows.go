@@ -272,9 +272,9 @@ func (s *Server) windowsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/windows/answers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if s.save(w, func(st *State) error {
-			for _, c := range st.Clients {
+			for _, c := range st.machines() {
 				if c.Deploy.active() && c.Deploy.Answer == id {
-					return fmt.Errorf("%s is being installed with this answer file", c.Name)
+					return fmt.Errorf("%s is being installed with this answer file", c.who())
 				}
 			}
 			st.Answers = slices.DeleteFunc(st.Answers, func(a *Answer) bool { return a.ID == id })
@@ -304,7 +304,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn := s.hub.get(id)
-	if err := s.busy(id); err != nil {
+	if err := s.deployFree(id, in.VM); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
@@ -353,7 +353,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 			}
 			diskName = strings.TrimSpace(d.Name + " " + d.Model)
 		}
-		if maxVMMemory(c.Inventory) < 2048 {
+		if c.maxMemory() < 2048 {
 			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
 		}
 		setup, err := checkServer(st, c, nil, a.Options.Server, &in.serverInput, nil, "")
@@ -518,8 +518,8 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 	if a == nil {
 		return nil, errors.New("the answer file was removed")
 	}
-	src, err := s.storage.isoSource(st, a.Options.ISO)
-	if err != nil {
+	src := &proto.DiskSource{Label: a.Options.ISO.Path, File: a.Options.ISO.Path, ReadOnly: true}
+	if err := s.isoFor(st, c, src, a.Options.ISO); err != nil {
 		return nil, err
 	}
 	var agent []byte
@@ -541,9 +541,9 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 		fw = "uefi" // the drive must fit the firmware of the machine itself
 	}
 	iso := proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskFile, Storage: a.Options.ISO.Storage, File: a.Options.ISO.Path}
-	return &proto.StartVM{Sources: map[string]*proto.DiskSource{"cd0": {Label: a.Options.ISO.Path, Share: src, File: a.Options.ISO.Path, ReadOnly: true}}, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil,
+	return &proto.StartVM{Sources: map[string]*proto.DiskSource{"cd0": src}, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil,
 		Drivers: a.Options.VirtIO || len(a.Options.Drivers) > 0, Pause: a.Options.Pause, VMD: c.Deploy.VMD},
-		Config: proto.VMConfig{UUID: newUUID(), Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
+		Config: proto.VMConfig{UUID: newUUID(), Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, c.maxMemory()),
 			Firmware: fw, Disks: []proto.VMDisk{iso, {ID: "disk0", Kind: proto.DiskDrive, Path: c.Deploy.Disk, Bus: "sata"}}, NICs: []proto.VMNIC{}}}, nil
 }
 
@@ -645,7 +645,7 @@ func (s *Server) deployOnConnect(c *Client, mode string, firstBoot bool) {
 // handleWindowsReady is called by the new Windows itself.
 func (s *Server) handleWindowsReady(w http.ResponseWriter, r *http.Request) {
 	t := r.PathValue("token")
-	for _, c := range s.store.Get().Clients {
+	for _, c := range s.store.Get().machines() {
 		if d := c.Deploy; tokenRE.MatchString(t) && d != nil && !d.linux() && d.Token == t {
 			s.deployReady(c.ID, d.ID)
 			w.WriteHeader(http.StatusNoContent)

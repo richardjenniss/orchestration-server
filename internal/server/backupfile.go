@@ -87,6 +87,12 @@ func (s *Server) settingsBackup(password string) ([]byte, error) {
 		st.withoutServiceSecrets()
 		st.Desktops = withoutPasswords(st.Desktops)
 		st.Clients = withoutTPMs(st.Clients)
+		if st.Host != nil {
+			st.Host = withoutTPMs([]*Client{st.Host})[0]
+			if st.Host.Inventory != nil {
+				st.Host.Inventory, _ = withoutKey(st.Host.Inventory)
+			}
+		}
 		st.Switches = withoutSwitchSecrets(st.Switches)
 		st.UPS, st.Probes = withoutUPSSecrets(st.UPS), withoutProbeSecrets(st.Probes)
 		st.Notify = st.Notify.withoutSecrets()

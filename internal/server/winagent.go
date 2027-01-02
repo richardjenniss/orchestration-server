@@ -128,7 +128,7 @@ func (c *Client) systemName(vm string) string {
 // systemBy finds the system with this key.
 func (s *State) systemBy(token string) (sysID, *WinPC) {
 	if tokenRE.MatchString(token) {
-		for _, c := range s.Clients {
+		for _, c := range s.machines() {
 			for _, id := range c.systems() {
 				if w := c.win(id.VM); w.Token == token {
 					return id, w
@@ -278,7 +278,7 @@ func (s *Server) winSetup() ([]byte, error) {
 func (s *Server) handleWinProgram(w http.ResponseWriter, r *http.Request) {
 	t, st := bearer(r), s.store.Get()
 	_, known := st.systemBy(t)
-	if !tokenRE.MatchString(t) || t != st.WinKey && known == nil && !slices.ContainsFunc(st.Clients, func(c *Client) bool { return c.Token == t }) {
+	if !tokenRE.MatchString(t) || t != st.WinKey && known == nil && !slices.ContainsFunc(st.machines(), func(c *Client) bool { return c.Token == t }) {
 		http.Error(w, "unknown key", http.StatusForbidden)
 		return
 	}
@@ -392,7 +392,7 @@ func (c *Client) vmByUUID(uuid string) *ClientVM {
 // system inside the VM, and set up the agent there.
 func vmClient(st *State, uuid string) *Client {
 	if usableUUID(uuid) {
-		for _, c := range st.Clients {
+		for _, c := range st.machines() {
 			if r := c.vmByUUID(uuid); r != nil && r.Home == nil { // the agent of a guest stays with its own client
 				return c
 			}

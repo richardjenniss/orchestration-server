@@ -198,7 +198,7 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 		refuse(err)
 		return
 	}
-	if err := s.busy(id); err != nil {
+	if err := s.deployFree(id, in.VM); err != nil {
 		refuse(err)
 		return
 	}
@@ -277,7 +277,7 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 
 // linuxDeploy finds the client whose installation has this key.
 func (s *State) linuxDeploy(token string) *Client {
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		if d := c.Deploy; tokenRE.MatchString(token) && d.linux() && d.Token == token {
 			return c
 		}
@@ -569,7 +569,7 @@ func (s *Server) watchLinux() {
 			return
 		case <-t.C:
 		}
-		for _, c := range s.store.Get().Clients {
+		for _, c := range s.store.Get().machines() {
 			if d := c.Deploy; d.linux() && d.Stage == DeployInstalling {
 				last := began // this server may have restarted
 				if r := s.linuxRuns.get(c.ID, d.ID); r != nil {

@@ -495,7 +495,7 @@ func (s *State) switchWants() []vlanWant {
 			l = append(l, vlanWant{client: c.ID, kind: kind, id: id, mac: mac, adapter: adapter, vlan: v, router: sw == proto.SwitchRouter})
 		}
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		for _, r := range c.VMs {
 			if g, _ := s.guestOf(c.ID, r.ID); g != nil {
 				continue // it counts where it is

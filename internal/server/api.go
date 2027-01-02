@@ -373,6 +373,7 @@ type hostView struct {
 	Notices     []Notice         `json:"notices"`
 	System      systemView       `json:"system"`
 	StartGUI    bool             `json:"startGui"`
+	VMs         hostVMs          `json:"vms"`
 }
 
 type stateView struct {
@@ -483,6 +484,7 @@ func (s *Server) hostInfo() hostView {
 	s.host.fill(&h)
 	h.System, h.StartGUI = s.systemView(), s.store.Get().StartGUI
 	h.Notices = s.notices(s.store.Get())
+	h.VMs = s.hostVMView(s.store.Get())
 	h.Own, h.Drives = s.hostClientView(s.store.Get()), s.hostDrives()
 	return h
 }
@@ -529,7 +531,7 @@ func (s *Server) view() stateView {
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
-			cv.MaxMemoryMB, cv.GoodMemoryMB = maxVMMemory(c.Inventory), goodVMMemory(c.Inventory)
+			cv.MaxMemoryMB, cv.GoodMemoryMB = c.maxMemory(), c.goodMemory()
 		}
 		if a := s.hub.get(c.ID); a != nil {
 			cv.Online, cv.Mode, cv.Kernel, cv.Version, cv.OldVersion = true, a.mode, a.kernel, a.version, a.version != Version
@@ -655,7 +657,8 @@ func (s *Server) api() http.Handler {
 				return err
 			}
 			st.Settings = in
-			return st.servicesFit()
+			st.keepHost()
+			return cmp.Or(st.uplinkFree(), st.servicesFit())
 		}) {
 			s.events.add(r.Context(), 0, "Network settings changed", nil)
 			s.subnetsChanged(before)
@@ -816,7 +819,7 @@ func (s *Server) api() http.Handler {
 			httpError(w, http.StatusBadRequest, err)
 			return
 		}
-		if s.shareOpen(in.ID) || in.ID != "" && slices.ContainsFunc(s.store.Get().Clients, func(c *Client) bool {
+		if s.shareOpen(in.ID) || in.ID != "" && slices.ContainsFunc(s.store.Get().machines(), func(c *Client) bool {
 			return slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.Storage == in.ID })
 		}) {
 			httpError(w, http.StatusConflict, errWriting)
@@ -869,12 +872,12 @@ func (s *Server) api() http.Handler {
 			if err := st.placeFree(id); err != nil {
 				return err
 			}
-			for _, c := range st.Clients {
+			for _, c := range st.machines() {
 				if c.usesFile(id, "") {
-					return fmt.Errorf("a VM or container of %s still uses a file on this storage", c.Name)
+					return fmt.Errorf("a VM or container of %s still uses a file on this storage", c.who())
 				}
 				if c.Deploy.active() && c.Deploy.linux() && c.Deploy.Linux.ISO.Storage == id {
-					return fmt.Errorf("Linux is being installed on %s from this storage", c.Name)
+					return fmt.Errorf("Linux is being installed on %s from this storage", c.who())
 				}
 			}
 			if v := st.serviceFile(id, ""); v != "" {
@@ -904,6 +907,7 @@ func (s *Server) api() http.Handler {
 	s.fileRoutes(mux)
 	s.driveRoutes(mux)
 	s.hostRoutes(mux)
+	s.hostVMRoutes(mux)
 	s.installRoutes(mux)
 	s.updateRoutes(mux)
 	s.guiRoutes(mux)
@@ -945,14 +949,22 @@ func (s *Server) api() http.Handler {
 			httpError(w, http.StatusConflict, fmt.Errorf("the server is working on this: %s. Wait until it is done, or cancel it", t.What))
 			return
 		}
+		if err := s.hostInstalls(); err != nil {
+			httpError(w, http.StatusConflict, err)
+			return
+		}
+		ctx := apart(r.Context())
 		s.events.add(r.Context(), 0, "Server "+a, nil)
 		writeJSON(w, ok)
 		go func() {
 			time.Sleep(500 * time.Millisecond)
+			s.hostVMsDown(ctx)
 			if a == "poweroff" {
 				s.leaveGuards()
 			}
-			s.sys.run("systemctl", a)
+			if _, err := s.sys.run("systemctl", a); err != nil {
+				s.closing.Store(false)
+			}
 		}()
 	})
 	return mux
@@ -972,6 +984,10 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		MainDrive     *string         `json:"mainDrive"`
 	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	if id == hostID && (in.Name != nil || in.Orchestration != nil || in.DNS != nil || in.MainDrive != nil) {
+		httpError(w, http.StatusNotFound, errors.New("the server has this setting under its own pages"))
 		return
 	}
 	var what []string
@@ -1085,6 +1101,10 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		Orderly bool `json:"orderly"`
 	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	if id == hostID && !hostAction(in.Action, in.Orderly) {
+		httpError(w, http.StatusNotFound, errors.New("this is not possible for the server"))
 		return
 	}
 	type cmd struct{ what, name string }
@@ -1206,8 +1226,11 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		if in.Host == nil {
 			in.Host = newHost()
 		}
+		if st.Host != nil {
+			in.Host.Token = st.Host.Token // the running part of the server knows this one
+		}
 		restoreWindows(in)
-		for _, c := range in.Clients { // what runs now, not what ran at the time of the backup
+		for _, c := range in.machines() { // what runs now, not what ran at the time of the backup
 			if c.Uses = nil; st.client(c.ID) != nil {
 				c.Uses = st.client(c.ID).Uses
 			}
@@ -1223,7 +1246,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		if u := in.Settings.Uplink.Interface; u != "" && (!has(u) || u == in.Settings.Interface) {
 			in.Settings.Uplink = Uplink{}
 		}
-		for _, c := range in.Clients {
+		for _, c := range in.machines() {
 			if c.Deploy.active() { // an old request must never erase a drive
 				c.Deploy.fail(errors.New("the server's settings were restored from a backup in the meantime"))
 			}

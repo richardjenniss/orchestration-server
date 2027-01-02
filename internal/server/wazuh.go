@@ -452,7 +452,7 @@ func failedLine(out string) string {
 func (s *Server) queueWazuh(ctx context.Context, remove bool, pick func(w *WinPC) bool) (n int, err error) {
 	for _, linux := range []bool{false, true} {
 		var ids []sysID
-		for _, c := range s.store.Get().Clients {
+		for _, c := range s.store.Get().machines() {
 			for _, id := range c.systems() {
 				if w := c.win(id.VM); w.Token != "" && w.Linux == linux && pick(w) {
 					ids = append(ids, id)
@@ -611,7 +611,7 @@ type wazuhMember struct {
 
 func (s *State) wazuhView(v *Service) *wazuhView {
 	x := &wazuhView{Services: v.Wazuh.Services, Missing: v.State == svcReady && (v.Wazuh.agent(true) == nil || v.Wazuh.agent(false) == nil), On: []wazuhMember{}}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		for _, id := range c.systems() {
 			if w := c.win(id.VM); w.Wazuh != "" {
 				x.On = append(x.On, wazuhMember{c.ID, c.systemName(id.VM), w.system(), w.Wazuh})

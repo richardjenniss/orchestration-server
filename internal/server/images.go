@@ -189,10 +189,10 @@ func (s *State) placeFree(id string) error {
 			return fmt.Errorf("the VM profile %s makes copies of a root image on it", p.Name)
 		}
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		for _, r := range c.VMs {
 			if uses(&r.Config) {
-				return fmt.Errorf("a VM of %s makes copies of a root image on it", c.Name)
+				return fmt.Errorf("a VM of %s makes copies of a root image on it", c.who())
 			}
 		}
 	}
@@ -567,7 +567,7 @@ func (s *Server) freshCopies(pick func(*DiskCopy) bool) (int, error) {
 				return n, fmt.Errorf("the disk of %s is being copied right now", k.Name)
 			}
 			if s.held(c.ID) || c.usesVMDisk() {
-				return n, fmt.Errorf("a backup or restore works with the disks of %s now", c.Name)
+				return n, fmt.Errorf("a backup or restore works with the disks of %s now", c.who())
 			}
 			if c.vm(k.VM) != nil && s.runsVM(c.ID, k.VM) {
 				return n, fmt.Errorf("the VM of %s is running, or that client was not shut down properly", k.Name)
@@ -617,7 +617,7 @@ func (s *State) imageName(id, n string) (string, error) {
 
 // agentIn finds the Windows agent in a VM. It can be listed as a client of its own.
 func (s *Server) agentIn(st *State, v *proto.VMConfig) sysID {
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		for _, id := range c.systems() {
 			if id.inVM() && c.vm(id.VM).Config.UUID == v.UUID || !id.inVM() && c.UUID == v.UUID {
 				if !c.win(id.VM).Linux && s.win.get(id) != nil {
@@ -941,10 +941,10 @@ func (s *State) imageFree(id string) error {
 			return fmt.Errorf("the VM profile %s still uses this root image", p.Name)
 		}
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		for _, r := range c.VMs {
 			if uses(&r.Config) {
-				return fmt.Errorf("the VM %s of %s still uses this root image", r.Name, c.Name)
+				return fmt.Errorf("the VM %s of %s still uses this root image", r.Name, c.who())
 			}
 		}
 	}

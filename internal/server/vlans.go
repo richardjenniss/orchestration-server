@@ -120,7 +120,7 @@ func (c *Client) netOwners() []netOwner {
 // settings. before is the state without them.
 func (s *Server) changeVLANs(ctx context.Context, before *State) {
 	go s.followSwitches(values(s.ctx, ctx))
-	for _, c := range s.store.Get().Clients {
+	for _, c := range s.store.Get().machines() {
 		o, a := before.client(c.ID), s.hub.get(c.ID)
 		if o == nil || a == nil || a.version != Version {
 			continue

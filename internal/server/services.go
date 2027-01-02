@@ -297,7 +297,7 @@ func (s *State) keaReservations(l *lan) []m {
 // a system would otherwise become a client too.
 func netbootClasses(s *State) []m {
 	var vms []string
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		for _, n := range c.vmNICs() {
 			if macRE.MatchString(n.MAC) {
 				vms = append(vms, "pkt4.mac == 0x"+strings.ReplaceAll(n.MAC, ":", ""))

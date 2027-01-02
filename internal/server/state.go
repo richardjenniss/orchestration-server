@@ -214,6 +214,10 @@ type Client struct {
 
 	NetFlow *ClientFlow `json:"netFlow,omitempty"` // see netflow.go
 
+	// Only of the server itself, see hostvms.go. In MB.
+	Keep    int `json:"keepMb,omitempty"`    // what the administrator keeps for the server, 0 for automatic
+	Reserve int `json:"reserveMb,omitempty"` // what its VMs leave
+
 	USB []proto.USBRef `json:"usb,omitempty"` // drives of other machines that its own Linux uses, see usbconnect.go
 }
 
@@ -497,6 +501,7 @@ func (s *Store) Update(fn func(*State) error) error {
 	}
 	next.followDesktops()
 	next.followGuests()
+	next.keepHost()
 	b, err := json.Marshal(next)
 	if err != nil {
 		return err

@@ -92,6 +92,10 @@ func (s *Server) vmCommand(ctx context.Context, id int, vm, what, cmd string) er
 // console is what the client gets: the settings, and the VM for its monitor.
 func (s *State) console(c *Client, a *agentConn) proto.Console {
 	x := c.Console
+	if c.ID == hostID { // its screen is the server's own
+		x.NoScreen, x.NoSound = true, true
+		return x
+	}
 	x.Own = s.ownScreen(c)
 	if c.onMonitor(a) != "" {
 		x.NoScreen = c.Picked == nil
@@ -131,7 +135,7 @@ type memoryError struct{ error }
 
 // memoryFor checks whether a VM fits beside those that run.
 func (c *Client) memoryFor(running []proto.VMStatus, cfg *proto.VMConfig) error {
-	if c.Inventory == nil || len(running) == 0 {
+	if c.Inventory == nil || len(running) == 0 && c.ID != hostID {
 		return nil
 	}
 	used := 0
@@ -142,7 +146,12 @@ func (c *Client) memoryFor(running []proto.VMStatus, cfg *proto.VMConfig) error 
 			used += r.Config.MemoryMB
 		}
 	}
-	if free := maxVMMemory(c.Inventory) - used; cfg.MemoryMB > free {
+	free := c.maxMemory() - used
+	if c.ID == hostID && cfg.MemoryMB > free { // the server itself must not run out of memory
+		return fmt.Errorf("not enough memory: this VM wants %s, and %s are left besides the VMs that run, the services and the server itself. Give the VMs less memory under Hardware",
+			memoryText(cfg.MemoryMB), memoryText(max(0, free)))
+	}
+	if cfg.MemoryMB > free {
 		return memoryError{fmt.Errorf("not enough memory: this VM wants %s, and the VMs that run leave %s. Give the VMs less memory under Hardware",
 			memoryText(cfg.MemoryMB), memoryText(max(0, free)))}
 	}
@@ -296,6 +305,9 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 				return errors.New("that VM does not exist any more")
 			}
 			v := c.vm(in.VM)
+			if in.Local != nil && *in.Local && id == hostID {
+				return errors.New("VMs of this server can't be displayed locally")
+			}
 			if in.Local != nil && (*in.Local != v.Local || *in.Local && c.onMonitor(s.hub.get(id)) != "") {
 				if *in.Local {
 					c.displayLocally(v, "", s.hub.get(id))

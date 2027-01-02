@@ -243,6 +243,9 @@ func mountShare(src proto.ISOSource, dir, mode string) error {
 
 func (g *storageManager) export(st *Storage, dir string, c Settings) error {
 	for _, ip := range g.writersOf(st.ID) {
+		if ip == "" {
+			continue
+		}
 		if err := g.exportTo(ip, st.ID); err != nil {
 			return err
 		}

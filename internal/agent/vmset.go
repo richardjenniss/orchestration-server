@@ -61,6 +61,7 @@ func (s *vmSet) get(id string) (*vmManager, error) {
 	}
 	v := newVMManager(filepath.Join(s.dir, "vm-"+id), s.first.bootMAC, s.first.tty)
 	v.vmID, v.identity, v.changed, v.monitorSize, v.cardMoved = id, s.first.identity, s.first.changed, s.first.monitorSize, s.first.cardMoved
+	v.own, v.adapters = s.first.own, s.first.adapters
 	s.adopt(v)
 	if err := os.MkdirAll(v.dir, 0o700); err != nil {
 		return nil, err

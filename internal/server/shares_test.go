@@ -210,7 +210,7 @@ func TestHostDrives(t *testing.T) {
 	if strings.Join(l.asked, " ") != proto.CmdTest+" "+proto.CmdShares {
 		t.Errorf("%v", l.asked)
 	}
-	for _, p := range []string{"DELETE /api/clients/-1", "PATCH /api/clients/-1", "GET /api/clients/-1/history"} {
+	for _, p := range []string{"DELETE /api/clients/-1", "POST /api/clients/-1/wake", "POST /api/clients/-1/boot", "PUT /api/clients/-1/menu", "GET /api/clients/-1/windows-key"} {
 		m, u, _ := strings.Cut(p, " ")
 		if w := do(t, h, m, u, "{}"); w.Code != 404 {
 			t.Errorf("%s: %d", p, w.Code)

@@ -182,15 +182,15 @@ func (c *Client) vmNICs() []proto.VMNIC {
 
 // macFree checks an address for a VM, or for a container when vm is its boot choice.
 func (s *State) macFree(client int, vm, mac string) error {
-	for _, x := range s.Clients {
+	for _, x := range s.machines() {
 		for _, r := range x.VMs {
 			if (x.ID != client || r.ID != vm) && r.Home == nil && slices.ContainsFunc(r.Config.NICs, func(n proto.VMNIC) bool { return n.MAC == mac }) {
-				return fmt.Errorf("MAC address %s is already used by the VM %s on %s", mac, r.Name, x.Name)
+				return fmt.Errorf("MAC address %s is already used by the VM %s on %s", mac, r.Name, x.who())
 			}
 		}
 		for _, r := range x.Containers {
 			if (x.ID != client || choiceCT+r.ID != vm) && slices.ContainsFunc(r.Config.NICs, func(n proto.CTNIC) bool { return n.MAC == mac }) {
-				return fmt.Errorf("MAC address %s is already used by the container %s on %s", mac, r.Name, x.Name)
+				return fmt.Errorf("MAC address %s is already used by the container %s on %s", mac, r.Name, x.who())
 			}
 		}
 	}
@@ -244,7 +244,7 @@ func (s *State) checkVMs() error {
 		}
 		ids[p.ID] = true
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		ids, local := map[string]bool{}, 0
 		for _, v := range c.VMs {
 			if v == nil || ids[v.ID] || v.Profile && s.profile(v.ID) == nil {
@@ -284,7 +284,7 @@ func (c *Client) derive(p *Profile, old *proto.VMConfig, keepDiscs bool) proto.V
 	var other []string
 	if inv := c.Inventory; inv != nil {
 		v.Cores = min(v.Cores, max(1, inv.Threads))
-		v.MemoryMB = min(v.MemoryMB, goodVMMemory(inv))
+		v.MemoryMB = min(v.MemoryMB, c.goodMemory())
 		for _, n := range inv.NICs {
 			if n.MAC != c.BootMAC {
 				other = append(other, n.MAC)
@@ -414,7 +414,7 @@ func (s *State) putProfile(p *Profile) error {
 			return errors.New("another profile already has that name")
 		}
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		if c.vm(p.ID) != nil {
 			if err := c.checkVMName(p.ID, p.Name); err != nil {
 				return err
@@ -426,7 +426,7 @@ func (s *State) putProfile(p *Profile) error {
 	} else {
 		s.Profiles = append(s.Profiles, p)
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		s.followProfiles(c, false)
 	}
 	return nil
@@ -443,7 +443,7 @@ func (s *State) profileViews() []profileView {
 	out := []profileView{}
 	for _, p := range s.Profiles {
 		v := profileView{Profile: p, Clients: []int{}, Shared: []string{}}
-		for _, c := range s.Clients {
+		for _, c := range s.machines() {
 			if c.vm(p.ID) != nil {
 				v.Clients = append(v.Clients, c.ID)
 			}
@@ -568,7 +568,7 @@ func (s *Server) deleteDisks(client int, l []DiskUse) error {
 		}
 	}
 	s.store.Update(func(st *State) error {
-		for _, c := range st.Clients { // a file that is made again later must not look lost
+		for _, c := range st.machines() { // a file that is made again later must not look lost
 			c.MadeDisks = slices.DeleteFunc(c.MadeDisks, func(m string) bool {
 				return slices.ContainsFunc(l, func(f DiskUse) bool { return m == f.Storage+"|"+f.File })
 			})
@@ -615,6 +615,14 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			}
 			if c == nil || c.Inventory == nil {
 				return errors.New("this client has no hardware inventory yet")
+			}
+			if id == hostID {
+				if in.Local {
+					return errors.New("VMs of this server can't be displayed locally")
+				}
+				if err := s.hostVMProblem(st); err != nil {
+					return err
+				}
 			}
 			if len(c.VMs) >= maxVMs {
 				return fmt.Errorf("a client can have at most %d VMs", maxVMs)
@@ -771,16 +779,16 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 	// drop takes a profile off clients. It returns the files of its disks.
 	drop := func(st *State, id string, gone func(int) bool) ([]DiskUse, error) {
 		var files []DiskUse
-		for _, c := range st.Clients {
+		for _, c := range st.machines() {
 			v := c.vm(id)
 			if v == nil || !gone(c.ID) {
 				continue
 			}
 			if s.runsVM(c.ID, id) {
-				return nil, fmt.Errorf("the VM still runs on %s, or that client was not shut down properly", c.Name)
+				return nil, fmt.Errorf("the VM still runs on %s, or that client was not shut down properly", c.who())
 			}
 			if g, _ := st.guestOf(c.ID, id); g != nil {
-				return nil, fmt.Errorf("the VM of %s is on %s now. Return it first", c.Name, g.Name)
+				return nil, fmt.Errorf("the VM of %s is on %s now. Return it first", c.Name, g.who())
 			}
 			files = append(files, st.ownFiles(c, &v.Config)...)
 			c.dropVM(id)

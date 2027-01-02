@@ -170,7 +170,11 @@ func (v *vmManager) connectNet(ctx context.Context, nics []proto.VMNIC) error {
 	bridging.Lock()
 	defer bridging.Unlock()
 	for i, n := range nics {
-		br, err := bridgeFor(ctx, n.Adapter, v.bootMAC)
+		boot := v.bootMAC
+		if v.adapters != nil {
+			boot = v.adapters()[0]
+		}
+		br, err := bridgeFor(ctx, n.Adapter, boot)
 		if err != nil {
 			return err
 		}

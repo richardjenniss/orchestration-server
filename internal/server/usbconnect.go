@@ -45,6 +45,21 @@ func (s *State) machines() []*Client {
 	return append(slices.Clone(s.Clients), s.Host)
 }
 
+// A device of the server is from machine 0, and its user has the number hostID.
+func usbFrom(client int) int {
+	if client == hostID {
+		return 0
+	}
+	return client
+}
+
+func usbMachine(from int) int {
+	if from == 0 {
+		return hostID
+	}
+	return from
+}
+
 // usbList is where the settings keep the devices of a VM, a container or a machine.
 func (c *Client) usbList(user string) (list *[]proto.USBRef, profile bool, err error) {
 	if user == ownUser {
@@ -56,7 +71,7 @@ func (c *Client) usbList(user string) (list *[]proto.USBRef, profile bool, err e
 		}
 		return nil, false, errors.New("that container does not exist any more")
 	}
-	if r := c.vm(user); r != nil && c.ID != hostID {
+	if r := c.vm(user); r != nil {
 		return &r.Config.USB, r.Profile, nil
 	}
 	return nil, false, errors.New("that VM does not exist any more")
@@ -188,7 +203,7 @@ func (s *Server) connectUSB(ctx context.Context, in *usbChange) error {
 		return fmt.Errorf("this device is the sensor %s. Remove that under Monitoring, Sensors first", d.Sensor)
 	case in.User == ownUser && !drive:
 		return errors.New("only drives can be used by the machine itself. Give this device to a VM or a container")
-	case in.User == ownUser && (ref.From == in.Client || ref.From == 0 && in.Client == hostID):
+	case in.User == ownUser && ref.From == usbFrom(in.Client):
 		return errors.New("this drive is plugged into that machine already")
 	case isCTOwner(in.User) && drive:
 		return errors.New("drives work only in VMs, not in containers")
@@ -248,7 +263,7 @@ func (s *Server) disconnectUSB(ctx context.Context, d *usbView, me usbOwner) err
 	if err != nil {
 		return err
 	}
-	mine, a := ref.From == me.client && me.user != ownUser && !isCTOwner(me.user), s.hub.get(me.client)
+	mine, a := ref.From == usbFrom(me.client) && me.user != ownUser && !isCTOwner(me.user), s.hub.get(me.client)
 	set := slices.ContainsFunc(*list, ref.Same)
 	if profile && set && !mine {
 		return fmt.Errorf("%s has this device from its profile. Remove it there", st.usbUser(me.client, me.user))

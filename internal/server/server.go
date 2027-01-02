@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/agent"
@@ -144,7 +145,8 @@ type Server struct {
 	pools    map[string]poolLive
 	exports  kernelExports
 
-	driveMu sync.Mutex // one change to the server's drives at a time
+	closing atomic.Bool // the server is about to shut down, so no VM of it starts any more
+	driveMu sync.Mutex  // one change to the server's drives at a time
 
 	certMu sync.Mutex
 	certPE string

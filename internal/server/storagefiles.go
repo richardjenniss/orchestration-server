@@ -312,9 +312,9 @@ func (s *Server) removeFile(id, p string) error {
 	if l := s.storage.Live(id); !l.Online {
 		return errors.New("the storage is not available: " + l.Error)
 	}
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		if c.usesFile(id, p) {
-			return fmt.Errorf("a VM or container of %s still uses this file", c.Name)
+			return fmt.Errorf("a VM or container of %s still uses this file", c.who())
 		}
 	}
 	if v := st.serviceFile(id, p); v != "" {

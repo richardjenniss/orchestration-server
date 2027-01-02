@@ -148,7 +148,7 @@ func (s *State) checkServerTemplates() error {
 			return bad
 		}
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		if c == nil {
 			continue
 		}
@@ -481,7 +481,7 @@ func (s *State) compareServer(sys *WinPC, id string) (*comparison, error) {
 func (s *State) compareItems() []*RunItem {
 	out := []*RunItem{}
 	for _, t := range s.ServerTemplates {
-		for _, c := range s.Clients {
+		for _, c := range s.machines() {
 			for _, id := range c.systems() {
 				if w := c.win(id.VM); w.isServer() && (id == t.system() || w.From != nil && w.From.ID == t.ID) {
 					name := "Template " + t.Name
@@ -740,10 +740,10 @@ func (s *Server) serverTemplateRoutes(mux *http.ServeMux) {
 			if t == nil {
 				return errTemplateGone
 			}
-			for _, c := range st.Clients {
+			for _, c := range st.machines() {
 				uses := func(x *ServerSetup) bool { return x != nil && x.Template != nil && x.Template.ID == id }
 				if c.Deploy != nil && uses(c.Deploy.Server) && (c.Deploy.active() || c.Deploy.Stage == DeployStarting) {
-					return fmt.Errorf("%s is being set up from this template", c.Name)
+					return fmt.Errorf("%s is being set up from this template", c.who())
 				}
 				for _, sys := range c.systems() {
 					w := c.win(sys.VM)

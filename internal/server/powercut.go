@@ -248,6 +248,7 @@ func (s *Server) shutDownAll(why string, down []int, cut PowerCut) {
 		t.end(err)
 		return
 	}
+	s.hostVMsDown(ctx)
 	for _, id := range cut.UPS {
 		if u := st.ups(id); u != nil && u.Plan.Cut {
 			if e := s.upsDo(ctx, u, cmdCut); e != nil {
@@ -262,6 +263,7 @@ func (s *Server) shutDownAll(why string, down []int, cut PowerCut) {
 	s.leaveGuards()
 	s.events.flush(true)
 	if _, err := s.sys.run("systemctl", "poweroff"); err != nil {
+		s.closing.Store(false)
 		s.events.add(s.ctx, 0, "Shut down this server", err)
 	}
 	if !s.cfg.Dev {

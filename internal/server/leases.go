@@ -175,7 +175,7 @@ func (s *Server) machineNames(st *State) map[string]leaseView {
 		}
 	}
 	n.mu.Unlock()
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		for _, r := range c.VMs {
 			if g, _ := st.guestOf(c.ID, r.ID); g != nil {
 				continue // the guest stands for it

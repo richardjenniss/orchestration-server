@@ -115,10 +115,10 @@ func checkServer(st *State, c *Client, sys *WinPC, o *winserver.Options, in *ser
 		if who := st.Settings.takenBy(o.Address); who != "" {
 			return nil, fmt.Errorf("the address %s is taken by %s", a, who)
 		}
-		for _, x := range st.Clients {
+		for _, x := range st.machines() {
 			if x.ID != c.ID && (x.LastIP == o.Address || x.hasStatic(o.Address) || slices.ContainsFunc(x.systems(), func(y sysID) bool { w := x.win(y.VM); return w.Setup != nil && w.Setup.Options.Address == o.Address }) ||
 				x.Deploy.active() && x.Deploy.Server != nil && x.Deploy.Server.Options.Address == o.Address) {
-				return nil, fmt.Errorf("the address %s already belongs to %s", a, x.Name)
+				return nil, fmt.Errorf("the address %s already belongs to %s", a, x.who())
 			}
 		}
 	}

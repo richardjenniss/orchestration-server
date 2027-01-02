@@ -105,7 +105,7 @@ func (c *Client) expand(t string) (string, error) {
 	if !strings.Contains(t, "{") {
 		return t, nil
 	}
-	v := map[string]string{"{id}": c.StorageKey, "{client}": strconv.Itoa(c.ID), "{name}": c.Name,
+	v := map[string]string{"{id}": c.StorageKey, "{client}": c.number(), "{name}": c.Name,
 		"{mac}": strings.ReplaceAll(c.BootMAC, ":", "-")}
 	if usableUUID(c.UUID) {
 		v["{uuid}"] = c.UUID
@@ -342,7 +342,10 @@ func (s *State) preview(x *Connection) []connectionLine {
 	l := []connectionLine{}
 	same := map[string][]int{}
 	keys := map[int]string{}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
+		if c.ID == hostID && len(c.VMs) == 0 {
+			continue
+		}
 		n := connectionLine{Client: c.ID, Same: []int{}, Exception: x.Exceptions[c.ID] != nil}
 		d, err := x.check(c)
 		if err != nil {
@@ -376,7 +379,7 @@ func (s *State) connectionViews() []connectionView {
 			c.Password = ""
 			v.Exceptions[id] = &c
 		}
-		for _, c := range s.Clients {
+		for _, c := range s.machines() {
 			if c.usesDisk(func(d *proto.VMDisk) bool { return d.Connection == x.ID }) {
 				v.UsedBy = append(v.UsedBy, c.ID)
 			}
@@ -454,9 +457,9 @@ func (s *Server) connectionRoutes(mux *http.ServeMux) {
 			if err := st.placeFree(id); err != nil {
 				return err
 			}
-			for _, c := range st.Clients {
+			for _, c := range st.machines() {
 				if c.usesDisk(func(d *proto.VMDisk) bool { return d.Connection == id }) {
-					return fmt.Errorf("a VM or container of %s still uses this connection", c.Name)
+					return fmt.Errorf("a VM or container of %s still uses this connection", c.who())
 				}
 			}
 			st.Connections = slices.DeleteFunc(st.Connections, func(x *Connection) bool { return x.ID == id })
@@ -536,7 +539,7 @@ var connectionIDRE = regexp.MustCompile(`^n[0-9a-f]{8}$`)
 
 // dropExceptions forgets what was set for a client that is deleted.
 func (s *State) dropExceptions(id int) {
-	for _, c := range s.Clients { // a VM that was kept elsewhere still goes by this client's names
+	for _, c := range s.machines() { // a VM that was kept elsewhere still goes by this client's names
 		for _, v := range c.VMs {
 			for _, n := range v.SANNames {
 				if n.ID == id && c.ID != id {

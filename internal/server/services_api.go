@@ -234,6 +234,9 @@ func (s *Server) addService(v *Service, host, address string) error {
 	if total := memInfo()["MemTotal"] >> 20; total > 0 && uint64(v.MemoryMB) > total*9/10 {
 		return fmt.Errorf("this server has only %d MB of memory", total)
 	}
+	if err := s.roomBeside(v.MemoryMB, 0); err != nil {
+		return err
+	}
 	if err := s.diskPlace(v.Storage); err != nil {
 		return err
 	}
@@ -438,6 +441,10 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				bad(w, err)
 				return
 			}
+		}
+		if err := s.roomBeside(in.MemoryMB, v.MemoryMB); err != nil && in.MemoryMB > v.MemoryMB {
+			bad(w, err)
+			return
 		}
 		if s.save(w, func(st *State) error {
 			v := st.service(v.ID)

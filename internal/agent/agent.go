@@ -97,20 +97,23 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	if err != nil || len(want) != sha256.Size {
 		return nil, errors.New("the boot file has no valid server fingerprint")
 	}
-	// The server's certificate is self-signed. It is trusted because it is
-	// the exact one named in the boot file.
-	tc := &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
-		if h := sha256.Sum256(cs.PeerCertificates[0].Raw); string(h[:]) != string(want) {
-			return errors.New("this is not the server that started this client")
-		}
-		return nil
-	}}
 	if b.Token == "" {
 		b.Token = readFile(filepath.Join(runDir, "token")) // a new client got it from the server
 	}
 	setOwnScreen(proto.OwnScreen{ShowStart: !b.Hidden})
-	tr := &http.Transport{TLSClientConfig: tc, Proxy: nil}
-	return newAgent(b, runDir, screen, &http.Client{Transport: tr}), nil
+	return newAgent(b, runDir, screen, pinned(func() string { return b.Fingerprint })), nil
+}
+
+// pinned talks only to the server with this fingerprint. The server's certificate
+// is self-signed. It is trusted because it is the exact one named in the boot file.
+func pinned(fingerprint func() string) *http.Client {
+	tc := &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
+		if h := sha256.Sum256(cs.PeerCertificates[0].Raw); !strings.EqualFold(hex.EncodeToString(h[:]), fingerprint()) {
+			return errors.New("this is not the server that started this client")
+		}
+		return nil
+	}}
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}
 }
 
 func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {

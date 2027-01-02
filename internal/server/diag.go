@@ -206,6 +206,10 @@ func (s *Server) diagnoseServer(ctx context.Context, st *State, p *diagPart) {
 		fmt.Fprintf(&b, "%d %s: %s, boots %s\n", c.ID, c.Name, state, cmp.Or(bootName(c), "nothing"))
 	}
 	p.add(diag.KeepFirst, 10, "Clients", b.String())
+	if h := st.Host; h != nil {
+		v := s.hostVMView(st)
+		p.add(diag.KeepFirst, 24, "VMs of this server", fmt.Sprintf("Problem: %s\nMemory: %d MB for VMs, %d MB for the server, %d MB for services\n", cmp.Or(v.Problem, "none"), v.RoomMB, v.OwnMB, v.ServedMB)+diagnoseVMs(h, s.hostClientView(st).Status))
+	}
 	p.add(diag.KeepFirst, 15, "Last tasks", s.lastTasks(taskQuery{Client: -1, Limit: 40}))
 	l, err := diag.Linux(ctx)
 	if err != nil {
@@ -291,45 +295,12 @@ func (s *Server) diagnoseClient(ctx context.Context, c *Client, p *diagPart) {
 		for _, m := range inv.Monitors {
 			line("Monitor", "%s, %d x %d, %s", m.Name, m.Width, m.Height, m.Port)
 		}
-		line("VMs can have", "%.1f GB at most, %.1f GB is good", float64(maxVMMemory(inv))/1024, float64(goodVMMemory(inv))/1024)
+		line("VMs can have", "%.1f GB at most, %.1f GB is good", float64(c.maxMemory())/1024, float64(c.goodMemory())/1024)
 	}
 	line("Monitor last seen", "%s", cmp.Or(c.LastMonitor, "none"))
 	p.add(diag.KeepFirst, 22, "Client", b.String())
 
-	b.Reset()
-	for _, v := range c.VMs {
-		x := v.Config
-		fmt.Fprintf(&b, "%s: %d cores, %d MB, %s, screen %s, starts by itself %v, TPM %s, Secure Boot %v, local time %v\n", v.Name, x.Cores, x.MemoryMB, x.Firmware, cmp.Or(v.Screen, x.Screen), x.AutoStart, cmp.Or(x.TPM, "none"), x.SecureBoot, x.LocalTime)
-		if x.GPU != nil {
-			b.WriteString("  has a graphics card of the client\n")
-		}
-		for _, d := range x.Disks {
-			fmt.Fprintf(&b, "  drive %s: %s %s %s\n", d.ID, cmp.Or(d.Kind, "empty"), d.Bus, strings.TrimSpace(d.Path+" "+d.File+" "+d.Image+" "+d.Format))
-		}
-		for _, n := range x.NICs {
-			fmt.Fprintf(&b, "  network: %s, %s on %s, VLAN %d\n", n.Model, n.MAC, n.Adapter, n.VLAN)
-		}
-		var l []proto.VMStatus
-		if st != nil {
-			if l = st.VMs; len(l) == 0 {
-				l = []proto.VMStatus{st.VM}
-			}
-		}
-		for _, r := range l {
-			if r.VMID != v.ID {
-				continue
-			}
-			fmt.Fprintf(&b, "  now: %s %s, %d s, processor %.0f%%, QEMU holds %s, picture %d x %d, client's monitor %s, sound %s\n", r.State, r.Detail, r.UptimeSec, r.CPUPercent, gib(r.MemHost), r.Width, r.Height, cmp.Or(r.Screen, "no"), cmp.Or(r.Sound, "none"))
-			if r.GuestInfo {
-				fmt.Fprintf(&b, "  the system in it: %s available of %s\n", gib(r.GuestAvail), gib(r.GuestTotal))
-			}
-			if r.LastError != "" {
-				fmt.Fprintf(&b, "  last error: %s\n", r.LastError)
-			}
-			break
-		}
-	}
-	p.add(diag.KeepFirst, 24, "Virtual machines", b.String())
+	p.add(diag.KeepFirst, 24, "Virtual machines", diagnoseVMs(c, st))
 
 	if len(c.Containers) > 0 {
 		b.Reset()
@@ -657,4 +628,42 @@ func (n *nameless) replace(t string) string {
 		}
 		return n.number("address6", x)
 	})
+}
+
+// diagnoseVMs tells how the VMs of a machine are set up and what they do.
+func diagnoseVMs(c *Client, st *proto.Status) string {
+	var b strings.Builder
+	for _, v := range c.VMs {
+		x := v.Config
+		fmt.Fprintf(&b, "%s: %d cores, %d MB, %s, screen %s, starts by itself %v, TPM %s, Secure Boot %v, local time %v\n", v.Name, x.Cores, x.MemoryMB, x.Firmware, cmp.Or(v.Screen, x.Screen), x.AutoStart, cmp.Or(x.TPM, "none"), x.SecureBoot, x.LocalTime)
+		if x.GPU != nil {
+			b.WriteString("  has a graphics card of the client\n")
+		}
+		for _, d := range x.Disks {
+			fmt.Fprintf(&b, "  drive %s: %s %s %s\n", d.ID, cmp.Or(d.Kind, "empty"), d.Bus, strings.TrimSpace(d.Path+" "+d.File+" "+d.Image+" "+d.Format))
+		}
+		for _, n := range x.NICs {
+			fmt.Fprintf(&b, "  network: %s, %s on %s, VLAN %d\n", n.Model, n.MAC, n.Adapter, n.VLAN)
+		}
+		var l []proto.VMStatus
+		if st != nil {
+			if l = st.VMs; len(l) == 0 {
+				l = []proto.VMStatus{st.VM}
+			}
+		}
+		for _, r := range l {
+			if r.VMID != v.ID {
+				continue
+			}
+			fmt.Fprintf(&b, "  now: %s %s, %d s, processor %.0f%%, QEMU holds %s, picture %d x %d, client's monitor %s, sound %s\n", r.State, r.Detail, r.UptimeSec, r.CPUPercent, gib(r.MemHost), r.Width, r.Height, cmp.Or(r.Screen, "no"), cmp.Or(r.Sound, "none"))
+			if r.GuestInfo {
+				fmt.Fprintf(&b, "  the system in it: %s available of %s\n", gib(r.GuestAvail), gib(r.GuestTotal))
+			}
+			if r.LastError != "" {
+				fmt.Fprintf(&b, "  last error: %s\n", r.LastError)
+			}
+			break
+		}
+	}
+	return b.String()
 }

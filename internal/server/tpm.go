@@ -171,7 +171,7 @@ func (s *State) keepTPMs(old *State) {
 	if len(s.TPMKey) == 0 {
 		s.TPMKey = old.TPMKey
 	}
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		c.TPMBack = nil
 		o := old.client(c.ID)
 		if o == nil || !bytes.Equal(s.TPMKey, old.TPMKey) {

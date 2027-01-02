@@ -615,6 +615,11 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if a := s.hub.get(id); a == nil {
 		return fail(errOffline)
 	}
+	if id == hostID {
+		if err := s.readyForVM(ctx, &ref.Config); err != nil {
+			return fail(err)
+		}
+	}
 	if err := s.lendable(ctx, id, vm); errors.Is(err, errLenderOff) {
 		return s.wakeLender(ctx, id, vm, func(ctx context.Context) error { return s.startVMAnyway(ctx, id, vm, force) })
 	} else if err != nil {
@@ -649,7 +654,7 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	}
 	for _, p := range c.drivesIn(&ref.Config) {
 		if x := c.shared(p); x != nil {
-			return fail(fmt.Errorf("the drive %s of this VM is shared over the network. Stop sharing it first, under Hardware of the client", x.DriveName))
+			return fail(fmt.Errorf("the drive %s of this VM is shared over the network. Stop sharing it first, under Hardware of the %s", x.DriveName, c.kind()))
 		}
 	}
 	if a := s.hub.get(id); a != nil {

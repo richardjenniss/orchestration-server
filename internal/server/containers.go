@@ -451,7 +451,7 @@ func (s *Server) openContainer(id int, x *ClientCT) (*proto.StartCT, error) {
 	if l := s.storage.Live(t.Storage); !l.Online {
 		return nil, fmt.Errorf("storage %q with the template is not available: %s", store.Name, l.Error)
 	}
-	use := DiskUse{Key: "template|" + t.ID, Label: "template " + t.Name, Storage: t.Storage, File: t.File, VM: ctOwner(x.ID), Via: s.writeVia(store), ReadOnly: true}
+	use := DiskUse{Key: "template|" + t.ID, Label: "template " + t.Name, Storage: t.Storage, File: t.File, VM: ctOwner(x.ID), Via: s.writeVia(c, store), ReadOnly: true}
 	var disks []proto.VMDisk
 	if x.Config.Disk.Kind != "" {
 		disks = append(disks, x.Config.Disk)

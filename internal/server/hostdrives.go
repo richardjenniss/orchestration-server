@@ -20,8 +20,8 @@ import (
 
 // The server tests, scans, backs up, restores and shares its own drives with the
 // same code as its clients do. For that it has a client of its own, State.Host,
-// with a number that no real client has. It can do nothing else: pathClient
-// refuses everything but hostPatterns.
+// with a number that no real client has. It can do nothing else besides VMs, see
+// hostvms.go: pathClient refuses everything but hostPatterns.
 
 const hostID = -1
 
@@ -33,6 +33,19 @@ var hostPatterns = map[string]bool{
 	"GET /api/clients/{id}/usage": true, "POST /api/clients/{id}/folders": true,
 	"PUT /api/clients/{id}/bitlocker": true, "POST /api/clients/{id}/cancel": true,
 	"POST /api/clients/{id}/nettest": true,
+	// Its VMs.
+	"GET /api/clients/{id}/history": true, "GET /api/clients/{id}/console": true, "PUT /api/clients/{id}/console": true,
+	"PATCH /api/clients/{id}": true, "POST /api/clients/{id}/action": true, "PUT /api/clients/{id}/vm-options": true,
+	"POST /api/clients/{id}/vms": true, "PUT /api/clients/{id}/vms/{vm...}": true, "DELETE /api/clients/{id}/vms/{vm...}": true, "PUT /api/clients/{id}/vms/{vm}/screen": true,
+	"PUT /api/clients/{id}/media/{disk}": true, "PUT /api/clients/{id}/storage-key": true,
+	"POST /api/clients/{id}/type": true, "DELETE /api/clients/{id}/type": true,
+	"POST /api/clients/{id}/windows": true, "POST /api/clients/{id}/linux": true, "DELETE /api/clients/{id}/deploy": true,
+	"POST /api/clients/{id}/windows/continue": true, "POST /api/clients/{id}/windows/virtio": true, "POST /api/clients/{id}/windows/roles": true, "POST /api/clients/{id}/windows/template": true,
+	"GET /api/clients/{id}/windows/template/{template}": true, "GET /api/clients/{id}/windows/jobs/{job}": true, "DELETE /api/clients/{id}/windows/jobs/{job}": true,
+	"GET /api/screens/{id}": true, "POST /api/clients/{id}/record": true, "POST /api/clients/{id}/glpi": true, // for its VMs only
+	// Files to and from its VMs.
+	"GET /api/clients/{id}/files": true, "GET /api/clients/{id}/files/get": true, "GET /api/clients/{id}/files/list": true, "POST /api/clients/{id}/files/check": true, "POST /api/clients/{id}/files/drive": true,
+	"POST /api/clients/{id}/transfers": true, "PUT /api/clients/{id}/transfers/{transfer}": true, "POST /api/clients/{id}/transfers/{transfer}/end": true, "POST /api/clients/{id}/transfers/{transfer}/folder": true,
 }
 
 func newHost() *Client { return &Client{ID: hostID, Name: "server"} }
@@ -40,12 +53,16 @@ func newHost() *Client { return &Client{ID: hostID, Name: "server"} }
 // startLocal connects the server with its own drives.
 func (s *Server) startLocal() error {
 	l, err := agent.NewLocal(filepath.Join(s.cfg.Root, localDir), agent.LocalHooks{Definitions: s.copyDefinitions, Mount: s.storageFolder, Samba: s.hostSamba,
-		Trace: func(t *proto.Trace) { s.events.heard("Server", t) }})
+		Trace:  func(t *proto.Trace) { s.events.heard("Server", t) },
+		Server: "127.0.0.1" + s.cfg.HTTPSAddr[strings.LastIndex(s.cfg.HTTPSAddr, ":"):], Token: s.store.Get().Host.Token, Fingerprint: s.fingerprint,
+		Adapters: func() []string { c := s.store.Get().Settings; return []string{c.Interface, c.Uplink.Interface} }})
 	if err != nil {
 		return err
 	}
+	l.Recover()
 	s.addLocal(l)
 	go l.Run(s.ctx)
+	go s.startHostVMs()
 	go func() {
 		select {
 		case <-s.ctx.Done():
@@ -90,12 +107,28 @@ func (s *Server) localStatus() {
 	if a == nil {
 		return
 	}
+	vms, _ := a.local.(interface {
+		Stores() []*proto.VMStore
+	})
+	if vms != nil {
+		for _, x := range vms.Stores() {
+			s.saveVMStore(hostID, x)
+		}
+	}
 	st := a.local.Status()
 	s.trackNet(hostID, st.NetTest)
 	st.NetTest = st.NetTest.Short()
 	a.mu.Lock()
+	before := a.status
 	a.status = &st
 	a.mu.Unlock()
+	if vms != nil {
+		s.unlockReport(hostID, before, &st)
+		s.vmReport(hostID, &st)
+		s.hub.record(hostID, &st)
+		s.installReport(hostID, st.Install)
+		s.stopCanceled(hostID, st.Install)
+	}
 	s.trackJob(hostID, st.Job)
 }
 
@@ -294,9 +327,9 @@ func (s *Server) storageUnused(st *State, id string) error {
 	if s.shareOpen(id) {
 		return errWriting
 	}
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		if a := s.hub.get(c.ID); a.vmRuns() && c.usesFile(id, "") || slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.Storage == id }) {
-			return fmt.Errorf("a VM or container of %s uses a file on this drive. Shut it down first", c.Name)
+			return fmt.Errorf("a VM or container of %s uses a file on this drive. Shut it down first", c.who())
 		}
 	}
 	return nil
@@ -433,16 +466,24 @@ func (s *Server) hostClientView(st *State) clientView {
 		h = newHost()
 	}
 	v := clientView{ID: hostID, Name: "This server", Test: h.Test, Backup: h.Backup, Restore: h.Restore, Scan: h.Scan, BackupPlan: h.BackupPlan, InventoryAt: h.InventoryAt,
-		Inventory: h.Inventory, BackupTargets: s.backupTargets(st, h), BitLockerKeys: st.bitLockerKeys(h), VMDisks: []vmDiskView{}, VMs: []vmView{}, Containers: []ctView{}, Uses: []DiskUse{}, IP: st.Settings.IP(), USB: h.USB, Shares: h.shareViews(), Backups: h.Backups}
+		Inventory: h.Inventory, BackupTargets: s.backupTargets(st, h), BitLockerKeys: st.bitLockerKeys(h), VMDisks: s.vmDiskViews(st, h), VMs: s.vmViews(st, h), Several: true, Console: h.Console, StorageKey: h.StorageKey, BootMAC: h.BootMAC, DiskNames: map[string]string{}, Uses: shownUses(h.Uses), Deploy: s.shownDeploy(hostID, h.Deploy), Copy: h.Copy, Containers: []ctView{}, IP: st.Settings.IP(), USB: h.USB, Shares: h.shareViews(), Backups: h.Backups}
 	if a := s.hub.get(hostID); a != nil {
 		v.Online, v.Mode = true, a.mode
 		a.mu.Lock()
-		v.Status = a.status
+		v.Status = h.shownStatus(a.status)
 		a.mu.Unlock()
+		v.Version = a.version
 		if v.Status != nil {
 			j := v.Status.Job
+			v.Copy = h.Copy.live(j)
 			v.Test, v.Backup, v.Restore, v.Scan = h.Test.live(j), h.Backup.live(j), h.Restore.live(j), h.Scan.live(j)
 		}
+	}
+	if r := h.shownVM(s.hub.get(hostID)); r != nil {
+		v.VM, v.VMID, v.HasNVRAM, v.DiskNames = &r.Config, r.ID, len(*r.vars(r.Config.SecureBoot)) > 0, st.diskLabels(h, &r.Config)
+	}
+	if h.Inventory != nil {
+		v.MaxMemoryMB, v.GoodMemoryMB = h.maxMemory(), h.goodMemory()
 	}
 	return v
 }

@@ -24,6 +24,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "vm-stop" { // systemd stops a VM of the server with this, before the server turns off
+		if err := agent.StopVM(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: orchd serve|console|version [options]")
 		os.Exit(2)

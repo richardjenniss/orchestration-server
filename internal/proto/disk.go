@@ -115,7 +115,7 @@ type DiskSource struct {
 	SAN    *SANDisk   `json:"san,omitempty"`
 	NBD    *NBDDisk   `json:"nbd,omitempty"`   // another client lends it
 	Own    string     `json:"own,omitempty"`   // a file that the agent made itself
-	Local  string     `json:"local,omitempty"` // the file is in this folder. Only for containers on the server itself
+	Local  string     `json:"local,omitempty"` // the file is in this folder. Only for VMs and containers of the server itself
 
 	File     string `json:"file,omitempty"` // below Share, Device or Local
 	Format   string `json:"format,omitempty"`

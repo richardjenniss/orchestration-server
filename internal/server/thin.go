@@ -480,7 +480,7 @@ func (s *Server) syncVolumes(st *State) error {
 		return nil
 	}
 	var want []volumeExport
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		for i := range c.Uses {
 			if u := &c.Uses[i]; u.Pool != "" && st.pool(u.Pool) != nil {
 				want = append(want, exportOf(c, u))

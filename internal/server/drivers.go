@@ -402,12 +402,13 @@ func picksOf(l []unattend.DriverSet) []driverPick {
 // it runs: those of the answer file, or the ones chosen during the pause.
 func (s *Server) handleInstallDrivers(w http.ResponseWriter, r *http.Request) {
 	t, st := bearer(r), s.store.Get()
-	i := slices.IndexFunc(st.Clients, func(c *Client) bool { return tokenRE.MatchString(t) && c.Token == t })
+	l := st.machines()
+	i := slices.IndexFunc(l, func(c *Client) bool { return tokenRE.MatchString(t) && c.Token == t })
 	if i < 0 {
 		http.Error(w, "unknown key", http.StatusForbidden)
 		return
 	}
-	d := st.Clients[i].Deploy
+	d := l[i].Deploy
 	if d == nil || d.linux() || d.Stage != DeployInstalling || d.ID != r.URL.Query().Get("id") {
 		http.Error(w, "no installation runs on this client", http.StatusConflict)
 		return

@@ -144,7 +144,7 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 }
 
 func (s *State) isVM(uuid string) bool {
-	return slices.ContainsFunc(s.Clients, func(c *Client) bool {
+	return slices.ContainsFunc(s.machines(), func(c *Client) bool {
 		return slices.ContainsFunc(c.VMs, func(r *ClientVM) bool { return r.Config.UUID == uuid })
 	})
 }
@@ -177,7 +177,7 @@ func defaultVM(c *Client) proto.VMConfig {
 		fw = "uefi"
 	}
 	return proto.VMConfig{
-		UUID: newUUID(), Cores: max(1, inv.Threads), MemoryMB: newVMMemory(inv),
+		UUID: newUUID(), Cores: max(1, inv.Threads), MemoryMB: c.newMemory(),
 		// Local drives are never given to the VM until the administrator picks them.
 		Firmware: fw, Screen: proto.ScreenAuto, Disks: []proto.VMDisk{{ID: "cd0", CDROM: true}},
 		NICs: []proto.VMNIC{{Adapter: c.BootMAC, Model: "e1000e", MAC: newMAC()}},
@@ -194,14 +194,19 @@ func validateVM(st *State, c *Client, old, v *proto.VMConfig) error {
 	if v.Cores < 1 || v.Cores > max(1, inv.Threads) {
 		return fmt.Errorf("processors must be between 1 and %d", max(1, inv.Threads))
 	}
-	if v.MemoryMB < 128 || v.MemoryMB > maxVMMemory(inv) {
-		return fmt.Errorf("memory must be between 128 and %d MB on this client", maxVMMemory(inv))
+	if v.MemoryMB < 128 || v.MemoryMB > c.maxMemory() {
+		return fmt.Errorf("memory must be between 128 and %d MB on this %s", c.maxMemory(), c.kind())
 	}
 	if v.Firmware != "bios" && v.Firmware != "uefi" {
 		return errors.New("firmware must be BIOS or UEFI")
 	}
 	if v.Screen = cmp.Or(v.Screen, old.Screen, proto.DefaultScreen); !proto.ValidScreen(v.Screen) {
 		return errors.New("unknown screen size")
+	}
+	if c.ID == hostID {
+		if err := st.checkHostVM(v); err != nil {
+			return err
+		}
 	}
 	if err := st.checkSecurity(c, v); err != nil {
 		return err

@@ -177,6 +177,9 @@ func validateDisk(st *State, c *Client, d *proto.VMDisk) error {
 		if x == nil {
 			return fmt.Errorf("drive %s is not in this client's inventory", d.Path)
 		}
+		if x.BootDrive && c.ID == hostID {
+			return errors.New("the server runs from this drive, or a storage uses it")
+		}
 		if x.BootDrive {
 			return errors.New("the client's iPXE drive can't be given to the VM")
 		}
@@ -198,6 +201,9 @@ func validateDisk(st *State, c *Client, d *proto.VMDisk) error {
 		}
 	case proto.DiskLocal:
 		x, p := c.partition(d.Path)
+		if c.ID == hostID {
+			return errors.New("add this drive under Storage of the server first. Then choose a file on that storage")
+		}
 		if p == nil {
 			return errors.New("the drive with a disk file is not in this client any more")
 		}
@@ -306,20 +312,26 @@ func (s *Server) planDisk(st *State, c *Client, vm string, d proto.VMDisk) (*dis
 	p.file = f
 	p.source = &proto.DiskSource{Label: f + " on " + x.Name, File: f, Format: d.Format, ReadOnly: d.CDROM}
 	if d.CDROM {
-		p.source.Share, err = s.storage.isoSource(st, &proto.ISORef{Storage: d.Storage, Path: f})
-		return p, err
+		return p, s.isoFor(st, c, p.source, &proto.ISORef{Storage: d.Storage, Path: f})
 	}
-	p.use = &DiskUse{Key: "file|" + x.ID + "|" + strings.ToLower(f), Label: p.source.Label, Storage: x.ID, File: f, Via: s.writeVia(x)}
+	p.use = &DiskUse{Key: "file|" + x.ID + "|" + strings.ToLower(f), Label: p.source.Label, Storage: x.ID, File: f, Via: s.writeVia(c, x)}
 	return p, nil
 }
 
 const (
 	viaNFS = "nfs"
 	viaSMB = "smb"
+	viaOwn = "own" // it is a drive of this server, and so is the VM
 )
 
 // writeVia tells how a client writes to a storage. Empty is directly, to a NAS.
-func (s *Server) writeVia(x *Storage) string {
+func (s *Server) writeVia(c *Client, x *Storage) string {
+	if c.ID == hostID {
+		if x.Kind == "usb" {
+			return viaOwn
+		}
+		return ""
+	}
 	if x.Relay || s.storage.Live(x.ID).ViaServer { // NFS can't pass on every file system
 		return viaSMB
 	}
@@ -327,6 +339,26 @@ func (s *Server) writeVia(x *Storage) string {
 		return viaNFS
 	}
 	return ""
+}
+
+// isoFor says where a machine reads an ISO file.
+func (s *Server) isoFor(st *State, c *Client, src *proto.DiskSource, ref *proto.ISORef) (err error) {
+	x := st.storage(ref.Storage)
+	if c.ID != hostID || x == nil {
+		src.Share, err = s.storage.isoSource(st, ref)
+		return err
+	}
+	if x.Kind == "usb" {
+		if l := s.storage.Live(x.ID); !l.Online {
+			return fmt.Errorf("storage %q is not available: %s", x.Name, l.Error)
+		}
+		src.Local = filepath.Join(s.cfg.StorageDir, x.ID)
+		return nil
+	}
+	nas := MountSource(x)
+	nas.Path = ref.Path
+	src.Share = &nas
+	return nil
 }
 
 // complete fills in the share of a file that the client writes to.
@@ -344,6 +376,8 @@ func (s *Server) complete(st *State, p *diskPlan) {
 	switch p.use.Via {
 	case viaSMB:
 		p.source.Share = &proto.ISOSource{Kind: "cifs", Server: st.Settings.IP(), Share: x.ID, User: smbUser, Password: smbPassword(st.Secret)}
+	case viaOwn:
+		p.source.Local = filepath.Join(s.cfg.StorageDir, x.ID)
 	case viaNFS:
 		p.source.Share = &proto.ISOSource{Kind: "nfs", Server: st.Settings.IP(), Share: filepath.Join(s.cfg.StorageDir, x.ID)}
 	default:
@@ -360,18 +394,18 @@ func (c *Client) made(place, file string) bool {
 
 // diskFree tells who else writes to a disk. owner is the VM or container that wants it.
 func (s *State) diskFree(client int, owner, key string) error {
-	for _, c := range s.Clients {
+	for _, c := range s.machines() {
 		for _, u := range c.Uses {
 			if u.Key != key || u.ReadOnly || c.ID == client && u.VM == owner {
 				continue
 			}
 			if isCTOwner(u.VM) {
-				return fmt.Errorf("%s is in use by a container of %s", u.Label, c.Name)
+				return fmt.Errorf("%s is in use by a container of %s", u.Label, c.who())
 			}
 			if r := c.vmByUUID(u.VM); r != nil && len(c.VMs) > 1 {
-				return fmt.Errorf("%s is in use by the VM %s of %s", u.Label, r.Name, c.Name)
+				return fmt.Errorf("%s is in use by the VM %s of %s", u.Label, r.Name, c.who())
 			}
-			return fmt.Errorf("%s is in use by the VM of %s", u.Label, c.Name)
+			return fmt.Errorf("%s is in use by the VM of %s", u.Label, c.who())
 		}
 	}
 	return nil
@@ -576,18 +610,22 @@ func (s *Server) syncVMShares() error {
 	defer s.vmShareMu.Unlock()
 	st := s.store.Get()
 	nfs, smb := map[string][]string{}, map[shareKey]shareUse{}
-	for _, c := range st.Clients {
+	for _, c := range st.machines() {
 		for _, u := range c.Uses {
 			if st.storage(u.Storage) == nil {
 				continue
 			}
 			switch u.Via {
-			case viaNFS:
+			case viaNFS, viaOwn:
 				if u.ReadOnly { // everybody may read it anyway
 					continue
 				}
-				if !slices.Contains(nfs[u.Storage], c.LastIP) {
-					nfs[u.Storage] = append(nfs[u.Storage], c.LastIP)
+				ip := c.LastIP
+				if u.Via == viaOwn {
+					ip = "" // only held open for writing
+				}
+				if !slices.Contains(nfs[u.Storage], ip) {
+					nfs[u.Storage] = append(nfs[u.Storage], ip)
 				}
 			case viaSMB:
 				k := shareKey{c.ID, u.Storage}
@@ -647,7 +685,8 @@ func (s *Server) watchVMShares() {
 	}
 }
 
-// setWriters lets these clients, by storage, write over NFS.
+// setWriters lets these clients, by storage, write over NFS. An empty address
+// stands for this server itself.
 func (g *storageManager) setWriters(s *State, want map[string][]string) error {
 	g.mu.Lock()
 	have := g.writers
@@ -675,6 +714,9 @@ func (g *storageManager) setWriters(s *State, want map[string][]string) error {
 	for id, ips := range next {
 		if !slices.Equal(ips, have[id]) {
 			for _, ip := range ips {
+				if ip == "" {
+					continue
+				}
 				if err := g.exportTo(ip, id); err != nil {
 					errs = append(errs, err)
 				}
@@ -683,7 +725,7 @@ func (g *storageManager) setWriters(s *State, want map[string][]string) error {
 	}
 	for id, ips := range have {
 		for _, ip := range ips {
-			if !slices.Contains(next[id], ip) {
+			if ip != "" && !slices.Contains(next[id], ip) {
 				g.sys.run("exportfs", "-u", ip+":"+filepath.Join(g.base, id))
 			}
 		}
@@ -986,7 +1028,7 @@ func (s *Server) vmDisk(st *State, c *Client, drive string) (*proto.VMDisk, stri
 		return nil, "", errors.New("this VM belongs to another client, which can back up its disks while the VM is there")
 	}
 	if g, v := st.guestOf(c.ID, vm); g != nil && (s.runsVM(g.ID, v.ID) || v.Move != nil) {
-		return nil, "", fmt.Errorf("this VM runs on %s now", g.Name)
+		return nil, "", fmt.Errorf("this VM runs on %s now", g.who())
 	}
 	what := "VM disk " + id
 	if r != nil && len(c.VMs) > 1 {

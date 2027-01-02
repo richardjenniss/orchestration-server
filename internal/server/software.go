@@ -364,13 +364,13 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 					return fmt.Errorf("the answer file %q installs this update", a.Name)
 				}
 			}
-			for _, c := range st.Clients {
+			for _, c := range st.machines() {
 				if d := c.Deploy; d != nil && (d.active() || d.Stage == DeployStarting) {
 					if d.Software != "" && in.list(d.Software) == nil {
-						return fmt.Errorf("%s is about to install this package list", c.Name)
+						return fmt.Errorf("%s is about to install this package list", c.who())
 					}
 					if len(in.updateFiles(d.UpdateFiles)) != len(d.UpdateFiles) {
-						return fmt.Errorf("%s is about to install this update", c.Name)
+						return fmt.Errorf("%s is about to install this update", c.who())
 					}
 				}
 			}
@@ -441,7 +441,7 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 
 // restoreWindows keeps jobs of an old backup from running now.
 func restoreWindows(in *State) {
-	for _, c := range in.Clients {
+	for _, c := range in.machines() {
 		for _, id := range c.systems() {
 			if d := c.Deploy; d != nil && d.Stage == DeployFinishing {
 				d.stage(DeployReady)
@@ -476,7 +476,7 @@ func checkWindows(in *State) error {
 	if err := in.checkServerTemplates(); err != nil {
 		return err
 	}
-	for _, c := range in.Clients {
+	for _, c := range in.machines() {
 		for _, id := range c.systems() {
 			if w := c.win(id.VM); !tokenRE.MatchString(w.Token) || slices.Contains(w.Jobs, nil) {
 				return bad

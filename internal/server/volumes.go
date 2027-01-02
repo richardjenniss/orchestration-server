@@ -294,8 +294,11 @@ func (s *Server) planVolumeAs(st *State, c, as *Client, place, file, via string,
 	switch st.placeKind(place) {
 	case placeStorage:
 		p.source.File, p.source.Format = file, "qcow2"
-		p.use = &DiskUse{Key: reader + "file|" + place + "|" + strings.ToLower(file), Label: label, Storage: place, File: file, Via: s.writeVia(st.storage(place))}
+		p.use = &DiskUse{Key: reader + "file|" + place + "|" + strings.ToLower(file), Label: label, Storage: place, File: file, Via: s.writeVia(c, st.storage(place))}
 	case placeThin:
+		if c.ID == hostID {
+			via = proto.SANiSCSI // the kernel can hang with NVMe over TCP to itself
+		}
 		if via = cmp.Or(via, proto.SANiSCSI); via != proto.SANiSCSI && via != proto.SANNVMe {
 			return nil, errors.New("unknown connection to the thin storage")
 		}

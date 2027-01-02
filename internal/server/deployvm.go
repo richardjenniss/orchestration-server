@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -132,7 +133,7 @@ func (s *State) linuxTarget(c *Client, r *linuxRequest) (*proto.Disk, error) {
 	if c.Inventory == nil {
 		return nil, errors.New("this client has no hardware inventory yet")
 	}
-	if maxVMMemory(c.Inventory) < linuxVMMemory+linuxFiles {
+	if c.maxMemory() < linuxVMMemory+linuxFiles {
 		return nil, errors.New("the installer needs a client with at least 6 GB of memory")
 	}
 	name, err := s.deployTarget(c, r.VM, true, true)
@@ -143,6 +144,21 @@ const (
 	linuxVMMemory = 3072 // MB, for the installer, which runs from memory
 	linuxFiles    = 1024 // the client keeps the installer in memory too
 )
+
+// deployFree says why no installation can start on a machine now. Those on VMs of
+// the server run beside its other VMs.
+func (s *Server) deployFree(id int, vm *DeployVM) error {
+	if id != hostID {
+		return s.busy(id)
+	}
+	if vm == nil {
+		return errors.New("choose a VM of this server for the system")
+	}
+	if s.hub.get(id).runs(vm.ID) != nil {
+		return errors.New("this VM is running. Shut it down first")
+	}
+	return cmp.Or(s.hostVMProblem(s.store.Get()), s.busyWith(id, false))
+}
 
 // vmInstallRequest is the temporary VM with the installer.
 func (s *Server) vmInstallRequest(id int) (*proto.StartVM, error) {
@@ -167,7 +183,7 @@ func (s *Server) vmInstallRequest(id int) (*proto.StartVM, error) {
 		mac := strings.ReplaceAll(nics[c.clientNIC(&r.Config)].MAC, ":", "-")
 		req = &proto.StartVM{Install: &proto.Install{ID: d.ID, Linux: &proto.InstallLinux{Kernel: at + "vmlinuz", Initrd: []string{at + "initrd.gz", at + "disc.cpio", at + "answers.cpio"},
 			Command: linuxKernelArgs("01-"+mac) + " --- net.ifnames=0 quiet"}},
-			Config: proto.VMConfig{Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)-linuxFiles), NICs: nics}}
+			Config: proto.VMConfig{Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, c.maxMemory()-linuxFiles), NICs: nics}}
 	} else {
 		var err error
 		if req, err = s.installRequest(id); err != nil {
@@ -179,6 +195,7 @@ func (s *Server) vmInstallRequest(id int) (*proto.StartVM, error) {
 		}
 	}
 	req.Install.Target = disk.ID
+	req.Several = id == hostID
 	req.Config.UUID, req.Config.Firmware = r.Config.UUID, r.Config.Firmware
 	req.Config.Disks = append(req.Config.Disks, disk)
 	return req, nil
@@ -197,6 +214,11 @@ func (s *Server) startVMInstall(ctx context.Context, id int, deploy string) {
 				return err
 			}
 			defer s.setStarting(id, false)
+			if id == hostID {
+				if err := errors.Join(s.readyForVM(ctx, &req.Config), s.store.Get().Host.memoryFor(s.hub.get(id).running(), &req.Config)); err != nil {
+					return err
+				}
+			}
 			own := req.Config
 			own.Disks = []proto.VMDisk{*own.Disk(req.Install.Target)}
 			src, err := s.openDisks(id, s.store.Get().client(id).Deploy.VM.ID, &own)
@@ -273,7 +295,10 @@ func (s *Server) startDeployed(ctx context.Context, c *Client) {
 	if d.Stage != DeployStarting && d.Stage != DeployReady {
 		return
 	}
-	s.until(s.ctx, 20*time.Second, func() bool { a := s.hub.get(c.ID); return a == nil || len(a.running()) == 0 })
+	s.until(s.ctx, 20*time.Second, func() bool {
+		a := s.hub.get(c.ID)
+		return a == nil || len(a.running()) == 0 || c.ID == hostID && a.runs(proto.InstallVM) == nil
+	})
 	if err := s.startVMAnyway(ctx, c.ID, d.VM.ID, false); err != nil {
 		s.updateDeploy(c.ID, d.ID, func(_ *Client, d *Deploy) error {
 			d.Notes = append(d.Notes, "The VM could not be started: "+err.Error())
