@@ -8,7 +8,8 @@ $script:Restart = $false
 # The agent turns these lines into a list of results.
 function Report($state, $name, $detail) { "[$state] $name | " + (("$detail" -replace '\s+', ' ').Trim()) }
 function Step($name, [scriptblock]$do) {
-  try { $d = (& $do | Out-String).Trim(); Report 'changed' $name $d } catch { Report 'failed' $name $_.Exception.Message }
+  $script:lacks = @()
+  try { $d = (& $do | Out-String).Trim(); Report $(if ($d -like 'It was there already*') { 'ok' } else { 'changed' }) $name $d } catch { Report 'failed' $name $_.Exception.Message }
 }
 function Secret($id) { ConvertTo-SecureString ([string]$Secrets.$id) -AsPlainText -Force }
 function Login($user, $id) { New-Object Management.Automation.PSCredential($user, (Secret $id)) }

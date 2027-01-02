@@ -233,3 +233,26 @@ func TestInstallerStandsForVM(t *testing.T) {
 		t.Errorf("%q %+v", c.runsAs("v00000001"), x)
 	}
 }
+
+// A template from before belongs to the system that its client had then. A
+// client can have several servers, and each is compared with its own template.
+func TestServerTemplatesPerVM(t *testing.T) {
+	st, err := decodeState([]byte(`{"version":1,"serverTemplates":[{"id":"t1","client":100},{"id":"t2","client":101},{"id":"t3"}],"clients":[
+		{"id":100,"vm":{"uuid":"uuid-main","disks":[{"id":"disk0","kind":"drive","path":"/dev/sda","bus":"sata"}]},"orchestration":"qemu-hypervisor","windows":{"token":"x","os":"Windows Server 2025","vm":"uuid-main","jobs":[]}},
+		{"id":101,"vm":{"disks":[]},"orchestration":"","windows":{"token":"y","os":"Windows Server 2025","jobs":[]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := st.ServerTemplates[0].system(), st.ServerTemplates[1].system(); a != (sysID{100, ""}) || b != pcOf(101) || st.ServerTemplates[2].Client != 0 {
+		t.Error(a, b)
+	}
+	c := st.client(100)
+	c.VMs = append(c.VMs, &ClientVM{ID: "v00000002", Name: "Two", Windows: &WinPC{OS: "Windows Server 2025", From: &TemplateUse{ID: "t2"}}})
+	got := map[string]string{}
+	for _, i := range st.compareItems() {
+		got[sysID{i.Client, i.VM}.String()] += i.Drive
+	}
+	if len(got) != 3 || got["100:"] != "t1" || got["101"] != "t2" || got["100:v00000002"] != "t2" {
+		t.Error(got)
+	}
+}

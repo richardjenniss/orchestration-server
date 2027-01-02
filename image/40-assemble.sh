@@ -24,6 +24,7 @@ rootfs() { # name binary
   if [ "$1" = server ]; then install -D -m 644 "$A/orch-linuxagent" "$r/usr/local/share/orchestration/orch-linux-agent"; fi
   if [ "$1" = server ]; then install -D -m 644 "$WORK/nfsen-ng/nfsen-ng.tar.gz" "$r/usr/local/share/orchestration/nfsen-ng.tar.gz"; fi
   if [ "$1" = server ]; then install -D -m 644 "$WORK/node-red/node-red.tar.gz" "$r/usr/local/share/orchestration/node-red.tar.gz"; fi
+  if [ "$1" = server ]; then mkdir -p "$r/usr/local/share/orchestration/client"; cp "$ADD"/*.squashfs "$r/usr/local/share/orchestration/client/"; fi
   if [ "$1" = server ]; then install -D -m 755 "$A/orch-signin" "$r/usr/local/share/orchestration/orch-signin"; fi
   sh "$HERE/rootfs-$1.setup" "$r"
   mkdir -p "$A/$1-boot"
@@ -42,10 +43,11 @@ cp "$WORK/server-base/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" "$A/grub
 mkdir -p "$WORK/server-base/srv/tftp"; rm -rf "$WORK/server-base/srv/tftp/ipxe"
 cp -r "$WORK/netboot" "$WORK/server-base/srv/tftp/ipxe"
 rootfs client orch-agent & c=$!
-rootfs server orchd & s=$!
-wait $c; wait $s
 
 echo "== remote desktop"
+# What clients load only when they need it goes into the server's own system, see
+# serveAddition. Servers on a local drive don't copy other files of the ISO.
+ADD=$A/additions; mkdir -p "$ADD"
 # Only what the client's own system doesn't have. The agent puts it over that.
 [ "$(ls "$WORK/client-rdp/usr/lib/modules")" = "$(ls "$WORK/client-base/usr/lib/modules")" ] || { echo "two different kernels"; exit 1; }
 rsync -a --no-times --checksum --mkpath --prune-empty-dirs --exclude='/share/doc/*/changelog*' \
@@ -55,12 +57,15 @@ rsync -a --no-times --checksum --mkpath --prune-empty-dirs --exclude='/share/doc
 pack() { # name, then files and folders below /usr/lib
   local g=$A/graphics/$1 x; shift
   for x; do mkdir -p "$g/lib/$(dirname "$x")"; cp -al "$A/remote-desktop/usr/lib/$x" "$g/lib/$x"; done
-  mksquashfs "$g" "$A/client-boot/graphics-${g##*/}.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
+  mksquashfs "$g" "$ADD/graphics-${g##*/}.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
 }
 D=modules/$(ls "$WORK/client-base/usr/lib/modules")/kernel/drivers/gpu/drm
 pack intel "$D/i915" "$D/xe" firmware/i915 firmware/xe
 pack amd "$D/amd" "$D/radeon" firmware/amdgpu firmware/radeon
-mksquashfs "$A/remote-desktop" "$A/client-boot/remote-desktop.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
+mksquashfs "$A/remote-desktop" "$ADD/remote-desktop.squashfs" -comp zstd -Xcompression-level "${ZLEVEL:-19}" -noappend -quiet -no-progress -all-root
+
+rootfs server orchd & s=$!
+wait $c; wait $s
 
 echo "== drivers"
 KV=$(echo "$WORK"/client-base/usr/lib/modules/*)
@@ -76,6 +81,8 @@ S=$A/sys; mkdir -p "$S/client" "$S/boot/grub"
 mv "$A/server-boot" "$S/live-$ID"; mv "$A"/client-boot/* "$S/client/"
 sed "s/@ID@/$ID/g" "$HERE/grub.cfg" > "$S/boot/grub/grub.cfg"
 echo "$VERSION" > "$S/version"
+# An update from an older version copies only these, see clientFiles.
+[ "$(cd "$S/client" && echo *)" = "filesystem.squashfs initrd.img vmlinuz" ] || { echo "the folder for clients has other files"; exit 1; }
 # A server that is installed on a local drive keeps these two with its system.
 cp "$HERE/args.cfg" "$S/live-$ID/"; echo "$VERSION" > "$S/live-$ID/version"
 ISO=$OUT/orchestration-server.iso

@@ -201,7 +201,7 @@ func TestNewClientsGetProfile(t *testing.T) {
 	})
 	st := s.store.Get()
 	c := st.Clients[len(st.Clients)-1]
-	if c.Orchestration != "vm:p00000001" || !c.usualVM().Config.AutoStart || c.usualVM().Name != "Class" {
+	if c.Orchestration != OrchHypervisor || c.localVM() != c.usualVM() || !c.usualVM().Config.AutoStart || c.usualVM().Name != "Class" {
 		t.Errorf("%+v", c)
 	}
 	if st.client(101).Orchestration != OrchHypervisor {

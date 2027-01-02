@@ -25,8 +25,10 @@ export function topBar(menu, closed, signOut, who) {
   const net = h('button', { type: 'button', class: 'lamp net', onclick: () => { location.hash = '#network-map'; } },
     svg(['M12 3v18', 'M5 14l7 7l7 -7']), down, svg(['M12 21v-18', 'M5 10l7 -7l7 7']), up, h('span', { class: 'unit' }, 'Mbps'), tip);
   const led = h('span', { class: 'led', hidden: true });
-  const handle = h('button', { type: 'button', class: 'handle', onclick: () => flip(!node.classList.contains('shut')) }, led);
-  const bar = h('header', { class: 'top' }, button('Menu', menu, 'menu'), h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Orchestration Server'),
+  // The version is for screenshots, so it also shows while the bar is away.
+  const version = h('span', { class: 'ver' }), small = h('span', { class: 'ver' });
+  const handle = h('button', { type: 'button', class: 'handle', onclick: () => flip(!node.classList.contains('shut')) }, led, small);
+  const bar = h('header', { class: 'top' }, button('Menu', menu, 'menu'), h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Orchestration Server'), version,
     h('div', { class: 'lamps', role: 'group', 'aria-label': 'Status of the server' }, lamps.map(l => l.node), net), h('span', { class: 'sp' }), h('span', { class: 'me' }, who), button('Sign out', signOut));
   const node = h('div', { class: 'drawer' }, h('div', { class: 'slide' }, bar), handle);
   // On small screens the tree and the hints open below the bar, which has more than one line there.
@@ -37,6 +39,7 @@ export function topBar(menu, closed, signOut, who) {
   function label() {
     const shut = node.classList.contains('shut');
     led.hidden = !shut || !worst;
+    small.hidden = !shut;
     led.className = 'led ' + worst;
     handle.classList.toggle('alarm', shut && !!worst);
     handle.title = shut ? 'Show the top bar' : 'Hide the top bar';
@@ -59,6 +62,7 @@ export function topBar(menu, closed, signOut, who) {
     lost() { node.classList.add('stale'); },
     update(s) {
       node.classList.remove('stale');
+      version.textContent = small.textContent = s.host.version;
       for (const l of lamps) {
         const x = s.lamps[l.id] || { color: 'grey', text: '' };
         const since = x.since && x.color !== 'green' ? `Since ${when(x.since)}` : '';

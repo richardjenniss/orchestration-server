@@ -302,15 +302,22 @@ func graphics(ctx context.Context, simple bool) bool {
 	}
 	found := false
 	for _, c := range displayChips() {
-		mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+		mctx, cancel := context.WithTimeout(ctx, 80*time.Second)
 		out, err := trace.Command(mctx, "modprobe", "-b", c.modalias).CombinedOutput()
 		cancel()
-		if found = found || err == nil; err != nil {
-			log.Printf("graphics driver: %s", strings.TrimSpace(string(out)))
-			if graphicsPacks[c.vendor] != "" { // others have none
-				driverError.Store(strings.TrimSpace(string(out)))
-			}
+		found = found || err == nil
+		if graphicsPacks[c.vendor] == "" || pciDriver(pciRoot, c.addr) != "" { // others have none
+			continue
 		}
+		// A driver that gives the chip up says why only in the kernel's log.
+		said, _ := trace.Command(ctx, "dmesg", "--level=emerg,alert,crit,err,warn").Output()
+		why := cmp.Or(strings.TrimSpace(string(out)), kernelReason(string(said), c.addr))
+		if why == "" && err != nil {
+			why = err.Error()
+		}
+		why = cmp.Or(why, "it gave the chip up without a reason")
+		log.Print("graphics driver: ", why)
+		driverFailed(why)
 	}
 	for range 20 {
 		if !found || monitorConnected() {

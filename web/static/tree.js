@@ -103,7 +103,8 @@ export function partBar(s, p, latest, refresh) {
   const a = look(p), l = controls(s, p, refresh), more = l.more.some(Boolean), own = p.kind === 'client' || p.kind === 'server';
   const where = { vm: 'VM on ', ct: 'Container on ', svc: 'Service of this server' }[p.kind];
   return [svg(icons[a.icon]), h('h2', {}, p.kind === 'server' ? `Server ${s.serverIp}` : a.name), where ? h('span', { class: 'muted' }, where, p.c ? h('a', { href: `#client/${p.c.id}` }, `${p.c.id} (${p.c.name})`) : null) : null,
-    h('span', { class: 'st muted' }, h('span', { class: 'dot ' + a.dot }), a.state), h('span', { class: 'sp' }),
+    h('span', { class: 'st muted' }, h('span', { class: 'dot ' + a.dot }), a.state),
+    p.kind === 'client' && p.c.oldVersion ? h('a', { class: 'old', href: `#client/${p.c.id}`, title: 'Restart this client to update it' }, `Runs ${p.c.version}`) : null, h('span', { class: 'sp' }),
     h('span', { class: 'acts', role: 'group', 'aria-label': a.name }, l.main.map(x => h('button', { type: 'button', class: 'btn ic' + (x.id === 'start' && !x.off ? ' primary' : ''), disabled: x.off, title: x.why, 'data-k': 'do-' + x.id, onclick: () => press(latest, p.key, x.id, refresh) }, svg(icons[x.icon]), h('span', {}, x.label))),
       more ? h('button', { type: 'button', class: 'btn ic', 'aria-haspopup': 'menu', 'data-k': 'do-more', onclick: e => openMenu(latest, p.key, e.currentTarget, refresh) }, h('span', {}, own ? 'Actions' : 'More'), svg(icons.more)) : null)];
 }

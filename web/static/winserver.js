@@ -197,15 +197,21 @@ function secretsOf(o) {
   return l;
 }
 
+// secretFields asks for the passwords that these options need.
+export function secretFields(o) {
+  const values = {};
+  return { el: secretsOf(o).map(([id, name, hint]) => { const i = secret({ required: true }); i.addEventListener('input', () => { values[id] = i.value; }); return field(name, i, hint); }), get: () => values };
+}
+
 // askFor makes the fields for an installation, and returns what was entered.
 export function askFor(o, c, { running = false } = {}) {
-  const values = {}, seen = running && c.windows.status?.nics?.filter(n => !n.main).map(n => [n.mac, `${n.name}, ${n.mac}`]), nics = seen || (c.inventory?.nics || []).filter(n => n.mac !== c.bootMac && !n.boot).map(n => [n.mac, `${n.name}: ${n.model || n.mac}`]);
+  const asked = secretFields(o), seen = running && c.windows.status?.nics?.filter(n => !n.main).map(n => [n.mac, `${n.name}, ${n.mac}`]), nics = seen || (c.inventory?.nics || []).filter(n => n.mac !== c.bootMac && !n.boot).map(n => [n.mac, `${n.name}: ${n.model || n.mac}`]);
   const adapter = select('', [['', nics.length ? 'Choose an adapter' : 'This client has no second adapter'], ...nics], { required: true });
   const addr = text(o.address, { placeholder: running ? 'As it is now' : 'By DHCP', required: !!makesDC(o) });
   const el = [field('Address of this server', addr, running ? 'On the client network. Empty leaves it as it is now.' : 'On the client network.'),
-    secretsOf(o).map(([id, name, hint]) => { const i = secret({ required: true }); i.addEventListener('input', () => { values[id] = i.value; }); return field(name, i, hint); }),
+    asked.el,
     o.dhcp ? field('Adapter for the DHCP role', adapter, `For the network of ${o.dhcp.address}. The adapter on the client network can't be used.`) : null];
-  return { el, get: () => ({ address: addr.value.trim(), secrets: values, adapter: o.dhcp ? adapter.value : '' }) };
+  return { el, get: () => ({ address: addr.value.trim(), secrets: asked.get(), adapter: o.dhcp ? adapter.value : '' }) };
 }
 
 // ---- a server that runs ----

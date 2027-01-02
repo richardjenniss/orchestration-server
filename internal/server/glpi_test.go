@@ -230,3 +230,25 @@ func TestNetworkDevices(t *testing.T) {
 		t.Error("not deleted")
 	}
 }
+
+// A network port without a cable has no address. The page needs an empty list for it, not null.
+func TestRecordWithoutNulls(t *testing.T) {
+	s, ts := testServer(t)
+	h := s.localOnly(s.api())
+	gs := httptest.NewServer(&glpitest.GLPI{})
+	defer gs.Close()
+	do(t, h, "PUT", "/api/glpi", `{"address":"`+gs.URL+`","url":"`+gs.URL+`","user":"orch","password":"secret","allowHttp":true,"entity":-1}`)
+	fakeClient(t, ts.URL, hello(uuidA, proto.ModeHypervisor, macA), func(proto.Message) (any, string) {
+		return proto.Record{DrivesRead: true, Hardware: proto.Hardware{Serial: "S1", Ports: []proto.HWPort{{Name: "eno1", IPs: []string{"10.77.0.100"}}, {Name: "enp4s0"}}}, Windows: []proto.Windows{{Hostname: "PC1"}}}, ""
+	})
+	w := do(t, h, "POST", "/api/clients/100/record", "{}")
+	var out struct{ Record map[string]any }
+	json.Unmarshal(w.Body.Bytes(), &out)
+	if b, _ := json.Marshal(out.Record); w.Code != 200 || out.Record == nil || strings.Contains(string(b), "null") {
+		t.Errorf("%d %s", w.Code, b)
+	}
+	dev := &netscan.Device{Ports: []*netscan.Port{{Name: "1"}}}
+	if noNulls(dev); dev.Ports[0].IPs == nil || dev.Notes == nil {
+		t.Errorf("%+v", dev)
+	}
+}

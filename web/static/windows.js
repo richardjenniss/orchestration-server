@@ -5,6 +5,7 @@ import { agentPanels, isUpdate, hasDeploy } from './winagent.js';
 import { stagesPart, notesPart, stepButtons, finishing, placement } from './deploy.js';
 import { pickDrivers, cleanDrivers, virtioBox, virtioPanel, virtioPC, pausePanel } from './drivers.js';
 import { stepServerNetwork, stepDomain, stepRoles, stepFeatures, serverReview, askFor, serverPanel } from './winserver.js';
+import { useFields, merge, templatePanel } from './srvtemplates.js';
 
 let catalog = null;
 export const loadCatalog = async () => (catalog ||= await api('GET', '/windows/catalog'));
@@ -442,6 +443,10 @@ export function windowsInstall(s, c, refresh, { keep = {}, v = null, lead = null
   const about = () => {
     const a = answers.find(x => x.id === ans.value);
     more = a?.server ? askFor(a.server, c) : null;
+    if (more && s.serverTemplates.length) {
+      const first = more, use = useFields(s, c, a.server);
+      more = { el: [first.el, use.el], get: () => merge(first.get(), use.get()) };
+    }
     extra.replaceChildren(...(more ? [more.el].flat(9).filter(Boolean) : []));
     productKey.textContent = a?.keyMode !== 'firmware' ? '' : !c.windowsKey ? 'This PC has no built-in product key, so Windows asks for one later.'
       : c.windowsKey.generic ? 'This PC\'s built-in product key is a generic one that does not activate Windows.'
@@ -465,7 +470,7 @@ export function windowsInstall(s, c, refresh, { keep = {}, v = null, lead = null
 // windowsPC is the page of a PC or VM whose Windows has our agent.
 export const windowsPC = {
   open(el, { refresh, swap }) {
-    return { update(s, c) { swap(el, agentPanels(s, c, refresh) || h('div', { class: 'note' }, 'No agent has connected from here yet.'), serverPanel(s, c, refresh), virtioPC(s, c, refresh), !hasDeploy(c) || ['ready', 'canceled'].includes(c.deploy.stage) ? null : windowsProgress(c, refresh)); } };
+    return { update(s, c) { swap(el, agentPanels(s, c, refresh) || h('div', { class: 'note' }, 'No agent has connected from here yet.'), serverPanel(s, c, refresh), templatePanel(s, c, refresh), virtioPC(s, c, refresh), !hasDeploy(c) || ['ready', 'canceled'].includes(c.deploy.stage) ? null : windowsProgress(c, refresh)); } };
   },
 };
 

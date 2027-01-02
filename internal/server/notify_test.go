@@ -289,7 +289,8 @@ func TestBackupWithoutAlertSecrets(t *testing.T) {
 	}
 	s.store.Update(func(st *State) error { st.Notify = n; return nil })
 	b, err := s.settingsBackup("")
-	if err != nil || strings.Contains(string(b), testBot) || strings.Contains(string(b), "4711") || strings.Contains(string(b), "teams.example") || !strings.Contains(string(b), "+16045550101") {
+	// The PIN with its quotation marks, because random keys and times can have the same digits.
+	if err != nil || strings.Contains(string(b), testBot) || strings.Contains(string(b), `"4711"`) || strings.Contains(string(b), "teams.example") || !strings.Contains(string(b), "+16045550101") {
 		t.Error(err, "a secret is in the backup, or the people are not")
 	}
 	var in State

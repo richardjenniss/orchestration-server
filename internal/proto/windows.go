@@ -88,6 +88,11 @@ type WinJob struct {
 	// VirtIO means that the script needs the server's VirtIO drivers. They are
 	// in the folder that ORCH_DRIVERS names.
 	VirtIO bool `json:"virtio,omitempty"`
+	// Input means that the server has a file for the script, which ORCH_DATA names.
+	// Output is the reverse: the script writes the file that ORCH_RESULT names, and
+	// the server gets it afterwards. Both are text, and only exist while the job runs.
+	Input  bool `json:"input,omitempty"`
+	Output bool `json:"output,omitempty"`
 	// Restart is what to do when packages from files need a restart, or when a
 	// script ends with the exit code 3010, which says the same.
 	Restart string `json:"restart,omitempty"`

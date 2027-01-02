@@ -1,6 +1,7 @@
 package winserver
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,5 +72,16 @@ func TestSecrets(t *testing.T) {
 	s, err := Script(StepRoles, Context{Options: o, Server: "10.77.0.1", Prefix: 24})
 	if err != nil || !strings.Contains(s, "DHCP") || strings.Contains(s, "Repair-this1") {
 		t.Error("wrong script", err)
+	}
+	s, err = Script(StepTemplate, Context{Options: &Options{}, Server: "10.77.0.1", Adapter: "52:54:00:77:00:02", DHCPAddress: "192.168.50.1/24"})
+	if err != nil || !strings.Contains(s, "ORCH_DATA") || !strings.Contains(s, "function DHCPAdapter") || !strings.Contains(s, `"dhcpAddress":"192.168.50.1/24"`) {
+		t.Error("wrong script for a template", err)
+	}
+}
+
+func TestLowest(t *testing.T) {
+	got := Lowest([]string{"NET-WCF-Services45", "NET-WCF-TCP-PortSharing45", "Web-Server", "Web-Default-Doc", "DNS", "Own"})
+	if want := []string{"NET-WCF-TCP-PortSharing45", "Web-Default-Doc", "DNS", "Own"}; !slices.Equal(got, want) {
+		t.Errorf("got %v", got)
 	}
 }

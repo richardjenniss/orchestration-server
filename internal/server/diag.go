@@ -139,6 +139,9 @@ func (s *Server) diagnoseServer(ctx context.Context, st *State, p *diagPart) {
 	var b strings.Builder
 	line := func(k, f string, a ...any) { fmt.Fprintf(&b, "%-18s %s\n", k+":", fmt.Sprintf(f, a...)) }
 	line("Version", "%s", Version)
+	if l := s.missingAdditions(); len(l) > 0 {
+		line("Not here", "%s, which clients load when they need them", strings.Join(l, ", "))
+	}
 	line("Name", "%s", h.Hostname)
 	from := "unknown"
 	if d := h.Drive; d != nil {
@@ -281,6 +284,9 @@ func (s *Server) diagnoseClient(ctx context.Context, c *Client, p *diagPart) {
 		line("Processor", "%s, %d threads, virtualization %v", inv.CPU, inv.Threads, inv.KVM)
 		for _, g := range inv.GPUs {
 			line("Graphics", "%s", g)
+		}
+		if inv.GraphicsProblem != "" {
+			line("Graphics problem", "%s", inv.GraphicsProblem)
 		}
 		for _, m := range inv.Monitors {
 			line("Monitor", "%s, %d x %d, %s", m.Name, m.Width, m.Height, m.Port)
