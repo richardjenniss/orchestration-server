@@ -65,9 +65,13 @@ type State struct {
 
 	Reservations []*Reservation `json:"reservations,omitempty"` // addresses, see leases.go
 
-	Mail     *MailSettings        `json:"mail,omitempty"`
-	Alerts   map[string]time.Time `json:"alerts,omitempty"`   // problems that were reported and are not over
-	TimeZone string               `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
+	Mail      *MailSettings        `json:"mail,omitempty"`
+	Alerts    map[string]time.Time `json:"alerts,omitempty"`    // problems that were reported and are not over
+	Notify    *NotifySettings      `json:"notify,omitempty"`    // other ways than email, see notify.go
+	Alarms    []*Alarm             `json:"alarms,omitempty"`    // oldest first
+	TextsSent []time.Time          `json:"textsSent,omitempty"` // in the last 24 hours
+
+	TimeZone string `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
 
 	Schedules []*Schedule `json:"schedules,omitempty"`
 	Runs      []*Run      `json:"runs,omitempty"` // oldest first

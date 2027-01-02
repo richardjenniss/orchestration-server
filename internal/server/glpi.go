@@ -733,7 +733,7 @@ func (s *Server) glpiRoutes(mux *http.ServeMux) {
 		default:
 			defer c.Close()
 			unknown, other := in.checkName(ctx, c.URL(), c.AppURL(ctx))
-			writeJSON(w, map[string]any{"url": c.URL(), "entities": c.Entities(), "shown": c.URL(), "unknown": unknown, "other": other})
+			writeJSON(w, map[string]any{"url": c.URL(), "entities": c.Entities(), "shown": c.URL(), "unknown": unknown, "other": other, "lost": in.lostPort(ctx, c.URL())})
 		}
 	})
 	mux.HandleFunc("POST /api/clients/{id}/record", s.handleRecord)

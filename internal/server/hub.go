@@ -59,6 +59,7 @@ type agentConn struct {
 
 	homeMu sync.Mutex
 	home   []byte // the remote desktop that it was told to show, see sendDesktops
+	guard  []byte // what it was told to do when this server is gone, see guard.go
 }
 
 // gone tells that the client is not connected any more.
