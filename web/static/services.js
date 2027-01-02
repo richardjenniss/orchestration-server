@@ -1,4 +1,4 @@
-// Services that run in containers on the server itself: the LDAP server, GLPI, MediaWiki, Wazuh, the NetFlow server, Zabbix, the MQTT broker, Node-RED, Home Assistant and the syslog server.
+// Services that run in containers on the server itself: the LDAP server, GLPI, MediaWiki, Wazuh, the NetFlow server, Zabbix, the MQTT broker, Node-RED, Home Assistant, the syslog server, and DHCP, DNS and TFTP.
 import { swap as swapNow, h, api, toast, sentence, button, panel, table, list, meter, field, text, number, select, check, form, modal, confirmBox, bytes, duration, when } from './ui.js';
 import { pickFile } from './storage.js';
 import { taskWindow, taskHistory } from './tasks.js';
@@ -17,8 +17,15 @@ const about = {
   syslog: ['Syslog server', 'One place for the logs of your switches, routers, access points and all services of this server (rsyslog). You search them here, and Wazuh gets what the devices send, also UniFi and MikroTik in the CEF format. Services send their logs to it by themselves, also those that you deploy later.'],
   mqtt: ['MQTT broker', 'The post office for sensors, buttons and smart devices (Mosquitto). A door contact sends "open" to it, and everything that wants to know gets the message at once. Deploy it before Node-RED and Home Assistant. Both are connected to it by themselves.'],
   nodered: ['Node-RED', 'Connect things by drawing lines between them: when the door opens after six, send a message. It runs in the browser, comes with a dashboard, and has the MQTT broker of this server filled in (Node-RED 5).'],
+  dhcp: ['DHCP server', 'Gives the machines in your network their addresses and tells clients where they start from (Kea). This server does that itself until you move it into its own small container here. When the container is off or broken, this server takes over by itself.'],
+  dns: ['DNS server', 'Knows the names of your clients and services, and asks for all others on the internet (BIND). This server does that itself until you move it into its own small container here. When the container is off or broken, this server takes over by itself.'],
+  tftp: ['TFTP server', 'Hands out the first small files that a client loads when it starts from the network (tftpd-hpa). This server does that itself until you move it into its own small container here. It can read those files but not change them. When the container is off or broken, this server takes over by itself.'],
   home: ['Home Assistant', 'Shows and controls sensors, lights, switches and thousands of other smart devices, with automations, a history and an app for the phone. It finds the devices at the MQTT broker of this server by itself.'],
 };
+// DHCP, DNS and TFTP. This server has them built in, and takes over when their container is off.
+const bootKind = kind => ['dhcp', 'dns', 'tftp'].includes(kind);
+const bootBuiltIn = { dhcp: 'Kea', dns: 'BIND', tftp: 'tftpd-hpa' };
+const leastMemory = kind => bootKind(kind) ? 256 : 512;
 const system = kind => kind === 'wazuh' ? 'Ubuntu 24.04' : 'Debian 13';
 const passwordRule = kind => kind === 'wazuh' ? 'At least 14 characters, with small letters, capital letters, digits and a sign such as - or +.' : 'At least 14 characters.';
 const secret = (attrs = {}) => h('input', { type: 'password', autocomplete: 'new-password', ...attrs });
@@ -57,13 +64,13 @@ function rightsTable(kind, rights, profiles) {
 }
 
 function deploy(kind, s, v, refresh) {
-  const z = v.sizes[kind], ldap = kind === 'ldap', glpi = kind === 'glpi', wiki = kind === 'wiki', flow = kind === 'netflow', mqtt = kind === 'mqtt', node = kind === 'nodered', home = kind === 'home', app = about[kind][0], stores = places(s), domain = s.settings.domain;
+  const z = v.sizes[kind], ldap = kind === 'ldap', glpi = kind === 'glpi', wiki = kind === 'wiki', flow = kind === 'netflow', mqtt = kind === 'mqtt', node = kind === 'nodered', home = kind === 'home', app = about[kind][0], boots = bootKind(kind), stores = places(s), domain = s.settings.domain;
   const f = {
     host: text(v.hosts[kind], { required: true }), address: text(v.address, { required: true }), storage: select(stores.find(t => t.live.online)?.id, stores.map(t => [t.id, placeName(t)])),
-    cores: number(z.cores, { min: 1, max: 64 }), memory: number(z.memoryMb, { min: 512, step: 256 }), disk: number(z.diskGb, { min: 5, max: 4000 }), password: secret({ placeholder: 'Made for you' }),
+    cores: number(z.cores, { min: 1, max: 64 }), memory: number(z.memoryMb, { min: leastMemory(kind), step: leastMemory(kind) }), disk: number(z.diskGb, { min: 5, max: 4000 }), password: secret({ placeholder: 'Made for you' }),
     user: text('', { required: true, placeholder: 'jsmith' }), first: text(''), last: text('', { required: true }), mail: text('', { type: 'email' }), pw: secret({ required: true, minlength: 14 }), pw2: secret({ required: true }),
   };
-  const shown = h('div', { class: 'hint' }), name = () => { shown.textContent = `${kind === 'syslog' ? 'Devices send to ' : mqtt ? 'Devices and programs use mqtts://' : `People open ${ldap ? 'ldaps' : 'https'}://`}${f.host.value.trim() || '...'}.${domain}. The name is added to the DNS of this server.`; };
+  const shown = h('div', { class: 'hint' }), name = () => { shown.textContent = boots ? `The name ${f.host.value.trim() || '...'}.${domain} is added to the DNS of this server.` : `${kind === 'syslog' ? 'Devices send to ' : mqtt ? 'Devices and programs use mqtts://' : `People open ${ldap ? 'ldaps' : 'https'}://`}${f.host.value.trim() || '...'}.${domain}. The name is added to the DNS of this server.`; };
   f.host.addEventListener('input', name); name();
   let archive = null;
   const from = h('div', { class: 'plain' }, 'The newest version, from the internet'), choose = button('Use a file instead', async () => {
@@ -74,7 +81,7 @@ function deploy(kind, s, v, refresh) {
   const rights = !v.profiles[kind] ? null : rightsTable(kind, v.rights[kind], v.profiles[kind]), title = text('Intranet', { required: true, maxlength: 60 }), open = openBox(false), days = number(30, { min: 1, max: 3650 }), gb = number(20, { min: 1, max: 4000 }), others = check('Also watch the other services of this server', true), zab = kind === 'zabbix' ? settingsForm(newSettings, v.glpi) : null, logs = kind === 'syslog' ? logSettings(newLogSettings) : null;
   const rows = [
     v.freeMb && v.freeMb < z.memoryMb ? h('div', { class: 'note warn' }, h('span', {}, `This server has only ${bytes(v.freeMb * 1048576)} of free memory. ${about[kind][0]} should have ${bytes(z.memoryMb * 1048576)}.`)) : null,
-    mqtt || logs ? null : !ldap && !v.ldap && v.services.some(x => x.kind === 'ldap') ? h('div', { class: 'note' }, h('span', {}, `The LDAP server is not finished yet. ${app} is connected to it by itself once it is.`)) : !ldap && !v.ldap ? h('div', { class: 'note' }, h('span', {}, `There is no LDAP server yet. It is better to deploy it first, so that people sign in to ${app} with their own accounts. ${app} is also connected when you deploy it later.`),
+    mqtt || logs || boots ? null : !ldap && !v.ldap && v.services.some(x => x.kind === 'ldap') ? h('div', { class: 'note' }, h('span', {}, `The LDAP server is not finished yet. ${app} is connected to it by itself once it is.`)) : !ldap && !v.ldap ? h('div', { class: 'note' }, h('span', {}, `There is no LDAP server yet. It is better to deploy it first, so that people sign in to ${app} with their own accounts. ${app} is also connected when you deploy it later.`),
       button('Deploy the LDAP server first', () => { d.close(); deploy('ldap', s, v, refresh); })) : null,
     (node || home) && !hasBroker ? h('div', { class: 'note' }, h('span', {}, `There is no MQTT broker yet. ${app} is connected to it by itself when you deploy it later.`)) : null,
     glpi && v.glpi ? h('div', { class: 'note warn' }, h('span', {}, 'The GLPI page of this server has the settings of another GLPI. They are replaced by those of the new one.')) : null,
@@ -87,7 +94,7 @@ function deploy(kind, s, v, refresh) {
     node ? [h('h3', {}, 'Pages of the flows'), field('Dashboards', h('div', {}, pages), pagesHint)] : null,
     zab ? [h('h3', {}, 'Measurements'), zab.rows] : null,
     logs ? [h('h3', {}, 'Messages'), logs.rows] : null,
-    logs ? null : h('h3', {}, 'Local login'), logs ? null : field(ldap ? 'Password of the LDAP administrator' : 'Password of the local administrator', f.password, ldap ? 'It can change everything in the directory. You only need it for other programs. Leave it empty for a random one. It is kept in the notes of this service.' : mqtt ? 'For the user localadmin, who sees and sends everything, for example with the program MQTT Explorer. Leave it empty for a random one. It is kept in the notes of this service. Each device gets its own login later, on the page Devices.' : `For the user ${kind === 'wazuh' ? 'admin' : 'localadmin'} in ${app}, which also works while LDAP is down. ${kind === 'wazuh' ? passwordRule(kind) + ' ' : ''}Leave it empty for a random one. It is kept in the notes of this service.`),
+    logs || boots ? null : h('h3', {}, 'Local login'), logs || boots ? null : field(ldap ? 'Password of the LDAP administrator' : 'Password of the local administrator', f.password, ldap ? 'It can change everything in the directory. You only need it for other programs. Leave it empty for a random one. It is kept in the notes of this service.' : mqtt ? 'For the user localadmin, who sees and sends everything, for example with the program MQTT Explorer. Leave it empty for a random one. It is kept in the notes of this service. Each device gets its own login later, on the page Devices.' : `For the user ${kind === 'wazuh' ? 'admin' : 'localadmin'} in ${app}, which also works while LDAP is down. ${kind === 'wazuh' ? passwordRule(kind) + ' ' : ''}Leave it empty for a random one. It is kept in the notes of this service.`),
     rights ? [h('h3', {}, 'Rights'), h('p', { class: 'hint' }, !v.ldap ? 'Used as soon as there is an LDAP server.' : wiki ? 'What the members of each LDAP group may do in the wiki. Somebody in several groups gets the most of them. People in none of these groups can\'t sign in.' : kind === 'wazuh' ? 'What the members of each LDAP group may do in Wazuh. Somebody in several groups has the rights of all of them. People in none of these groups can\'t sign in.' : zab ? 'What the members of each LDAP group may do in Zabbix. Somebody in several groups gets the most of them. People in none of these groups can\'t sign in.' : flow ? 'The members of these LDAP groups can sign in and see the traffic of every machine. Nobody else can.' : node ? 'Whoever changes the flows can do everything that the container can, so give that to few people. Somebody in several groups gets the most of them. Nobody else can sign in.' : home ? 'What the members of each LDAP group may do in Home Assistant. Somebody in several groups gets the most of them. Nobody else can sign in. A change takes up to five minutes.' : 'What the members of each LDAP group may do in GLPI. For somebody in several groups, the lowest row counts at the sign-in, and the others can be chosen in GLPI.'), rights.el] : null,
     kind === 'wazuh' ? [h('h3', {}, 'Agents'), field('Services', others, 'They get the Wazuh agent by themselves, also those that you deploy later. PCs get it under Software, or with a package list.')] : null,
     h('h3', {}, 'Container'), field('Storage for its disk', f.storage, stores.length ? 'The disk grows with its contents. It must not be a FAT32 drive.' : h('span', {}, 'Add a storage under ', h('a', { href: '#server/storage', onclick: () => d.close() }, 'Storage'), ' first, such as a USB drive in this server.')),
@@ -95,6 +102,8 @@ function deploy(kind, s, v, refresh) {
     kind === 'wazuh' ? h('p', { class: 'hint' }, 'This size is for up to 25 machines and 90 days of events. Wazuh loads its rules and the list of known security holes from the internet, so it also needs the router under Network later on.') : null,
     home ? h('p', { class: 'hint' }, 'The download has about 700 MB. Many devices need more parts, which Home Assistant loads from the internet when you add them, so it needs the router under Network for that.') : null,
     zab ? h('p', { class: 'hint' }, 'This size is for up to about 100 devices. The more of them there are, the more memory and disk it needs.') : null,
+    boots ? h('p', { class: 'hint' }, `At the end the container takes over from this server, and is tested. If that fails, this server goes on as before. ${kind === 'tftp' ? 'Clients that start in that moment try again.' : 'Nobody notices more than a few seconds.'} ${kind === 'dns' ? 'Clients learn the new address by themselves. Machines on which somebody typed in the address of this server keep working, and the page of the service lists them.' : kind === 'dhcp' ? 'The addresses that machines have now stay theirs. Routers that pass on DHCP to this server keep working, and the page of the service lists them.' : 'DHCP servers of others that name this server keep working.'}`) : null,
+    boots ? h('p', { class: 'hint' }, 'There is no SSH in this container. You get in through the page Console. Its log goes to the syslog server when there is one.') : null,
     h('p', { class: 'hint' }, `This downloads ${system(kind)} and packages, so the server needs the internet. The address of this server moves to a bridge the first time, which can interrupt the network for a few seconds. The container follows the CIS Level 1 rules.`),
   ];
   const d = modal(`Deploy ${about[kind][0]}`, form(rows, async () => {
@@ -126,7 +135,7 @@ const act = (s, refresh, method, path, body) => async () => {
 
 // serviceAct starts, stops or restarts a service, and asks before others lose it.
 export async function serviceAct(s, x, action, refresh) {
-  const away = x.kind === 'ldap' ? 'Nobody can sign in with an LDAP account meanwhile. Use the local logins.' : 'Nobody can use it meanwhile.';
+  const away = bootKind(x.kind) ? 'This server does its work meanwhile.' : x.kind === 'ldap' ? 'Nobody can sign in with an LDAP account meanwhile. Use the local logins.' : 'Nobody can use it meanwhile.';
   if (action === 'stop' && !await confirmBox(`Shut down ${x.name}`, `It stays off until you start it again. ${away}`, 'Shut down', true)) return;
   if (action === 'restart' && !await confirmBox(`Restart ${x.name}`, `It is shut down and started again, which usually takes less than a minute. ${away}`, 'Restart')) return;
   await act(() => s, refresh, 'POST', `/services/${x.id}/${action}`)();
@@ -134,6 +143,7 @@ export async function serviceAct(s, x, action, refresh) {
 
 const warnings = (x, tools) => [
   x.state === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, `The deployment failed: ${sentence(x.error || 'unknown reason')} "Try again" starts over with the same settings.`), tools) : null,
+  x.boot && !x.boot.inside && x.boot.why && !x.busy && x.state === 'ready' && x.on ? h('div', { class: 'note warn' }, h('span', {}, `This server does the work itself at the moment: ${sentence(x.boot.why)} It lets the container try again by itself.`)) : null,
   x.waiting && !x.busy && x.state === 'ready' ? h('div', { class: 'note warn' }, h('span', {}, `${x.status?.state === 'running' ? 'The newest settings are not in the container yet' : 'It could not be started'}: ${sentence(x.waiting)} This server tries again by itself.`)) : null,
 ];
 
@@ -193,14 +203,14 @@ function updateWindow(x, now, refresh) {
     archive = await pickFile(now().s.storages, { title: 'Choose the archive of GLPI', accept: ['.tgz', '.gz'] });
     from.textContent = archive ? archive.path : 'The newest version, if there is one';
   });
-  const d = modal(`Update ${x.name}`, form([h('p', { class: 'lead' }, `This installs the updates of ${system(x.kind)}${x.kind === 'glpi' ? ' and a newer GLPI 12' : x.kind === 'wiki' ? ', which include MediaWiki' : x.kind === 'zabbix' ? ', which include Zabbix 7.0' : x.kind === 'wazuh' ? ' and a newer Wazuh 5' : x.kind === 'syslog' ? ', which include rsyslog' : x.kind === 'mqtt' ? ', which include Mosquitto' : x.kind === 'nodered' ? ' and the Node-RED that came with this server' : x.kind === 'home' ? ` and ${x.home.release ? `version ${x.home.release} of Home Assistant` : 'the newest Home Assistant'}` : ''}, and restarts the container once.${x.kind === 'home' ? ' The download has about 700 MB. Read what changed on home-assistant.io first, because new versions sometimes drop something.' : ''}${x.kind === 'wazuh' ? ' Machines with the agent from here then get the new one, too.' : ''}`), x.kind === 'glpi' ? field('GLPI', h('div', {}, from, choose)) : null,
+  const d = modal(`Update ${x.name}`, form([h('p', { class: 'lead' }, `This installs the updates of ${system(x.kind)}${x.kind === 'glpi' ? ' and a newer GLPI 12' : x.kind === 'wiki' ? ', which include MediaWiki' : x.kind === 'zabbix' ? ', which include Zabbix 7.0' : x.kind === 'wazuh' ? ' and a newer Wazuh 5' : x.kind === 'syslog' ? ', which include rsyslog' : bootKind(x.kind) ? `, which include ${bootBuiltIn[x.kind]}` : x.kind === 'mqtt' ? ', which include Mosquitto' : x.kind === 'nodered' ? ' and the Node-RED that came with this server' : x.kind === 'home' ? ` and ${x.home.release ? `version ${x.home.release} of Home Assistant` : 'the newest Home Assistant'}` : ''}, and restarts the container once.${x.kind === 'home' ? ' The download has about 700 MB. Read what changed on home-assistant.io first, because new versions sometimes drop something.' : ''}${x.kind === 'wazuh' ? ' Machines with the agent from here then get the new one, too.' : ''}`), x.kind === 'glpi' ? field('GLPI', h('div', {}, from, choose)) : null,
     field('Back up first to', to, 'With a backup you can go back if something does not work afterwards.')], async () => {
     const r = await api('POST', `/services/${x.id}/update`, { storage: to.value, archive: archive ? { storage: archive.storage, file: archive.path } : null }); d.close(); taskWindow(r.task, now().s, swapNow); refresh();
   }, 'Update', [button('Cancel', () => d.close())]));
 }
 
 function editWindow(x, now, refresh) {
-  const { s, v } = now(), host = text(x.host, { required: true }), address = text(x.address, { required: true }), cores = number(x.cores, { min: 1, max: 64 }), memory = number(x.memoryMb, { min: 512, step: 256 });
+  const { s, v } = now(), host = text(x.host, { required: true }), address = text(x.address, { required: true }), cores = number(x.cores, { min: 1, max: 64 }), memory = number(x.memoryMb, { min: leastMemory(x.kind), step: leastMemory(x.kind) });
   const rights = !v.profiles[x.kind] ? null : rightsTable(x.kind, x.rights || [], v.profiles[x.kind]), wiki = x.wiki, title = text(wiki?.title || '', { required: true, maxlength: 60 }), open = openBox(!!wiki?.open), flow = x.netflow, days = number(flow?.days, { min: 1, max: 3650 }), gb = number(flow?.gb, { min: 1, max: 4000 }), others = check('Also watch the other services of this server', x.agents?.services), plain = plainBox(!!x.mqtt?.plain), pages = pagesBox(!!x.nodered?.open), release = text(x.home?.release || '', { placeholder: 'The newest', pattern: '20[0-9]{2}[.][0-9]{1,2}[.][0-9]{1,2}' });
   const zab = x.zabbix ? settingsForm(x.zabbix, v.glpi) : null, logs = x.syslog ? logSettings(x.syslog) : null;
   const d = modal(`Settings of ${x.name}`, form([field('Name', host, `In the domain ${s.settings.domain}. DNS and the certificate follow.${x.kind === 'glpi' ? ' QR codes on labels hold the name, so they stop working when you change it.' : x.kind === 'wazuh' ? ' The agents look for this name, so they have to be installed again when you change it.' : x.kind === 'syslog' ? ' Devices that use the name or the address have to be told when you change it.' : x.kind === 'mqtt' ? ' Devices that use the name have to be told when you change it.' : x.kind === 'home' ? ' The app on the phones has to be told when you change it.' : ''}`), field('Address', address),
@@ -241,7 +251,7 @@ function notesPanel(x, now, refresh) {
     const area = open ? h('textarea', { rows: 5, 'aria-label': 'Notes' }, open.text) : null;
     el.replaceChildren(panel('Logins and notes', h('div', {}, table(['Login', 'User', 'Password', ''], [
       login('Linux login of the container', open?.linux, 'linux', 'The password is changed in the container and here together. The login works over SSH and with sudo, also while LDAP is down.'),
-      x.kind === 'syslog' ? null : login(app, open?.app, 'app', 'The password is changed in the program and here together.')].filter(Boolean)),
+      x.kind === 'syslog' || bootKind(x.kind) ? null : login(app, open?.app, 'app', 'The password is changed in the program and here together.')].filter(Boolean)),
     h('div', { class: 'in' }, open ? form([field('Own notes', area)], async () => { await api('PUT', `/services/${x.id}/notes`, { text: area.value }); open.text = area.value; toast('Notes saved'); }, 'Save notes')
       : h('p', { class: 'hint', style: 'margin:0' }, 'The saved logins and your own notes are encrypted and hidden. To see them, enter your password again.'))),
     open ? button('Hide', close) : button('Show', show, 'primary')));
@@ -337,6 +347,13 @@ function devicesPanel(now, refresh) {
   return { el, close() { gone = true; }, set(y) { x = y; draw(); if (x.status?.state === 'running' && x.state === 'ready' && Date.now() - at > 10000) look(); } };
 }
 
+// oldPanel lists who still asks this server instead of the container.
+function oldPanel(x) {
+  const what = { dhcp: 'Routers that pass on DHCP, and machines that renew an address they got from this server', dns: 'Machines with a DNS address that somebody typed in, or that have not asked for a new address yet', tftp: 'Clients that another DHCP server sends here' }[x.kind];
+  return panel('Still use the old address', h('div', {}, table(['Machine', 'Address', 'Last time'], x.boot.old.map(o => h('tr', {}, h('td', {}, o.name || 'Unknown'), h('td', {}, o.address), h('td', {}, when(o.at)))), 'Nobody since this server started.'),
+    h('p', { class: 'hint in' }, `${what}. This server passes their questions on, so they keep working. To have them ask directly, enter ${x.address} there.`)));
+}
+
 // detailPage is a page of one service. See servicePages for them.
 function detailPage(el, { swap, sub: [id, page] }) {
   const top = h('div'), notes = h('div');
@@ -350,7 +367,7 @@ function detailPage(el, { swap, sub: [id, page] }) {
     const used = q => [q.devices.length === 1 ? 'one device' : `${q.devices.length} devices`, q.nodeRed ? 'Node-RED' : null, q.home ? 'Home Assistant' : null].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase());
     const on = x.agents?.on || [], too = check(`Also remove the agent from the ${on.length === 1 ? 'computer that has' : `${on.length} computers that have`} it`, true);
     const del = async () => {
-      const text2 = x.kind === 'ldap' ? 'All users, groups and passwords in it are deleted. This server and the other services then only know their local logins.' : x.kind === 'wiki' ? 'All pages, their history and all files in it are deleted.' : x.kind === 'wazuh' ? 'All events and settings in it are deleted. Its agent is no longer offered as software, and the other services of this server lose it.' : x.kind === 'netflow' ? 'All reports in it are deleted. Your clients then report their traffic only to the other servers that you entered.' : x.kind === 'zabbix' ? 'All measurements and settings in it are deleted.' : x.kind === 'syslog' ? 'All messages in it are deleted. The services of this server keep their own logs, and devices that send here get no answer any more.' : x.kind === 'mqtt' ? 'The accounts of all devices are deleted. Sensors, Node-RED and Home Assistant can\'t reach each other any more.' : x.kind === 'nodered' ? 'All flows and dashboards in it are deleted, so nothing that they do happens any more.' : x.kind === 'home' ? 'All devices, automations and the history in it are deleted.' : 'All of its data is deleted, and the GLPI page of this server becomes empty.';
+      const text2 = x.kind === 'ldap' ? 'All users, groups and passwords in it are deleted. This server and the other services then only know their local logins.' : x.kind === 'wiki' ? 'All pages, their history and all files in it are deleted.' : x.kind === 'wazuh' ? 'All events and settings in it are deleted. Its agent is no longer offered as software, and the other services of this server lose it.' : x.kind === 'netflow' ? 'All reports in it are deleted. Your clients then report their traffic only to the other servers that you entered.' : x.kind === 'zabbix' ? 'All measurements and settings in it are deleted.' : x.kind === 'syslog' ? 'All messages in it are deleted. The services of this server keep their own logs, and devices that send here get no answer any more.' : x.kind === 'mqtt' ? 'The accounts of all devices are deleted. Sensors, Node-RED and Home Assistant can\'t reach each other any more.' : x.kind === 'nodered' ? 'All flows and dashboards in it are deleted, so nothing that they do happens any more.' : bootKind(x.kind) ? 'This server does its work itself again, as before. Nothing is lost.' : x.kind === 'home' ? 'All devices, automations and the history in it are deleted.' : 'All of its data is deleted, and the GLPI page of this server becomes empty.';
       if (await confirmBox(`Delete ${x.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, text2), on.length ? h('div', {}, too, h('p', { class: 'hint' }, 'Without that, the agents stay and look for a Wazuh that is not there any more. Computers that are off are done when they start.')) : null, h('p', {}, 'Backups stay on their storage. This can\'t be undone.')), 'Delete service', true)) { await act(() => now().s, refresh, 'DELETE', `/services/${id}${on.length && too.input.checked ? '?agents=1' : ''}`)(); location.hash = 'server/services'; }
     };
     const say = [
@@ -371,12 +388,14 @@ function detailPage(el, { swap, sub: [id, page] }) {
         ['Address', x.address], ['Version', x.version || '-'], run ? ['Running for', duration(st.uptimeSec)] : null,
         x.mqtt ? ['Used by', used(x.mqtt)] : null, x.nodered || x.home ? ['MQTT broker', broker ? h('span', {}, 'Connected with ', h('a', { href: `#server/services/${broker.id}` }, 'the one of this server')) : 'None on this server yet'] : null,
         x.syslog ? ['Devices send to', h('span', { class: 'mono' }, `${x.address}:${x.syslog.port}`)] : null, x.syslog ? ['Encrypted', h('span', { class: 'mono' }, `${x.fqdn}:${x.syslog.tlsPort}`)] : null, x.syslog?.looked ? ['Who sends', h('a', { href: `#server/services/${x.id}/who` }, `${x.syslog.senders.length} ${x.syslog.senders.length === 1 ? 'device or service' : 'devices and services'}`)] : null, x.syslog?.senders.some(d => d.silent) ? ['Silent', h('span', { class: 'fail' }, x.syslog.senders.filter(d => d.silent).map(d => d.name || d.address).join(', '))] : null,
-        x.mqtt || x.syslog ? null : ['Sign-in', x.kind === 'ldap' ? h('span', {}, 'Local logins only. The accounts are on the page ', h('a', { href: '#server/users' }, 'Users and groups')) : x.ldap ? 'With the accounts of the LDAP server, and the local logins' : 'Local logins only, until there is an LDAP server'],
+        x.boot ? ['Who does the work', ready ? (x.boot.inside ? 'This container' : 'This server itself') : 'This server itself, until the deployment is over'] : null,
+        x.mqtt || x.syslog || x.boot ? null : ['Sign-in', x.kind === 'ldap' ? h('span', {}, 'Local logins only. The accounts are on the page ', h('a', { href: '#server/users' }, 'Users and groups')) : x.ldap ? 'With the accounts of the LDAP server, and the local logins' : 'Local logins only, until there is an LDAP server'],
         x.updated ? ['Last update', when(x.updated)] : null])), ready ? button('Update', () => updateWindow(x, now, refresh), '', { disabled: busy || !run, title: run ? null : 'Start it first', 'data-k': 'update' }) : null),
+      x.boot && ready ? oldPanel(x) : null,
       run ? panel('In use', h('div', { class: 'in' }, meter('Processor', `${st.cpuPercent.toFixed(1)}%`, st.cpuPercent / 100), meter('Memory', `${bytes(st.memory)} of ${bytes(x.memoryMb * 1048576)}`, st.memory / (x.memoryMb * 1048576)), meter('Disk', `${bytes(st.diskUsed)} of ${bytes(st.diskSize)}`, st.diskUsed / (st.diskSize || 1)))) : null));
     swap(top, say,
       panel('Settings', h('div', { class: 'in' }, list([['Name', x.fqdn], ['Address', x.address], ['Memory', bytes(x.memoryMb * 1048576)], ['Processor cores', x.cores], ['Disk', `Up to ${x.diskGb} GB, on ${s.storages.find(t => t.id === x.storage)?.name || 'a storage that was removed'}`],
-        ['Certificate', `${x.ownCert ? 'Your own' : 'From this server'}, valid until ${short(x.certEnds)}${x.ownCert ? '' : '. It is renewed by itself'}`],
+        x.boot ? null : ['Certificate', `${x.ownCert ? 'Your own' : 'From this server'}, valid until ${short(x.certEnds)}${x.ownCert ? '' : '. It is renewed by itself'}`],
         x.rights?.length && x.ldap ? ['Rights', x.rights.map(r => `${r.group}: ${mayNames[x.kind] ? mayName(x.kind, r.profile).toLowerCase() : r.profile}`).join(', ')] : null,
         x.netflow ? ['Traffic is kept', `For ${x.netflow.days} days, with at most ${x.netflow.gb} GB`] : null,
         x.mqtt ? ['Without TLS', x.mqtt.plain ? 'Allowed for devices, on port 1883' : 'Not allowed'] : null, x.nodered ? ['Pages of the flows', x.nodered.open ? 'For everybody in the network, without signing in' : 'Only after signing in'] : null, x.home ? ['Version to use', x.home.release || 'The newest'] : null,

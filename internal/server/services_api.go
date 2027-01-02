@@ -53,6 +53,7 @@ type serviceView struct {
 	Node     *nodeService `json:"nodered,omitempty"`
 	Home     *homeService `json:"home,omitempty"`
 	Syslog   *syslogView  `json:"syslog,omitempty"`
+	Boot     *movedView   `json:"boot,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -151,7 +152,7 @@ func (s *Server) servicesView() servicesView {
 	status := s.serviceStatus()
 	for _, v := range st.Services {
 		x := serviceView{ID: v.ID, Kind: v.Kind, Name: v.name(), Host: v.Host, FQDN: st.fqdn(v), Address: v.Address, MAC: v.MAC, VLAN: v.VLAN, Cores: v.Cores, MemoryMB: v.MemoryMB, DiskGB: v.DiskGB, Storage: v.Storage,
-			State: v.State, Error: v.Error, On: v.On, Version: v.Version, Created: v.Created, Updated: v.Updated, OwnCert: v.OwnCert, LDAP: v.Kind != svcLDAP && out.LDAP != "", CertEnds: svc.Pair{Cert: v.Cert}.Ends()}
+			State: v.State, Error: v.Error, On: v.On, Version: v.Version, Created: v.Created, Updated: v.Updated, OwnCert: v.OwnCert, LDAP: v.Kind != svcLDAP && !v.boots() && out.LDAP != "", CertEnds: svc.Pair{Cert: v.Cert}.Ends()}
 		if v.kind().HTTPS {
 			x.URL = "https://" + x.FQDN
 		}
@@ -177,6 +178,7 @@ func (s *Server) servicesView() servicesView {
 		if v.MQTT != nil {
 			x.MQTT = st.mqttView(v)
 		}
+		x.Boot = s.movedView(st, v)
 		for _, c := range status {
 			if c.ID == v.ID {
 				x.Status = &c
@@ -837,6 +839,9 @@ func (s *Server) changeLogin(from context.Context, v *Service, which, password s
 // agents also removes the agents of Wazuh from the other machines.
 func (s *Server) deleteService(from context.Context, v *Service, agents bool) (string, error) {
 	return s.serviceTask(from, v.ID, "Delete "+v.name(), false, func(ctx context.Context, t *work) error {
+		if v.boots() {
+			s.bringBack(ctx, v.Kind, "its container is being deleted")
+		}
 		if h, err := s.svc.containers(); err == nil && h.Running(v.ID) {
 			if err := h.Stop(ctx, v.ID, v.State != svcReady); err != nil {
 				return err

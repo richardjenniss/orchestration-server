@@ -177,7 +177,7 @@ func (s *State) syslogSetup(v *Service) svc.Vars {
 		// back to it again and again.
 		local := []string{"127.0.0.1", w.Address}
 		for _, x := range s.Services {
-			if x.ID != w.ID && x.ID != v.ID && w.Wazuh.Services {
+			if x.ID != w.ID && x.ID != v.ID && w.Wazuh.Services && !x.kind().Closed {
 				local = append(local, x.Address)
 			}
 		}

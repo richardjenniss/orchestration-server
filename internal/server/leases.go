@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -80,6 +81,9 @@ type keaLease struct {
 	Given    int64  `json:"cltt"` // when the machine asked last
 	Valid    int64  `json:"valid-lft"`
 	State    int    `json:"state"`
+	Client   string `json:"client-id,omitempty"`
+	Subnet   uint32 `json:"subnet-id"`
+	Pool     uint32 `json:"pool-id"`
 }
 
 const (
@@ -94,18 +98,32 @@ var errKea = errors.New("the DHCP server does not answer. If you just saved the 
 
 // kea runs one command and returns its result code.
 func (y *System) kea(command string, args, out any) (int, error) {
-	conn, err := net.DialTimeout("unix", y.path(keaSocket), 3*time.Second)
-	if err != nil {
-		return 0, errKea
-	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	in := m{"command": command}
 	if args != nil {
 		in["arguments"] = args
 	}
-	if err := json.NewEncoder(conn).Encode(in); err != nil {
-		return 0, errKea
+	var conn io.Reader
+	if y.moves.address(svcDHCP) != "" && y.moves.kea != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return 0, err
+		}
+		var back bytes.Buffer
+		if y.moves.kea(bytes.NewReader(b), &back) != nil {
+			return 0, errKea
+		}
+		conn = &back
+	} else {
+		c, err := net.DialTimeout("unix", y.path(keaSocket), 3*time.Second)
+		if err != nil {
+			return 0, errKea
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := json.NewEncoder(c).Encode(in); err != nil {
+			return 0, errKea
+		}
+		conn = c
 	}
 	var res struct {
 		Result    int             `json:"result"`

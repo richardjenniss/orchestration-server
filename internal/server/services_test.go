@@ -77,6 +77,9 @@ func (h *fakeHost) Get(_ context.Context, _, _ string, w io.Writer) error {
 	_, err := w.Write([]byte(cmp.Or(h.file, "PK")))
 	return err
 }
+func (h *fakeHost) Pipe(context.Context, string, io.Reader, io.Writer, string, ...string) error {
+	return errors.New("none")
+}
 func (h *fakeHost) Shell(string) (net.Conn, error) { return nil, errors.New("none") }
 
 // ran tells how many scripts with this text ran, and forgets them.

@@ -256,3 +256,6 @@ chmod u-x,go-wx /etc/passwd /etc/group /etc/shells
 chown root:shadow /etc/shadow /etc/gshadow; chmod u-x,g-wx,o-rwx /etc/shadow /etc/gshadow
 systemctl daemon-reload
 systemctl enable --now cis-shm.service >/dev/null 2>&1 || :
+if [ -n "${CLOSED:-}" ]; then # only the server itself gets in
+  systemctl disable --now ssh.service >/dev/null 2>&1 || :
+fi

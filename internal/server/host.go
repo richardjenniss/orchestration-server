@@ -75,7 +75,7 @@ func (s *Server) notices(st *State) []Notice {
 	if n > 0 {
 		out = append(out, Notice{NoticeBad, fmt.Sprintf("Virus scans found %d infected files that are still there.", n), "#server/virus"})
 	}
-	return append(out, s.healthNotices(st)...)
+	return append(append(out, s.bootNotices(st)...), s.healthNotices(st)...)
 }
 
 // services lists the units whose state the Summary shows.
@@ -210,6 +210,11 @@ func (m *hostMonitor) checkServices() {
 	}
 	out, _ := exec.Command("systemctl", args...).Output() // fails when one of them is off
 	l := serviceStates(string(out))
+	for i, k := range []string{svcDHCP, svcDNS, svcTFTP} {
+		if i < len(l) && m.sys.moves.address(k) != "" { // that it works is tested all the time
+			l[i].Name, l[i].State = l[i].Name+", in its container", "active"
+		}
+	}
 	m.mu.Lock()
 	m.services = l
 	m.mu.Unlock()

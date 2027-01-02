@@ -110,6 +110,7 @@ type Server struct {
 
 	glpi   glpiState
 	svc    serviceHub
+	boot   *bootState // see bootservices.go
 	ldapUp ldapState
 
 	visits     holds
@@ -202,6 +203,8 @@ func New(cfg Config) (*Server, error) {
 		return nil
 	})
 	s.svc = newServiceHub()
+	s.boot = newBootState(sys)
+	s.boot.moves.kea = s.keaInside
 	s.loadUsage()
 	s.win.m = map[sysID]*winConn{}
 	s.online.kick, s.online.probes = make(chan struct{}, 1), realProbes
@@ -293,6 +296,7 @@ func (s *Server) changed() {
 	}
 	s.usb.look()
 	s.svc.look()
+	s.boot.look()
 	select {
 	case s.applyKick <- struct{}{}:
 	default:
@@ -379,6 +383,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchMaintenance()
 	go s.watchUsage()
 	go s.watchServices()
+	go s.watchBoot()
 	s.timelineStart()
 	go s.watchReadings()
 	go s.watchUPS()

@@ -287,7 +287,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	if cl == nil {
 		return
 	}
-	wel := proto.Welcome{Own: st.ownScreen(cl), ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Usual: proto.DNS{Servers: st.Settings.nameServers(), Search: st.Settings.Domain}, Display: cl.Display, Cards: cl.wantedCards()}
+	wel := proto.Welcome{Own: st.ownScreen(cl), ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Usual: proto.DNS{Servers: st.nameServers(), Search: st.Settings.Domain}, Display: cl.Display, Cards: cl.wantedCards()}
 	mode := hello.Mode
 	if reg.created && token != cl.Token {
 		wel.Token = cl.Token

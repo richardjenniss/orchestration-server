@@ -34,6 +34,7 @@ type containerHost interface {
 	Put(ctx context.Context, id, name string, r io.Reader) error
 	Get(ctx context.Context, id, name string, w io.Writer) error
 	Shell(id string) (net.Conn, error)
+	Pipe(ctx context.Context, id string, in io.Reader, out io.Writer, name string, args ...string) error
 }
 
 // serviceHub is what happens with the services right now.
@@ -142,7 +143,11 @@ func (s *Server) startRequest(st *State, v *Service) (proto.StartCT, error) {
 		}
 	}
 	bytes := uint64(v.DiskGB) << 30
-	return proto.StartCT{ID: v.ID, Name: v.name(), Host: v.Host,
+	var binds []proto.CTBind
+	if v.Kind == svcTFTP { // so new boot files are there at once
+		binds = []proto.CTBind{{From: s.cfg.TFTPDir, To: "srv/tftp"}}
+	}
+	return proto.StartCT{Binds: binds, ID: v.ID, Name: v.name(), Host: v.Host,
 		Config: proto.CTConfig{Template: t.ID, Cores: v.Cores, MemoryMB: v.MemoryMB, NoScreen: true, NICs: []proto.CTNIC{{Adapter: st.Settings.Interface, MAC: v.MAC, VLAN: v.VLAN}},
 			Disk: proto.VMDisk{Kind: proto.DiskFile, Storage: v.Storage, File: v.File, Format: "qcow2", Bytes: bytes}},
 		Template: &proto.DiskSource{Label: "the container template", Local: filepath.Join(s.cfg.StorageDir, t.Storage), File: t.File, ReadOnly: true},
@@ -185,6 +190,9 @@ func (s *Server) startService(ctx context.Context, id string) error {
 }
 
 func (s *Server) stopService(ctx context.Context, id string) error {
+	if v := s.store.Get().service(id); v != nil && v.boots() {
+		s.bringBack(ctx, v.Kind, "its container was stopped")
+	}
 	h, err := s.svc.containers()
 	if err != nil {
 		return err
@@ -306,7 +314,12 @@ func (s *Server) lookAtServices() {
 	}
 	x := &s.svc
 	s.releaseStopped()
-	for _, v := range st.Services {
+	l := slices.Clone(st.Services)
+	slices.SortStableFunc(l, func(a, b *Service) int { return b.rank() - a.rank() })
+	for _, v := range l {
+		if !v.boots() && s.bootWaits(st) {
+			break // those that clients need to start come first
+		}
 		x.mu.Lock()
 		busy, r := x.busy[v.ID] != nil, x.again[v.ID]
 		x.mu.Unlock()
@@ -332,6 +345,26 @@ func (s *Server) lookAtServices() {
 			x.forget(v.ID) // it only took longer
 		}
 	}
+}
+
+// rank is higher for a service that starts earlier.
+func (v *Service) rank() int {
+	if i := slices.Index(bootKinds, v.Kind); i >= 0 {
+		return len(bootKinds) - i
+	}
+	return 0
+}
+
+// bootWaits tells whether one of bootKinds is still to start. One that failed is not waited for.
+func (s *Server) bootWaits(st *State) bool {
+	return slices.ContainsFunc(st.Services, func(v *Service) bool {
+		if !v.boots() || v.State != svcReady || !v.On || s.svc.running(v.ID) && s.svc.working(v.ID) == nil {
+			return false
+		}
+		s.svc.mu.Lock()
+		defer s.svc.mu.Unlock()
+		return s.svc.again[v.ID].tries == 0
+	})
 }
 
 func (x *serviceHub) idle() bool {
@@ -459,7 +492,7 @@ func (s *State) wanted(v *Service) map[string]string {
 	if v.Kind != svcWazuh {
 		out["wazuh"] = "" // not there, which is how a service begins
 		// The one of the syslog server also reads what other devices sent.
-		if w := s.wazuh(); w != nil && (w.Wazuh.Services || v.Kind == svcSyslog) {
+		if w := s.wazuh(); w != nil && !v.kind().Closed && (w.Wazuh.Services || v.Kind == svcSyslog) {
 			out["wazuh"] = sum(w.ID, w.Created, s.fqdn(w), w.Version)
 		}
 	} else if s.syslog() != nil {
@@ -541,7 +574,7 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 	case "zone":
 		err = s.inService(ctx, v, svc.Vars{"ZONE": st.zone().String()}, "zone")
 	case "access":
-		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": st.openPorts(v)}); err == nil {
+		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": st.openPorts(v), "CLOSED": v.closed()}); err == nil {
 			err = s.inService(ctx, v, vars, "access")
 		}
 	case "cert":
@@ -565,6 +598,10 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		defer s.packages(st, v)()
 		err = s.inService(ctx, v, svc.Vars{"LDAP_HOST": st.fqdn(l), "LDAP_BASE": l.LDAP.Base, "LDAP_USER": d.Service(v.Kind), "LDAP_PASSWORD": pw, "PROXY": s.proxyURL(st)}, "join")
 	case "app":
+		if v.boots() {
+			err = s.pushBoot(ctx, st, v)
+			break
+		}
 		if v.Kind == svcLDAP {
 			if pw := open(v.App.Password); err == nil {
 				err = s.inService(ctx, v, svc.Vars{"ADMIN_PASSWORD": pw}, "ldap-password")

@@ -50,6 +50,15 @@ type StartCT struct {
 	Source   *DiskSource `json:"source,omitempty"`  // of Config.Disk
 	Layout   string      `json:"layout"`            // keyboard layout of the desktop
 	Monitor  string      `json:"monitor,omitempty"` // like StartVM.Monitor
+	// Binds are only for containers of the server itself, so they never travel.
+	Binds []CTBind `json:"-"`
+}
+
+// CTBind shows a folder of the server in the container.
+type CTBind struct {
+	From  string // absolute
+	To    string // without the first slash
+	Write bool
 }
 
 type CTAction struct {

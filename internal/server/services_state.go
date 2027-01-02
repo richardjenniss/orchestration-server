@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -50,6 +51,8 @@ type serviceKind struct {
 	HTTPS    bool // has a web page
 	LDAP     bool // uses the LDAP server for its own users
 	System   serviceSystem
+	LeastMB  int  // of memory, when it is less than usual
+	Closed   bool // no SSH and no Wazuh agent: only this server gets in, and its log goes to the syslog server
 	// Profiles are what a group of the LDAP server can be given in the program,
 	// and Rights is where a new one starts.
 	Profiles []string
@@ -69,6 +72,10 @@ var serviceKinds = map[string]serviceKind{
 	svcZabbix: {Name: "Zabbix", Host: "zabbix", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 4096, DiskGB: 80, HTTPS: true, LDAP: true, System: debian, Profiles: zabbixProfiles, Rights: zabbixRights},
 	// It has no people of its own. What it holds is shown by this server.
 	svcSyslog: {Name: "Syslog server", Host: "syslog", Cores: 1, MemoryMB: 1024, DiskGB: 60, LDAP: true, System: debian},
+	// See bootservices.go.
+	svcDHCP: {Name: "DHCP server", Host: "dhcp", Ports: "udp/67", Keep: "kea-dhcp4-server", Cores: 1, MemoryMB: 256, LeastMB: 256, DiskGB: 5, Closed: true, System: debian},
+	svcDNS:  {Name: "DNS server", Host: "dns", Ports: "53 udp/53", Keep: "bind9", Cores: 1, MemoryMB: 256, LeastMB: 256, DiskGB: 5, Closed: true, System: debian},
+	svcTFTP: {Name: "TFTP server", Host: "tftp", Ports: "udp/69", Keep: "tftpd-hpa", Cores: 1, MemoryMB: 256, LeastMB: 256, DiskGB: 5, Closed: true, System: debian},
 	// For up to 25 agents, as its guide says. It supports no Debian.
 	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
@@ -476,8 +483,8 @@ func (v *Service) checkSize() error {
 	switch {
 	case v.Cores < 1 || v.Cores > 64:
 		return errors.New("the number of processor cores must be between 1 and 64")
-	case v.MemoryMB < 512 || v.MemoryMB > 256<<10:
-		return errors.New("the memory must be between 512 MB and 256 GB")
+	case v.MemoryMB < cmp.Or(v.kind().LeastMB, 512) || v.MemoryMB > 256<<10:
+		return fmt.Errorf("the memory must be between %d MB and 256 GB", cmp.Or(v.kind().LeastMB, 512))
 	case v.DiskGB < 5 || v.DiskGB > 4000:
 		return errors.New("the disk must be between 5 and 4000 GB")
 	}

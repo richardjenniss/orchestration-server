@@ -595,6 +595,16 @@ func (c *container) config(ctx context.Context, bootMAC string) (string, error) 
 	}
 	add("lxc.hook.post-stop", "/bin/sh "+c.file("hook"))
 	add("lxc.mount.entry", c.file("usb")+" dev/orch-usb none bind,create=dir 0 0")
+	for _, b := range c.in.Binds {
+		if strings.ContainsAny(b.From+b.To, " \t\n\\") {
+			return "", fmt.Errorf("the folder %q can't be shown in a container", b.From)
+		}
+		how := "ro"
+		if b.Write {
+			how = "rw"
+		}
+		add("lxc.mount.entry", b.From+" "+b.To+" none bind,"+how+",nosuid,nodev,noexec,create=dir 0 0")
+	}
 	if cfg.MemoryMB > 0 {
 		add("lxc.cgroup2.memory.max", fmt.Sprint(uint64(cfg.MemoryMB)<<20))
 	}

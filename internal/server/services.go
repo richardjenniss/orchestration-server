@@ -24,6 +24,8 @@ type System struct {
 	Dev  bool
 
 	ctx context.Context // of the task that its commands belong to
+
+	moves *bootMoves // DHCP, DNS and TFTP that work in containers now
 }
 
 // with lets the commands that follow belong to the task of ctx.
@@ -182,7 +184,7 @@ func forwarders(c Settings) []string {
 
 type m = map[string]any
 
-// nameServers is what DHCP hands out to clients without their own.
+// nameServers are ours, without the one in a container. See State.nameServers.
 func (c *Settings) nameServers() []string {
 	l := []string{c.IP()}
 	if c.DNS2 != "" {
@@ -192,6 +194,11 @@ func (c *Settings) nameServers() []string {
 }
 
 func keaConfig(s *State, ifname string) ([]byte, error) {
+	return keaConfigFor(s, ifname, s.Settings.IP())
+}
+
+// keaConfigFor has the address of the TFTP server, which may be in a container.
+func keaConfigFor(s *State, ifname, tftp string) ([]byte, error) {
 	c := s.Settings
 	if _, err := netip.ParsePrefix(c.Address); err != nil {
 		return nil, err
@@ -199,7 +206,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 	subnets := []m{}
 	for _, l := range c.lans() {
 		opts := []m{
-			{"name": "domain-name-servers", "data": strings.Join(c.nameServers(), ", ")},
+			{"name": "domain-name-servers", "data": strings.Join(s.nameServers(), ", ")},
 			{"name": "domain-name", "data": c.Domain},
 			{"name": "ntp-servers", "data": c.IP()},
 		}
@@ -209,7 +216,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 		n := m{
 			"id": 1, "subnet": l.prefix.String(),
 			"pools":        []m{{"pool": l.start.String() + " - " + l.end.String()}},
-			"next-server":  c.IP(),
+			"next-server":  tftp,
 			"option-data":  opts,
 			"reservations": s.keaReservations(&l),
 		}
@@ -235,7 +242,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 		"control-socket":               m{"socket-type": "unix", "socket-name": keaSocket},
 		"hooks-libraries":              []m{{"library": keaLeaseCmds}},
 		"subnet4":                      subnets,
-		"client-classes":               netbootClasses(s),
+		"client-classes":               netbootClasses(s, tftp),
 		"loggers":                      []m{{"name": "kea-dhcp4", "severity": "WARN", "output_options": []m{{"output": "stdout"}}}},
 	}
 	return json.MarshalIndent(m{"Dhcp4": conf}, "", "  ")
@@ -295,7 +302,7 @@ func (s *State) keaReservations(l *lan) []m {
 // (image/ipxe/embed.ipxe) and needs no file any more. Some network adapters and
 // virtual machines have an iPXE of their own, and those do need ours. VMs on the clients are left out: a VM without
 // a system would otherwise become a client too.
-func netbootClasses(s *State) []m {
+func netbootClasses(s *State, tftp string) []m {
 	var vms []string
 	for _, c := range s.Clients {
 		for _, n := range c.vmNICs() {
@@ -312,9 +319,9 @@ func netbootClasses(s *State) []m {
 	}
 	pxe := "substring(option[60].text,0,9) == 'PXEClient' and " + not + " and "
 	return append(out,
-		m{"name": "netboot-bios", "test": pxe + "option[93].hex == 0x0000", "next-server": s.Settings.IP(), "boot-file-name": "ipxe/undionly.kpxe"},
+		m{"name": "netboot-bios", "test": pxe + "option[93].hex == 0x0000", "next-server": tftp, "boot-file-name": "ipxe/undionly.kpxe"},
 		// 7 and 9 both mean 64-bit UEFI, depending on the age of the firmware.
-		m{"name": "netboot-uefi", "test": pxe + "(option[93].hex == 0x0007 or option[93].hex == 0x0009)", "next-server": s.Settings.IP(), "boot-file-name": "ipxe/snponly.efi"})
+		m{"name": "netboot-uefi", "test": pxe + "(option[93].hex == 0x0007 or option[93].hex == 0x0009)", "next-server": tftp, "boot-file-name": "ipxe/snponly.efi"})
 }
 
 func (y *System) applyKea(s *State) error {
@@ -325,7 +332,11 @@ func (y *System) applyKea(s *State) error {
 			return err
 		}
 	}
-	b, err := keaConfig(s, ifname)
+	if y.moves != nil {
+		y.moves.mu.Lock()
+		defer y.moves.mu.Unlock()
+	}
+	b, err := keaConfigFor(s, ifname, y.tftpAddress(s))
 	if err != nil {
 		return err
 	}
@@ -335,6 +346,9 @@ func (y *System) applyKea(s *State) error {
 	}
 	if _, err := y.run("kea-dhcp4", "-t", y.path("/etc/kea/kea-dhcp4.conf")); err != nil {
 		return err
+	}
+	if y.moves.address(svcDHCP) != "" {
+		return nil // it reads this when it has to take over
 	}
 	_, err = y.run("systemctl", "restart", "kea-dhcp4-server")
 	return err
@@ -364,12 +378,20 @@ func dnsNames(s *State) map[string]string {
 }
 
 func bindFiles(s *State) (options, local, fwd, rev, glpi string) {
+	return bindFilesFor(s, s.Settings.IP())
+}
+
+// bindFilesFor is for the DNS server with this address, which may be in a container.
+func bindFilesFor(s *State, address string) (options, local, fwd, rev, glpi string) {
 	c := s.Settings
 	p, _ := netip.ParsePrefix(c.Address)
 	var b strings.Builder
-	fmt.Fprintf(&b, "options {\n\tdirectory \"/var/cache/bind\";\n\tlisten-on { 127.0.0.1; %s; };\n\tlisten-on-v6 { none; };\n", c.IP())
+	fmt.Fprintf(&b, "options {\n\tdirectory \"/var/cache/bind\";\n\tlisten-on { 127.0.0.1; %s; };\n\tlisten-on-v6 { none; };\n", address)
 	fmt.Fprintf(&b, "\tallow-query { localhost; %s; };\n\tallow-transfer { none; };\n\tdnssec-validation no;\n", strings.Join(c.networks(), "; "))
 	f := forwarders(c)
+	if len(f) > 0 && address != c.IP() && c.Uplink.Interface != "" {
+		f = []string{c.IP() + " port " + lookupPort} // the container has no other way to the second adapter
+	}
 	if len(f) > 0 {
 		fmt.Fprintf(&b, "\trecursion yes;\n\tforward only;\n\tforwarders { %s; };\n", strings.Join(f, "; "))
 	} else if len(s.Domains) > 0 {
@@ -413,6 +435,10 @@ func bindFiles(s *State) (options, local, fwd, rev, glpi string) {
 }
 
 func (y *System) applyBIND(s *State) error {
+	if y.moves != nil {
+		y.moves.mu.Lock()
+		defer y.moves.mu.Unlock()
+	}
 	options, local, fwd, rev, glpi := bindFiles(s)
 	zones := map[string]string{"/var/lib/bind/orch.zone": fwd, "/var/lib/bind/orch.rev": rev}
 	if glpi != "" {
@@ -444,6 +470,11 @@ func (y *System) applyBIND(s *State) error {
 		if _, err := y.run("named-checkconf", "-z"); err != nil {
 			return err
 		}
+	}
+	if y.moves.address(svcDNS) != "" {
+		return nil // it reads this when it has to take over
+	}
+	if conf || c2 {
 		_, err = y.run("systemctl", "restart", "named")
 	} else if changed {
 		_, err = y.run("rndc", "reload")

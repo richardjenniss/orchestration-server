@@ -1,4 +1,5 @@
 # The local login and the firewall. Runs again after a change or a restore.
+# CLOSED: not empty for a container without SSH
 # USER PASSWORD PORTS (such as 443 or udp/9995, or 514@10.0.0.0/8,10.9.9.9 for some networks only)
 step "Setting the local login"
 getent group sshusers >/dev/null || groupadd --system sshusers
@@ -26,7 +27,8 @@ table inet filter {
     ct state invalid drop
     icmp type echo-request limit rate 10/second accept
 EOF
-  for p in 22 $PORTS; do
+  [ -n "${CLOSED:-}" ] && ssh= || ssh=22
+  for p in $ssh $PORTS; do
     from=
     case $p in *@*) from="ip saddr { $(printf %s "${p#*@}" | sed 's/,/, /g') } "; p=${p%%@*} ;; esac
     case $p in udp/*) echo "    ${from}udp dport ${p#udp/} accept" ;; *) echo "    ${from}tcp dport $p accept" ;; esac

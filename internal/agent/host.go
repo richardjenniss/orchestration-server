@@ -132,6 +132,18 @@ func (h *Host) Get(ctx context.Context, id, name string, w io.Writer) error {
 	return cmd.Run()
 }
 
+// Pipe runs a program as root in the container, without a record in the task.
+func (h *Host) Pipe(ctx context.Context, id string, in io.Reader, out io.Writer, name string, args ...string) error {
+	c := h.m.get(id)
+	if c == nil || c.pid() == 0 {
+		return errNotRunning
+	}
+	cmd := c.attach(trace.Off(ctx), nil, append([]string{name}, args...)...)
+	cmd.Stdin, cmd.Stdout = in, out
+	cmd.WaitDelay = time.Second
+	return cmd.Run()
+}
+
 // Shell opens a terminal as root, see container.shell.
 func (h *Host) Shell(id string) (net.Conn, error) {
 	c := h.m.get(id)

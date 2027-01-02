@@ -442,7 +442,7 @@ func (s *Server) linuxAnswers(st *State, c *Client, dir string) ([]debinst.Entry
 		dns = c.DNS.Servers
 	}
 	if len(dns) == 0 {
-		dns = st.Settings.nameServers()
+		dns = st.nameServers()
 	}
 	o := &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, DNS: dns, User: l.User, PasswordHash: l.PasswordHash, GrubPassword: l.GrubPassword, Removable: d.VM != nil}
 	if l.Address != "" {
