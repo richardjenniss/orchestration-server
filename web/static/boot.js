@@ -1,7 +1,7 @@
 // What a client boots: the boot menu, Wake-on-LAN and iSCSI storage.
 import { h, api, toast, sentence, bytes, speed, when, button, panel, list, table, field, number, select, check, form, modal, confirmBox } from './ui.js';
 import { winOnly, windowsPower } from './winagent.js';
-import { deployLine } from './deploy.js';
+import { deployLine, deployPage } from './deploy.js';
 import { windowsInstall } from './windows.js';
 import { linuxInstall } from './linux.js';
 import { displayPanel, desktopChoice, rdpBusy } from './rdp.js';
@@ -70,7 +70,7 @@ function localMenu(c, refresh) {
   const on = check('Show a menu on the client\'s own monitor', c.menu.on), secs = number(c.menu.seconds || 15, { min: 3, max: 600, style: 'max-width:110px' });
   const late = check('Only after F12 was pressed there, so that nobody sees it by chance', c.menu.afterF12);
   const f = form([on, late, field('Countdown in seconds', secs, 'Then the usual VM or remote desktop starts, unless somebody at the client has pressed a key.'),
-    h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, a container, a remote desktop, its own system, a restart or turning it off. The menu comes back when the VM or the remote desktop has ended. With the menu on, the box for starting the VM by itself counts only for a start that was chosen once.')], async () => {
+    h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, a container, a remote desktop, its own system, a restart or turning it off. The menu comes back when the VM or the remote desktop has ended. With the menu on, the countdown starts the VM in place of Start with the PC.')], async () => {
     await api('PUT', `/clients/${c.id}/menu`, { on: on.input.checked, afterF12: late.input.checked, seconds: Number(secs.value) });
     delete f.dataset.dirty; toast('Menu saved'); refresh();
   }, 'Save');
@@ -94,7 +94,7 @@ export const bootMenu = {
         if (c.inventory && ok !== ownShown && !(ownShown && monitor.querySelector('form')?.dataset.dirty)) { ownShown = ok; monitor.replaceChildren(ownMonitor(c, refresh)); }
         const dk = c.desktops.length ? JSON.stringify(c.display) : '';
         if (dk !== displayShown && !(dk && displayShown && display.querySelector('form')?.dataset.dirty)) { displayShown = dk; display.replaceChildren(...(dk ? [displayPanel(c, refresh)] : [])); }
-        swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([deployLine(c) && ['Deployment', h('div', {}, deployLine(c), button('Show', () => { location.hash = `client/${c.id}/boot/${c.deploy.linux ? 'linux' : 'windows'}`; }, '', { 'data-k': 'deploy' }))], ['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
+        swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([deployLine(c) && ['Deployment', h('div', {}, deployLine(c), button('Show', () => { location.hash = deployPage(c); }, '', { 'data-k': 'deploy' }))], ['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
           try { await api('DELETE', `/clients/${c.id}/boot/next`); } catch (e) { toast(e.message, true); }
           refresh();
         }, '', { 'data-k': 'unset' })) : 'Not set'], ...bootFacts(c).slice(2),
@@ -102,20 +102,21 @@ export const bootMenu = {
           button('Change', () => mainDrive(c, refresh), '', { 'data-k': 'main' }))],
         ['Boot file', h('div', { class: 'mono' }, c.bootFiles.map(f => h('div', {}, 'tftp://' + s.serverIp + '/clients/' + f)))]])),
         up(c) ? button('Restart client', () => restart(c, refresh), '', { 'data-k': 'restart' }) : wakeButton(c, refresh)));
-        const key = JSON.stringify([choices, c.orchestration, c.vms.map(v => v.config.autoStart), !!c.san, up(c), !!c.inventory, c.deploy?.id, c.deploy?.stage]);
+        const key = JSON.stringify([choices, c.orchestration, c.vms.map(v => [v.name, v.config.autoStart]), !!c.san, up(c), !!c.inventory, c.deploy?.id, c.deploy?.stage]);
         if (key === shown || (shown && box.querySelector('form')?.dataset.dirty)) return;
         shown = key;
         if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
         if (['waiting', 'installing'].includes(c.deploy?.stage)) return box.replaceChildren(h('div', { class: 'note' }, h('span', {}, 'An installation is under way, so the boot choice can\'t be changed now. Cancel the installation first if you want another one.')));
         const radio = (name, value, label, hint, on) => h('label', { class: 'check' }, h('input', { type: 'radio', name, value, checked: on }), h('span', {}, label, hint ? h('div', { class: 'hint' }, hint) : null));
-        const auto = Object.fromEntries(c.vms.map(v => [v.choice, check('Start the VM when this client starts', v.config.autoStart)]));
-        const row = x => { const r = radio('choice', x.id, x.name, x.hint, x.id === c.orchestration); return auto[x.id] ? h('div', { class: 'beside' }, r, auto[x.id]) : x.id === 'iscsi-storage' ? h('div', { class: 'beside' }, r, h('div', { class: 'actions tight' }, button('Setup iSCSI', () => iscsiDialog(latest, refresh)), c.san ? button('Show targets', () => { location.hash = `client/${c.id}/boot/iscsi`; }) : null)) : r; };
+        // The hypervisor line says which VMs then start.
+        const starts = c.vms.filter(v => v.config.autoStart).map(v => v.name), about = x => x.id === 'qemu-hypervisor' ? `${x.hint ? x.hint + ' ' : ''}${starts.length ? `${starts.join(', ')} ${starts.length > 1 ? 'start' : 'starts'} with it.` : 'No VM starts with it. Turn on Start with the PC in the Options of a VM.'}` : x.hint;
+        const row = x => { const r = radio('choice', x.id, x.name, about(x), x.id === c.orchestration); return x.id === 'iscsi-storage' ? h('div', { class: 'beside' }, r, h('div', { class: 'actions tight' }, button('Setup iSCSI', () => iscsiDialog(latest, refresh)), c.san ? button('Show targets', () => { location.hash = `client/${c.id}/boot/iscsi`; }) : null)) : r; };
         desk = desktopChoice(s, c, refresh, radio, () => { const f = box.querySelector('form'); f.dataset.dirty = 1; f.elements.choice.value = 'rdp'; pick(); });
         const groups = [...new Set(choices.map(x => x.group))].map(g => h('fieldset', { class: 'choices' }, h('legend', {}, g),
           choices.filter(x => x.group === g).flatMap(x => x.id === 'iscsi-storage' ? [row(x), desk.node] : [row(x)])));
         // Deployments install a system on a drive. They have a form of their own, below this one.
         const at = choices.findLastIndex(x => x.group === 'Orchestrations'), deploys = h('fieldset', { class: 'choices' }, h('legend', {}, 'Deployments'),
-          radio('choice', 'deploy:windows', 'Windows', 'Installs Windows 10, 11 or Server on a drive of this client.'), radio('choice', 'deploy:linux', 'Linux', 'Installs Debian 13 CIS Level 1 on a drive of this client.'));
+          radio('choice', 'deploy:windows', 'Windows', 'Installs Windows 10, 11 or Server, on the PC itself or in a VM.'), radio('choice', 'deploy:linux', 'Linux', 'Installs Debian 13 CIS Level 1, on the PC itself or in a VM.'));
         groups.splice([...new Set(choices.slice(0, at + 1).map(x => x.group))].indexOf('Orchestrations') + 1, 0, deploys);
         const hours = h('fieldset', { class: 'choices' }, h('legend', {}, 'When'), radio('when', 'every', 'Every start', '', true), radio('when', 'next', 'Next start only', 'The start after that is the usual one again.'));
         let now = false;
@@ -126,7 +127,7 @@ export const bootMenu = {
           now = false;
           if (choice === 'iscsi-storage' && !latest.san && !await iscsiDialog(latest, refresh, true)) return; // the choice from before stays
           if (choice === 'rdp' && !(choice = await desk.value())) return;
-          await api('POST', `/clients/${c.id}/boot`, { choice, once, autoStarts: Object.fromEntries(Object.entries(auto).map(([k, x]) => [k, x.input.checked])) });
+          await api('POST', `/clients/${c.id}/boot`, { choice, once });
           delete f.dataset.dirty; shown = ''; toast(once ? 'Saved for the next start' : 'Boot choice saved');
           if (go) await restart(c, refresh); else refresh();
         }, 'Save', up(c) ? [button('Save and restart client', () => { now = true; f.requestSubmit(); })] : []);
@@ -134,9 +135,8 @@ export const bootMenu = {
           const what = f.elements.choice.value, on = what.startsWith('deploy:');
           for (const x of [hours, after, ...f.querySelectorAll(':scope > .actions')]) x.hidden = on;
           if (!on) return install.replaceChildren();
-          const go = () => { delete f.dataset.dirty; shown = ''; if (location.hash === `#client/${c.id}/boot`) location.hash = `client/${c.id}/boot/${what.slice(7)}`; refresh(); };
-          const g = what === 'deploy:windows' ? windowsInstall(state, latest, go) : linuxInstall(state, latest, state.linux.systems[0], go);
-          install.replaceChildren(panel(what === 'deploy:windows' ? 'Install Windows' : 'Install Linux', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'The installation starts at once. When the system is on the drive, the boot setting changes to that drive by itself, so that the installation goes on.'), g)));
+          const go = () => { delete f.dataset.dirty; shown = ''; if (location.hash === `#client/${c.id}/boot`) location.hash = `client/${c.id}/boot/${what.slice(7)}`; refresh(); }, lead = h('p', { class: 'lead' }, 'The installation starts at once. When the system is on its drive, the boot setting changes by itself, so that the installation goes on.');
+          install.replaceChildren(what === 'deploy:windows' ? windowsInstall(state, latest, go, { lead }) : linuxInstall(state, latest, state.linux.systems[0], go, { lead }));
         };
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
         f.addEventListener('change', e => { if (e.target.name === 'choice') pick(); });

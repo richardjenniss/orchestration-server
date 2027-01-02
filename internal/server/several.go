@@ -41,15 +41,33 @@ const noVM = "-"
 
 // pickVM is the VM that a request is for: ?vm=, or else the one that is shown.
 func (s *Server) pickVM(id int, r *http.Request) string {
+	c := s.store.Get().client(id)
 	if q := r.URL.Query(); q.Has("vm") {
-		return q.Get("vm")
+		return c.runsAs(q.Get("vm"))
 	}
-	if c := s.store.Get().client(id); c != nil {
+	if c != nil {
+		if c.setupRuns() {
+			return proto.InstallVM
+		}
 		if r := c.shownVM(s.hub.get(id)); r != nil {
 			return r.ID
 		}
 	}
 	return noVM
+}
+
+// setupRuns tells that an installer runs in a temporary VM on the client now.
+func (c *Client) setupRuns() bool {
+	return c != nil && c.Deploy != nil && c.Deploy.Stage == DeployInstalling && (c.Deploy.VM != nil || !c.Deploy.linux())
+}
+
+// runsAs is the ID by which the client knows a VM: while its disk gets a new
+// system, the temporary VM of the installer stands for it.
+func (c *Client) runsAs(vm string) string {
+	if c.setupRuns() && c.Deploy.VM != nil && c.Deploy.VM.ID == vm {
+		return proto.InstallVM
+	}
+	return vm
 }
 
 // vmTask names what is done with a VM for the log. The name matters once a client has more than one.
@@ -82,6 +100,9 @@ func (s *State) console(c *Client) proto.Console {
 	}
 	if c.Picked != nil { // whoever sits there wants to see it
 		x.Monitor = *c.Picked
+	}
+	if c.setupRuns() { // the installer is shown in any case
+		x.NoScreen, x.Monitor = false, ""
 	}
 	return x
 }
@@ -276,10 +297,10 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 			if in.Local != nil && *in.Local != v.Local {
 				if *in.Local {
 					c.showLocally(v)
-					what = append(what, "VM "+v.Name+" is displayed locally")
+					what = append(what, v.Name+" is displayed locally")
 				} else {
 					c.showLocally(nil)
-					what = append(what, "VM "+v.Name+" is not displayed locally any more")
+					what = append(what, v.Name+" is not displayed locally any more")
 				}
 			}
 			if in.AutoStart != nil && *in.AutoStart != v.Config.AutoStart {
@@ -287,8 +308,8 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 					return errGuestVM
 				}
 				c.startWithPC(v, *in.AutoStart)
-				if what = append(what, "VM "+v.Name+" starts with the PC"); !*in.AutoStart {
-					what[len(what)-1] = "VM " + v.Name + " does not start with the PC any more"
+				if what = append(what, v.Name+" starts with the PC"); !*in.AutoStart {
+					what[len(what)-1] = v.Name + " does not start with the PC any more"
 				}
 			}
 			return nil

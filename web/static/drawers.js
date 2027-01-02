@@ -50,9 +50,10 @@ export function drawer(el, { key, side, name, size: [usual, least, most], closed
 
 let now = null; // the menu that is open
 // popup opens a menu at a point, or below an element. items are { label, icon, run, off, why, cls }, and null for a line between them.
-export function popup(items, where) {
+// head is what stands above them.
+export function popup(items, where, head) {
   now?.();
-  const back = document.activeElement, el = h('div', { class: 'popup', role: 'menu' }, items.map(i => i
+  const back = document.activeElement, el = h('div', { class: 'popup', role: 'menu' }, head ? h('div', { class: 'head' }, head) : null, items.map(i => i
     ? h('button', { type: 'button', role: 'menuitem', class: i.cls || '', 'aria-disabled': i.off ? 'true' : null, title: i.off ? i.why : null, onclick: () => { if (i.off) return; close(); i.run(); } }, h('span', { class: 'i' }, icons[i.icon] ? svg(icons[i.icon]) : null), i.label)
     : h('hr')));
   const away = e => { if (!el.contains(e.target)) close(); };

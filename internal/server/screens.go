@@ -156,11 +156,15 @@ func (s *Server) screenRoutes(mux *http.ServeMux) {
 		// others may wait for it.
 		var vm *string
 		if q := r.URL.Query(); q.Has("vm") {
-			vm = new(q.Get("vm"))
+			vm = new(s.store.Get().client(id).runsAs(q.Get("vm")))
 		} else if q.Has("console") { // the same as the console window
 			vm = new(ownScreen)
-			if c := s.store.Get().client(id); c != nil && c.localVM() != nil && s.hub.get(id).runs(c.localVM().ID) != nil {
-				vm = new(c.localVM().ID)
+			if c := s.store.Get().client(id); c.setupRuns() {
+				vm = new(proto.InstallVM)
+			} else if c != nil {
+				if x := s.store.Get().console(c); !x.NoScreen && s.hub.get(id).runs(x.Monitor) != nil {
+					vm = new(x.Monitor)
+				}
 			}
 		}
 		p, err := s.takeScreen(s.ctx, id, vm, width)

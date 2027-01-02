@@ -211,3 +211,25 @@ func TestDeployWithProfile(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// While an installer runs, its temporary VM stands for the VM that gets the
+// system, and the monitor shows it even where no VM is displayed locally.
+func TestInstallerStandsForVM(t *testing.T) {
+	s, _ := severalVMs(t, false)
+	shows := func(stage string) (*Client, proto.Console) {
+		s.store.Update(func(st *State) error {
+			c := st.client(100)
+			c.showLocally(nil)
+			c.Deploy = &Deploy{Stage: stage, VM: &DeployVM{ID: "v00000001", Disk: "disk0"}}
+			return nil
+		})
+		st := s.store.Get()
+		return st.client(100), st.console(st.client(100))
+	}
+	if c, x := shows(DeployInstalling); c.runsAs("v00000001") != proto.InstallVM || c.runsAs("") != "" || x.NoScreen {
+		t.Errorf("%q %+v", c.runsAs("v00000001"), x)
+	}
+	if c, x := shows(DeployWaiting); c.runsAs("v00000001") != "v00000001" || !x.NoScreen {
+		t.Errorf("%q %+v", c.runsAs("v00000001"), x)
+	}
+}

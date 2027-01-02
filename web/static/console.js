@@ -1,12 +1,12 @@
 // The console: the screen of a VM, of a container or of the client itself, in a
 // page or in a window of its own, with its buttons in a drawer.
-import { h, api, toast, sentence, button, table, meter, field, select, check, form, modal } from './ui.js';
+import { h, api, toast, sentence, button, meter, field, select, check, form, modal } from './ui.js';
 import { vmOf, nameOfVM, runningVM, runningVMs, vmActions } from './client.js';
 import { isStorage } from './boot.js';
 import { winOnly, osOf } from './winagent.js';
 import { rdpBusy } from './rdp.js';
-import { setupRuns } from './deploy.js';
-import { mainVM } from './hypervisor.js';
+import { setupRuns, SETUP } from './deploy.js';
+import { localVM } from './hypervisor.js';
 import { terminal, startCT } from './containers.js';
 import RFB from './novnc/core/rfb.js';
 import { keyboardPanel, loadKeyboards } from './keyboard.js';
@@ -61,21 +61,21 @@ async function pasteText(c, vm, rfb) {
 
 export function consoleSettings(c, refresh) {
   loadKeyboards().then(kb => {
-    const local = check('Show a VM on the client\'s own monitor', !c.console.noScreen), sound = check('Play the VM\'s sound on the client', !c.console.noSound);
+    const sound = check('Play the VM\'s sound on the client', !c.console.noSound);
     const layout = select(c.console.layout || 'us', kb.layouts.map(l => [l.id, l.name]));
     const d = modal('Console settings', form([
-      field('At the client', h('div', {}, local, h('div', { class: 'hint in-check' }, 'The keyboard and mouse there work in the VM. Ctrl+Alt+F12 switches between the VM and the status screen.'), sound, h('div', { class: 'hint in-check' }, 'A change to the sound takes effect at the VM\'s next start.'))),
+      field('At the client', h('div', {}, sound, h('div', { class: 'hint in-check' }, 'A change to the sound takes effect at the VM\'s next start.'))),
       field('Keyboard layout', layout, 'The layout set inside the VM. For pasted text and the on-screen keyboard.')], async () => {
-      await api('PUT', `/clients/${c.id}/console`, { noScreen: !local.input.checked, noSound: !sound.input.checked, layout: layout.value });
+      await api('PUT', `/clients/${c.id}/console`, { noSound: !sound.input.checked, layout: layout.value });
       d.close(); toast('Console settings saved'); refresh();
     }));
   }).catch(e => toast(e.message, true));
 }
 
-// shownVM is the VM of the console "main". An installer runs in a temporary VM with the ID of the first one.
-const shownVM = c => setupRuns(c) ? '' : mainVM(c).id;
+// shownVM is the VM of the console "main": what the PC's own monitor shows, or the installer. It is null without one.
+const shownVM = c => setupRuns(c) ? c.deploy.vm ? c.deploy.vm.id : SETUP : c.picked ?? localVM(c)?.id ?? null;
 
-// resolve tells what a console shows now. target is "main" for the main VM, and the client's
+// resolve tells what a console shows now. target is "main" for the VM that is displayed locally, and the client's
 // own screen while that is off, "own" for that screen alone, "vm/first", "vm/<id>", "ct/<id>/screen" or "ct/<id>/shell".
 // The answer changes its key when another screen has to be opened, and has a note instead when there is none.
 // stopped is the ID of a VM or container that only has to be started for it.
@@ -93,7 +93,7 @@ export function resolve(s, c, target) {
   }
   const own = { kind: 'own', key: 'own', name: `Screen of ${c.name}`, url: `/api/clients/${c.id}/console?own=1` }, busy = 'Somebody uses a remote desktop on this client. What they see is not shown here.';
   if (target === 'own') return c.online && !rdpBusy(c) ? own : { kind: 'none', name: c.name, note: c.online ? busy : 'The client is offline.' };
-  const main = target === 'main', vm = main ? shownVM(c) : id === 'first' ? '' : id, name = main && setupRuns(c) ? 'the installation' : nameOfVM(c, vm), run = runningVM(c, vm);
+  const main = target === 'main', vm = main ? shownVM(c) : id === 'first' ? '' : id, name = main && setupRuns(c) ? 'the installation' : nameOfVM(c, vm), run = vm === null ? null : runningVM(c, vm);
   const no = (note, stopped) => ({ kind: 'none', name: main ? c.name : name, note, stopped });
   if (run) return { kind: 'vm', key: 'vm/' + vm, vm, run, name, files: 'vm:' + vm, url: `/api/clients/${c.id}/console?vm=${vm}` };
   if (!main) {

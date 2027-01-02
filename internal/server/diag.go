@@ -519,7 +519,7 @@ type nameless struct {
 }
 
 // What a name is called that says nothing about anybody.
-var openNames = []string{"windows", "linux", "debian", "ubuntu", "server", "client", "main vm", "storage", "backup", "backups", "files", "iso", "isos", "local", "localhost", "root", "admin", "administrator", "user", "users", "public", "default", "system", "memory", "drive", "network", "container", "desktop", "none", "unknown", "all users", "default user", "shared", "name", "usb", "nas", "lan", "home.arpa", "orchestrator", "orch", "microsoft", "workgroup"}
+var openNames = []string{"windows", "linux", "debian", "ubuntu", "server", "client", "storage", "backup", "backups", "files", "iso", "isos", "local", "localhost", "root", "admin", "administrator", "user", "users", "public", "default", "system", "memory", "drive", "network", "container", "desktop", "none", "unknown", "all users", "default user", "shared", "name", "usb", "nas", "lan", "home.arpa", "orchestrator", "orch", "microsoft", "workgroup"}
 
 var (
 	nameKeyRE = regexp.MustCompile(`^(name|hostname|user|username|users|vmName|domain|server|share|computer|computerName|label|organization|owner|email|from|to|mail|rootName|baseDn)$`)

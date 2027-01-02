@@ -1,4 +1,5 @@
 // Windows Server: its steps in the wizard, and roles for a server that runs.
+import { ofVM, systemName } from './winagent.js';
 import { h, api, toast, sentence, button, panel, field, text, number, select, check, modal } from './ui.js';
 import { pick, type, flag, loadCatalog, serverSettings } from './windows.js';
 
@@ -217,7 +218,7 @@ export function serverPanel(s, c, refresh) {
   if (!titles) loadCatalog().then(cat => { titles = new Map(cat.features.map(f => [f.name, f])); refresh(); }).catch(() => {});
   return panel('Roles and features', h('div', { class: 'in' },
     h('p', {}, busy ? 'This server gets its roles now. See Jobs.' : w.features?.length ? [`${w.features.length} are installed: `, h('span', { class: 'muted' }, names(w.features))] : 'This server has not told which roles it has yet.')),
-  button('Read again', async () => { try { await api('POST', `/clients/${c.id}/windows/roles`, { options: { features: [] } }); toast('Requested'); } catch (e) { toast(e.message, true); } refresh(); }, '', { 'data-k': 'roles-read', disabled: busy }),
+  button('Read again', async () => { try { await api('POST', `/clients/${c.id}/windows/roles${ofVM(c)}`, { options: { features: [] } }); toast('Requested'); } catch (e) { toast(e.message, true); } refresh(); }, '', { 'data-k': 'roles-read', disabled: busy }),
   button('Add or remove roles', () => rolesDialog(s, c, refresh), 'primary', { 'data-k': 'roles', disabled: busy || !w.features?.length }));
 }
 const names = l => titles ? l.filter(n => !titles.get(n)?.parent).map(n => titles.get(n)?.title || n).join(', ') : l.slice(0, 12).join(', ') + (l.length > 12 ? ' ...' : '');
@@ -236,7 +237,7 @@ async function rolesDialog(s, c, refresh) {
     next.disabled = true;
     try {
       const x = ask.get();
-      await api('POST', `/clients/${c.id}/windows/roles`, { options: { ...clone(o), address: x.address }, remove, secrets: x.secrets, adapter: x.adapter });
+      await api('POST', `/clients/${c.id}/windows/roles${ofVM(c)}`, { options: { ...clone(o), address: x.address }, remove, secrets: x.secrets, adapter: x.adapter });
       d.close(); toast('Requested'); refresh();
     } catch (e) { err.textContent = sentence(e.message); err.hidden = false; }
     next.disabled = false;
@@ -257,7 +258,7 @@ async function rolesDialog(s, c, refresh) {
     body.replaceChildren(h('h3', {}, `${step + 1} of 4: ${heads[step]}`), ...[parts[step]()].flat(9).filter(Boolean));
     back.disabled = step === 0; next.textContent = step === 3 ? 'Apply' : 'Next';
   }
-  const d = modal(`Roles of ${c.name}`, [frm]);
+  const d = modal(`Roles of ${systemName(c)}`, [frm]);
   d.classList.add('wide');
   draw();
 }
