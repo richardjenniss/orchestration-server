@@ -244,6 +244,7 @@ func (s *Server) watchServices() {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
+		s.followFlows(s.store.Get())
 		s.lookAtServices()
 		select {
 		case <-s.ctx.Done():
@@ -421,6 +422,9 @@ func (s *State) wanted(v *Service) map[string]string {
 	case svcWazuh:
 		out["app"] = sum(s.fqdn(v), v.Address, v.App.User, open(v.App.Password), v.Wazuh.Rights, v.MemoryMB, conn)
 	}
+	if v.Kind == svcFlow {
+		out["app"] = sum(s.fqdn(v), open(v.App.Password), v.Flow.Days, v.Flow.GB, v.Flow.Rights, s.flowNames(), conn)
+	}
 	if v.Kind != svcWazuh {
 		out["wazuh"] = "" // not there, which is how a service begins
 		if w := s.wazuh(); w != nil && w.Wazuh.Services {
@@ -491,7 +495,7 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		if err == nil && v.Kind == svcGLPI {
 			err = s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": "", "PROXY": ""}, "glpi")
 		}
-		if err == nil && v.Kind == svcWiki {
+		if err == nil && (v.Kind == svcWiki || v.Kind == svcFlow) {
 			err = s.installProgram(ctx, st, v, nil)
 		}
 	case "zone":
@@ -539,6 +543,14 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 				err = e
 			} else {
 				err = s.inService(ctx, v, in, "wiki-setup")
+			}
+			break
+		}
+		if v.Kind == svcFlow {
+			if in, e := st.flowSetup(v); e != nil {
+				err = e
+			} else {
+				err = s.inService(ctx, v, in, "netflow-setup")
 			}
 			break
 		}

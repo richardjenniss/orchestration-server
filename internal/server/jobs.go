@@ -101,6 +101,8 @@ func (s *Server) busyWith(id int, vm bool) error {
 		return errors.New("the VM is still running on this client")
 	case a.status.SAN.Connected() > 0:
 		return errors.New("other computers are connected to this client's drives over iSCSI")
+	case a.status.NetTest.Running():
+		return errors.New("a network test is running on this client")
 	case a.status.Job.Running():
 		return errors.New("a hardware test, a virus scan, a backup, a restore or a copy is still running on this client")
 	}

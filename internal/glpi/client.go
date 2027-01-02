@@ -138,7 +138,10 @@ const maxAnswer = 256 << 20
 
 func (c *Client) raw(ctx context.Context, method, path string, body any, head map[string]string) (int, http.Header, []byte, error) {
 	var rd io.Reader
-	if body != nil {
+	kind := "application/json"
+	if u, ok := body.(*upload); ok {
+		rd, kind = bytes.NewReader(u.body), u.kind
+	} else if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return 0, nil, nil, err
@@ -149,7 +152,7 @@ func (c *Client) raw(ctx context.Context, method, path string, body any, head ma
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", kind)
 	req.Header.Set("Accept", "application/json")
 	if c.token != "" {
 		req.Header.Set("Session-Token", c.token)

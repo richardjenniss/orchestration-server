@@ -1,4 +1,4 @@
-// Services that run in containers on the server itself: the LDAP server, GLPI, MediaWiki and Wazuh.
+// Services that run in containers on the server itself: the LDAP server, GLPI, MediaWiki, Wazuh and the NetFlow server.
 import { swap as swapNow, h, api, toast, sentence, button, panel, table, list, meter, field, text, number, select, check, form, modal, confirmBox, bytes, duration, when } from './ui.js';
 import { pickFile } from './storage.js';
 import { taskWindow, taskHistory } from './tasks.js';
@@ -10,6 +10,7 @@ const about = {
   glpi: ['GLPI', 'The inventory and help desk (GLPI 12). The deployment turns on its REST API and fills in the GLPI page of this server, so that you can send your machines to it right away.'],
   wiki: ['MediaWiki', 'A wiki for notes, guides and everything that people here should be able to look up, with a visual editor (MediaWiki 1.43 from Debian). It starts with a main page that links to the services of this server, and with templates for guides, machines and meetings.'],
   wazuh: ['Wazuh', 'Watches your machines for attacks, changed files, weak settings and known security holes (Wazuh 5). Once it runs, its agent is among the software for Windows and Linux, and already knows this Wazuh.'],
+  netflow: ['NetFlow server', 'Shows which machines talk to each other, when, how much and with which protocol (nfsen-ng with nfdump). Your clients report their traffic to it, and a MikroTik router can report the whole network.'],
 };
 const system = kind => kind === 'wazuh' ? 'Ubuntu 24.04' : 'Debian 13';
 const passwordRule = kind => kind === 'wazuh' ? 'At least 14 characters, with small letters, capital letters, digits and a sign such as - or +.' : 'At least 14 characters.';
@@ -29,21 +30,21 @@ function again(title, lead, f) {
 // ---- deploy ----
 
 // What the rights in the wiki mean.
-const mayName = { Reader: 'Read', Editor: 'Read and write', Administrator: 'Manage' };
+const mayName = { Reader: 'Read', Editor: 'Read and write', Administrator: 'Manage', Viewer: 'See all traffic' };
 const openBox = on => check('Everybody in the network can read, without signing in', on);
 
 function rightsTable(kind, rights, profiles) {
   let l = rights.map(r => ({ ...r }));
   const el = h('div');
-  const draw = () => el.replaceChildren(table(['Group in LDAP', kind === 'wiki' ? 'May' : `Profile in ${about[kind][0]}`, ''], l.map((r, i) => h('tr', {}, h('td', {}, text(r.group, { 'aria-label': 'Group', required: true, oninput: e => { r.group = e.target.value.trim().toLowerCase(); } })),
-    h('td', {}, select(r.profile, profiles.map(p => [p, kind === 'wiki' ? mayName[p] : p]), { 'aria-label': 'Profile', onchange: e => { r.profile = e.target.value; } })),
+  const draw = () => el.replaceChildren(table(['Group in LDAP', kind === 'wiki' || kind === 'netflow' ? 'May' : `Profile in ${about[kind][0]}`, ''], l.map((r, i) => h('tr', {}, h('td', {}, text(r.group, { 'aria-label': 'Group', required: true, oninput: e => { r.group = e.target.value.trim().toLowerCase(); } })),
+    h('td', {}, select(r.profile, profiles.map(p => [p, kind === 'wiki' || kind === 'netflow' ? mayName[p] : p]), { 'aria-label': 'Profile', onchange: e => { r.profile = e.target.value; } })),
     h('td', { class: 'num' }, button('Remove', () => { l.splice(i, 1); draw(); })))), 'Nobody from LDAP gets in.'), button('Add a group', () => { l.push({ group: '', profile: profiles[0] }); draw(); }));
   draw();
   return { el, get value() { return l; } };
 }
 
 function deploy(kind, s, v, refresh) {
-  const z = v.sizes[kind], ldap = kind === 'ldap', glpi = kind === 'glpi', wiki = kind === 'wiki', app = about[kind][0], stores = places(s), domain = s.settings.domain;
+  const z = v.sizes[kind], ldap = kind === 'ldap', glpi = kind === 'glpi', wiki = kind === 'wiki', flow = kind === 'netflow', app = about[kind][0], stores = places(s), domain = s.settings.domain;
   const f = {
     host: text(v.hosts[kind], { required: true }), address: text(v.address, { required: true }), storage: select(stores.find(t => t.live.online)?.id, stores.map(t => [t.id, placeName(t)])),
     cores: number(z.cores, { min: 1, max: 64 }), memory: number(z.memoryMb, { min: 512, step: 256 }), disk: number(z.diskGb, { min: 5, max: 4000 }), password: secret({ placeholder: 'Made for you' }),
@@ -56,7 +57,7 @@ function deploy(kind, s, v, refresh) {
     archive = await pickFile(s.storages, { title: 'Choose the archive of GLPI', accept: ['.tgz', '.gz'] });
     from.textContent = archive ? archive.path : 'The newest version, from the internet';
   });
-  const rights = ldap ? null : rightsTable(kind, v.rights[kind], v.profiles[kind]), title = text('Intranet', { required: true, maxlength: 60 }), open = openBox(false), others = check('Also watch the other services of this server', true);
+  const rights = ldap ? null : rightsTable(kind, v.rights[kind], v.profiles[kind]), title = text('Intranet', { required: true, maxlength: 60 }), open = openBox(false), days = number(30, { min: 1, max: 3650 }), gb = number(20, { min: 1, max: 4000 }), others = check('Also watch the other services of this server', true);
   const rows = [
     v.freeMb && v.freeMb < z.memoryMb ? h('div', { class: 'note warn' }, h('span', {}, `This server has only ${bytes(v.freeMb * 1048576)} of free memory. ${about[kind][0]} should have ${bytes(z.memoryMb * 1048576)}.`)) : null,
     !ldap && !v.ldap && v.services.some(x => x.kind === 'ldap') ? h('div', { class: 'note' }, h('span', {}, `The LDAP server is not finished yet. ${app} is connected to it by itself once it is.`)) : !ldap && !v.ldap ? h('div', { class: 'note' }, h('span', {}, `There is no LDAP server yet. It is better to deploy it first, so that people sign in to ${app} with their own accounts. ${app} is also connected when you deploy it later.`),
@@ -66,8 +67,9 @@ function deploy(kind, s, v, refresh) {
     ldap ? [h('h3', {}, 'Your own account'), h('p', { class: 'hint' }, 'It becomes the first account in the LDAP server and is in the group Administrators. When it works, this server asks for it at the sign-in. The password you use now stays as the local login.'),
       field('User name', f.user), field('First name', f.first), field('Last name', f.last), field('Email', f.mail, 'Optional.'), field('Password', f.pw, 'At least 14 characters, with letters and digits or signs.'), field('Password again', f.pw2)] : null,
     wiki ? [h('h3', {}, 'Wiki'), field('Title', title, 'Shown at the top of every page. You can change it later.'), field('Reading', open)] : null,
+    flow ? [h('h3', {}, 'Traffic'), field('Keep it for (days)', days), field('Use at most (GB)', gb, 'The oldest reports are deleted first. Leave 8 GB of the disk below free.')] : null,
     h('h3', {}, 'Local login'), field(ldap ? 'Password of the LDAP administrator' : 'Password of the local administrator', f.password, ldap ? 'It can change everything in the directory. You only need it for other programs. Leave it empty for a random one. It is kept in the notes of this service.' : `For the user ${kind === 'wazuh' ? 'admin' : 'localadmin'} in ${app}, which also works while LDAP is down. ${kind === 'wazuh' ? passwordRule(kind) + ' ' : ''}Leave it empty for a random one. It is kept in the notes of this service.`),
-    rights ? [h('h3', {}, 'Rights'), h('p', { class: 'hint' }, !v.ldap ? 'Used as soon as there is an LDAP server.' : wiki ? 'What the members of each LDAP group may do in the wiki. Somebody in several groups gets the most of them. People in none of these groups can\'t sign in.' : kind === 'wazuh' ? 'What the members of each LDAP group may do in Wazuh. Somebody in several groups has the rights of all of them. People in none of these groups can\'t sign in.' : 'What the members of each LDAP group may do in GLPI. For somebody in several groups, the lowest row counts at the sign-in, and the others can be chosen in GLPI.'), rights.el] : null,
+    rights ? [h('h3', {}, 'Rights'), h('p', { class: 'hint' }, !v.ldap ? 'Used as soon as there is an LDAP server.' : wiki ? 'What the members of each LDAP group may do in the wiki. Somebody in several groups gets the most of them. People in none of these groups can\'t sign in.' : kind === 'wazuh' ? 'What the members of each LDAP group may do in Wazuh. Somebody in several groups has the rights of all of them. People in none of these groups can\'t sign in.' : flow ? 'The members of these LDAP groups can sign in and see the traffic of every machine. Nobody else can.' : 'What the members of each LDAP group may do in GLPI. For somebody in several groups, the lowest row counts at the sign-in, and the others can be chosen in GLPI.'), rights.el] : null,
     kind === 'wazuh' ? [h('h3', {}, 'Agents'), field('Services', others, 'They get the Wazuh agent by themselves, also those that you deploy later. PCs get it under Software, or with a package list.')] : null,
     h('h3', {}, 'Container'), field('Storage for its disk', f.storage, stores.length ? 'The disk grows with its contents. It must not be a FAT32 drive.' : h('span', {}, 'Add a storage under ', h('a', { href: '#server/storage', onclick: () => d.close() }, 'Storage'), ' first, such as a USB drive in this server.')),
     field('Disk (GB)', f.disk), field('Memory (MB)', f.memory), field('Processor cores', f.cores), glpi ? field('Version', h('div', {}, from, choose)) : null,
@@ -78,7 +80,7 @@ function deploy(kind, s, v, refresh) {
     if (ldap && f.pw.value !== f.pw2.value) throw new Error('the two passwords are different');
     if (!f.storage.value) throw new Error('add a storage first');
     const r = await api('POST', '/services', { kind, host: f.host.value, address: f.address.value, storage: f.storage.value, cores: Number(f.cores.value), memoryMb: Number(f.memory.value), diskGb: Number(f.disk.value), password: f.password.value,
-      archive: archive ? { storage: archive.storage, file: archive.path } : null, rights: rights?.value, wiki: wiki ? { title: title.value, open: open.input.checked } : null, services: others.input.checked, first: ldap ? { user: f.user.value.trim().toLowerCase(), first: f.first.value, last: f.last.value, mail: f.mail.value, password: f.pw.value } : null });
+      archive: archive ? { storage: archive.storage, file: archive.path } : null, rights: rights?.value, wiki: wiki ? { title: title.value, open: open.input.checked } : null, netflow: flow ? { days: Number(days.value), gb: Number(gb.value) } : undefined, services: others.input.checked, first: ldap ? { user: f.user.value.trim().toLowerCase(), first: f.first.value, last: f.last.value, mail: f.mail.value, password: f.pw.value } : null });
     d.close(); location.hash = `server/services/${r.id}`; refresh(); taskWindow(r.task, s, swapNow);
   }, 'Deploy', [button('Cancel', () => d.close())]));
   d.classList.add('wide');
@@ -178,11 +180,11 @@ function updateWindow(x, now, refresh) {
 
 function editWindow(x, now, refresh) {
   const { s, v } = now(), host = text(x.host, { required: true }), address = text(x.address, { required: true }), cores = number(x.cores, { min: 1, max: 64 }), memory = number(x.memoryMb, { min: 512, step: 256 });
-  const rights = x.kind === 'ldap' ? null : rightsTable(x.kind, x.rights || [], v.profiles[x.kind]), wiki = x.wiki, title = text(wiki?.title || '', { required: true, maxlength: 60 }), open = openBox(!!wiki?.open), others = check('Also watch the other services of this server', x.agents?.services);
+  const rights = x.kind === 'ldap' ? null : rightsTable(x.kind, x.rights || [], v.profiles[x.kind]), wiki = x.wiki, title = text(wiki?.title || '', { required: true, maxlength: 60 }), open = openBox(!!wiki?.open), flow = x.netflow, days = number(flow?.days, { min: 1, max: 3650 }), gb = number(flow?.gb, { min: 1, max: 4000 }), others = check('Also watch the other services of this server', x.agents?.services);
   const d = modal(`Settings of ${x.name}`, form([field('Name', host, `In the domain ${s.settings.domain}. DNS and the certificate follow.${x.kind === 'glpi' ? ' QR codes on labels hold the name, so they stop working when you change it.' : x.kind === 'wazuh' ? ' The agents look for this name, so they have to be installed again when you change it.' : ''}`), field('Address', address),
-    wiki ? [field('Title', title), field('Reading', open)] : null,
+    wiki ? [field('Title', title), field('Reading', open)] : null, flow ? [field('Keep the traffic for (days)', days), field('Use at most (GB)', gb, 'The oldest reports are deleted first.')] : null,
     field('Memory (MB)', memory), field('Processor cores', cores, 'Memory and cores are used from the next start on.'), rights ? field('Rights by LDAP group', rights.el) : null, x.agents ? field('Agents', others) : null], async () => {
-    await api('PUT', `/services/${x.id}`, { host: host.value, address: address.value, cores: Number(cores.value), memoryMb: Number(memory.value), rights: rights?.value || [], wiki: wiki ? { title: title.value, open: open.input.checked } : null, services: x.agents ? others.input.checked : undefined });
+    await api('PUT', `/services/${x.id}`, { host: host.value, address: address.value, cores: Number(cores.value), memoryMb: Number(memory.value), rights: rights?.value || [], wiki: wiki ? { title: title.value, open: open.input.checked } : null, netflow: flow ? { days: Number(days.value), gb: Number(gb.value) } : undefined, services: x.agents ? others.input.checked : undefined });
     d.close(); toast('Settings saved'); refresh();
   }, 'Save', [button('Cancel', () => d.close())]));
   d.classList.add('wide');
@@ -241,6 +243,23 @@ const copyPanel = (x, run, busy, go) => panel('Readable copy', h('div', { class:
   x.wiki.copied ? h('p', { style: 'margin:0' }, `The last one is from ${when(x.wiki.copied)}. `, run ? h('a', { href: `api/services/${x.id}/copy`, download: '' }, 'Download it') : 'Start the wiki to download it.') : null),
 button('Make a readable copy', go('copy'), '', { disabled: busy || !run, 'data-k': 'copy' }));
 
+// sendersPanel lists who reports to the NetFlow server.
+function sendersPanel(x, run, refresh) {
+  const f = x.netflow, turn = (r, on) => {
+    const go = async login => { await api('PUT', `/services/${x.id}/router`, { login, on }); toast(on ? `${r.name} reports its traffic now` : `${r.name} reports nothing to this server any more`); refresh(); };
+    return confirmBox(on ? `Let ${r.name} report` : `Stop the reports of ${r.name}`, on ? 'This turns on "Traffic Flow" in the router for all its adapters, and adds this NetFlow server as a target. What goes through its switch chip from port to port isn\'t counted, only what it routes.' : 'This server is removed from the targets in the router. When no other one is left, "Traffic Flow" is turned off.', on ? 'Turn on' : 'Turn off')
+      .then(ok => ok && go(r.id)).catch(e => toast(e.message, true));
+  };
+  return [
+    panel('Clients', table(['Client', ''], f.senders.map(c => h('tr', {}, h('td', {}, h('a', { href: `#client/${c.id}/network/netflow` }, `${c.id} (${c.name})`)), h('td', {}, 'Reports to this server'))), 'No client reports its traffic yet. Turn it on in the menu of a client, under Network, NetFlow.')),
+    panel('Routers', h('div', {}, table(['Router', 'State', ''], f.known.map(r => h('tr', {}, h('td', {}, r.name), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (r.on ? 'run' : '') }), h('span', {}, r.on ? 'Reports to this server' : 'Off'))), h('td', { class: 'num' }, button(r.on ? 'Turn off' : 'Turn on', () => turn(r, !r.on), '', { disabled: !run, 'data-k': 'router-' + r.id })))),
+      'This server has no login for a MikroTik router yet. You add one on the network map.'), h('p', { class: 'hint in' }, `Any other router or switch with NetFlow 5, 9 or IPFIX can report, too. Enter ${x.address} and port ${f.port} (UDP) there.`))),
+    panel('See the whole network', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'A client only sees its own traffic. To count everything, use a switch that can mirror a port:'),
+      h('ol', { style: 'margin:0;padding-left:20px' }, h('li', {}, 'Connect a second network adapter of one client to a free port of the switch.'), h('li', {}, 'In the switch, mirror the port to the router to that free port. UniFi calls it "Mirroring", MikroTik "Mirror" in the menu of the switch.'),
+        h('li', {}, 'In the menu of that client, under Network, NetFlow, tick the adapter and "Only listens".')))),
+  ];
+}
+
 // detailPage is a page of one service. See servicePages for them.
 function detailPage(el, { swap, sub: [id, page] }) {
   const top = h('div'), notes = h('div');
@@ -253,7 +272,7 @@ function detailPage(el, { swap, sub: [id, page] }) {
     const run = x.status?.state === 'running', ready = x.state === 'ready', busy = !!x.busy, go = (path, body) => act(() => now().s, refresh, 'POST', `/services/${id}/${path}`, body), st = x.status;
     const on = x.agents?.on || [], too = check(`Also remove the agent from the ${on.length === 1 ? 'computer that has' : `${on.length} computers that have`} it`, true);
     const del = async () => {
-      const text2 = x.kind === 'ldap' ? 'All users, groups and passwords in it are deleted. This server and the other services then only know their local logins.' : x.kind === 'wiki' ? 'All pages, their history and all files in it are deleted.' : x.kind === 'wazuh' ? 'All events and settings in it are deleted. Its agent is no longer offered as software, and the other services of this server lose it.' : 'All of its data is deleted, and the GLPI page of this server becomes empty.';
+      const text2 = x.kind === 'ldap' ? 'All users, groups and passwords in it are deleted. This server and the other services then only know their local logins.' : x.kind === 'wiki' ? 'All pages, their history and all files in it are deleted.' : x.kind === 'wazuh' ? 'All events and settings in it are deleted. Its agent is no longer offered as software, and the other services of this server lose it.' : x.kind === 'netflow' ? 'All reports in it are deleted. Your clients then report their traffic only to the other servers that you entered.' : 'All of its data is deleted, and the GLPI page of this server becomes empty.';
       if (await confirmBox(`Delete ${x.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, text2), on.length ? h('div', {}, too, h('p', { class: 'hint' }, 'Without that, the agents stay and look for a Wazuh that is not there any more. Computers that are off are done when they start.')) : null, h('p', {}, 'Backups stay on their storage. This can\'t be undone.')), 'Delete service', true)) { await act(() => now().s, refresh, 'DELETE', `/services/${id}${on.length && too.input.checked ? '?agents=1' : ''}`)(); location.hash = 'server/services'; }
     };
     const say = [
@@ -262,6 +281,7 @@ function detailPage(el, { swap, sub: [id, page] }) {
       busy ? h('div', { class: 'note' }, h('span', {}, `${x.busy.what} is running.`), button('Show the steps', () => taskWindow(x.busy.task, now().s, swapNow), '', { 'data-k': 'steps' })) : null];
     if (page === 'logins') return swap(top, say);
     if (page === 'agents') return swap(top, say, x.agents && ready ? agentsPanel(s, x, now, refresh) : h('p', { class: 'muted' }, 'The agents are listed here when the deployment is finished.'));
+    if (page === 'senders') return swap(top, say, x.netflow && ready ? sendersPanel(x, run, refresh) : h('p', { class: 'muted' }, 'The machines are listed here when the deployment is finished.'));
     if (page === 'backup') return swap(top, say, backupPanel(s, v, backups, x, refresh, now), x.wiki && ready ? copyPanel(x, run, busy, go) : null);
     if (page !== 'settings') return swap(top, say, h('div', { class: 'cols' },
       panel(x.name, h('div', { class: 'in' }, list([
@@ -274,6 +294,7 @@ function detailPage(el, { swap, sub: [id, page] }) {
       panel('Settings', h('div', { class: 'in' }, list([['Name', x.fqdn], ['Address', x.address], ['Memory', bytes(x.memoryMb * 1048576)], ['Processor cores', x.cores], ['Disk', `Up to ${x.diskGb} GB, on ${s.storages.find(t => t.id === x.storage)?.name || 'a storage that was removed'}`],
         ['Certificate', `${x.ownCert ? 'Your own' : 'From this server'}, valid until ${short(x.certEnds)}${x.ownCert ? '' : '. It is renewed by itself'}`],
         x.rights?.length && x.ldap ? ['Rights', x.rights.map(r => `${r.group}: ${mayName[r.profile]?.toLowerCase() || r.profile}`).join(', ')] : null,
+        x.netflow ? ['Traffic is kept', `For ${x.netflow.days} days, with at most ${x.netflow.gb} GB`] : null,
         x.wiki ? ['Title', x.wiki.title] : null, x.wiki ? ['Reading', x.wiki.open ? 'Everybody in the network, without signing in' : 'Only after signing in'] : null])),
       ready ? [x.url ? button(x.ownCert ? 'Replace the certificate' : 'Use my own certificate', () => certWindow(x, refresh), '', { disabled: busy, 'data-k': 'cert' }) : null,
         x.ownCert ? button('Use one of this server again', act(() => now().s, refresh, 'PUT', `/services/${id}/certificate`, {}), '', { disabled: busy, 'data-k': 'cert0' }) : null,
@@ -334,5 +355,5 @@ export const servicesPage = {
 // servicePages lists the pages of one service, for the menu.
 export function servicePages(x) {
   const page = (id, name, more) => ({ id: `services/${x.id}/${id}`, name, flush: id === 'terminal', open: (el, ctx) => servicesPage.open(el, { ...ctx, sub: [x.id, id] }), ...more });
-  return [page('summary', 'Summary'), page('terminal', 'Console'), page('logins', 'Logins and notes'), x.kind === 'wazuh' ? page('agents', 'Agents') : null, page('settings', 'Options'), page('backup', 'Backup'), page('history', 'Task history', taskHistory(0, 'svc:' + x.id))].filter(Boolean);
+  return [page('summary', 'Summary'), page('terminal', 'Console'), page('logins', 'Logins and notes'), x.kind === 'wazuh' ? page('agents', 'Agents') : null, x.kind === 'netflow' ? page('senders', 'Who reports') : null, page('settings', 'Options'), page('backup', 'Backup'), page('history', 'Task history', taskHistory(0, 'svc:' + x.id))].filter(Boolean);
 }

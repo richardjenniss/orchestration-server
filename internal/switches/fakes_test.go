@@ -294,3 +294,32 @@ func TestUniFi(t *testing.T) {
 		})
 	}
 }
+
+func TestReportFlows(t *testing.T) {
+	const target = "/ip/traffic-flow/target"
+	tables := map[string][]rosRow{
+		"/ip/traffic-flow": {{"enabled": "false"}},
+		target:             {{".id": "*1", "dst-address": "10.0.0.9", "port": "2055", "version": "5"}, {".id": "*2", "dst-address": "10.77.0.22", "port": "2055", "version": "5"}},
+	}
+	s, err := Open(t.Context(), fakeROS(t, tables))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r := s.(FlowReporter)
+	for range 2 {
+		if err := r.ReportFlows(t.Context(), "10.77.0.22", "9995", true); err != nil {
+			t.Fatal(err)
+		}
+		if l := tables[target]; len(l) != 2 || l[0]["dst-address"] != "10.0.0.9" || l[1]["port"] != "9995" || l[1]["version"] != "9" || tables["/ip/traffic-flow"][0]["enabled"] != "yes" {
+			t.Errorf("%v", tables)
+		}
+	}
+	if err := r.ReportFlows(t.Context(), "10.77.0.22", "9995", false); err != nil || len(tables[target]) != 1 || tables["/ip/traffic-flow"][0]["enabled"] != "yes" {
+		t.Error("another server lost its reports: ", err, tables)
+	}
+	tables[target] = nil
+	if err := r.ReportFlows(t.Context(), "10.77.0.22", "9995", false); err != nil || tables["/ip/traffic-flow"][0]["enabled"] != "no" {
+		t.Error(err, tables)
+	}
+}

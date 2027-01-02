@@ -505,7 +505,9 @@ type Status struct {
 	RDP     *RDPStatus     `json:"rdp,omitempty"`
 	Net     *NetStatus     `json:"net,omitempty"`
 
-	Containers []CTStatus `json:"containers,omitempty"`
+	Containers []CTStatus     `json:"containers,omitempty"`
+	NetTest    *NetTestStatus `json:"netTest,omitempty"`
+	NetFlow    *FlowStatus    `json:"netFlow,omitempty"`
 }
 
 // Running lists the VMs that run.

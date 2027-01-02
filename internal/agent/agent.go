@@ -24,6 +24,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/richardjenniss/orchestration-server/internal/netflow"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
@@ -64,6 +65,8 @@ type Agent struct {
 	ct     *ctManager
 	stats  *statReader
 	jobs   *jobManager
+	nets   *netTests
+	flows  *netflow.Watcher
 	san    *sanManager
 	shares *shareManager
 	lends  *lendManager
@@ -110,8 +113,9 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	vm := newVMManager(runDir, b.MAC, screen)
 	vm.identity = strings.Trim(b.UUID+"-"+strings.ReplaceAll(b.MAC, ":", ""), "-")
 	a := &Agent{boot: b, runDir: runDir, picks: make(chan string), vm: vm, stats: newStatReader(),
-		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
+		jobs: &jobManager{changed: vm.notify}, nets: &netTests{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
 		shares: newShares(filepath.Join(runDir, "share"), vm.notify), http: client}
+	a.flows = netflow.New(a.flowSource)
 	vm.monitorSize = func() string { a.awaitGraphics(); return monitorSize() }
 	vm.cardMoved = func() {
 		select { // the server learns whether the card still answers
@@ -218,6 +222,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	TakeBackUSB()
 	go a.vms.loop(ctx)
 	go a.san.loop()
+	go a.flows.Run(ctx)
 	go a.watch.run(ctx, 20*time.Second)
 	if a.boot.Mode == proto.ModeHypervisor {
 		a.ct.recover()
@@ -466,7 +471,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				res.Err = err.Error()
 			}
 			reports.Flush(sendTrace) // before the answer, which ends the task
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || m.Name == proto.CmdLend || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") || m.Name == proto.CmdNetRenew {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "nettest.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || m.Name == proto.CmdLend || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") || m.Name == proto.CmdNetRenew {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -517,10 +522,10 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 }
 
 // quietCmds are asked all the time, or carry what somebody types.
-var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true}
+var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true, proto.CmdNetFlow: true}
 
 func (a *Agent) status() proto.Status {
-	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), RDP: a.rdp.status(), Containers: a.ct.status(), Net: a.net.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Containers: a.ct.status(), Net: a.net.status()}
 	a.vms.fill(&st)
 	return st
 }
@@ -989,6 +994,29 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.makeLocalDisk(ctx, &in)
+	case proto.CmdNetTest, proto.CmdNetAnswer, proto.CmdNetStop, proto.CmdNetDone:
+		return a.nets.do(ctx, m)
+	case proto.CmdNetFlow:
+		var in proto.NetFlow
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		if err := in.Check(); err != nil {
+			return err
+		}
+		a.flows.Set(in)
+		return nil
+	case proto.CmdNetFlowTry:
+		var bad []string
+		for _, t := range a.flows.Try() {
+			if t.Error != "" {
+				bad = append(bad, t.Address+" "+t.Error)
+			}
+		}
+		if len(bad) > 0 {
+			return errors.New(strings.Join(bad, "\n"))
+		}
+		return nil
 	case proto.CmdJobCancel:
 		return a.jobs.stop()
 	case proto.CmdSetDNS:

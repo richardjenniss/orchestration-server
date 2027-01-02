@@ -915,6 +915,44 @@ How each kind is changed:
 
 `TestLive` in `internal/switches` changes a real switch and changes it back. Its comment says how to run it.
 
+### Network tests
+
+`internal/nettest` measures, `internal/server/nettests.go` decides who measures with whom and keeps the results (`nettests/` in the save area, the
+last 200), `web/static/nettest.js` shows them. A test runs between two clients, or a client and this server, and never with anything else.
+The near end leads and tells the far end what to do, in frames between the parts of the test that are signed with a key that only the two have. It
+goes on without this server and reports afterwards. When one end is silent, the other one stops by itself.
+
+Both ends send and count Ethernet frames themselves (`AF_PACKET`), below the bridge and the firewall. In one network the frames carry addresses made for
+such tests (198.18.0.1 and .2). Through a router they carry the real ones. Receiving uses several rings, and `guard` keeps the frames away from the bridge with nftables.
+
+| Test | What it does |
+|---|---|
+| Quick | Delay, full speed each way and both ways at once, 20 seconds |
+| RFC 2544 | Throughput (search to 0.5 %), latency, frame loss in steps of 10 %, back-to-back, for each frame size |
+| Y.1564 | Each service at 25, 50, 75 and 100 % of its committed rate, with its excess rate and above that, then all of them together |
+| Bit errors | Pseudo-random bits of ITU-T O.150 in every frame. Counts wrong bits, lost frames and the adapter's checksum errors, because adapters drop damaged frames |
+| Smart loopback | Sends every UDP test frame back with the addresses and ports the other way round, for a real tester at the other end |
+| Cable | Speed, duplex, error counters, and lengths and faults of the pairs when the adapter can measure them (`ethtool --cable-test`) |
+| Path | `mtr`, and a search for the largest packet |
+
+- **What the results are worth.** They follow the standards but are not certified: two PCs measure, not a tester. Every report says so. When a PC was too slow, or
+  frames got lost inside one, the test says that the PC was the limit and doesn't blame the network. Delays are there and back, as the clocks of two PCs don't agree well enough for one way.
+- **Safety.** One test at a time on each machine. When a VM, a backup or an iSCSI connection runs on either, the server asks first. A speed limit holds for both ends, and
+  the far end refuses orders above it. A test ends by itself after at most the time that was entered.
+- **Report.** The result is one structure of tables (`NetResult`), which the page, the printed report and the comparison of two tests share. It can be attached to the machines in GLPI as a PDF.
+
+### NetFlow
+
+`internal/netflow` watches adapters and reports flows as NetFlow 5, NetFlow 9 or IPFIX. The agent runs it with what `Client.NetFlow` says. `followFlows`
+(`internal/server/netflow.go`) works out the targets every few seconds, so a client follows when the NetFlow server here is deployed, moves or goes away.
+
+- A source is an adapter of the client, the adapter of a VM (its tap device, found by the MAC address in the VM), or an adapter that **only listens** at a mirror port: it
+  then takes everything in and gets no address. An adapter that is missing is looked for again every few seconds.
+- A flow is reported 15 seconds after its last packet, at its end, and every minute while it goes on. NetFlow 5 has no IPv6, so that is left out there.
+- Frames that come faster than they can be counted are shown as missed. Sampling lowers the load.
+- NetFlow has no answers. **Send a test** therefore looks into the NetFlow server here whether something arrived. Of another server it can only say that it didn't refuse.
+- Network tests are traffic too, and appear between 198.18.0.1 and 198.18.0.2.
+
 ## TPM and Secure Boot of a VM
 
 **Virtual TPM.** `swtpm` runs as a systemd unit beside the VM and ends with it. The client compares its file with the last copy when
@@ -1186,7 +1224,7 @@ Not possible: the client's real graphics chip in a container, because the client
 
 ## Services of the server
 
-The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki and Wazuh. `internal/server/services_*.go` decide what has to be
+The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki, Wazuh and a NetFlow server. `internal/server/services_*.go` decide what has to be
 done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
 
 **A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
@@ -1226,6 +1264,15 @@ before they end. An own certificate takes the place of one for a service with a 
 - *Links.* `Template:Server services` and `Template:GLPI address` are written by this server when addresses change. All other starting pages are written once. GLPI gets a link from each machine to its page in the wiki.
 - *Readable copy.* `copy.php` writes all pages as plain web pages into one ZIP file, which stays in the container until the next one.
 - *MariaDB* runs with `innodb_snapshot_isolation = OFF`, because MediaWiki fails with error 1020 otherwise.
+
+**The NetFlow server** (`netflow.go`, `data/netflow*.sh`) is nfsen-ng with nfdump. Debian has no nfsen-ng and no OpenSwoole for PHP, and its nfdump lacks
+fixes for damaged reports, so the image build makes all three from fixed commits (`image/15-nfsen-ng.sh`) and the server brings them along.
+**Update** therefore brings Debian's fixes, and a new nfsen-ng and nfdump only with a new version of this server.
+- *Parts.* `nfcapd` receives on UDP port 9995 and gives each sender a folder. `nfsen-ng` listens only inside the container. Apache in front of it has the certificate and the sign-in.
+- *Sign-in.* nfsen-ng has no accounts. Apache asks for the local login or an LDAP account in one of the allowed groups. Everybody who gets in sees everything.
+- *Names.* Every minute `netflow-sources` gives nfsen-ng the list of senders, with the names of the clients and network devices that this server knows.
+- *Space.* Every hour `netflow-clean` deletes what is older than the chosen days, then the oldest until the rest fits into the chosen size.
+- *Routers.* `switches.FlowReporter` turns on Traffic Flow in a MikroTik router with the login from the network map. Other targets in the router stay.
 
 **Sign-in.** People come from the LDAP directory (`svc/directory.go`), also on the console and over SSH in the container of a service: only the group
 `administrators` gets in, with `sudo`. Each container has two local logins that work without LDAP, one of its Linux and one of its program. They are
@@ -1450,6 +1497,10 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   settings backups without a password, which don't contain them, not a stolen drive of the server.
 - The installers of the Wazuh agent are given to everybody in the client network, as they are public. The key for joining Wazuh is not: it goes
   over the encrypted connection of our agent, works once, and ends after two hours.
+- NetFlow has no encryption and no sign-in: whoever is in the client network can read the reports on their way and send false ones. The container takes UDP port 9995 from everybody
+  there. Who talks to whom can be personal. Keep it only as long as you need it, and check what your rules for employees say.
+- A network test fills the network for its time. Frames of a test between two clients go through the switches like any others, so others there notice it, unless there is a speed limit.
+- Smart loopback answers anyone who sends UDP to the client while it runs, unless the address of the tester is entered. Ports that the client itself uses are left alone.
 - A backup of a service is not encrypted. It holds everything the service knows, such as GLPI's data or the directory with
   hashed passwords.
 - Whoever is in the LDAP group `administrators` can do everything here, in GLPI and as root in the service containers.

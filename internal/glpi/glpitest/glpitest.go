@@ -4,6 +4,7 @@ package glpitest
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -24,6 +25,7 @@ type GLPI struct {
 	Refuse   string // an item type that can't be added
 	Unknown  string // an item type that this version doesn't have
 	Logins   int
+	File     []byte // the last one that was uploaded
 }
 
 func fail(w http.ResponseWriter, code int, id, text string) {
@@ -164,7 +166,14 @@ func (g *GLPI) add(w http.ResponseWriter, r *http.Request, kind string) {
 		return
 	}
 	var in struct{ Input json.RawMessage }
-	json.NewDecoder(r.Body).Decode(&in)
+	if r.MultipartForm == nil && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		json.Unmarshal([]byte(r.FormValue("uploadManifest")), &in)
+		if f, _, err := r.FormFile("filename[0]"); err == nil {
+			g.File, _ = io.ReadAll(f)
+		}
+	} else {
+		json.NewDecoder(r.Body).Decode(&in)
+	}
 	one := func(x Row) Row {
 		g.next++
 		x["id"] = g.next

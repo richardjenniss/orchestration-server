@@ -57,7 +57,7 @@ func (l *Local) Do(ctx context.Context, name string, data json.RawMessage) (json
 
 // Status is what a client would report. The load of the machine is not in it.
 func (l *Local) Status() proto.Status {
-	return proto.Status{Job: l.a.jobs.status(), Shares: l.a.shares.status(), VM: proto.VMStatus{State: proto.VMStopped}}
+	return proto.Status{Job: l.a.jobs.status(), Shares: l.a.shares.status(), NetTest: l.a.nets.status(), VM: proto.VMStatus{State: proto.VMStopped}}
 }
 
 // Changed gets a value when something in the status has changed.

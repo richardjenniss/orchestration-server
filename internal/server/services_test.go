@@ -29,6 +29,7 @@ type fakeHost struct {
 	scripts []string
 	fail    string // a script with this in it fails
 	token   string // what Wazuh answers
+	seen    string // what the NetFlow server answers
 }
 
 func (h *fakeHost) Run(context.Context)      {}
@@ -62,6 +63,9 @@ func (h *fakeHost) Script(_ context.Context, _ string, script string, line func(
 	}
 	if strings.Contains(script, "--create-enrollment-token") {
 		line("TOKEN " + h.token)
+	}
+	if h.seen != "" {
+		line(h.seen)
 	}
 	return nil
 }

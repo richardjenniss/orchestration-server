@@ -422,3 +422,7 @@ ol li { margin: 8px 0; }
 .partwin tr.sub > td:nth-child(2) { padding-left: 28px; }
 .howto { margin: 0 0 12px; padding-left: 22px; max-width: 65ch; } .howto li { margin: 2px 0; }
 td .failed { color: var(--bad); }
+.inline { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
+.svcbox { border: 1px solid var(--line); border-radius: 5px; padding: 10px 12px; margin-bottom: 8px; }
+.svchead { display: flex; gap: 8px; margin-bottom: 8px; } .svchead input { flex: 1; min-width: 0; font-weight: 600; }
+.svcgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; margin-bottom: 8px; } form .svcgrid .row { display: block; margin: 0; } .svcgrid .row > label { font-size: 13px; padding: 0; } .svcgrid input { width: 100%; }

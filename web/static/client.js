@@ -25,6 +25,8 @@ import { taskHistory } from './tasks.js';
 import { reportButtons } from './paper.js';
 import { diagButton } from './diag.js';
 import { clientNetwork } from './clientnet.js';
+import { networkTests } from './nettest.js';
+import { clientFlows } from './netflow.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health?.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
@@ -384,7 +386,7 @@ export function clientMenu(s, { kind, c, v, x }) {
     { id: 'summary', name: 'Overview', ...summary },
     { id: 'hypervisor', name: 'Hypervisor', ...hypervisorPage, kids: [{ id: 'containers', name: 'Containers', ...containersTab }, { id: 'new-vm', name: 'Deploy new VM', ...newVMPage }] },
     { id: 'hardware', name: 'Hardware', ...hardware, kids: [{ id: 'hardware/health', name: 'Health', ...clientHealth }, { id: 'hardware/tests', name: 'Tests', ...tests }] },
-    { id: 'network', name: 'Network', ...clientNetwork },
+    { id: 'network', name: 'Network', ...clientNetwork, kids: [{ id: 'network/tests', name: 'Network tests', ...networkTests }, { id: 'network/netflow', name: 'NetFlow', ...clientFlows }] },
     { id: 'boot', name: 'Boot menu', ...bootMenu, kids: [
       { id: 'boot/windows', name: 'Install Windows', hidden: true, ...deployWindows },
       { id: 'boot/linux', name: 'Install Linux', hidden: true, ...deployLinux }, lead === 'storage' ? null : iscsi].filter(Boolean) },

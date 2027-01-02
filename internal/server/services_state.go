@@ -29,6 +29,7 @@ const (
 	svcGLPI  = "glpi"
 	svcWiki  = "wiki"
 	svcWazuh = "wazuh"
+	svcFlow  = "netflow"
 )
 
 // serviceKind is what the common parts need to know about a kind.
@@ -53,6 +54,7 @@ var serviceKinds = map[string]serviceKind{
 	svcLDAP: {Name: "LDAP server", Host: "ldap", Ports: "636", Keep: "slapd ldap-utils", Cores: 1, MemoryMB: 1024, DiskGB: 10, System: debian},
 	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: glpiProfiles, Rights: glpiRights},
 	svcWiki: {Name: "MediaWiki", Host: "wiki", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: wikiProfiles, Rights: wikiRights},
+	svcFlow: {Name: "NetFlow server", Host: "netflow", Ports: "80 443 udp/" + flowPort, Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: flowProfiles, Rights: flowRights},
 	// For up to 25 agents, as its guide says. It supports no Debian.
 	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
@@ -105,6 +107,7 @@ type Service struct {
 	GLPI  *glpiService  `json:"glpi,omitempty"`
 	Wiki  *wikiService  `json:"wiki,omitempty"`
 	Wazuh *wazuhService `json:"wazuh,omitempty"`
+	Flow  *flowService  `json:"netflow,omitempty"`
 
 	// For the deployment, until it is over.
 	First   *firstPerson `json:"first,omitempty"`
@@ -168,6 +171,8 @@ func (v *Service) rights() *[]groupRight {
 		return &v.Wiki.Rights
 	case v.Kind == svcWazuh && v.Wazuh != nil:
 		return &v.Wazuh.Rights
+	case v.Kind == svcFlow && v.Flow != nil:
+		return &v.Flow.Rights
 	}
 	return nil
 }
@@ -456,7 +461,7 @@ func (s *State) checkServices() error {
 		if _, err := parseV4("the address of a service", v.Address); err != nil {
 			return err
 		}
-		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.kind().LDAP && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil {
+		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.kind().LDAP && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil {
 			return bad
 		}
 		seen[v.ID], seen[v.Kind] = true, true

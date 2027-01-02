@@ -34,6 +34,7 @@ func main() {
 	fs.StringVar(&c.DataDir, "data", "/var/lib/orchestration", "save area")
 	fs.StringVar(&c.BootDir, "boot", "", "client boot images, if not those of the medium that this server runs from")
 	fs.StringVar(&c.WinAgent, "winagent", "/usr/local/share/orchestration/orch-agent.exe", "agent for Windows PCs")
+	fs.StringVar(&c.NFSen, "nfsen", "/usr/local/share/orchestration/nfsen-ng.tar.gz", "archive with nfsen-ng, for the NetFlow server")
 	fs.StringVar(&c.LinuxAgent, "linuxagent", "/usr/local/share/orchestration/orch-linux-agent", "agent for Linux that this server installs")
 	fs.StringVar(&c.TFTPDir, "tftp", "/srv/tftp", "TFTP directory")
 	fs.StringVar(&c.StorageDir, "storage", "/srv/storage", "where ISO storages are mounted")

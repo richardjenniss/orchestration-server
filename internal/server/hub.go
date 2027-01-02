@@ -49,11 +49,13 @@ type agentConn struct {
 	once, fallback bool
 	since          time.Time
 
-	mu      sync.Mutex
-	pending map[string]chan proto.Message
-	log     *eventLog // takes the commands that the agent reports
-	closed  bool
-	status  *proto.Status
+	mu       sync.Mutex
+	pending  map[string]chan proto.Message
+	log      *eventLog // takes the commands that the agent reports
+	closed   bool
+	flow     string // the NetFlow settings that it was told, as JSON
+	flowBusy bool
+	status   *proto.Status
 
 	counted atomic.Bool // the menu on its monitor counts down, and nothing was started yet
 
@@ -402,6 +404,8 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		case proto.MsgStatus:
 			var st proto.Status
 			if json.Unmarshal(in.Data, &st) == nil {
+				s.trackNet(cl.ID, st.NetTest)
+				st.NetTest = st.NetTest.Short() // the pages get this every few seconds
 				conn.mu.Lock()
 				before := conn.status
 				conn.status = &st
