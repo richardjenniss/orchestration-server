@@ -280,12 +280,15 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	if cl == nil {
 		return
 	}
-	wel := proto.Welcome{Own: st.ownScreen(cl), ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Display: cl.Display, Cards: cl.wantedCards()}
+	wel := proto.Welcome{Own: st.ownScreen(cl), ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Usual: proto.DNS{Servers: st.Settings.nameServers(), Search: st.Settings.Domain}, Display: cl.Display, Cards: cl.wantedCards()}
 	mode := hello.Mode
 	if reg.created && token != cl.Token {
 		wel.Token = cl.Token
 	} else if reg.mustBoot {
 		mode = proto.ModeInventory // it has not shown its key, so it gets no work before the restart
+	}
+	if !reg.created && !reg.mustBoot && token == cl.Token {
+		wel.KeepNet = s.netReport(cl.ID, &hello)
 	}
 	b, _ := json.Marshal(wel)
 	if wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgWelcome, Data: b}) != nil {

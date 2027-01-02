@@ -56,7 +56,7 @@ export function leasesWindow(state) {
     const name = x.kind === 'client' ? link : x.client ? [nameOf(x), h('div', { class: 'hint' }, x.kind === 'vm' ? 'VM of ' : 'Container of ', link)] : nameOf(x);
     const keep = h('input', { type: 'checkbox', checked: x.reserved, disabled: x.blocked, 'aria-label': `Always give ${x.address} to ${nameOf(x)}`, onchange: e => (e.target.checked
       ? act(e.target, 'PUT', '/network/reservations/' + x.mac, { address: x.address }, `${nameOf(x)} always gets ${x.address}`) : act(e.target, 'DELETE', '/network/reservations/' + x.mac, undefined, `${x.address} is no longer kept for ${nameOf(x)}`)) });
-    return h('tr', {}, h('td', { class: 'mono' }, x.address, x.problem ? h('div', { class: 'hint fail' }, 'No longer fits the network settings') : null), h('td', {}, name), h('td', { class: 'mono' }, x.mac), h('td', {}, x.maker || (x.mac && !x.client && madeUp(x.mac) ? h('span', { class: 'muted' }, 'Random address') : '')),
+    return h('tr', {}, h('td', { class: 'mono' }, x.address, x.problem ? h('div', { class: 'hint fail' }, 'No longer fits the network settings') : x.network ? h('div', { class: 'hint' }, x.network) : null), h('td', {}, name), h('td', { class: 'mono' }, x.mac), h('td', {}, x.maker || (x.mac && !x.client && madeUp(x.mac) ? h('span', { class: 'muted' }, 'Random address') : '')),
       h('td', {}, x.given ? at(x.given) : h('span', { class: 'muted' }, 'Not in use')), h('td', {}, x.expires ? at(x.expires) : ''), h('td', {}, keep),
       h('td', { class: 'num' }, x.given ? button('Release', e => release(e.currentTarget, x), '', { disabled: x.inUse, title: x.inUse ? 'This client is connected and uses the address' : '' }) : null));
   }

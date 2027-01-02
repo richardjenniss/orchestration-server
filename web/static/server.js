@@ -23,6 +23,7 @@ import { vlanPanel } from './security.js';
 import { servicesPage } from './services.js';
 import { directoryPage } from './directory.js';
 import { downloadBackup } from './saving.js';
+import { subnetsPanel } from './subnets.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
@@ -52,7 +53,7 @@ function domainsPanel(s, refresh) {
 
 const network = {
   open(el, { refresh, swap }) {
-    let shown = '', known = '', last = null;
+    let shown = '', known = '', others = '', last = null;
     const internet = h('div'), servers = h('div'), dns = h('div');
     // They belong to the saved settings, also while others are being entered.
     const showReach = s => {
@@ -60,13 +61,15 @@ const network = {
       swap(servers, !s.reach.servers.length ? 'None' : s.reach.servers.map(x => h('div', { class: 'reach' }, h('span', { class: 'mono' }, x.address), reachState(x))));
       swap(dns, reachState(s.reach.dns));
     };
-    const main = h('div'), more = h('div', { style: 'margin-top:16px' }), vlans = h('div');
-    el.append(main, more, vlans);
+    const main = h('div'), more = h('div', { style: 'margin-top:16px' }), vlans = h('div'), subnets = h('div', { style: 'margin-top:16px' });
+    el.append(main, subnets, more, vlans);
     return {
       update(s) {
         last = s;
         showReach(s);
         swap(vlans, vlanPanel(s, refresh));
+        const nets = JSON.stringify([s.settings.subnets, s.settings.router, s.serverIp, s.clients.map(c => c.ip)]);
+        if (nets !== others) { others = nets; subnets.replaceChildren(subnetsPanel(s, refresh)); }
         const dom = JSON.stringify(s.domains);
         if (dom !== known) { known = dom; more.replaceChildren(domainsPanel(s, refresh)); }
         const key = JSON.stringify([s.settings, s.host.nics.map(n => [n.mac, n.carrier])]);

@@ -35,6 +35,7 @@ var Version = "dev"
 type Boot struct {
 	Mode, Server, Fingerprint, UUID, MAC, Token string
 	Once, Fallback, Hidden                      bool
+	Static                                      *proto.StaticNet // nil to ask DHCP
 }
 
 func ParseCmdline(s string) Boot {
@@ -44,7 +45,14 @@ func ParseCmdline(s string) Boot {
 			v[strings.TrimPrefix(k, "orch.")] = x
 		}
 	}
-	return Boot{Mode: v["mode"], Server: v["server"], Fingerprint: v["fp"], UUID: strings.ToLower(v["uuid"]),
+	var static *proto.StaticNet
+	if v["ip"] != "" {
+		static = &proto.StaticNet{Address: v["ip"], Gateway: v["gw"]}
+		if checkStatic(static) != nil {
+			static = nil
+		}
+	}
+	return Boot{Static: static, Mode: v["mode"], Server: v["server"], Fingerprint: v["fp"], UUID: strings.ToLower(v["uuid"]),
 		MAC: strings.ToLower(v["mac"]), Token: v["token"], Once: v["once"] != "", Fallback: v["fallback"] != "", Hidden: v["quiet"] != ""}
 }
 
@@ -66,6 +74,7 @@ type Agent struct {
 	picks  chan string // chosen in the menu, for the server
 	local  *Local      // set when this is the server itself
 	rdp    *rdpManager
+	net    *ownNet
 
 	graphicsOnce sync.Once
 	graphicsDone chan struct{} // closed when the drivers are loaded
@@ -108,6 +117,7 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 		default:
 		}
 	}
+	a.net = newOwnNet(b, runDir, vm.notify)
 	a.vms = newVMSet(vm)
 	a.ct = newCTManager(a.vms, screen)
 	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
@@ -224,6 +234,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	if _, err := os.Stat(marker); err == nil {
 		first = false // the agent restarted, the client did not
 	}
+	if first {
+		go a.net.fallBack(ctx, func() {
+			a.show("The static address of this client did not reach the orchestration server at " + a.boot.Server + ".\nAsking DHCP for an address...")
+		})
+	}
 	a.show("Connecting to the orchestration server at " + a.boot.Server + "...")
 	for ctx.Err() == nil {
 		ok, err := a.session(ctx, first)
@@ -257,17 +272,20 @@ func (a *Agent) dial(ctx context.Context, path string) (*websocket.Conn, error) 
 func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	defer a.net.session(cancel)()
 	dctx, dc := context.WithTimeout(ctx, 15*time.Second)
 	defer dc()
 	ws, err := a.dial(dctx, "/agent")
 	if err != nil {
 		return false, err
 	}
+	a.net.reached.Store(true)
 	defer ws.CloseNow()
 	ws.SetReadLimit(8 << 20)
 
 	inv := CollectInventory(a.boot.MAC)
-	b, _ := json.Marshal(proto.Hello{UUID: a.boot.UUID, MAC: a.boot.MAC, Mode: a.boot.Mode, Version: Version,
+	try, failed := a.net.trying()
+	b, _ := json.Marshal(proto.Hello{NetTry: try, NetFailed: failed, UUID: a.boot.UUID, MAC: a.boot.MAC, Mode: a.boot.Mode, Version: Version,
 		Kernel: readFile("/proc/sys/kernel/osrelease"), FirstBoot: first, Once: a.boot.Once, Fallback: a.boot.Fallback, Inventory: inv})
 	if err := wsjson.Write(dctx, ws, proto.Message{Type: proto.MsgHello, Data: b}); err != nil {
 		return false, err
@@ -288,10 +306,9 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		os.WriteFile(filepath.Join(a.runDir, "token"), []byte(w.Token), 0o600)
 	}
 	setOwnScreen(w.Own)
-	if len(w.DNS.Servers) > 0 || w.DNS.Search != "" {
-		if err := setDNS(ctx, w.DNS); err != nil {
-			log.Print("dns: ", err)
-		}
+	a.net.welcome(w.KeepNet, failed)
+	if err := a.net.setDNS(ctx, w.DNS, &w.Usual); err != nil {
+		log.Print("dns: ", err)
 	}
 	if a.boot.Mode == proto.ModeHypervisor {
 		a.prepareGraphics(w.Display.Simple, w.Cards)
@@ -442,7 +459,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				res.Err = err.Error()
 			}
 			reports.Flush(sendTrace) // before the answer, which ends the task
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") || m.Name == proto.CmdNetRenew {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -482,6 +499,8 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 		data, err = a.diagnose(ctx)
 	} else if m.Name == proto.CmdUSBShare {
 		data, err = a.shareUSB(ctx, m.Data)
+	} else if m.Name == proto.CmdNetReach {
+		data, err = reachServer(ctx, a.boot.Server, m.Data)
 	} else {
 		err = a.handle(ctx, m)
 	}
@@ -492,7 +511,7 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true}
 
 func (a *Agent) status() proto.Status {
-	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), RDP: a.rdp.status(), Containers: a.ct.status(), Net: a.net.status()}
 	a.vms.fill(&st)
 	return st
 }
@@ -954,7 +973,21 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return setDNS(ctx, in)
+		return a.net.setDNS(ctx, in, nil)
+	case proto.CmdNetTry:
+		var in proto.NetTry
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.net.try(&in)
+	case proto.CmdNetRenew:
+		return a.net.renew(ctx)
+	case proto.CmdWake:
+		var in proto.WakeUp
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.net.wake(in.MACs)
 	case proto.CmdReboot, proto.CmdPowerOff:
 		verb := strings.TrimPrefix(m.Name, "host.")
 		trace.Note(ctx, "systemctl "+verb, "", nil) // afterwards it is too late
