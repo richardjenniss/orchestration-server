@@ -52,6 +52,7 @@ type serviceView struct {
 	MQTT     *mqttView    `json:"mqtt,omitempty"`
 	Node     *nodeService `json:"nodered,omitempty"`
 	Home     *homeService `json:"home,omitempty"`
+	Syslog   *syslogView  `json:"syslog,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -167,6 +168,9 @@ func (s *Server) servicesView() servicesView {
 		if v.Flow != nil {
 			x.Flow = st.flowView(v)
 		}
+		if v.Syslog != nil {
+			x.Syslog = s.syslogView(st, v)
+		}
 		if v.Zabbix != nil {
 			x.Zabbix = s.zabbixView(st, v)
 		}
@@ -205,6 +209,8 @@ func newService(kind string) *Service {
 		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	case svcFlow:
 		v.Flow = &flowService{Days: 30, GB: 20, Rights: slices.Clone(k.Rights)}
+	case svcSyslog:
+		v.Syslog = &syslogService{Days: 90, GB: 40, Silent: 24, Nets: []string{}}
 	case svcZabbix:
 		v.Zabbix = newZabbix()
 	case svcHome:
@@ -256,6 +262,7 @@ func (s *Server) addService(v *Service, host, address string) error {
 		if err := st.certify(v, time.Now()); err != nil {
 			return err
 		}
+		st.logsMoved("", "", v.Address)
 		st.Services = append(st.Services, v)
 		return nil
 	})
@@ -305,6 +312,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services                     *bool // Wazuh: the other services get its agent
 			Wiki                         *wikiService
 			NetFlow                      *flowService
+			Syslog                       *syslogService
 			Zabbix                       *zabbixService
 			MQTT                         *struct{ Plain bool }
 			NodeRED                      *struct{ Open bool }
@@ -337,6 +345,10 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if err == nil && in.NetFlow != nil && v.Flow != nil {
 			v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
 			err = v.Flow.check(v.DiskGB)
+		}
+		if err == nil && in.Syslog != nil && v.Syslog != nil {
+			v.Syslog = v.Syslog.with(in.Syslog)
+			err = v.Syslog.check(v.DiskGB)
 		}
 		if err == nil && in.Zabbix != nil && v.Zabbix != nil {
 			v.Zabbix = v.Zabbix.with(in.Zabbix)
@@ -412,6 +424,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services        *bool
 			Wiki            *wikiService
 			NetFlow         *flowService
+			Syslog          *syslogService
 			Zabbix          *zabbixService
 			MQTT            *struct{ Plain bool }
 			NodeRED         *struct{ Open bool }
@@ -445,6 +458,9 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			if v.OwnCert && in.Host != v.Host {
 				return errors.New("its own certificate is for the name it has now. Remove the certificate first")
 			}
+			if a != v.Address {
+				st.logsMoved(v.Address, v.Host, a)
+			}
 			v.Host, v.Address, v.Cores, v.MemoryMB = in.Host, a, in.Cores, in.MemoryMB
 			if r := v.rights(); r != nil {
 				*r = in.Rights
@@ -461,6 +477,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			if v.Flow != nil && in.NetFlow != nil {
 				v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
 				if err := v.Flow.check(v.DiskGB); err != nil {
+					return err
+				}
+			}
+			if v.Syslog != nil && in.Syslog != nil {
+				v.Syslog = v.Syslog.with(in.Syslog)
+				if err := v.Syslog.check(v.DiskGB); err != nil {
 					return err
 				}
 			}
@@ -841,6 +863,7 @@ func (s *Server) deleteService(from context.Context, v *Service, agents bool) (s
 			if st.GLPI != nil && st.GLPI.Service == v.ID {
 				st.GLPI = nil
 			}
+			st.logsMoved(v.Address, v.Host, "")
 			if v.Kind == svcLDAP {
 				st.LDAPSignIn = false
 			}

@@ -466,3 +466,4 @@ textarea.words { font-family: inherit; } .withunit { display: flex; align-items:
 @media (max-width: 480px) { .tech .top .who { display: none; } }
 @media (max-width: 760px) { .cells input { width: 74px !important; } .cells th, .cells td { padding: 3px; } .cells .say { min-width: 56px; } .maint .actions .big { flex: 1; } }
 .testpic { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.logs details { margin: 0; } .logs th, .logs td { padding: 5px 10px; vertical-align: top; } .logs td { font-size: 13px; } .logs td:not(.msg) { white-space: nowrap; } .logs .msg { width: 100%; overflow-wrap: anywhere; min-width: 260px; } .logs summary { cursor: pointer; list-style: none; } .logs summary::-webkit-details-marker { display: none; } .logs details > .mono { margin-top: 4px; color: var(--muted); }

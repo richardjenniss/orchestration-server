@@ -1,5 +1,5 @@
 # The local login and the firewall. Runs again after a change or a restore.
-# USER PASSWORD PORTS (such as 443 or udp/9995)
+# USER PASSWORD PORTS (such as 443 or udp/9995, or 514@10.0.0.0/8,10.9.9.9 for some networks only)
 step "Setting the local login"
 getent group sshusers >/dev/null || groupadd --system sshusers
 id "$USER" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash --comment "Local administrator" "$USER"
@@ -27,7 +27,9 @@ table inet filter {
     icmp type echo-request limit rate 10/second accept
 EOF
   for p in 22 $PORTS; do
-    case $p in udp/*) echo "    udp dport ${p#udp/} accept" ;; *) echo "    tcp dport $p accept" ;; esac
+    from=
+    case $p in *@*) from="ip saddr { $(printf %s "${p#*@}" | sed 's/,/, /g') } "; p=${p%%@*} ;; esac
+    case $p in udp/*) echo "    ${from}udp dport ${p#udp/} accept" ;; *) echo "    ${from}tcp dport $p accept" ;; esac
   done
   cat <<'EOF'
   }

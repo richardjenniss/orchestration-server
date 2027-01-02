@@ -35,6 +35,7 @@ const (
 	svcNodeRED = "nodered"
 	svcHome    = "home"
 	svcZabbix  = "zabbix"
+	svcSyslog  = "syslog"
 )
 
 // serviceKind is what the common parts need to know about a kind.
@@ -66,6 +67,8 @@ var serviceKinds = map[string]serviceKind{
 	// Port 5353 is for finding devices in the network.
 	svcHome:   {Name: "Home Assistant", Host: "home", Ports: "80 443 udp/5353", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: homeProfiles, Rights: homeRights},
 	svcZabbix: {Name: "Zabbix", Host: "zabbix", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 4096, DiskGB: 80, HTTPS: true, LDAP: true, System: debian, Profiles: zabbixProfiles, Rights: zabbixRights},
+	// It has no people of its own. What it holds is shown by this server.
+	svcSyslog: {Name: "Syslog server", Host: "syslog", Cores: 1, MemoryMB: 1024, DiskGB: 60, LDAP: true, System: debian},
 	// For up to 25 agents, as its guide says. It supports no Debian.
 	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
@@ -125,6 +128,8 @@ type Service struct {
 
 	Home *homeService `json:"home,omitempty"`
 
+	Syslog *syslogService `json:"syslog,omitempty"`
+
 	// For the deployment, until it is over.
 	First   *firstPerson `json:"first,omitempty"`
 	Archive *fileRef     `json:"archive,omitempty"`
@@ -178,7 +183,7 @@ const apiUser = "orchestration-server"
 func (v *Service) kind() serviceKind { return serviceKinds[v.Kind] }
 func (v *Service) name() string      { return v.kind().Name }
 
-// ports are those that its firewall opens, besides SSH.
+// ports are those that its firewall opens for everybody, besides SSH. See openPorts.
 func (v *Service) ports() string {
 	p := v.kind().Ports
 	if v.MQTT != nil && v.MQTT.Plain {
@@ -514,7 +519,7 @@ func (s *State) checkServices() error {
 		if _, err := parseV4("the address of a service", v.Address); err != nil {
 			return err
 		}
-		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || len(v.kind().Profiles) > 0 && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil || v.Kind == svcMQTT && v.MQTT.check() != nil || v.Kind == svcHome && v.Home.check() != nil || v.Kind == svcZabbix && v.Zabbix.check() != nil {
+		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || len(v.kind().Profiles) > 0 && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil || v.Kind == svcMQTT && v.MQTT.check() != nil || v.Kind == svcHome && v.Home.check() != nil || v.Kind == svcZabbix && v.Zabbix.check() != nil || v.Kind == svcSyslog && v.Syslog.check(v.DiskGB) != nil {
 			return bad
 		}
 		seen[v.ID], seen[v.Kind] = true, true
