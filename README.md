@@ -142,6 +142,13 @@ only in VMs, not in containers.
 To share a printer, press **Share** beside it on the **Hardware** page or under **USB and printers**. **How to print** shows the address and the commands for
 Windows and Linux. The computers need the printer maker's driver. Everyone on the client network can print.
 
+### Printing reports
+
+**Settings**, **Printer** sets up printers for the server itself: a USB printer on the server or a client, or one in the network. Choose the model if
+the printer needs a driver, and print a test page. **Print** and **PDF** are on the pages for hardware, health, tests, virus scan, schedules and the
+network map. Under **Notifications**, tick **Print** beside each problem that should come out on paper, and under **Printer** set up a regular
+summary. If the printer is off, the documents wait for it. The same printer can also be shared with everyone.
+
 ## What it does
 
 | Part | How |
@@ -184,6 +191,7 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
+| Reports | Hardware, health, tests, virus findings, backups, the network map and a summary, printed by the server or saved as a PDF. Problems and a regular summary can be printed automatically. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | TPM and Secure Boot | A virtual TPM 2.0 and Secure Boot for VMs that start with UEFI, as Windows 11 wants them. On by default for new Windows 11 and Windows Server VMs. Each VM and each copy of a root image has a TPM of its own. Or, as an experiment, the client's own TPM. |
 | VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. |

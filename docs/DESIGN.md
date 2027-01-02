@@ -694,6 +694,23 @@ can't be delivered is tried four more times within about three hours.
 The server runs in UTC. Schedules and emails use the time zone that was chosen in the web interface. With a way to the
 internet the clock follows `systemd-timesyncd`. Without one, the web interface compares it with the browser's and can set it.
 
+## Reports and the server's printer
+
+`reports.go` collects what a report says as a `Document`, a title and sections with facts, a table or text. `report.html` lays it out.
+Kinds: hardware, health, tests, virus, backups, network and summary. A report holds no passwords, keys or BitLocker keys, and no names of users.
+Chromium, which is there for the server's own screen, turns the page into a PDF. It runs as `orchgui`, without a network, and in a mount
+namespace that hides the policies of the server's own screen, because those forbid printing and opening files.
+
+`paper.go` prints. CUPS's service does not run, only its parts: `cups-driverd` and `driverless` give the PPD, `cupsfilter` turns the PDF into what
+the printer understands, and the `ipp` backend talks to network printers that need no driver. All of them run as `orchgui`. Other network printers
+get the data on port 9100. A USB printer goes the way of a shared one (see "Shared printers"), so it can be plugged into a client, and documents of
+everybody take turns.
+
+- The list of documents is `paper.json` in the data folder. A document waits while its printer is off or unplugged. Printed ones lose their contents.
+- `alert` in `mail.go` calls `printEvent` for the kinds in `PaperRules.Events`, also without a mail server. Events that come within two minutes, or while the page waits, share a document.
+- The HP LaserJet P1102w uses foo2zjs. It may show up as a CD drive first (03f0:002a). The udev rules of usb-modeswitch switch it.
+- To see what a page looks like without the printer, give the data to `zjsdecode -d`. `dummy_hcd` with the configfs function `printer` is a USB printer for Linux, and `ippeveprinter` one in the network.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual

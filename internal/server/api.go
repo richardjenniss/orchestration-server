@@ -378,6 +378,7 @@ type stateView struct {
 	USB         []usbView        `json:"usb"`
 	USBNotes    []usbNote        `json:"usbNotes"`
 	Printers    []printerView    `json:"printers"`
+	Paper       paperView        `json:"paper"`
 	Reach       reachView        `json:"reach"` // the internet and DNS
 }
 
@@ -441,6 +442,7 @@ func (s *Server) view() stateView {
 	v.Tasks = s.taskViews(recent)
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
+	v.Paper = s.paperView(st)
 	v.Reach = s.reachView(st.Settings)
 	v.VLANs = append([]VLANName{}, st.VLANs...)
 	s.applyMu.Lock()
@@ -650,6 +652,7 @@ func (s *Server) api() http.Handler {
 	s.templateRoutes(mux)
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
+	s.paperRoutes(mux)
 	s.imageRoutes(mux)
 	s.vlanRoutes(mux)
 	s.poolRoutes(mux)
@@ -1129,6 +1132,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkContainers(); err != nil {
+		return err
+	}
+	if err := s.checkReportPrinters(); err != nil {
 		return err
 	}
 	if err := s.checkPrinters(); err != nil {

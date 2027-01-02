@@ -11,6 +11,7 @@ import { containersPage } from './containers.js';
 import { usbPage } from './usb.js';
 import { imagesPage } from './images.js';
 import { mailPage } from './mail.js';
+import { printerPage } from './paper.js';
 import { schedulePage } from './schedule.js';
 import { virusPage } from './virus.js';
 import { serverHealth } from './health.js';
@@ -178,6 +179,7 @@ export const serverMenu = () => [
   { id: 'settings', name: 'Settings', kids: [
     { id: 'network', name: 'Network', ...network },
     { id: 'mail', name: 'Notifications', ...mailPage },
+    { id: 'printer', name: 'Printer', ...printerPage },
     { id: 'lamps', name: 'Status lamps', ...lampsPage },
     { id: 'glpi', name: 'GLPI', ...glpiPage },
     { id: 'admin', name: 'Administration', ...admin }] },

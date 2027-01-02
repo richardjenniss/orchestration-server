@@ -18,6 +18,7 @@ import { monitorName } from './vms.js';
 import { machinePanel, processorPanel, devicePanels } from './machine.js';
 import { clientUSB } from './usb.js';
 import { openConsole, consolePane, consolePreview } from './console.js';
+import { reportButtons } from './paper.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health?.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
@@ -215,7 +216,7 @@ const hardware = {
         const i = c.inventory;
         state = s;
         if (!i) { swap(el, h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
-        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), refreshButton(c, refresh)), jobsPanel(c, refresh),
+        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), reportButtons('hardware', c.id), refreshButton(c, refresh)), jobsPanel(c, refresh),
           h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. VMs can use the drives, the wired network adapters and the USB devices. Follow a link under Used by to change that.'),
           h('div', { class: 'cols' }, machinePanel(i, [['UUID', h('span', { class: 'mono' }, c.uuid || 'None')]]), processorPanel(i, [['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.']])),
           drivesPanel(s, c, () => [state, state.clients.find(x => x.id === c.id)], refresh, d => usedBy(c, d.bootDrive ? 'iPXE start' : c.san?.drives.includes(d.path) ? h('a', { href: `#client/${c.id}/boot/iscsi` }, 'iSCSI storage') : null, v => hasDrive(v, d))),
@@ -248,7 +249,7 @@ export const testPanel = (c, t, refresh) => panel(t.state === 'running' ? 'Hardw
     : h('div', {}, result(t.state, { passed: 'All tests passed', failed: sentence(t.error || 'Failed'), canceled: 'Canceled' }[t.state])),
   h('div', { class: 'muted', style: 'margin-top:6px' }, `${t.thorough ? 'Thorough' : 'Quick'} test, started ${when(t.at)}`)),
   table(['Test', 'Result', 'Details', '#Time'], (t.tests || []).map(x => h('tr', {}, h('td', {}, x.name), h('td', {}, result(x.state, x.state === 'running' ? `Running, ${Math.floor(x.percent)}%` : '')), h('td', {}, x.detail ? sentence(x.detail) : ''), h('td', { class: 'num' }, x.seconds ? duration(x.seconds) : ''))), 'No results were received.'),
-], t.state === 'running' && c.online ? cancelButton(c, refresh, 'test') : null);
+], ...(t.state !== 'running' ? reportButtons('tests', c.id) : c.online ? [cancelButton(c, refresh, 'test')] : []));
 
 const tests = {
   open(el, { refresh, swap }) {

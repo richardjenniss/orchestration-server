@@ -92,6 +92,9 @@ type State struct {
 	Copies     []*DiskCopy  `json:"copies,omitempty"`     // and the clients' copies of them
 	// NewClients is the VM profile that every new client gets and starts.
 	NewClients string `json:"newClients,omitempty"`
+
+	ReportPrinters []*ReportPrinter `json:"reportPrinters,omitempty"` // that this server prints on, see paper.go
+	Paper          *PaperRules      `json:"paper,omitempty"`
 }
 
 type Settings struct {

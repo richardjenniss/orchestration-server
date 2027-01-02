@@ -5,10 +5,10 @@ import { openShare, shareRows, shareHeads } from './drives.js';
 
 const nameOf = (s, id) => id === 0 ? 'The server' : s.clients.find(c => c.id === id)?.name || 'A deleted client';
 // The same rule is in internal/proto.
-const same = (a, b) => a.from === b.from && a.kind === b.kind && (a.serial || '') === (b.serial || '') && (!!a.serial || a.port === b.port);
-const ref = d => ({ from: d.from, kind: d.kind, serial: d.serial || '', port: d.port, name: d.name });
-const isPrinter = d => /Printer/.test(d.class);
-const line = (s, d) => `${d.name}, ${d.from === 0 ? 'on the server' : `on ${nameOf(s, d.from)}`}${d.serial ? '' : ` (port ${d.port})`}`;
+export const same = (a, b) => a.from === b.from && a.kind === b.kind && (a.serial || '') === (b.serial || '') && (!!a.serial || a.port === b.port);
+export const ref = d => ({ from: d.from, kind: d.kind, serial: d.serial || '', port: d.port, name: d.name });
+export const isPrinter = d => /Printer/.test(d.class);
+export const line = (s, d) => `${d.name}, ${d.from === 0 ? 'on the server' : `on ${nameOf(s, d.from)}`}${d.serial ? '' : ` (port ${d.port})`}`;
 
 // pickUSB offers the devices of all machines. It resolves to one, or to null.
 function pickUSB(s, used, what) {
@@ -191,7 +191,7 @@ export const usbPage = {
       update(s) {
         last = s;
         const off = s.clients.filter(c => !s.usb.some(d => d.from === c.id) && !c.online);
-        swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'A USB device that is plugged into one client, or into this server, can be used in a VM or container of another client. A printer can also be shared with everybody.'),
+        swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'A USB device that is plugged into one client, or into this server, can be used in a VM or container of another client. A printer can also be shared with everybody. To print reports of this server on one, set it up under ', h('a', { href: '#server/printer' }, 'Settings, Printer'), '.'),
           panel('USB devices', table(['Device', 'Kind', 'Plugged into', 'Used by', ''], s.usb.map(d => h('tr', {},
             h('td', {}, h('strong', {}, d.name), h('div', { class: 'muted' }, d.serial ? `Serial number ${d.serial}` : `Port ${d.port}`)), h('td', {}, d.class || 'Other'), h('td', {}, nameOf(s, d.from)),
             h('td', {}, usedBy(s, d)),

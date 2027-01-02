@@ -8,6 +8,7 @@ import { chart } from './chart.js';
 import { reachRows } from './reach.js';
 import { sendServer } from './glpi.js';
 import { machinePanel, processorPanel, devicePanels } from './machine.js';
+import { reportButtons } from './paper.js';
 
 const speedText = m => m > 0 ? m >= 1000 ? `${m / 1000} Gb/s` : `${m} Mb/s` : '';
 const glpiButton = (s, refresh) => button('Send to GLPI', () => sendServer(s, refresh), '', { disabled: !s.host.inventory, 'data-k': 'host-glpi' });
@@ -91,7 +92,7 @@ export const hostHardware = {
       update(s) {
         last = s;
         const c = s.host.own, i = s.host.inventory;
-        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Everything found in this server'), i ? h('span', { class: 'muted' }, `Updated ${when(s.host.inventoryAt)}`) : null, h('span', { class: 'sp' }), refreshButton(refresh), glpiButton(s, refresh)),
+        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Everything found in this server'), i ? h('span', { class: 'muted' }, `Updated ${when(s.host.inventoryAt)}`) : null, h('span', { class: 'sp' }), i ? reportButtons('hardware') : null, refreshButton(refresh), glpiButton(s, refresh)),
           !i ? h('p', { class: 'muted' }, 'Looking at the hardware...') : [
             jobsPanel(c, refresh),
             h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves.'),
