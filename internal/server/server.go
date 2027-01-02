@@ -19,7 +19,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
@@ -111,6 +110,7 @@ type Server struct {
 	shots      shots
 	transfers  transfers
 	net        netMap
+	trials     netTrials // new addresses that clients try, see clientnet.go
 	sw         switchMap
 	online     reachState
 	ntf        *notifyState
@@ -459,12 +459,4 @@ func (s *Server) plainHandler() http.Handler {
 		http.Redirect(w, r, "https://"+host+"/", http.StatusFound)
 	})
 	return mux
-}
-
-func networkOf(cidr string) string {
-	p, err := netip.ParsePrefix(cidr)
-	if err != nil {
-		return ""
-	}
-	return p.Masked().String()
 }

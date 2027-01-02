@@ -58,7 +58,8 @@ containers and press **Preview and send**. Windows is read from a drive while th
 otherwise only the hardware is sent. A GLPI outside the client
 network is reached through the router or second adapter under **Network**.
 
-The server hands out network addresses, so only connect it to a network that has no other DHCP server.
+The server hands out network addresses, so only connect it to a network that has no other DHCP server. Clients
+in another network can use it too, see [Clients in another network](#clients-in-another-network).
 Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD-V. Clients need at least
 2 GB of memory for the hypervisor alone, since it runs entirely from memory.
 
@@ -237,6 +238,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32, LVM thin storage for VM disks) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
+| Network of a client | Under **Network** on a client: what DHCP gave it, a static address, its DNS servers, the addresses of its VMs, and a test of the connection to this server. |
+| Clients in another network | Another network or VLAN of your own can start its clients from this server, through the DHCP relay of its router. |
 | LDAP, GLPI and a wiki on the server | Deploys an LDAP server, GLPI and MediaWiki on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to all of them, and to this web interface, with one account. |
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
@@ -255,6 +258,44 @@ community to this server's address. Then click the switch on the map and choose 
 
 Some switches leave out what their chip moves by itself. The map compares the switch's numbers with those of the clients,
 and tells you when that happens. To try it, copy a large file between two clients while the map is open.
+
+## A static address for a client
+
+Open **Network** under **This PC** of the client. **Automatic** is the usual choice, and **Always give this client the same address** is enough in most
+cases. For a static address, choose **Static address** and enter it with the length of the network, such as `10.77.0.20/24`.
+
+- **Right away**: the client tries the address for a minute. If it can't reach this server with it, or another machine has the address, it goes back to the old
+  one and the page says so. This needs all VMs and containers of the client to be off.
+- **From the next start on**: if the client can't reach this server within a minute after that start, it asks DHCP instead, and the page says so.
+
+The client still asks DHCP when it starts from the network, because that can't do without. The server keeps the address for it, so it is the same one.
+This is about our Linux on the client. Windows or Linux on the client's own drive has its own network settings.
+
+## Clients in another network
+
+This is for your own networks that a router or a switch connects, such as another VLAN or floor. Don't do it over the internet: the start of a client
+is not encrypted.
+
+1. Under **Server**, **Settings**, **Network**, press **Add network** in **Other networks**. Enter the network, its router, the addresses that this server may give out there, and
+   the router in the client network that leads there.
+2. Turn on the **DHCP relay** (or "DHCP helper") on the router of that network, with this server as the destination. The page has the commands for MikroTik, Cisco and
+   OPNsense. Turn off the DHCP server that was there.
+3. The routers need to know the way in both directions. If a firewall is between the networks, allow the ports that the page lists.
+4. Press **Test**. It checks the routers, the relay, and the services of this server once a client is connected there.
+5. Start a client there from the network. It appears like any other one.
+
+Wake-on-LAN doesn't cross routers by itself. The server asks another connected client in that network to wake the PC. Without one it sends
+the signal to the whole network, which most routers drop unless you allow it ("directed broadcast").
+
+If the other network has to keep its own DHCP server, set these there instead of the relay, and add the network here as well, so that the storages of this
+server and the names work for it. The addresses to give out are then not used. This way is not tested.
+
+| Setting | Value |
+|---|---|
+| Next server (option 66) | The address of this server |
+| Boot file (option 67), BIOS | `ipxe/undionly.kpxe` |
+| Boot file (option 67), UEFI (client type 7 or 9) | `ipxe/snponly.efi` |
+| Boot file when the user class is `orchestration` | None, or the client loads the same file forever |
 
 ## Drives on a NAS or SAN
 

@@ -48,6 +48,7 @@ var hiddenStart = []string{"loglevel=3", "systemd.show_status=false", "console=t
 
 // linuxScript is the boot file for our Linux on this client.
 func (c *Client) linuxScript(comment, ip, fingerprint, mode string, extra ...string) string {
+	extra = append(c.staticArgs(), extra...)
 	if c.Own.ShowStart || mode != proto.ModeHypervisor {
 		return linuxScript(comment, ip, fingerprint, mode, c.Token, extra...)
 	}

@@ -33,8 +33,8 @@ func NetSetup(b Boot, dir string) error {
 		return err
 	}
 	files := map[string]string{
-		"10-br0.netdev":  "[NetDev]\nName=" + bootBridge + "\nKind=bridge\nMACAddress=" + b.MAC + "\n\n[Bridge]\nSTP=no\nForwardDelaySec=0\n",
-		"10-br0.network": "[Match]\nName=" + bootBridge + "\n\n[Network]\nDHCP=ipv4\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n\n[DHCPv4]\nClientIdentifier=mac\nUseDomains=yes\n",
+		"10-br0.netdev": "[NetDev]\nName=" + bootBridge + "\nKind=bridge\nMACAddress=" + b.MAC + "\n\n[Bridge]\nSTP=no\nForwardDelaySec=0\n",
+		addressFile:     addressConfig(b.Static, b.Server),
 		"20-boot.network": "[Match]\nMACAddress=" + b.MAC + "\nType=ether\nKind=!*\n\n[Network]\nBridge=" + bootBridge +
 			"\nLinkLocalAddressing=no\n",
 	}
@@ -42,25 +42,6 @@ func NetSetup(b Boot, dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte(body), 0o644); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func setDNS(ctx context.Context, d proto.DNS) error {
-	if len(d.Servers) == 0 && d.Search == "" {
-		// Back to what DHCP says.
-		if err := run(ctx, "resolvectl", "revert", bootBridge); err != nil {
-			return err
-		}
-		return run(ctx, "networkctl", "renew", bootBridge)
-	}
-	if len(d.Servers) > 0 {
-		if err := run(ctx, "resolvectl", append([]string{"dns", bootBridge}, d.Servers...)...); err != nil {
-			return err
-		}
-	}
-	if d.Search != "" {
-		return run(ctx, "resolvectl", "domain", bootBridge, d.Search)
 	}
 	return nil
 }
