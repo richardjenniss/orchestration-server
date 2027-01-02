@@ -38,6 +38,8 @@ type machine interface {
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
 	tempDir() string
 	screen(ctx context.Context, width int) (*proto.ScreenPicture, error)
+	// files opens a connection for one request about files, as whoever is signed in.
+	files() (io.ReadWriteCloser, error)
 	// record describes the system and its programs for an asset record.
 	record(ctx context.Context) (proto.Windows, []string, error)
 }
@@ -230,6 +232,17 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 		res := proto.Message{Type: proto.MsgResult, ID: m.ID}
 		if m.Name == proto.CmdScreen {
 			go a.sendScreen(ctx, ws, &m, res) // takes a moment, and may not hold up the rest
+			continue
+		}
+		if m.Name == proto.CmdTransfer {
+			go func(m proto.Message) {
+				if err := a.openFiles(ctx, addr, &m); err != nil {
+					res.Err = err.Error()
+				}
+				wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+				defer wc()
+				wsjson.Write(wctx, ws, res)
+			}(m)
 			continue
 		}
 		if m.Name == proto.CmdSystemRecord {

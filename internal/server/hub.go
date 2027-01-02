@@ -599,6 +599,9 @@ func (d *doneConn) Close() error {
 
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	s.browserTunnel(w, r, proto.CmdVNCOpen, func(tunnel string) any {
+		if r.URL.Query().Has("own") {
+			return proto.VNCOpen{Tunnel: tunnel, Own: true}
+		}
 		id, _ := strconv.Atoi(r.PathValue("id"))
 		return proto.VNCOpen{Tunnel: tunnel, VM: s.pickVM(id, r)}
 	})

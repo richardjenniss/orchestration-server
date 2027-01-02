@@ -71,6 +71,9 @@ type vmManager struct {
 
 	width, height int // of the VM's picture
 
+	filesMu    sync.Mutex // one change of the drive for files at a time. Taken before mu
+	filesState string     // see proto.DriveIn
+
 	borrowed map[string]net.Conn // USB devices of other machines in the VM, by link
 }
 
@@ -143,6 +146,7 @@ func (v *vmManager) recover() {
 		v.endInstall()
 		return
 	}
+	v.findFiles()
 	go v.pressKey() // does nothing when no installation runs
 }
 
@@ -227,6 +231,7 @@ func (v *vmManager) cleanup() {
 	exec.Command("systemctl", "stop", v.unit()+".service").Run()
 	v.cleanNet(ctx)
 	v.closeDisks()
+	v.dropFiles()
 	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
 		os.Remove(v.file(n))
 	}
@@ -515,6 +520,7 @@ func (v *vmManager) status() proto.VMStatus {
 	if st.State != proto.VMStopped {
 		st.VMID, st.Width, st.Height = v.vmID, v.width, v.height
 		st.Unlock, st.Screen, st.Sound = v.unlock, v.onLocal, v.session.Sound
+		st.Files = v.filesState
 		if v.typing != nil {
 			t := v.typing.Typing
 			st.Typing = &t

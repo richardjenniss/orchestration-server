@@ -13,7 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -550,11 +549,30 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
+		if in.Own {
+			return a.openOwn(in.Tunnel)
+		}
 		v, err := a.vms.get(in.VM)
 		if err != nil {
 			return err
 		}
 		return a.openVNC(v, in.Tunnel)
+	case proto.CmdTransfer:
+		var in proto.FilesOpen
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.openFiles(&in)
+	case proto.CmdFilesDrive:
+		var in proto.FilesDrive
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		v, err := a.vms.get(in.VM)
+		if err != nil {
+			return err
+		}
+		return v.filesDrive(&in)
 	case proto.CmdRefresh:
 		rescan(ctx)
 		return nil
@@ -736,17 +754,12 @@ func (a *Agent) openVNC(v *vmManager, tunnel string) error {
 		return errors.New("the VM is not running")
 	}
 	go func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		dctx, dc := context.WithTimeout(ctx, 15*time.Second)
-		defer dc()
-		ws, err := a.dial(dctx, "/agent/tunnel?id="+url.QueryEscape(tunnel))
+		c, err := a.tunnel(tunnel)
 		if err != nil {
 			vnc.Close()
 			return
 		}
-		ws.SetReadLimit(-1)
-		proto.Pipe(vnc, websocket.NetConn(ctx, ws, websocket.MessageBinary))
+		proto.Pipe(vnc, c)
 	}()
 	return nil
 }

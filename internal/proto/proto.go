@@ -397,6 +397,7 @@ type InstallStatus struct {
 
 type VNCOpen struct {
 	VM     string `json:"vm,omitempty"`
+	Own    bool   `json:"own,omitempty"` // whatever is on the client's own monitor
 	Tunnel string `json:"tunnel"`
 }
 
@@ -565,7 +566,8 @@ type HostStatus struct {
 
 // ScreenRequest asks for a small picture of a screen.
 type ScreenRequest struct {
-	VM    *string `json:"vm,omitempty"` // left out, whatever is on the monitor
+	VM    *string `json:"vm,omitempty"`  // left out, a VM or a container's desktop
+	Own   bool    `json:"own,omitempty"` // whatever is on the client's own monitor, also text
 	Width int     `json:"width"`
 }
 
@@ -621,6 +623,7 @@ type VMStatus struct {
 
 	USB    []string `json:"usb,omitempty"` // IDs of the client's USB devices that the VM has
 	Typing *Typing  `json:"typing,omitempty"`
+	Files  string   `json:"files,omitempty"`  // where the extra drive for files is, empty without one
 	Unlock *Unlock  `json:"unlock,omitempty"` // the last BitLocker recovery screen since the VM started
 	Screen string   `json:"screen,omitempty"` // the client's own monitor, see below
 	Sound  string   `json:"sound,omitempty"`  // name of the client's sound output that the VM uses

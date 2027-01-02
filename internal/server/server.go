@@ -100,6 +100,7 @@ type Server struct {
 	bulk       bulkState
 	waits      bulkWaits
 	shots      shots
+	transfers  transfers
 	net        netMap
 	online     reachState
 

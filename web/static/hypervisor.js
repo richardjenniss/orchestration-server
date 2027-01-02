@@ -204,7 +204,8 @@ const vmPage = page => ({
   },
 });
 
-export const vmScreen = consoleTab;
+// The two files need each other, so this looks it up only when a console is opened.
+export const vmScreen = { flush: true, open: (...a) => consoleTab.open(...a) };
 
 const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode' };
 
