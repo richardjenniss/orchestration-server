@@ -39,6 +39,8 @@ type PowerPlan struct {
 const (
 	cmdCut   = "shutdown.return"
 	cutDelay = 120 // seconds from the command until the output is off
+	// With a small battery the limits for charge and time left can be reached at once. A flicker is not a reason to turn everything off.
+	cutLeast = 30 * time.Second
 )
 
 func (p *PowerPlan) check(st *State, u *UPS) error {
@@ -92,14 +94,17 @@ func (s *Server) planReached(u *UPS, now time.Time) string {
 	if !good { // not because of old values
 		return ""
 	}
+	if slices.Contains(strings.Fields(x.Vars["ups.status"]), "LB") {
+		return "the battery is nearly empty"
+	}
+	if now.Sub(o.Time) < cutLeast {
+		return ""
+	}
 	if c, err := strconv.ParseFloat(x.Vars["battery.charge"], 64); err == nil && p.Charge > 0 && c <= float64(p.Charge) {
 		return fmt.Sprintf("the battery is at %.0f%%", c)
 	}
 	if r, err := strconv.ParseFloat(x.Vars["battery.runtime"], 64); err == nil && p.Left > 0 && r > 0 && r <= float64(p.Left*60) {
 		return fmt.Sprintf("the battery lasts only %.0f more minutes", r/60)
-	}
-	if slices.Contains(strings.Fields(x.Vars["ups.status"]), "LB") {
-		return "the battery is nearly empty"
 	}
 	return ""
 }

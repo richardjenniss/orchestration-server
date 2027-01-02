@@ -852,6 +852,7 @@ masked. The same code runs in the agent, so a UPS can be plugged into a client b
 
 `powercut.go` follows the plan of each UPS: minutes on battery, charge, or minutes that are left, whichever comes first. A nearly empty battery always counts.
 
+- The limits for charge and time left count after 30 seconds on battery, so that a flicker doesn't turn off everything on a small battery.
 - Old values never shut anything down. A UPS that stops answering counts as on battery for up to 10 more minutes, for the minutes limit only.
 - A machine on two UPSs goes down only when both are at their limit.
 - Clients shut down side by side, each with its VMs first (3 minutes) and then the PC, which is turned off after 6 minutes. The client that reads the UPS and this server go last.

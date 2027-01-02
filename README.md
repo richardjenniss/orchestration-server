@@ -625,10 +625,20 @@ Everything here is on the server under **Monitoring**.
 
 1. Plug the UPS into the server or a client by USB, or its network card into the switch. Open **Power**. A UPS on USB appears by itself: press
    **Set up**. For a network card press **Add UPS with a network card** and enter its address and its SNMP access. Reading is enough.
+   A UPS with both needs only one of them here. USB is the better one: it works without the switch, and only then can the UPS turn its output
+   off and on again after the server. The card's own web page works beside it.
 2. Enter the **Circuit** that feeds it. With UPSs on two circuits, a report can tell a power cut of the building from a blown fuse.
 3. Tick **Shut down in order before the battery is empty**, choose what is plugged into this UPS, and when it shuts down. The switch needs the UPS too.
 4. In the BIOS of the server, set it to turn on when the power returns, and Wake-on-LAN on the clients.
 5. Try it once: pull the plug of the UPS, with a limit of 1 minute.
+
+**CyberPower RMCARD205:** the card knows SNMP v3 and v1, not v2c, and newer firmware has both turned off. On the card's web page open **System**,
+**Network Service**, **SNMPv3 Service**. Set **Allow Access** to **Enable**, and open one of the users: a name, **SHA** with a password and **AES** with another
+password, each of 16 to 31 characters, and this server's address as **IP Address**. Enter the same here, with AES-128. For v1, give a community of your own
+the access type **Read Only**, and set the others to **Forbidden**. The **Test battery** button needs **Write/Read** with v1.
+
+Choose the limits by how long the battery lasts at your load, which the page **Power** shows. Shutting down can take 8 minutes, so a small battery needs a
+limit of 1 or 2 minutes, or fewer machines on it.
 
 Under **Measured values**, **Add a device** reads the temperature sensor of a network card, a switch or any other SNMP device. Click a value for its
 graph and to enter limits.
