@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -177,5 +180,65 @@ func TestGLPIName(t *testing.T) {
 	st.GLPI.Address = "glpi.example.com"
 	if st.GLPI.checkLink() == nil {
 		t.Error("a name without an address was accepted")
+	}
+}
+
+// Labels have no port. What answers without it has to lead to the same page.
+func TestLabelPort(t *testing.T) {
+	s, _ := testServer(t)
+	st := s.store.Get()
+	for in, want := range map[string]string{
+		"http://glpi.orch.lan:8090":       "http://glpi.orch.lan",
+		"https://glpi.orch.lan:8443/glpi": "https://glpi.orch.lan/glpi",
+		"https://glpi.orch.lan":           "https://glpi.orch.lan",
+	} {
+		st.GLPI = &GLPISettings{}
+		st.GLPI.Link = in
+		if got, err := st.labelBase(); err != nil || got != want {
+			t.Error(in, got, err)
+		}
+	}
+	if x := withoutPort("http://a.lan:8090/front/computer.form.php?id=3"); x != "http://a.lan/front/computer.form.php?id=3" {
+		t.Error(x)
+	}
+	if _, other := st.GLPI.checkName(t.Context(), "http://a.lan:8090", "http://a.lan"); other != "" {
+		t.Error("the address without the port is fine in GLPI too")
+	}
+
+	glpi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/index.php" {
+			http.Redirect(w, r, "/index.php?redirect="+url.QueryEscape(r.URL.String()), http.StatusFound)
+		}
+	}))
+	defer glpi.Close()
+	for name, c := range map[string]struct {
+		front http.HandlerFunc
+		want  bool
+	}{
+		"redirect": {func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://a.lan:8090"+r.URL.String(), 302)
+		}, true},
+		"proxy":     {glpi.Config.Handler.ServeHTTP, true},
+		"lost page": {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "http://a.lan:8090/", 302) }, false},
+		"other":     {func(w http.ResponseWriter, r *http.Request) {}, false},
+		"nothing":   {nil, false},
+	} {
+		front := httptest.NewServer(c.front)
+		if c.front == nil {
+			front.Close()
+		}
+		dial := func(ctx context.Context, n, addr string) (net.Conn, error) {
+			to := front
+			if addr == "a.lan:8090" {
+				to = glpi
+			} else if addr != "a.lan:80" {
+				t.Error(addr)
+			}
+			return new(net.Dialer).DialContext(ctx, n, to.Listener.Addr().String())
+		}
+		if samePage(t.Context(), dial, "http://a.lan", "http://a.lan:8090") != c.want {
+			t.Error(name)
+		}
+		front.Close()
 	}
 }

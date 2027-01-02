@@ -1,7 +1,9 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -288,6 +290,18 @@ func nameURL(s string) (*url.URL, error) {
 	return u, nil
 }
 
+// withoutPort takes the port out of an address. Labels never have one: a label
+// stays on a machine for years, and GLPI may move to another server and port.
+// The web server behind the name sends people on to the right port.
+func withoutPort(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Port() == "" {
+		return s
+	}
+	u.Host = u.Hostname()
+	return u.String()
+}
+
 // labelBase is GLPI's address as labels have it.
 func (s *State) labelBase() (string, error) {
 	if s.GLPI == nil {
@@ -300,7 +314,55 @@ func (s *State) labelBase() (string, error) {
 	if _, err := nameURL(base); err != nil {
 		return "", errors.New("GLPI has no name yet. Enter its name under Server > GLPI, because labels hold that name")
 	}
-	return strings.TrimSuffix(base, "/"), nil
+	return strings.TrimSuffix(withoutPort(base), "/"), nil
+}
+
+// lostPort returns the address on the labels if it doesn't lead to shown, the
+// address of GLPI with its port. It is empty if that works or there is no port.
+func (g *GLPISettings) lostPort(ctx context.Context, shown string) string {
+	shown = strings.TrimSuffix(shown, "/")
+	short := withoutPort(shown)
+	if _, err := nameURL(shown); err != nil || short == shown {
+		return ""
+	}
+	d := &net.Dialer{}
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := d.DialContext(ctx, network, addr)
+		var de *net.DNSError
+		if a, ok := g.ip(); ok && g.LinkDNS && errors.As(err, &de) { // our DNS server gets the name only when this is saved
+			_, port, _ := net.SplitHostPort(addr)
+			return d.DialContext(ctx, network, net.JoinHostPort(a, port))
+		}
+		return c, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	if samePage(ctx, dial, short, shown) {
+		return ""
+	}
+	return short
+}
+
+// samePage says whether the page of an asset is the same one at both addresses,
+// whatever GLPI answers to somebody who is not signed in.
+func samePage(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), a, b string) bool {
+	// Only the way matters here and nothing secret is sent, so any certificate will do.
+	t := &http.Transport{DialContext: dial, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, DisableKeepAlives: true}
+	c := &http.Client{Transport: t}
+	end := func(base string) string {
+		req, err := http.NewRequestWithContext(ctx, "GET", base+"/front/computer.form.php?id=1", nil)
+		if err != nil {
+			return ""
+		}
+		res, err := c.Do(req)
+		if err != nil {
+			return ""
+		}
+		res.Body.Close()
+		return fmt.Sprint(res.StatusCode, " ", withoutPort(res.Request.URL.String()))
+	}
+	x := end(a)
+	return x != "" && x == end(b)
 }
 
 // glpiRecord is the name that our DNS server answers for a GLPI that is not
@@ -351,8 +413,11 @@ func (g *GLPISettings) checkName(ctx context.Context, shown, own string) (unknow
 	if _, err := net.DefaultResolver.LookupHost(ctx, u.Hostname()); err != nil && !g.LinkDNS && g.Service == "" {
 		unknown = u.Hostname()
 	}
-	if o, err := url.Parse(own); err == nil && own != "" && !strings.EqualFold(o.Scheme+"://"+o.Host+o.Path, strings.TrimSuffix(shown, "/")) {
-		other = own
+	if o, err := url.Parse(own); err == nil && own != "" {
+		have, want := o.Scheme+"://"+o.Host+o.Path, strings.TrimSuffix(shown, "/")
+		if !strings.EqualFold(have, want) && !strings.EqualFold(have, withoutPort(want)) {
+			other = own
+		}
 	}
 	return unknown, other
 }
@@ -399,7 +464,7 @@ func (s *Server) findAssets(ctx context.Context, clients []int, devices []string
 				missing = append(missing, x)
 				return nil
 			}
-			x.Name, x.URL = m.Name, m.URL
+			x.Name, x.URL = m.Name, withoutPort(m.URL)
 			if strings.TrimSpace(x.Name) == "" {
 				x.Name = name
 			}
@@ -446,7 +511,7 @@ func (s *Server) findAssets(ctx context.Context, clients []int, devices []string
 func (s *Server) labelAfter(user, name, link string, rep *glpi.Report) {
 	_, err := s.store.Get().labelBase()
 	if err == nil {
-		_, err = s.addLabels(user, []label.Label{{Name: name, URL: link}})
+		_, err = s.addLabels(user, []label.Label{{Name: name, URL: withoutPort(link)}})
 	}
 	if err != nil {
 		rep.Problems = append(rep.Problems, "the label was not printed: "+err.Error())
@@ -525,7 +590,12 @@ func (s *Server) labelRoutes(mux *http.ServeMux) {
 				found[i].Image = "data:image/png;base64," + base64.StdEncoding.EncodeToString(b)
 			}
 		}
-		writeJSON(w, map[string]any{"labels": found, "missing": missing, "tape": tape, "problem": problem})
+		out := map[string]any{"labels": found, "missing": missing, "tape": tape, "problem": problem}
+		if g := s.store.Get().GLPI; g != nil && len(found) > 0 {
+			shown := cmp.Or(g.Link, g.URL)
+			out["shown"], out["lost"] = shown, g.lostPort(ctx, shown)
+		}
+		writeJSON(w, out)
 	})
 	mux.HandleFunc("POST /api/labels/print", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
