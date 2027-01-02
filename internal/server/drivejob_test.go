@@ -108,8 +108,11 @@ func TestBackupFromWindows(t *testing.T) {
 	if n := pc.command(&in); n != proto.CmdBackup || in.File != "a.vhdx" || in.Share == nil {
 		t.Fatalf("%s %+v", n, in)
 	}
-	until(t, "not started", func() bool { return s.store.Get().client(100).Backup.State == proto.JobRunning })
-	if c = s.store.Get().client(100); c.Waiting != nil || c.BackupPlan == nil || !c.bootView(nil).Returning {
+	until(t, "not started", func() bool { // the choices are kept just after the start
+		c := s.store.Get().client(100)
+		return c.Backup.State == proto.JobRunning && c.BackupPlan != nil
+	})
+	if c = s.store.Get().client(100); c.Waiting != nil || !c.bootView(nil).Returning {
 		t.Errorf("%+v", c)
 	}
 	pc.report(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup, State: proto.JobPassed})
