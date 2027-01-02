@@ -44,13 +44,13 @@ func TestDiagnostics(t *testing.T) {
 		c.Inventory.Disks[0].Serial = "S4X 9NF0"
 		c.Windows = &WinPC{Hostname: "DESK-77", OS: "Windows 11 Pro", Version: "1", Jobs: []*WinRecord{{Name: "Windows updates",
 			Status: proto.WinJobStatus{State: proto.JobFailed, Items: []proto.WinItem{{Name: "KB5001", State: proto.JobFailed, Detail: "0x80070643"}}}}}}
-		st.Storages = []*Storage{{ID: "nas", Name: "Cellar", Kind: "cifs", Server: "10.0.0.5", Share: "b", User: "mary", Password: "hunter22"}}
+		st.Storages = []*Storage{{ID: "nas", Name: "Cellar", Kind: "cifs", Server: "10.0.0.5", Share: "b", User: "mkowalski", Password: "hunter22"}}
 		return nil
 	})
 	s.events.add(t.Context(), 100, "Start the VM", errors.New("no such drive"))
 	pc := connectClient(t, s, ts.URL, false, false)
 	go pc.diagnosed([]diag.Section{{Name: "Errors", Keep: diag.KeepLast, Lines: 1,
-		Text: "mount.cifs pass=hunter22 user mary on 10.0.0.5\nusb 1-1: SerialNumber: AA12345\nata-Disk_S4X_9NF0 at 52:54:00:12:34:56, PF3ABC12, fe80::1:2, 127.0.0.1, driver 31.0.1.5, Reception's"}}, "")
+		Text: "mount.cifs pass=hunter22 user mkowalski on 10.0.0.5\nusb 1-1: SerialNumber: AA12345\nata-Disk_S4X_9NF0 at 52:54:00:12:34:56, PF3ABC12, fe80::1:2, 127.0.0.1, driver 31.0.1.5, Reception's"}}, "")
 
 	w := do(t, s.api(), "POST", "/api/diagnostics", `{"parts":[{"kind":"server"},{"kind":"client","id":100},{"kind":"system","id":100}]}`)
 	var out struct {
@@ -74,7 +74,7 @@ func TestDiagnostics(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"Reception", "DESK-77", "Cellar", "mary", "10.0.0.5", "52:54:00:12:34:56", "fe80::1:2", macA} {
+	for _, name := range []string{"Reception", "DESK-77", "Cellar", "mkowalski", "10.0.0.5", "52:54:00:12:34:56", "fe80::1:2", macA} {
 		if strings.Contains(x.FullPlain, name) {
 			t.Errorf("without names there is still %s", name)
 		}

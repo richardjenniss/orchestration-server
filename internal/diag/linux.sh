@@ -34,7 +34,7 @@ echo "      MB  Number  Program"
 ps -eo rss=,comm= | awk '{ n = $2; for (i = 3; i <= NF; i++) n = n " " $i; s[n] += $1; c[n]++ } END { for (n in s) printf "%8.0f  %6d  %s\n", s[n] / 1024, c[n], n }' | sort -rn | head -25
 
 sec last 8 "Programs ended because memory ran out"
-if have journalctl; then t journalctl -k -q --no-pager -o short-iso --since -14d -g 'out of memory|oom-kill|oom_reaper' | cut -c1-300 | tail -15 | none; else dmesg 2>/dev/null | grep -i 'out of memory' | tail | none; fi
+if have journalctl; then t journalctl -k -q --no-pager --no-hostname -o short-iso --since -14d -g 'out of memory|oom-kill|oom_reaper' | cut -c1-300 | tail -15 | none; else dmesg 2>/dev/null | grep -i 'out of memory' | tail | none; fi
 
 sec first 8 "Processor time by program"
 echo "  Percent  Program"
@@ -72,7 +72,7 @@ for d in /sys/class/drm/card*; do
   esac
 done | grep -v '^card\*' | none
 echo "Picture of the text screen: $(val /proc/fb | tr '\n' ' ') $(val /sys/class/graphics/fb0/virtual_size)"
-t journalctl -k -b -q --no-pager -o cat -g 'drm|fb0|simpledrm|amdgpu|i915|nouveau|\bxe\b' | cut -c1-200 | tail -15
+t journalctl -k -b -q --no-pager -o cat -g 'drm|\bfb0|simpledrm|amdgpu|i915|nouveau|\bxe\b' | cut -c1-200 | tail -15
 
 sec first 15 "Devices without a driver"
 for d in /sys/bus/pci/devices/*; do
@@ -86,13 +86,13 @@ sec first 15 "Failed services"
 t systemctl --failed --plain --no-legend | none
 
 sec last 25 "Messages of the orchestration programs"
-t journalctl -q --no-pager -o short-iso -n 120 -u 'orch*' | cut -c1-400 | none
+t journalctl -q --no-pager --no-hostname -o short-iso -n 120 -u 'orch*' | cut -c1-400 | none
 
 sec last 20 "Errors since the start"
-t journalctl -b -q --no-pager -o short-iso -p err -n 80 | cut -c1-400 | none
+t journalctl -b -q --no-pager --no-hostname -o short-iso -p err -n 80 | cut -c1-400 | none
 
 sec last 12 "Warnings of the kernel since the start"
-t journalctl -k -b -q --no-pager -o short-iso -p warning -n 80 | cut -c1-300 | none
+t journalctl -k -b -q --no-pager --no-hostname -o short-iso -p warning -n 80 | cut -c1-300 | none
 
 if [ -d /var/log/apt ]; then
   sec last 8 "Updates"

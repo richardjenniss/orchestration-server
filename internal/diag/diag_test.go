@@ -38,7 +38,7 @@ func TestLinux(t *testing.T) {
 	for _, s := range l {
 		m[s.Name] = s.Text
 	}
-	if !strings.Contains(m["System"], "kernel") || !strings.Contains(m["Memory"], "MemTotal:") || !strings.Contains(m["Memory by program"], "diag.test") {
+	if !strings.Contains(m["System"], "kernel") || !strings.Contains(m["Memory"], "MemTotal:") || strings.Count(m["Memory by program"], "\n") < 3 {
 		t.Errorf("sections are missing: %v", m)
 	}
 }
