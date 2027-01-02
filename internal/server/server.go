@@ -38,6 +38,7 @@ var Version = "dev"
 type Config struct {
 	DataDir    string // the save area on the boot USB
 	BootDir    string // vmlinuz, initrd.img and filesystem.squashfs for clients
+	AddDir     string // what clients load only when they need it, see serveAddition
 	TFTPDir    string
 	StorageDir string
 	HTTPAddr   string
@@ -442,6 +443,8 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /winagent", s.handleWinAgent)
 	mux.HandleFunc("GET /winagent/virtio", s.handleWinVirtIO)
 	mux.HandleFunc("GET /winagent/program", s.handleWinProgram)
+	mux.HandleFunc("GET /winagent/data/{job}", s.handleJobData)
+	mux.HandleFunc("POST /winagent/result/{job}", s.handleJobResult)
 	mux.HandleFunc("POST /linux/report", s.handleLinuxReport)
 	mux.HandleFunc("GET /winagent/files/{storage}/{path...}", s.handleWinFile)
 	mux.Handle("/api/", s.requireLogin(s.asUser(s.api())))

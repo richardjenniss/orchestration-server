@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"time"
@@ -100,7 +101,7 @@ func (s *Server) terminalCheckRoutes(mux *http.ServeMux) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 		defer cancel()
-		note, err := agent.TestTerminal(ctx, &d.Terminal, s.cfg.BootDir)
+		note, err := agent.TestTerminal(ctx, &d.Terminal, filepath.Join(s.cfg.BootDir, "filesystem.squashfs"), s.addition("remote-desktop.squashfs"))
 		s.events.add(r.Context(), 0, "Test the sign-in of the remote terminal "+d.Name, err)
 		v := map[string]any{"ok": err == nil, "note": note}
 		if err != nil {

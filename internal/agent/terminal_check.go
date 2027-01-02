@@ -95,9 +95,9 @@ func named(err error, what string) error {
 }
 
 // TestTerminal signs in once, without taking a session from anybody. note says
-// what was seen, or why the sign-in itself can't be tested. boot has the
-// clients' system and its packs.
-func TestTerminal(ctx context.Context, t *proto.Terminal, boot string) (note string, err error) {
+// what was seen, or why the sign-in itself can't be tested. system and pack are
+// the files with the clients' system and with the programs for it.
+func TestTerminal(ctx context.Context, t *proto.Terminal, system, pack string) (note string, err error) {
 	if t.Type() != proto.TerminalWeb && t.Host == "" {
 		return "", errNothingToCheck
 	}
@@ -113,7 +113,7 @@ func TestTerminal(ctx context.Context, t *proto.Terminal, boot string) (note str
 				return "It answers. It only asks for the account on its own login screen, so the sign-in can't be tested from here.", nil
 			}
 		}
-		if err := rdpSignIn(ctx, t, boot); err != nil {
+		if err := rdpSignIn(ctx, t, system, pack); err != nil {
 			return "", err
 		}
 		return "", nil
@@ -227,10 +227,10 @@ func rdpOffers(ctx context.Context, host string, port int) (nla bool, err error)
 // rdpRoom starts FreeRDP in the clients' system, which is where this server has
 // it. The mounts are only there for this command and go with it.
 const rdpRoom = `set -e
-d=$1 boot=$2
+d=$1 system=$2 pack=$3
 mkdir "$d/base" "$d/pack"
-mount -t squashfs -o loop,ro "$boot/filesystem.squashfs" "$d/base"
-mount -t squashfs -o loop,ro "$boot/remote-desktop.squashfs" "$d/pack"
+mount -t squashfs -o loop,ro "$system" "$d/base"
+mount -t squashfs -o loop,ro "$pack" "$d/pack"
 mount -t overlay -o "ro,lowerdir=$d/pack/usr:$d/base/usr" terminal "$d/base/usr"
 mount --bind /dev "$d/base/dev"
 mount -t proc proc "$d/base/proc"
@@ -242,7 +242,7 @@ chown -R "$(chroot "$d/base" id -u orchrdp)" "$d/home"
 exec chroot --userspec=orchrdp:orchrdp "$d/base" /usr/bin/env -i HOME=/tmp PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/xfreerdp3 /args-from:fd:3
 `
 
-func rdpSignIn(ctx context.Context, t *proto.Terminal, boot string) error {
+func rdpSignIn(ctx context.Context, t *proto.Terminal, system, pack string) error {
 	d, err := os.MkdirTemp("", "rdp-test-")
 	if err != nil {
 		return err
@@ -274,7 +274,7 @@ func rdpSignIn(ctx context.Context, t *proto.Terminal, boot string) error {
 		return err
 	}
 	defer in.Close()
-	cmd := trace.Plain(ctx, "unshare", "--mount", "--propagation", "private", "sh", "-c", rdpRoom, "sh", d, boot)
+	cmd := trace.Plain(ctx, "unshare", "--mount", "--propagation", "private", "sh", "-c", rdpRoom, "sh", d, system, pack)
 	cmd.ExtraFiles = []*os.File{in}
 	cmd.WaitDelay = 2 * time.Second
 	go func() {

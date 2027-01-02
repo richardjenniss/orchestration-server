@@ -2,6 +2,7 @@
 import { sensorsPage, roomsPage } from './sensors.js';
 import { h, api, toast, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage, windowsServerPage } from './windows.js';
+import { serverTemplatesPage } from './srvtemplates.js';
 import { softwarePage, windowsPCsPage } from './winagent.js';
 import { linuxPCsPage, linuxSystemPage, linuxSoftwarePage } from './linux.js';
 import { glpiPage } from './glpi.js';
@@ -167,6 +168,7 @@ export const serverMenu = () => [
     { id: 'windows-pcs', name: 'Windows', ...windowsPCsPage, kids: [
       { id: 'windows', name: 'Windows 11', ...windowsPage },
       { id: 'windows-server', name: 'Server', ...windowsServerPage },
+      { id: 'server-templates', name: 'Server templates', ...serverTemplatesPage },
       { id: 'software', name: 'Software', ...softwarePage },
       { id: 'images', name: 'Root images', ...imagesPage }] },
     { id: 'linux-pcs', name: 'Linux', ...linuxPCsPage, kids: [

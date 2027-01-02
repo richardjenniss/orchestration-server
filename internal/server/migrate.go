@@ -39,6 +39,14 @@ func migrateVMs(s *State, b []byte) error {
 	for i, c := range s.Clients {
 		if c != nil && i < len(old.Clients) && old.Clients[i] != nil {
 			c.takeVMs(old.Clients[i])
+			for _, t := range s.ServerTemplates { // a client had one system with our agent
+				if t != nil && t.Client == c.ID {
+					t.VM = sysPC
+					if l := c.systems(); len(l) > 0 {
+						t.VM = l[0].VM
+					}
+				}
+			}
 		}
 	}
 	s.Version = stateVersion

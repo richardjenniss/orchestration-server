@@ -555,6 +555,28 @@ func (s *Server) serveGraphics(w http.ResponseWriter, r *http.Request) {
 	s.serveAddition(w, r, "graphics-"+p+".squashfs")
 }
 
+// additions are the files of serveAddition.
+var additions = []string{"remote-desktop.squashfs", "web-page.squashfs", "graphics-amd.squashfs", "graphics-intel.squashfs"}
+
+// missingAdditions is empty on a server that is complete.
+func (s *Server) missingAdditions() []string {
+	return slices.DeleteFunc(slices.Clone(additions), func(f string) bool { return s.addition(f) != "" })
+}
+
+// addition finds such a file. It is part of the server's own system. Beside the
+// clients' boot files it would be lost on a local drive, where updates from
+// version 1.15 and older copy only the clientFiles.
+func (s *Server) addition(name string) string {
+	for _, d := range []string{s.cfg.AddDir, s.cfg.BootDir} {
+		if f := filepath.Join(d, name); d != "" {
+			if _, err := os.Stat(f); err == nil {
+				return f
+			}
+		}
+	}
+	return ""
+}
+
 // serveAddition gives clients a file that adds something to their system.
 func (s *Server) serveAddition(w http.ResponseWriter, r *http.Request, name string) {
 	t := bearer(r)
@@ -562,8 +584,8 @@ func (s *Server) serveAddition(w http.ResponseWriter, r *http.Request, name stri
 		http.Error(w, "unknown key", http.StatusForbidden)
 		return
 	}
-	file := filepath.Join(s.cfg.BootDir, name)
-	if _, err := os.Stat(file); err != nil {
+	file := s.addition(name)
+	if file == "" {
 		http.Error(w, "this server has no "+name, http.StatusNotFound)
 		return
 	}

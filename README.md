@@ -44,6 +44,13 @@ authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Rem
 can be ticked in a list. You can add and remove roles later on the client's page **Manage Windows** or, for a VM, **OS in this VM** under its **Summary**. An installation can run on
 the machine itself or in a VM of the client.
 
+**A server as a template.** On the Windows page of a server with our agent, **Save as template** reads what it is set up to do:
+roles and features, Active Directory, accounts, shared folders, DNS, DHCP, websites, scheduled tasks, firewall rules, printers
+and RADIUS clients. That changes nothing on the server, which can be Windows Server 2016 or newer. Look at the list under
+**Deployments**, **Windows**, **Server templates**, untick what you don't want, and choose the template when you install a new
+Windows Server 2025, or on the Windows page of a server that runs. Afterwards **Compare** shows what is different. A schedule can do that
+regularly and tell you what somebody changed. Passwords, private keys, files and the settings of programs are not in a template.
+
 To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the VM's page
 **OS in this VM**. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
 hand in the VM, add a second CD/DVD drive with the `virtio-win` ISO and use **Load driver** in Windows Setup.
