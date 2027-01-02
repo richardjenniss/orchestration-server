@@ -305,15 +305,19 @@ func (s *Server) printJob(p *printerPort, c net.Conn, first []byte) error {
 // is nil when that is this server.
 func (s *Server) openPrinter(id string) (net.Conn, *agentConn, error) {
 	st := s.store.Get()
-	p := st.printer(id)
-	if p == nil {
+	var ref *proto.USBRef
+	if p := st.printer(id); p != nil {
+		ref = &p.Device
+	} else if q := st.reportPrinter(id); q != nil && q.USB != nil {
+		ref = q.USB
+	} else {
 		return nil, nil, errNoPrinter
 	}
-	l, a, err := s.usbDevices(st, p.Device.From)
+	l, a, err := s.usbDevices(st, ref.From)
 	if err != nil {
 		return nil, nil, err
 	}
-	d, err := p.Device.Find(l)
+	d, err := ref.Find(l)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the printer can't be reached: %w", err)
 	}

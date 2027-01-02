@@ -1,6 +1,7 @@
 // The Health pages: firmware, drives, memory and heat of the server and of each client.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, confirmBox } from './ui.js';
 import { count } from './groups.js';
+import { reportButtons } from './paper.js';
 
 const levels = { good: ['run', 'Good'], warn: ['pause', 'Needs attention'], bad: ['err', 'Act now'], info: ['', 'Good to know'] };
 const mark = l => h('span', { class: 'st', style: 'white-space:nowrap' }, h('span', { class: 'dot ' + (levels[l]?.[0] || '') }), h('span', { class: l === 'bad' ? 'fail' : '' }, levels[l]?.[1] || 'Not checked yet'));
@@ -34,7 +35,7 @@ function one(id, name, v, s, refresh, online) {
       h('p', { style: 'margin-top:0;font-size:16px' }, v.busy ? 'Checking now.' : mark(v.level)),
       list([['BIOS', `${v.bios || 'Unknown'}${v.biosDate ? `, of ${v.biosDate}` : ''}`], ['Mainboard', v.board || 'Unknown'], ['Firmware checked', never(v.checked) ? 'Not yet' : when(v.checked)], ['Drives, memory and heat checked', never(v.time) ? 'Not yet' : when(v.time)],
         ['List of updates', never(l.date) ? l.error ? sentence(l.error) : 'Not loaded yet' : `From fwupd.org, loaded ${when(l.date)}${l.error ? `. ${sentence(l.error)}` : ''}`]])),
-    button(v.busy ? 'Checking' : 'Check again', () => again(id, refresh), 'primary', { disabled: v.busy, 'data-k': 'again' })),
+    ...(never(v.checked) ? [] : reportButtons('health', id)), button(v.busy ? 'Checking' : 'Check again', () => again(id, refresh), 'primary', { disabled: v.busy, 'data-k': 'again' })),
     never(v.checked) ? null : panel('What was found', table(['', 'What', 'Details'], problems.map(x => h('tr', {}, h('td', {}, mark(x.level)), h('td', {}, x.title),
       h('td', { style: 'overflow-wrap:anywhere' }, sentence(x.text), x.url ? [' ', h('a', { href: x.url, target: '_blank', rel: 'noreferrer' }, 'Explanation')] : null))), 'Nothing to do.')),
     v.fixes.length || j ? panel('Firmware updates', h('div', {},
