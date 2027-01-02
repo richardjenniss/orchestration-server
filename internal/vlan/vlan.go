@@ -24,7 +24,7 @@ const Untagged = 1
 // Check says whether a number can be the VLAN of an adapter. 0 is none.
 func Check(id int) error {
 	if id < 0 || id > 4094 {
-		return errors.New("a VLAN is a number from 1 to 4094, or empty for none")
+		return errors.New("a VLAN is a number from 2 to 4094, or empty for none")
 	}
 	if id == Untagged {
 		return errors.New("VLAN 1 is what switches call the network without a tag. Leave the VLAN empty for that")
@@ -93,6 +93,14 @@ func Access(ctx context.Context, port string, id int) error {
 		}
 	}
 	return run(ctx, "bridge", "vlan", "add", "dev", port, "vid", strconv.Itoa(id), "pvid", "untagged")
+}
+
+// Script does what Access does for a port that was just made, as a shell script.
+func Script(port string, id int) string {
+	if id == 0 {
+		id = Untagged
+	}
+	return fmt.Sprintf("bridge vlan del dev %[1]s vid 1-4094\nexec bridge vlan add dev %[1]s vid %[2]d pvid untagged\n", port, id)
 }
 
 // changes are the commands that Sync runs.

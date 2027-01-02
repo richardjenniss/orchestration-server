@@ -89,14 +89,14 @@ type netOwner struct {
 func (c *Client) netOwners() []netOwner {
 	var l []netOwner
 	for _, r := range c.vms() {
-		o := netOwner{proto.CmdVMNet, r.ID, "VM " + r.Name, map[string]int{}}
+		o := netOwner{proto.CmdVMNet, r.ID, c.vmTask("Change the VLAN of the VM", r.ID), map[string]int{}}
 		for _, n := range r.Config.NICs {
 			o.vlans[n.MAC] = n.VLAN
 		}
 		l = append(l, o)
 	}
 	for _, x := range c.Containers {
-		o := netOwner{proto.CmdCTNet, x.ID, "container " + x.Name, map[string]int{}}
+		o := netOwner{proto.CmdCTNet, x.ID, "Change the VLAN of the container " + x.Name, map[string]int{}}
 		for _, n := range x.Config.NICs {
 			o.vlans[n.MAC] = n.VLAN
 		}
@@ -124,7 +124,7 @@ func (s *Server) changeVLANs(ctx context.Context, before *State) {
 				}
 			}
 			if len(x.vlans) > 0 && (x.cmd == proto.CmdVMNet && a.runs(x.id) != nil || x.cmd == proto.CmdCTNet && a.ctRuns(x.id)) {
-				go s.command(values(s.ctx, ctx), c.ID, "Change the VLAN of "+x.what, x.cmd, proto.NetChange{ID: x.id, VLANs: x.vlans}, time.Minute)
+				go s.command(values(s.ctx, ctx), c.ID, x.what, x.cmd, proto.NetChange{ID: x.id, VLANs: x.vlans}, time.Minute)
 			}
 		}
 	}
