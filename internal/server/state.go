@@ -66,6 +66,7 @@ type State struct {
 	Schedules []*Schedule `json:"schedules,omitempty"`
 	Runs      []*Run      `json:"runs,omitempty"` // oldest first
 
+	Host         *Client       `json:"host,omitempty"`         // for jobs and shares with this server's own drives, see hostdrives.go
 	HostHealth   *HealthRecord `json:"hostHealth,omitempty"`   // this server's own machine
 	HostFirmware *JobRecord    `json:"hostFirmware,omitempty"` // the last firmware that was installed on it
 
@@ -155,6 +156,10 @@ type Client struct {
 	LastMonitor   string           `json:"lastMonitor,omitempty"` // best size of the monitor that was connected last
 	Desktops      []DesktopRef     `json:"desktops,omitempty"`    // that it may use, see followDesktops
 	Display       proto.Display    `json:"display"`               // for remote desktops
+
+	// What is known about its drives, see shares.go and jobs.go.
+	Backups map[string]LastBackup `json:"backups,omitempty"` // the last of each drive, by its path
+	Shares  []*Share              `json:"shares,omitempty"`  // folders and drives that other computers can use
 }
 
 type Storage struct {
@@ -189,6 +194,9 @@ func defaultSettings() Settings {
 }
 
 func (s *State) client(id int) *Client {
+	if id == hostID {
+		return s.Host
+	}
 	for _, c := range s.Clients {
 		if c.ID == id {
 			return c

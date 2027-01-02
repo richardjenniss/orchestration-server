@@ -94,11 +94,15 @@ type blockDev struct {
 }
 
 func (s *Server) serverDrives() ([]ServerDrive, error) {
-	out, err := exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,SERIAL,TRAN,FSTYPE,LABEL,UUID,PTTYPE,PARTTYPE,PARTN,START,RO,MOUNTPOINTS").Output()
+	out, err := listBlocks()
 	if err != nil {
 		return nil, err
 	}
 	return parseDrives(out, s.cfg.StorageDir, s.store.Get().Storages)
+}
+
+func listBlocks() ([]byte, error) {
+	return exec.Command("lsblk", "-J", "-b", "-o", "NAME,TYPE,SIZE,MODEL,SERIAL,TRAN,FSTYPE,LABEL,UUID,PTTYPE,PARTTYPE,PARTN,START,RO,MOUNTPOINTS").Output()
 }
 
 // A thin storage shows up as the volumes on its partition.
@@ -391,6 +395,9 @@ func (s *Server) formatServerDrive(in *formatRequest) (id string, err error) {
 	if err != nil {
 		return "", err
 	}
+	if err := s.hostDriveIdle(in.Device); err != nil {
+		return "", err
+	}
 	dev := "/dev/" + in.Device
 	d := drives[slices.IndexFunc(drives, func(d ServerDrive) bool { return d.Device == in.Device })]
 	for _, p := range d.Parts {
@@ -514,13 +521,8 @@ func (s *Server) checkDrive(id string) error {
 	if x == nil || x.Kind != "usb" {
 		return errors.New("only a drive in this server can be checked")
 	}
-	if s.shareOpen(id) {
-		return errWriting
-	}
-	for _, c := range st.Clients {
-		if a := s.hub.get(c.ID); a.vmRuns() && c.usesFile(id, "") || slices.ContainsFunc(c.Uses, func(u DiskUse) bool { return u.Storage == id }) {
-			return fmt.Errorf("a VM or container of %s uses a file on this drive. Shut it down first", c.Name)
-		}
+	if err := s.storageIdle(st, id); err != nil {
+		return err
 	}
 	dev, err := filepath.EvalSymlinks("/dev/disk/by-uuid/" + x.FSUUID)
 	if err != nil {
@@ -534,17 +536,13 @@ func (s *Server) checkDrive(id string) error {
 			return errors.New("a Windows that is not fully shut down is on this drive. Start it and shut it down with the Shift key held")
 		}
 	}
-	if !s.storage.pause(id) {
+	if !s.storage.pause(id, "the drive is being checked") {
 		return errWriting
 	}
 	defer s.storage.Kick()
-	defer s.storage.resume()
-	s.storage.unexport(dir, st.Settings)
-	s.sys.run("exportfs", "-f")
-	if _, err := s.sys.run("mountpoint", "-q", dir); err == nil {
-		if _, err := s.sys.run("umount", dir); err != nil {
-			return errors.New("a client still reads from this drive. Try again in a minute")
-		}
+	defer s.storage.resume(id)
+	if err := s.unmountStorage(id, st); err != nil {
+		return err
 	}
 	const limit = 30 * time.Minute
 	switch typ {

@@ -26,10 +26,11 @@ const (
 
 type StartScan struct {
 	ID       string   `json:"id"`
-	Thorough bool     `json:"thorough"` // every file, not only the usual places
-	Action   string   `json:"action"`   // ScanReport, ScanQuarantine or ScanDelete
-	Keys     []string `json:"keys"`     // BitLocker recovery keys
-	Allow    []string `json:"allow"`    // SHA-256 of files that the administrator trusts
+	Thorough bool     `json:"thorough"`         // every file, not only the usual places
+	Action   string   `json:"action"`           // ScanReport, ScanQuarantine or ScanDelete
+	Keys     []string `json:"keys"`             // BitLocker recovery keys
+	Allow    []string `json:"allow"`            // SHA-256 of files that the administrator trusts
+	Drives   []string `json:"drives,omitempty"` // Disk.Path of the drives to scan. Empty: all but USB drives
 }
 
 // States of a finding.

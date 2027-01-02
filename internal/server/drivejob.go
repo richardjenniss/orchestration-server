@@ -31,6 +31,7 @@ type driveJob struct {
 	data      func(share *proto.ISOSource) any
 	vmDisk    *proto.VMDiskJob // a disk of the VM in place of a drive
 	plan      string           // of a backup: the command to offer again
+	drives    []string         // of the client, that nothing else may use meanwhile
 }
 
 // WaitingJob is a request that waits for the PC to restart.
@@ -88,10 +89,22 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	}
 	ct := j.rec.Container
 	// VMs can go on beside the disk of a VM or container.
-	if err := s.busyWith(id, j.vmDisk == nil); err != nil {
+	if err := s.drivesBusy(id, j.drives); err != nil {
 		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
 	}
-	if err := s.desktopBusy(id); err != nil && j.rec.Kind == proto.JobRestore {
+	back := func() {}
+	if id == hostID {
+		err := error(nil)
+		if j.rec.Kind == proto.JobRestore {
+			err = s.hostDriveFree(j.drives[0], driveWrite)
+		} else if err = s.hostDriveFree(j.drives[0], driveRead); err == nil {
+			back, err = s.pauseDrive(j.drives[0])
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.desktopBusy(id); err != nil && j.rec.Kind == proto.JobRestore && len(j.drives) == 0 {
 		return err
 	}
 	vm := ""
@@ -134,12 +147,17 @@ func (s *Server) runDriveJob(id int, j *driveJob, r driveRequest) error {
 	}
 	share, storage, err := s.shareFor(id, j.storage, j.write)
 	if err != nil {
+		back()
 		return err
 	}
-	j.rec.Storage = storage
+	j.rec.Storage, j.rec.Drives = storage, j.drives
 	if err := s.startJob(id, j.cmd, j.what, j.data(share), j.rec); err != nil {
 		s.closeShare(id)
+		back()
 		return err
+	}
+	if id == hostID {
+		s.resumeAfter(j.rec.ID, back)
 	}
 	if r.Backup != nil {
 		s.rememberBackup(id, r.Backup, j.plan)

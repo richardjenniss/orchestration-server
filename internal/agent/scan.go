@@ -77,6 +77,25 @@ func openVolume(ctx context.Context, p proto.Partition, keys []string, write boo
 	if err != nil {
 		return nil, errors.New("the partition is not there any more")
 	}
+	if old := mountedAt(dev); old != "" { // the server's storages, or files of a VM or container
+		if write {
+			return nil, errors.New("it is in use. Files on it can't be removed from here")
+		}
+		dir, err := os.MkdirTemp("/run", "scan-")
+		if err != nil {
+			return nil, err
+		}
+		undo = append(undo, func() { os.Remove(dir) })
+		if err := run(ctx, "mount", "--bind", "--", old, dir); err != nil {
+			return nil, errors.New("the partition can't be opened")
+		}
+		undo = append(undo, func() {
+			if run(bg, "umount", dir) != nil {
+				run(bg, "umount", "-l", dir)
+			}
+		})
+		return &volume{path: p.Path, name: volumeName(p), dir: dir, kind: volumeKind(p, dir), close: closeAll}, nil
+	}
 	if !write {
 		b, err := exec.CommandContext(ctx, "losetup", "--read-only", "--find", "--show", "--", dev).Output()
 		if dev = strings.TrimSpace(string(b)); err != nil || dev == "" {
@@ -126,6 +145,15 @@ func openVolume(ctx context.Context, p proto.Partition, keys []string, write boo
 		return nil, errors.New("it can only be read. If it holds Windows, restart Windows once, because Shut down keeps its drive reserved (fast startup)")
 	}
 	return &volume{path: p.Path, name: volumeName(p), dir: dir, kind: volumeKind(p, dir), close: closeAll}, nil
+}
+
+// mountedAt is where a partition is mounted, or empty.
+func mountedAt(dev string) string {
+	out, _ := exec.Command("findmnt", "-n", "-r", "-f", "-o", "TARGET,FSROOT", "--source", dev).Output()
+	if f := strings.Fields(string(out)); len(f) == 2 && f[1] == "/" && !strings.Contains(f[0], `\x`) {
+		return f[0]
+	}
+	return ""
 }
 
 func volumeName(p proto.Partition) string {
@@ -187,13 +215,14 @@ func (a *Agent) scan(ctx context.Context, j *job, in *proto.StartScan) error {
 		p     proto.Partition
 		files int
 		bytes int64
+		deep  bool
 	}
 	var parts []part
 	var total int64
 	a.step(j, "Counting the files")
 	read := 0
 	for _, d := range disks() {
-		if d.BootDrive || d.Transport == "usb" {
+		if d.BootDrive || len(in.Drives) == 0 && d.Transport == "usb" || len(in.Drives) > 0 && !slices.Contains(in.Drives, d.Path) {
 			continue
 		}
 		for _, p := range d.Partitions {
@@ -212,9 +241,10 @@ func (a *Agent) scan(ctx context.Context, j *job, in *proto.StartScan) error {
 				note("%s was not scanned: %v", volumeName(p), err)
 				continue
 			}
-			x := part{p: p}
-			if in.Thorough || v.kind != proto.VolumeData {
-				walk(ctx, v, in.Thorough, func(_ string, size int64) { x.files++; x.bytes += weight(size) })
+			// Who picks a drive without a system wants to know about all of it.
+			x := part{p: p, deep: in.Thorough || v.kind == proto.VolumeData && len(in.Drives) > 0}
+			if x.deep || v.kind != proto.VolumeData {
+				walk(ctx, v, x.deep, func(_ string, size int64) { x.files++; x.bytes += weight(size) })
 				parts = append(parts, x)
 				total += x.bytes
 			} else {
@@ -306,7 +336,7 @@ func (a *Agent) scan(ctx context.Context, j *job, in *proto.StartScan) error {
 				}
 			}()
 		}
-		walk(ctx, v, in.Thorough, func(rel string, _ int64) {
+		walk(ctx, v, x.deep, func(rel string, _ int64) {
 			select {
 			case work <- rel:
 			case <-ctx.Done():
@@ -389,9 +419,6 @@ func cleanFound(ctx context.Context, p proto.Partition, in *proto.StartScan, fou
 func (a *Agent) scanAct(ctx context.Context, in *proto.ScanAct) (*proto.Finding, error) {
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if err := a.vms.off(); err != nil {
-		return nil, err
-	}
 	if err := errors.Join(a.san.busy(), a.jobs.busy()); err != nil {
 		return nil, err
 	}
@@ -401,6 +428,14 @@ func (a *Agent) scanAct(ctx context.Context, in *proto.ScanAct) (*proto.Finding,
 			if p.Path != f.Volume || d.BootDrive {
 				continue
 			}
+			if err := a.drivesOff([]string{d.Path}); err != nil {
+				return nil, err
+			}
+			back, err := a.shares.hold([]string{d.Path})
+			if err != nil {
+				return nil, err
+			}
+			defer back()
 			v, err := openVolume(ctx, p, in.Keys, true)
 			if err != nil {
 				return nil, fmt.Errorf("%s can't be changed: %w", volumeName(p), err)
@@ -860,6 +895,9 @@ func clamReply(s string) (virus string, err error) {
 
 // fetchDefinitions loads what ClamAV knows from the server.
 func (a *Agent) fetchDefinitions(ctx context.Context, dir string) error {
+	if a.local != nil {
+		return a.local.Definitions(ctx, dir)
+	}
 	r, err := a.get(ctx, "/agent/clamav")
 	if err != nil {
 		return fmt.Errorf("the virus definitions could not be loaded: %w", err)

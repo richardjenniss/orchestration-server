@@ -40,6 +40,7 @@ const (
 
 type agentConn struct {
 	ws             *websocket.Conn
+	local          localMachine // in place of ws: this is the server itself
 	mode           string
 	ip             string
 	version        string
@@ -111,7 +112,7 @@ func (h *hub) forget(id int) {
 		}
 	}
 	h.mu.Unlock()
-	if c != nil {
+	if c != nil && c.local == nil {
 		c.ws.CloseNow()
 	}
 }
@@ -120,6 +121,9 @@ func (h *hub) dropAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, c := range h.conns {
+		if c.local != nil {
+			continue
+		}
 		c.ws.CloseNow()
 		delete(h.conns, id)
 	}
@@ -180,6 +184,14 @@ func (c *agentConn) ask(ctx context.Context, name string, data any) (json.RawMes
 	b, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
+	}
+	if c.local != nil {
+		r, err := c.local.Do(ctx, name, b)
+		st := c.local.Status()
+		c.mu.Lock()
+		c.status = &st
+		c.mu.Unlock()
+		return r, err
 	}
 	id := randomHex(8)
 	ch := make(chan proto.Message, 1)
@@ -356,6 +368,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 			}
 			go s.startContainers(cl, choice)
 		}
+		if len(cl.Shares) > 0 {
+			go s.sendShares(cl.ID, "")
+		}
 	} else if mode == proto.ModeStorage {
 		go s.applySAN(cl.ID) // changes nothing when it exports them already
 	}
@@ -386,6 +401,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				s.installReport(cl.ID, st.Install)
 				s.stopCanceled(cl.ID, st.Install)
 				s.trackJob(cl.ID, st.Job)
+				if before == nil { // the first one
+					s.oldShares(cl.ID, st.Shares)
+				}
 			}
 		case proto.MsgInventory:
 			var inv proto.Inventory
@@ -482,7 +500,7 @@ func (s *Server) startVMAnyway(id int, vm string, force bool) error {
 	if ref == nil {
 		return fail(errors.New("that VM does not exist any more"))
 	}
-	if s.held(id) {
+	if s.heldFor(id, ref.Config) {
 		return fail(errHeld)
 	}
 	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
@@ -528,8 +546,13 @@ func (s *Server) startVMAnyway(id int, vm string, force bool) error {
 		}
 		return fail(errors.New("a disk is being copied on this client"))
 	}
+	for _, p := range c.drivesIn(ref.Config) {
+		if x := c.shared(p); x != nil {
+			return fail(fmt.Errorf("the drive %s of this VM is shared over the network. Stop sharing it first, under Hardware of the client", x.DriveName))
+		}
+	}
 	if a := s.hub.get(id); a != nil {
-		if err := a.occupied(); err != nil {
+		if err := c.jobFree(a, ref.Config); err != nil {
 			return fail(errors.New("the VM can't start now: " + err.Error()))
 		}
 	}

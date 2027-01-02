@@ -43,6 +43,9 @@ type Targets struct {
 // Groups and clients that were deleted since are left out.
 func (s *State) targets(t Targets) []*Client {
 	var out []*Client
+	if s.Host != nil && slices.Contains(t.Clients, hostID) {
+		out = append(out, s.Host)
+	}
 	for _, c := range s.Clients {
 		if slices.Contains(t.Clients, c.ID) || slices.ContainsFunc(t.Groups, func(id string) bool {
 			g := s.group(id)

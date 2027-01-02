@@ -401,6 +401,15 @@ func (a *Agent) shareUSB(data []byte) (json.RawMessage, error) {
 	return json.Marshal(info)
 }
 
+// takenDrives are the drives that running VMs, a job or shares have.
+func (a *Agent) takenDrives() []string {
+	l := append(a.vms.drives(), a.shares.drives()...)
+	if st := a.jobs.status(); st.Running() {
+		l = append(l, st.Drives...)
+	}
+	return l
+}
+
 func (a *Agent) lend(in *proto.USBShare) (net.Conn, *proto.USBInfo, error) {
 	if a.vms.hasUSB(in.Port) {
 		return nil, nil, errors.New("a VM of the client it is plugged into has it")
@@ -413,7 +422,7 @@ func (a *Agent) lend(in *proto.USBShare) (net.Conn, *proto.USBInfo, error) {
 			return nil, nil, err
 		}
 	}
-	return a.lent.Share(in.Port, in.Kind, []string{a.boot.MAC}, a.vms.drives())
+	return a.lent.Share(in.Port, in.Kind, []string{a.boot.MAC}, a.takenDrives())
 }
 
 // useUSB gives a device of another machine to the running VM.

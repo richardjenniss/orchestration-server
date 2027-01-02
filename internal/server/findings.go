@@ -104,16 +104,20 @@ func (s *Server) scanClient(ctx context.Context, x *Schedule, i *RunItem, save f
 		if c == nil {
 			return errors.New("the client was deleted")
 		}
-		in := proto.StartScan{ID: randomHex(8), Thorough: x.Thorough, Action: st.virusAction(), Keys: st.recoveryKeys(c), Allow: []string{}}
+		in := proto.StartScan{ID: randomHex(8), Thorough: x.Thorough, Action: st.virusAction(), Keys: st.recoveryKeys(c), Allow: []string{}, Drives: x.OnlyDrives}
 		for _, f := range st.Findings {
 			if f.trusted() && f.SHA256 != "" && !slices.Contains(in.Allow, f.SHA256) {
 				in.Allow = append(in.Allow, f.SHA256)
 			}
 		}
-		if err := s.busy(i.Client); err != nil {
-			return err
+		free := s.busy(i.Client)
+		if len(x.OnlyDrives) > 0 {
+			free = s.drivesBusy(i.Client, x.OnlyDrives)
 		}
-		rec := &JobRecord{JobStatus: proto.JobStatus{ID: in.ID, Kind: proto.JobScan}, Thorough: x.Thorough}
+		if free != nil {
+			return free
+		}
+		rec := &JobRecord{JobStatus: proto.JobStatus{ID: in.ID, Kind: proto.JobScan, Drives: x.OnlyDrives}, Thorough: x.Thorough}
 		if err := s.startJob(i.Client, proto.CmdScan, "Start virus scan", in, rec); err != nil {
 			return err
 		}

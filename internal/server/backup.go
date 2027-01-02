@@ -59,6 +59,10 @@ var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 func (s *Server) backupTargets(st *State, c *Client) []BackupTarget {
 	out := []BackupTarget{}
 	used := map[string]bool{}
+	var own []ServerDrive // when this is about the server's own drives
+	if c.ID == hostID && c.Inventory != nil {
+		own = s.hostDrives()
+	}
 	add := func(t BackupTarget, name string) {
 		slug := strings.Trim(notSlug.ReplaceAllString(strings.ToLower(name), "-"), "-")
 		slug = strings.Trim(slug[:min(len(slug), 32)], "-")
@@ -79,6 +83,13 @@ func (s *Server) backupTargets(st *State, c *Client) []BackupTarget {
 		}
 		l := s.storage.Live(x.ID)
 		t := BackupTarget{ID: "storage:" + x.ID, Name: x.Name, Free: l.Free, Size: l.Total, storage: x}
+		for _, d := range own {
+			if ids, _ := d.holds(); slices.Contains(ids, x.ID) {
+				if i := slices.IndexFunc(c.Inventory.Disks, func(y proto.Disk) bool { return y.Name == d.Device }); i >= 0 {
+					t.Drive = c.Inventory.Disks[i].Path
+				}
+			}
+		}
 		if !l.Online {
 			t.Problem = l.Error
 			if t.Problem == "" {
@@ -94,6 +105,11 @@ func (s *Server) backupTargets(st *State, c *Client) []BackupTarget {
 		for _, p := range d.Partitions {
 			if d.BootDrive || !storageFS[p.FSType] || p.SizeBytes < minTarget || p.Path == "" {
 				continue
+			}
+			if slices.ContainsFunc(own, func(x ServerDrive) bool {
+				return slices.ContainsFunc(x.Parts, func(y ServerPart) bool { return y.Device == p.Name && y.StorageID != "" })
+			}) {
+				continue // it is in the list as a storage
 			}
 			model := d.Model
 			if model == "" {
@@ -186,10 +202,22 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 	if vd != nil {
 		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd, Container: ctOfDrive(in.Drive)}
 	}
-	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Start backup of " + name, storage: t.storage, write: true,
-		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Start backup of " + name, storage: t.storage, write: true, drives: jobDrives(in.Drive, vd != nil, t.Drive),
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Path: in.Drive, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req },
 		plan: strings.ReplaceAll(strings.ReplaceAll(command, t.Dir+"/"+in.File, "{target}"), source, "{source}")}, nil
+}
+
+// jobDrives are the client's own drives that a backup or restore needs. The disk of
+// a VM is none of them, and a VM can have files beside the backup of its disk.
+func jobDrives(drive string, vmDisk bool, other string) []string {
+	if vmDisk {
+		return nil
+	}
+	if other == "" {
+		return []string{drive}
+	}
+	return []string{drive, other}
 }
 
 // rememberBackup keeps the choices for the next time.
@@ -369,7 +397,7 @@ func (s *Server) planRestore(id int, in *restoreRequest) (*driveJob, error) {
 	if vd != nil {
 		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd, Container: ctOfDrive(in.Drive)}
 	}
-	return &driveJob{cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Start restore of " + in.File + " to " + name, storage: t.storage,
-		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Target: t.Name, File: in.File, Method: in.Method},
+	return &driveJob{cmd: proto.CmdRestore, vmDisk: req.VMDisk, what: "Start restore of " + in.File + " to " + name, storage: t.storage, drives: jobDrives(in.Drive, vd != nil, t.Drive),
+		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobRestore}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Path: in.Drive, Target: t.Name, File: in.File, Method: in.Method},
 		data: func(share *proto.ISOSource) any { req.Share = share; return req }}, nil
 }

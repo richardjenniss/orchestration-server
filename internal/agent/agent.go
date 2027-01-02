@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,12 +57,14 @@ type Agent struct {
 	stats  *statReader
 	jobs   *jobManager
 	san    *sanManager
+	shares *shareManager
 	lent   lentUSB
 	gate   sync.Mutex    // a VM and a job never start at the same moment
 	rescan chan struct{} // hardware was plugged in or pulled
 	http   *http.Client
 	mon    *monitor
 	picks  chan string // chosen in the menu, for the server
+	local  *Local      // set when this is the server itself
 	rdp    *rdpManager
 
 	graphicsOnce sync.Once
@@ -87,11 +90,16 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	if b.Token == "" {
 		b.Token = readFile(filepath.Join(runDir, "token")) // a new client got it from the server
 	}
+	tr := &http.Transport{TLSClientConfig: tc, Proxy: nil}
+	return newAgent(b, runDir, screen, &http.Client{Transport: tr}), nil
+}
+
+func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	vm := newVMManager(runDir, b.MAC, screen)
 	vm.identity = strings.Trim(b.UUID+"-"+strings.ReplaceAll(b.MAC, ":", ""), "-")
 	a := &Agent{boot: b, runDir: runDir, picks: make(chan string), vm: vm, stats: newStatReader(),
 		jobs: &jobManager{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
-		http: &http.Client{Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}}
+		shares: newShares(filepath.Join(runDir, "share"), vm.notify), http: client}
 	vm.monitorSize = func() string { a.awaitGraphics(); return monitorSize() }
 	a.vms = newVMSet(vm)
 	a.ct = newCTManager(a.vms, screen)
@@ -117,7 +125,15 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	a.ct.signing = a.mon.signing
 	a.ct.hold = func() bool { return a.mon.counting() || a.mon.signing() && !a.vms.wantsScreen() }
 	a.mon.arrange = a.ct.arrange
-	return a, nil
+	a.shares.free = func(drive string) error {
+		for _, d := range a.vms.drives() {
+			if sameDrive(d, drive) {
+				return errors.New("a VM that runs now uses the drive")
+			}
+		}
+		return nil
+	}
+	return a
 }
 
 func (a *Agent) show(text string) {
@@ -147,6 +163,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.boot.Mode == proto.ModeHypervisor {
 		a.ct.recover()
 		go a.ct.loop(ctx)
+		a.shares.clearOld()
+		go a.shares.loop(ctx)
 		go a.mon.run(ctx)
 	}
 	go func() {
@@ -343,38 +361,14 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		go func() {
 			res := proto.Message{Type: proto.MsgResult, ID: m.ID}
 			var err error
-			if m.Name == proto.CmdRecord {
-				res.Data, err = a.readRecord(ctx, m.Data)
-			} else if m.Name == proto.CmdVMRecord {
-				res.Data, err = a.readVMRecord(ctx, m.Data)
-			} else if m.Name == proto.CmdCTRecord {
-				res.Data, err = a.readCTRecord(ctx, m.Data)
-			} else if m.Name == proto.CmdScanAct {
-				res.Data, err = a.actOnFinding(ctx, m.Data)
-			} else if m.Name == proto.CmdHealth {
-				var in proto.HealthRequest
-				json.Unmarshal(m.Data, &in)
-				hctx, cancel := context.WithTimeout(ctx, proto.HealthTimeout)
-				res.Data, err = json.Marshal(CheckHealth(hctx, in.Quick))
-				cancel()
-			} else if m.Name == proto.CmdBackups {
-				res.Data, err = a.listBackups(ctx, m.Data)
-			} else if m.Name == proto.CmdFiles || m.Name == proto.CmdDiskTest {
-				res.Data, err = a.diskQuestion(ctx, m)
-			} else if m.Name == proto.CmdScreen {
-				res.Data, err = a.screenPicture(m.Data)
-			} else if m.Name == proto.CmdUSBShare {
-				res.Data, err = a.shareUSB(m.Data)
-			} else {
-				err = a.handle(ctx, m)
-			}
+			res.Data, err = a.answer(ctx, m)
 			if m.Name == proto.CmdRefresh && err == nil {
 				err = sendInventory(ctx)
 			}
 			if err != nil {
 				res.Err = err.Error()
 			}
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -384,8 +378,38 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 	}
 }
 
+// answer carries out a command. Some have more to say than that it worked.
+func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessage, err error) {
+	if m.Name == proto.CmdRecord {
+		data, err = a.readRecord(ctx, m.Data)
+	} else if m.Name == proto.CmdVMRecord {
+		data, err = a.readVMRecord(ctx, m.Data)
+	} else if m.Name == proto.CmdCTRecord {
+		data, err = a.readCTRecord(ctx, m.Data)
+	} else if m.Name == proto.CmdScanAct {
+		data, err = a.actOnFinding(ctx, m.Data)
+	} else if m.Name == proto.CmdHealth {
+		var in proto.HealthRequest
+		json.Unmarshal(m.Data, &in)
+		hctx, cancel := context.WithTimeout(ctx, proto.HealthTimeout)
+		data, err = json.Marshal(CheckHealth(hctx, in.Quick))
+		cancel()
+	} else if m.Name == proto.CmdBackups {
+		data, err = a.listBackups(ctx, m.Data)
+	} else if m.Name == proto.CmdFiles || m.Name == proto.CmdDiskTest {
+		data, err = a.diskQuestion(ctx, m)
+	} else if m.Name == proto.CmdScreen {
+		data, err = a.screenPicture(m.Data)
+	} else if m.Name == proto.CmdUSBShare {
+		data, err = a.shareUSB(m.Data)
+	} else {
+		err = a.handle(ctx, m)
+	}
+	return data, err
+}
+
 func (a *Agent) status() proto.Status {
-	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), RDP: a.rdp.status(), Containers: a.ct.status()}
 	a.vms.fill(&st)
 	return st
 }
@@ -393,30 +417,96 @@ func (a *Agent) status() proto.Status {
 // ctAllowed refuses containers while a test or a restore needs the hardware for
 // itself. Backups and scans don't mind them.
 func (a *Agent) ctAllowed() error {
-	if s := a.jobs.status(); s != nil && a.jobs.busy() != nil && (s.Kind == proto.JobTest || s.Kind == proto.JobRestore || s.Kind == proto.JobFirmware) {
+	if s := a.jobs.status(); s != nil && a.jobs.busy() != nil && len(s.Drives) == 0 && (s.Kind == proto.JobTest || s.Kind == proto.JobRestore || s.Kind == proto.JobFirmware) {
 		return a.jobs.busy()
 	}
 	return nil
 }
 
-// startJob starts a test or a backup, which need the hardware for themselves.
+// startJob starts a test, a scan or a backup. With st.Drives it needs only those
+// drives for itself, otherwise the whole client.
 func (a *Agent) startJob(st proto.JobStatus, f func(context.Context, *job) error) error {
 	a.gate.Lock()
 	defer a.gate.Unlock()
-	if err := a.vms.off(); err != nil {
+	if err := a.jobs.busy(); err != nil {
+		return err
+	}
+	if err := a.drivesOff(st.Drives); err != nil {
 		return err
 	}
 	if err := a.san.busy(); err != nil {
 		return err
 	}
 	// A scan takes nothing away from somebody who uses a remote desktop.
-	if err := a.rdp.busy(); err != nil && st.Kind != proto.JobBackup && st.Kind != proto.JobScan {
+	if err := a.rdp.busy(); err != nil && st.Kind != proto.JobBackup && st.Kind != proto.JobScan && len(st.Drives) == 0 {
 		return err
 	}
-	if (st.Kind == proto.JobTest || st.Kind == proto.JobRestore || st.Kind == proto.JobFirmware) && a.ct.running() > 0 {
+	if (st.Kind == proto.JobTest || st.Kind == proto.JobRestore || st.Kind == proto.JobFirmware) && len(st.Drives) == 0 && a.ct.running() > 0 {
 		return errors.New("containers are running. Stop them first")
 	}
-	return a.jobs.start(st, f)
+	back := func() {}
+	if st.Kind != proto.JobFirmware && !onlyParts(st) {
+		var err error
+		if back, err = a.shares.hold(st.Drives); err != nil {
+			return err
+		}
+	}
+	err := a.jobs.start(st, func(ctx context.Context, j *job) error {
+		defer back()
+		return f(ctx, j)
+	})
+	if err != nil {
+		back()
+	}
+	return err
+}
+
+func nonEmpty(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{s}
+}
+
+// onlyParts tells that a test is not about a drive.
+func onlyParts(st proto.JobStatus) bool {
+	return st.Kind == proto.JobTest && !slices.ContainsFunc(st.Tests, func(t proto.TestResult) bool { return strings.HasPrefix(t.ID, "disk:") })
+}
+
+// drivesOff makes sure that no running VM has one of the drives. Without drives,
+// no VM may run at all.
+func (a *Agent) drivesOff(drives []string) error {
+	if len(drives) == 0 {
+		return a.vms.off()
+	}
+	for _, x := range a.vms.drives() {
+		for _, d := range drives {
+			if sameDrive(x, d) {
+				return fmt.Errorf("a VM that runs now uses the drive %s. Shut it down first", filepath.Base(wholeDrive(d)))
+			}
+		}
+	}
+	return nil
+}
+
+// vmFree says why a VM can't have its drives now: a job or a share has them.
+func (a *Agent) vmFree(c *proto.VMConfig) error {
+	st := a.jobs.status()
+	for _, d := range c.Disks {
+		if d.Path == "" {
+			continue
+		}
+		if err := a.shares.uses(d.Path); err != nil {
+			return err
+		}
+		if st.Running() && slices.ContainsFunc(st.Drives, func(x string) bool { return sameDrive(x, d.Path) }) {
+			return a.jobs.busy()
+		}
+	}
+	if st.Running() && len(st.Drives) == 0 {
+		return a.jobs.busy()
+	}
+	return nil
 }
 
 func (a *Agent) handle(ctx context.Context, m proto.Message) error {
@@ -431,7 +521,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		a.gate.Lock()
 		defer a.gate.Unlock()
-		if err := errors.Join(a.jobs.busy(), a.rdp.busy()); err != nil {
+		if err := errors.Join(a.vmFree(&in.Config), a.rdp.busy()); err != nil {
 			return err
 		}
 		if in.Install != nil && in.Install.WinAgent {
@@ -571,24 +661,36 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		for _, c := range checks {
 			st.Tests = append(st.Tests, proto.TestResult{ID: c.id, Name: c.name, State: proto.JobWaiting})
 		}
+		if in.Beside {
+			for _, c := range checks {
+				if p, ok := strings.CutPrefix(c.id, "disk:"); ok {
+					st.Drives = append(st.Drives, p)
+				}
+			}
+			if len(st.Drives) != len(checks) {
+				return errors.New("only tests of drives can run beside VMs")
+			}
+		}
 		return a.startJob(st, func(ctx context.Context, j *job) error { return a.runTests(ctx, j, checks) })
 	case proto.CmdBackup:
 		var in proto.StartBackup
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		start := a.startJob
+		start, st := a.startJob, proto.JobStatus{ID: in.ID, Kind: proto.JobBackup}
 		if in.VMDisk != nil { // of the VM, which can go on, or of a container
 			start = a.startDiskJob
+		} else {
+			st.Drives = append([]string{in.Source}, nonEmpty(in.Device)...)
 		}
-		return start(proto.JobStatus{ID: in.ID, Kind: proto.JobBackup},
+		return start(st,
 			func(ctx context.Context, j *job) error { return a.backup(ctx, j, &in) })
 	case proto.CmdScan:
 		var in proto.StartScan
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobScan},
+		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobScan, Drives: in.Drives},
 			func(ctx context.Context, j *job) error { return a.scan(ctx, j, &in) })
 	case proto.CmdFirmware:
 		var in proto.InstallFirmware
@@ -597,6 +699,17 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		return a.startJob(proto.JobStatus{ID: in.ID, Kind: proto.JobFirmware},
 			func(ctx context.Context, j *job) error { return a.installFirmware(ctx, j, &in) })
+	case proto.CmdShares:
+		if a.boot.Mode != proto.ModeHypervisor {
+			return errors.New("this client is not running the QEMU hypervisor, which shares its drives")
+		}
+		var in []proto.Share
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		return a.shares.apply(in)
 	case proto.CmdSAN:
 		if a.boot.Mode != proto.ModeStorage {
 			return errors.New("this client was not started as iSCSI storage")
@@ -616,11 +729,13 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
-		start := a.startJob
+		start, st := a.startJob, proto.JobStatus{ID: in.ID, Kind: proto.JobRestore}
 		if in.VMDisk != nil { // other VMs can go on
 			start = a.startDiskJob
+		} else {
+			st.Drives = append([]string{in.Target}, nonEmpty(in.Device)...)
 		}
-		return start(proto.JobStatus{ID: in.ID, Kind: proto.JobRestore},
+		return start(st,
 			func(ctx context.Context, j *job) error { return a.restore(ctx, j, &in) })
 	case proto.CmdDiskCopy:
 		var in proto.CopyDisk
@@ -666,7 +781,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if in.Attach && a.vms.hasUSB(in.ID) {
 			return errors.New("a VM has this device already")
 		}
-		if err := usbFree(usbDir(in.ID), nil, a.vms.drives()); err != nil && in.Attach {
+		if err := usbFree(usbDir(in.ID), nil, a.takenDrives()); err != nil && in.Attach {
 			return err
 		}
 		return v.usb(in.ID, in.Attach)
