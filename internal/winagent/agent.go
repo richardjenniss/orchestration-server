@@ -39,6 +39,9 @@ type machine interface {
 	userApps() map[string]bool               // programs installed only for the account that the agent runs as
 	tempDir() string
 	screen(ctx context.Context, width int) (*proto.ScreenPicture, error)
+	noFastStartup() error
+	// resolution changes the size of the desktop, such as to 1920x1080.
+	resolution(ctx context.Context, size string) error
 	// files opens a connection for one request about files, as whoever is signed in.
 	files() (io.ReadWriteCloser, error)
 	// record describes the system and its programs for an asset record.
@@ -185,6 +188,9 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 	}
 	go a.jobs.trace.Run(ctx, sendTrace)
 
+	if w.Screen != "" {
+		go a.followScreen(ctx, w.Screen)
+	}
 	main := adapterTo(addr)
 	update := make(chan error, 1)
 	if w.SHA256 != "" && w.SHA256 != hello.SHA256 && a.exe != "" {

@@ -6,6 +6,7 @@ import { windowsInstall } from './windows.js';
 import { linuxInstall } from './linux.js';
 import { displayPanel, desktopChoice, rdpBusy } from './rdp.js';
 import { ctRunning, ctNames } from './containers.js';
+import { ownMonitor, ownKey } from './ownmonitor.js';
 
 export const bootsLocally = c => c.boot.local;
 export const isStorage = c => c.online && c.mode === 'storage';
@@ -67,9 +68,10 @@ function mainDrive(c, refresh) {
 // localMenu is the setting for the menu that the client shows on its own monitor.
 function localMenu(c, refresh) {
   const on = check('Show a menu on the client\'s own monitor', c.menu.on), secs = number(c.menu.seconds || 15, { min: 3, max: 600, style: 'max-width:110px' });
-  const f = form([on, field('Countdown in seconds', secs, 'Then the usual VM or remote desktop starts, unless somebody at the client has pressed a key.'),
+  const late = check('Only after F12 was pressed there, so that nobody sees it by chance', c.menu.afterF12);
+  const f = form([on, late, field('Countdown in seconds', secs, 'Then the usual VM or remote desktop starts, unless somebody at the client has pressed a key.'),
     h('p', { class: 'muted' }, 'When the client starts the QEMU hypervisor, whoever sits there can choose one of its VMs that has a drive, a container, a remote desktop, its own system, a restart or turning it off. The menu comes back when the VM or the remote desktop has ended. With the menu on, the box for starting the VM by itself counts only for a start that was chosen once.')], async () => {
-    await api('PUT', `/clients/${c.id}/menu`, { on: on.input.checked, seconds: Number(secs.value) });
+    await api('PUT', `/clients/${c.id}/menu`, { on: on.input.checked, afterF12: late.input.checked, seconds: Number(secs.value) });
     delete f.dataset.dirty; toast('Menu saved'); refresh();
   }, 'Save');
   f.addEventListener('input', () => { f.dataset.dirty = 1; });
@@ -78,9 +80,9 @@ function localMenu(c, refresh) {
 
 export const bootMenu = {
   open(el, { refresh, swap }) {
-    const top = h('div'), box = h('div'), local = h('div'), display = h('div');
-    let desk = null, shown = '', menuShown = '', displayShown = '', latest = null, state = null;
-    el.append(top, box, local, display);
+    const top = h('div'), box = h('div'), local = h('div'), monitor = h('div'), display = h('div');
+    let desk = null, shown = '', menuShown = '', ownShown = '', displayShown = '', latest = null, state = null;
+    el.append(top, box, local, monitor, display);
     return {
       update(s, c) {
         latest = c; state = s;
@@ -88,6 +90,8 @@ export const bootMenu = {
         desk?.fill(s);
         const mk = JSON.stringify(c.menu);
         if (c.inventory && mk !== menuShown && !(menuShown && local.querySelector('form')?.dataset.dirty)) { menuShown = mk; local.replaceChildren(localMenu(c, refresh)); }
+        const ok = ownKey(c);
+        if (c.inventory && ok !== ownShown && !(ownShown && monitor.querySelector('form')?.dataset.dirty)) { ownShown = ok; monitor.replaceChildren(ownMonitor(c, refresh)); }
         const dk = c.desktops.length ? JSON.stringify(c.display) : '';
         if (dk !== displayShown && !(dk && displayShown && display.querySelector('form')?.dataset.dirty)) { displayShown = dk; display.replaceChildren(...(dk ? [displayPanel(c, refresh)] : [])); }
         swap(top, bootNotes(c, refresh), panel('Now', h('div', { class: 'in' }, list([deployLine(c) && ['Deployment', h('div', {}, deployLine(c), button('Show', () => { location.hash = `client/${c.id}/boot/${c.deploy.linux ? 'linux' : 'windows'}`; }, '', { 'data-k': 'deploy' }))], ['Every start', b.name], ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {

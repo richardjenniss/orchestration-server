@@ -34,7 +34,7 @@ var Version = "dev"
 // Boot is what the server's boot file passed on the kernel command line.
 type Boot struct {
 	Mode, Server, Fingerprint, UUID, MAC, Token string
-	Once, Fallback                              bool
+	Once, Fallback, Hidden                      bool
 }
 
 func ParseCmdline(s string) Boot {
@@ -45,7 +45,7 @@ func ParseCmdline(s string) Boot {
 		}
 	}
 	return Boot{Mode: v["mode"], Server: v["server"], Fingerprint: v["fp"], UUID: strings.ToLower(v["uuid"]),
-		MAC: strings.ToLower(v["mac"]), Token: v["token"], Once: v["once"] != "", Fallback: v["fallback"] != ""}
+		MAC: strings.ToLower(v["mac"]), Token: v["token"], Once: v["once"] != "", Fallback: v["fallback"] != "", Hidden: v["quiet"] != ""}
 }
 
 type Agent struct {
@@ -90,6 +90,7 @@ func New(b Boot, runDir, screen string) (*Agent, error) {
 	if b.Token == "" {
 		b.Token = readFile(filepath.Join(runDir, "token")) // a new client got it from the server
 	}
+	setOwnScreen(proto.OwnScreen{ShowStart: !b.Hidden})
 	tr := &http.Transport{TLSClientConfig: tc, Proxy: nil}
 	return newAgent(b, runDir, screen, &http.Client{Transport: tr}), nil
 }
@@ -112,6 +113,26 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
 		return len(a.vms.running()) == 0 && a.jobs.busy() == nil && !a.ct.onScreen()
 	}}
+	a.mon.working = func() bool {
+		for _, v := range a.vms.all() {
+			v.mu.Lock()
+			i := v.inst != nil && v.inst.State == proto.InstallRunning
+			v.mu.Unlock()
+			if i {
+				return true
+			}
+		}
+		return a.jobs.busy() != nil
+	}
+	a.mon.asked = func() bool {
+		_, v := a.onMonitor()
+		if v == nil {
+			return false
+		}
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.onLocal == proto.ScreenStatus
+	}
 	a.rdp = &rdpManager{dir: rdpDir, tty: screen, mon: a.mon, load: a.fetchRemoteDesktop, changed: vm.notify, certs: make(chan rdpCerts),
 		begin: func(f func()) error {
 			a.awaitGraphics()
@@ -144,6 +165,21 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	return a
 }
 
+func (a *Agent) startPicture(ctx context.Context, file string) error {
+	return a.download(ctx, "/agent/start-picture", file)
+}
+
+// splashWanted is for the time in which the graphics driver is there and nothing
+// else has the monitor or is about to get it.
+func (a *Agent) splashWanted() bool {
+	select {
+	case <-a.graphicsDone:
+	default:
+		return false
+	}
+	return a.mon.splash() && !a.vms.wantsScreen() && !a.vms.handing.Load() && !a.ct.onScreen() && !a.rdp.status().Busy()
+}
+
 func (a *Agent) show(text string) {
 	if a.mon.setText(text) {
 		log.Print(strings.ReplaceAll(text, "\n", " | "))
@@ -174,6 +210,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.shares.clearOld()
 		go a.shares.loop(ctx)
 		go a.mon.run(ctx)
+		if a.mon.path != "" {
+			go (&splash{dir: a.runDir, tty: a.mon.path, want: a.splashWanted, fetch: a.startPicture}).run(ctx)
+		}
 	}
 	go func() {
 		if err := watchDevices(ctx, a.rescan); err != nil {
@@ -248,6 +287,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		a.boot.Token = w.Token
 		os.WriteFile(filepath.Join(a.runDir, "token"), []byte(w.Token), 0o600)
 	}
+	setOwnScreen(w.Own)
 	if len(w.DNS.Servers) > 0 || w.DNS.Search != "" {
 		if err := setDNS(ctx, w.DNS); err != nil {
 			log.Print("dns: ", err)
@@ -356,6 +396,12 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 			}
 			if err == nil {
 				err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
+			}
+			for _, v := range a.vms.all() { // after the status, which says that it is off
+				if err == nil && v.takeOff() {
+					b, _ := json.Marshal(proto.VMOff{VM: v.vmID})
+					err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgVMOff, Data: b})
+				}
 			}
 			if err == nil {
 				err = ws.Ping(wctx) // notices a server that vanished without a word
@@ -873,6 +919,7 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
 		}
+		setOwnScreen(in.Own)
 		return a.vms.setConsole(in)
 	case proto.CmdMedia:
 		var in proto.ChangeMedia

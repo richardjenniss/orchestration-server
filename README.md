@@ -198,6 +198,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Console window | A live picture on the client's **Summary** page. A click opens it in a window without the browser's tabs and menus, which can fill the whole screen. The buttons are in a drawer that stays out of the way. It shows the main VM, and the client's own screen while that is off. |
 | Files | Drop files or folders on the screen of a client, and **Get file** brings some back. With our agent in Windows they go into the folder below the pointer. A VM without the agent gets them on a small extra drive, also during an installation. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
+| Hidden start | The client's monitor stays black, or shows your own picture, until the VM starts, so that it looks like an ordinary PC. **F12** shows the client's text and menu while no VM runs. As an option, the PC turns off when Windows in its VM is shut down. |
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
@@ -310,6 +311,26 @@ What to expect, from reports of other people. None of these cards was tested by 
 
 Shut the VM down from inside. **Stop** and **Reset** are harder on the card. Graphics chips that are built into the processor or the
 mainboard can't be given to a VM.
+
+## A client that looks like an ordinary PC
+
+People at a client see only the system in its VM. This is on by default. The settings are under **Boot menu**, in
+**The client's own monitor**:
+
+- **Hide the start and this client's own text**: the monitor stays black until the VM starts. **Start picture** puts your
+  own picture there, for all clients. Press **F12** while no VM runs to see the client's text and its menu, and again to hide them.
+- **Turn this client off when the system in its VM is shut down there**: off by default. It stays on while other VMs, containers, backups
+  or shares use it, and after **Shut down** or **Stop** on the website.
+- **Fill the whole monitor** and **Size of the monitor** are for a client whose graphics chip has no driver. The client's **Hardware**
+  page tells when that is so, and why.
+- In the menu on the client's monitor, **Only after F12** hides the menu too. Its countdown goes on.
+
+Give the VM the screen size **Automatic**, so that it fits the monitor exactly. Windows needs our agent for that. The agent
+changes the desktop's size once after the monitor's size changed, and turns off Fast Startup.
+
+Not hidden are the logo of the PC's own BIOS, the lines of the network start after it, and the first text of a VM that starts with BIOS
+instead of UEFI. Turn the option off to use the boot menu of a VM's firmware (Esc), or to see why a client doesn't start.
+Until then, Ctrl+Alt+F3 shows the messages of the client's start.
 
 ## VLANs for VMs and containers
 
