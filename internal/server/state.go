@@ -46,6 +46,7 @@ type State struct {
 	Software *Software      `json:"software,omitempty"`
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
+	TPMKey    []byte          `json:"tpmKey,omitempty"` // encrypts the TPMs of the VMs, see tpm.go
 
 	LinuxProfiles []*LinuxProfile `json:"linuxProfiles,omitempty"`
 	LinuxSoftware *LinuxSoftware  `json:"linuxSoftware,omitempty"`
@@ -72,7 +73,8 @@ type State struct {
 	Findings    []*FoundFile `json:"findings,omitempty"`    // of virus scans
 	VirusAction string       `json:"virusAction,omitempty"` // what scans do by themselves, empty: report
 
-	Groups []*Group `json:"groups,omitempty"`
+	Groups []*Group   `json:"groups,omitempty"`
+	VLANs  []VLANName `json:"vlans,omitempty"` // that have a name, by number
 
 	TaskLimits *TaskLimits `json:"taskLimits,omitempty"` // of the task list, see tasks.go
 
@@ -128,6 +130,9 @@ type Client struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
+	SecureNVRAM   []byte           `json:"secureNvram,omitempty"` // the same with Secure Boot, which has its own
+	TPM           []byte           `json:"tpmData,omitempty"`     // encrypted
+	TPMBack       *tpmBack         `json:"tpmBack,omitempty"`
 	VMName        string           `json:"vmName,omitempty"`
 	MoreVMs       []*ClientVM      `json:"moreVms,omitempty"` // besides VM, see profiles.go
 	Containers    []*ClientCT      `json:"containers,omitempty"`

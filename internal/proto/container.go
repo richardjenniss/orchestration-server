@@ -7,6 +7,7 @@ const (
 	CmdCTOpen   = "ct.open"   // CTOpen, like CmdVNCOpen
 	CmdCTFront  = "ct.front"  // CTAction: show it on the client's own monitor
 	CmdCTSetup  = "ct.setup"  // CTAction: try again to install the desktop and the packages
+	CmdCTNet    = "ct.net"    // NetChange
 	CmdCTExport = "ct.export" // CTExport, sends the files of a stopped container to the server
 )
 
@@ -36,6 +37,7 @@ type CTConfig struct {
 type CTNIC struct {
 	Adapter string `json:"adapter"` // like VMNIC.Adapter
 	MAC     string `json:"mac"`
+	VLAN    int    `json:"vlan,omitempty"` // like VMNIC.VLAN
 }
 
 type StartCT struct {
@@ -109,6 +111,8 @@ type CTStatus struct {
 	SetupError string `json:"setupError,omitempty"`
 	Desktop    bool   `json:"desktop"` // it can be shown now
 	Front      bool   `json:"front"`   // it is on the client's own monitor
+
+	SilentVLANs []int `json:"silentVlans,omitempty"` // like VMStatus.SilentVLANs
 }
 
 // Terminal input is sent in frames, because it also carries the size of the

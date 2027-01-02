@@ -96,7 +96,7 @@ function deployWizard(s, x, refresh) {
     }
     const f = form([lead, ...steps[at][1]], async () => {
       if (!last) { at++; show(); return; }
-      const cfg = { cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fields.version().firmware || 'uefi', localTime: fields.version().localTime, disks: [{ ...fields.get(), bus: fields.version().bus || 'sata' }], nics: [{ adapter: 'boot', model: 'e1000e' }] };
+      const cfg = { cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fields.version().firmware || 'uefi', localTime: fields.version().localTime, tpm: fields.version().tpm, secureBoot: fields.version().secureBoot, disks: [{ ...fields.get(), bus: fields.version().bus || 'sata' }], nics: [{ adapter: 'boot', model: 'e1000e' }] };
       const { id } = await api('POST', '/profiles', { name: name.value, config: cfg });
       if (more.input.checked) await api('PUT', '/new-clients', { profile: id });
       const ids = pick.clients.map(c => c.id);

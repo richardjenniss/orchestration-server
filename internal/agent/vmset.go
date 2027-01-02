@@ -129,6 +129,7 @@ func (s *vmSet) start(ctx context.Context, in *proto.StartVM) error {
 		return err
 	}
 	var taken []proto.VMDisk
+	chip := false
 	for _, x := range s.running() {
 		if x == v {
 			continue
@@ -139,8 +140,12 @@ func (s *vmSet) start(ctx context.Context, in *proto.StartVM) error {
 		x.mu.Lock()
 		if x.cfg != nil {
 			taken = append(taken, x.cfg.Disks...)
+			chip = chip || x.cfg.TPM == proto.TPMHost
 		}
 		x.mu.Unlock()
+	}
+	if chip && in.Config.TPM == proto.TPMHost {
+		return errors.New("another running VM has the TPM of this client")
 	}
 	for _, d := range in.Config.Disks {
 		for _, t := range taken {
