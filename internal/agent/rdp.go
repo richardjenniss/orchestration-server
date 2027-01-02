@@ -308,8 +308,13 @@ func graphics(ctx context.Context, simple bool) bool {
 		if found = found || err == nil; err != nil {
 			log.Printf("graphics driver: %s", strings.TrimSpace(string(out)))
 			if graphicsPacks[c.vendor] != "" { // others have none
-				driverError.Store(strings.TrimSpace(string(out)))
+				driverFailed(cmp.Or(strings.TrimSpace(string(out)), err.Error()))
 			}
+		} else if graphicsPacks[c.vendor] != "" && pciDriver(pciRoot, c.addr) == "" { // it loaded, and then gave the chip up
+			said, _ := trace.Command(ctx, "dmesg", "--level=emerg,alert,crit,err,warn").Output()
+			why := cmp.Or(kernelReason(string(said), c.addr), "it found the chip and gave up without a reason")
+			log.Print("graphics driver: ", why)
+			driverFailed(why)
 		}
 	}
 	for range 20 {

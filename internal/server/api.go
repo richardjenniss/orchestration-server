@@ -282,6 +282,8 @@ type clientView struct {
 	Mode          string         `json:"mode"`
 	IP            string         `json:"ip"`
 	Kernel        string         `json:"kernel"`
+	Version       string         `json:"version"` // that it runs, while it is connected
+	OldVersion    bool           `json:"oldVersion"`
 	NeedsReboot   bool           `json:"needsReboot"` // it runs something other than its orchestration
 	Status        *proto.Status  `json:"status"`
 	Deploy        *Deploy        `json:"deploy"`
@@ -520,7 +522,7 @@ func (s *Server) view() stateView {
 			cv.MaxMemoryMB, cv.GoodMemoryMB = maxVMMemory(c.Inventory), goodVMMemory(c.Inventory)
 		}
 		if a := s.hub.get(c.ID); a != nil {
-			cv.Online, cv.Mode, cv.Kernel = true, a.mode, a.kernel
+			cv.Online, cv.Mode, cv.Kernel, cv.Version, cv.OldVersion = true, a.mode, a.kernel, a.version, a.version != Version
 			cv.NeedsReboot = clientMode(c) != a.mode && !a.once
 			a.mu.Lock()
 			cv.Status = a.status

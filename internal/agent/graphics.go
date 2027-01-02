@@ -122,7 +122,7 @@ const graphicsDir = "/var/lib/orch-graphics"
 // the chip. NVIDIA's firmware is too large, so those keep the simple picture.
 var graphicsPacks = map[string]string{"0x8086": "intel", "0x1002": "amd"}
 
-type displayChip struct{ vendor, modalias string }
+type displayChip struct{ addr, vendor, modalias string }
 
 func displayChips() []displayChip {
 	var out []displayChip
@@ -133,7 +133,7 @@ func displayChips() []displayChip {
 			if pciDriver(pciRoot, filepath.Base(d)) == vfio {
 				continue // kept for a VM
 			}
-			out = append(out, displayChip{readFile(d + "/vendor"), readFile(d + "/modalias")})
+			out = append(out, displayChip{filepath.Base(d), readFile(d + "/vendor"), readFile(d + "/modalias")})
 		}
 	}
 	return out
@@ -175,7 +175,7 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 				}
 				if err := a.installGraphics(ctx, pack); err != nil {
 					log.Printf("graphics driver (%s): %v", pack, err)
-					driverError.Store(err.Error())
+					driverFailed(err.Error())
 				}
 			}
 			graphics(ctx, false)
@@ -213,6 +213,26 @@ func graphicsProblem() string {
 		why = "The driver of the graphics chip could not be loaded: " + strings.TrimSuffix(e, ".") + "."
 	}
 	return why + fmt.Sprintf(" So the client keeps the picture that its BIOS set up, %d x %d, and can't find out the size of its monitor.", l[0].Width, l[0].Height)
+}
+
+// driverFailed keeps the first reason, which the others follow from.
+func driverFailed(why string) {
+	if e, _ := driverError.Load().(string); e == "" && why != "" {
+		driverError.Store(why)
+	}
+}
+
+// kernelReason picks what a driver said last about a chip that it gave up.
+func kernelReason(log, addr string) string {
+	var l []string
+	for s := range strings.Lines(log) {
+		if _, text, ok := strings.Cut(s, addr+": "); ok {
+			if text = strings.TrimSpace(text); !slices.Contains(l, text) {
+				l = append(l, text)
+			}
+		}
+	}
+	return strings.Join(l[max(0, len(l)-3):], ", ")
 }
 
 // awaitGraphics returns when the size of the monitor is known.
@@ -272,7 +292,8 @@ func (a *Agent) download(ctx context.Context, path, file string) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("the server answered %s", res.Status)
+		why, _ := io.ReadAll(io.LimitReader(res.Body, 200))
+		return fmt.Errorf("the server answered %s: %s", res.Status, strings.TrimSpace(string(why)))
 	}
 	f, err := os.Create(file)
 	if err != nil {

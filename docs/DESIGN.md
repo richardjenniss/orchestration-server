@@ -213,7 +213,9 @@ the monitor, the agent holds these devices alone, so nothing typed for the VM re
 
 With a kernel driver for the graphics chip, the agent sets the monitor's best mode itself (`internal/agent/kms.go`). The
 drivers of Intel and AMD chips and their firmware are in images of their own, `graphics-intel.squashfs` and
-`graphics-amd.squashfs`, about 60 MB together, so that other clients don't keep them in memory. A client loads the one
+`graphics-amd.squashfs`, about 60 MB together, so that other clients don't keep them in memory. They are in the server's
+own system, in `/usr/local/share/orchestration/client`, with the programs for remote desktops. Until version 1.15 they were beside the clients' boot files on the
+ISO, where a server on a local drive left them out, and an update is done by the old version. A client loads the one
 it needs once after its start (`graphics.go`). NVIDIA chips, and chips whose driver fails, keep the simple picture with
 the resolution that the firmware set. There is no graphics acceleration and no video card passthrough. The VM's sound goes to the client's speakers or headphones through ALSA. Sound over HDMI or
 DisplayPort may stay silent, and the microphone is not connected.

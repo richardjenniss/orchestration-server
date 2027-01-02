@@ -37,6 +37,7 @@ var Version = "dev"
 type Config struct {
 	DataDir    string // the save area on the boot USB
 	BootDir    string // vmlinuz, initrd.img and filesystem.squashfs for clients
+	AddDir     string // what clients load only when they need it, see serveAddition
 	TFTPDir    string
 	StorageDir string
 	HTTPAddr   string
