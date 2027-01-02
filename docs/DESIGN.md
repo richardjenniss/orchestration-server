@@ -928,6 +928,12 @@ by `derive`. The copy is made again when the profile or the client's hardware ch
 Deleting a VM or a profile keeps its disk files unless the administrator ticks the box. A file that another VM still
 uses is never deleted.
 
+### Memory for the client itself
+
+`maxVMMemory` is the limit that a VM can't go beyond. `goodVMMemory` is less: it leaves an eighth of the memory to the client, at
+least 1.5 GB and at most 4 GB, for its Linux, QEMU itself and the cache. A new VM gets half of the memory (`newVMMemory`). VMs from a profile
+are cut to the good value by themselves. For others the Summary shows a warning with a button. The VM keeps its memory until its next start.
+
 ### Several VMs at the same time
 
 `Client.Several` is a switch on the client's Hypervisor page and off by default. `internal/server/several.go` has the rules, and
@@ -1235,6 +1241,25 @@ that is new or was not long ago, red for one that lasts, or for something that h
 Settings that can't be saved and a missing or failing drive are red at once, a network share only when the fault lasts. To add
 a lamp, call `set` in `lamps()` and add an icon to `kinds`.
 
+When the lamp for saving is red, `web/static/saving.js` puts a warning above every page. `orch-setup` writes the reason to `/run/orch-save-why`.
+
+## Diagnostics
+
+`internal/diag` has one script for Linux (the server, clients and other machines) and one for Windows. They print
+sections that start with `@@ first 12 Name` or `@@ last 12 Name`: which lines the short version keeps, and how many. Each
+command has a time limit, and a part that fails says so without stopping the rest. Programs are listed without arguments.
+
+`CmdDiagnose` asks an agent to run its script. `internal/server/diag.go` adds what only the server knows, such as settings of VMs, lamps, tasks and
+failed jobs, also for machines that are off. Everything then goes through the same filter:
+
+1. `trace.Mask` takes out the secrets of the settings and everything that looks like one.
+2. `hideSerials` takes out the serial numbers and UUIDs from all inventories, and patterns such as Windows' names of USB devices.
+3. On request, `nameless` replaces names and addresses with numbers, the same one for the same name. It knows the names in
+   the settings and in paths such as `C:\Users\name`. A name that only appears in some log line can remain, and the window says so.
+
+The commands for machines without an agent load the script over HTTP and check its SHA-256, which came over HTTPS. Their
+output doesn't pass the server, so steps 2 and 3 don't apply.
+
 ## The task list
 
 Everything that somebody or the server does is a task, with its steps and the exact commands. `internal/server/tasks.go` keeps
@@ -1261,6 +1286,8 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 ## Security limits
 
 - Whoever is at the server can install, erase, change the password and shut down in its text menu, without a password.
+- An administrator can also start the installation on a local drive in the web interface, which asks for the password again.
+- Diagnostics are for administrators only. The two scripts can be downloaded by anyone on the network. They hold nothing secret.
 - Everything rests on the client network being isolated. TFTP and the boot images are not encrypted, so
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.
 - Shared drives are not encrypted on their way, whichever kind of sharing you choose. Their passwords are stored readable in the save area

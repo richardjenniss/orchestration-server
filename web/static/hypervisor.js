@@ -99,7 +99,7 @@ export function newVMForm(state, c, refresh, { main } = {}) {
   const newFile = v => stores.some(t => t.id === v) ? { kind: 'file', storage: v } : parts.some(p => p[0] === v) ? { kind: 'local', path: v } : null;
   const possible = sources.filter(([k]) => !main || k !== 'profile').filter(([k]) => ({ image: images.length, profile: free.length }[k] ?? true));
   const name = text('', { required: true, maxlength: 40, placeholder: 'Linux' }), from = select('iso', possible);
-  const cores = number(Math.min(4, inv.threads || 1), { min: 1, max: inv.threads || 1 }), mem = number(Math.min(4096, c.maxMemoryMb), { min: 128, max: c.maxMemoryMb });
+  const cores = number(Math.min(4, inv.threads || 1), { min: 1, max: inv.threads || 1 }), mem = number(Math.min(4096, c.goodMemoryMb), { min: 128, max: c.maxMemoryMb });
   const fw = select('uefi', [['uefi', 'UEFI'], ['bios', 'BIOS']]), clock = check('Clock in local time (for Windows)', false), size = screenPicker('auto', c), sec = securityFields({}, fw, c);
   const nic = select(c.bootMac, [['', 'None'], ...inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`])]);
   const vlan = vlanPicker(s, 0, '', () => nic.value, () => vlans.draw()), vlans = vlanNote(() => [{ vlan }]);
@@ -114,11 +114,11 @@ export function newVMForm(state, c, refresh, { main } = {}) {
   const old = select(c.vms[0].id, c.vms.map(v => [v.id, v.name])), save = check('Also save it as a VM profile, for other clients', false), start = check('Start it now', true);
   const rows = { iso: [field('ISO file', iso), field('Drive', place), sizeRow], image: clone.els, profile: [field('VM profile', prof), field('Hardware', same)], copy: [field('VM', old, 'Both use the same drives, so only one of them can run at a time.')], none: [] };
   const groups = Object.fromEntries(Object.entries(rows).map(([k, l]) => [k, h('div', {}, l)]));
-  const hardware = h('div', {}, field('Processor cores', cores, `This client has ${inv.threads} threads.`), field('Memory (MB)', mem, `Up to ${c.maxMemoryMb} MB for all VMs that run at the same time.`), field('Firmware', fw, 'Newer systems use UEFI.'), ...sec.els, field('Options', clock), field('Screen size', size.el), field('Network adapter', h('div', { class: 'line' }, nic, vlan.els)), vlans.el);
+  const hardware = h('div', {}, field('Processor cores', cores, `This client has ${inv.threads} threads.`), field('Memory (MB)', mem, `Up to ${c.goodMemoryMb} MB for all VMs that run at the same time. The rest is for the client's own Linux.`), field('Firmware', fw, 'Newer systems use UEFI.'), ...sec.els, field('Options', clock), field('Screen size', size.el), field('Network adapter', h('div', { class: 'line' }, nic, vlan.els)), vlans.el);
   const note = h('p', { class: 'muted', style: 'margin-top:0' }), startNote = h('div', { class: 'hint in-check' });
 
   const chosenProfile = () => state().profiles.find(p => p.id === prof.value);
-  const fill = x => { cores.value = Math.min(x.cores || 4, inv.threads || 1); mem.value = Math.min(x.memoryMb || 4096, c.maxMemoryMb); fw.value = x.firmware || 'uefi'; clock.input.checked = !!x.localTime; sec.set(x); };
+  const fill = x => { cores.value = Math.min(x.cores || 4, inv.threads || 1); mem.value = Math.min(x.memoryMb || 4096, c.goodMemoryMb); fw.value = x.firmware || 'uefi'; clock.input.checked = !!x.localTime; sec.set(x); };
   const follows = () => from.value === 'profile' && same.input.checked;
   const sync = () => {
     const k = from.value;
@@ -308,7 +308,7 @@ export const vmHardware = vmPage({
         const disks = diskEditor(c, () => state, mark, refresh, { id: v.id, config: v.config, usb });
         const f = vmFields(v.config, {
           client: c, state: () => state, disks, usb, mark, inUse, auto: true, mac: true, identity: storageIdentity(c, refresh), maxCores: inv.threads, maxMemory: c.maxMemoryMb,
-          coresHint: `This client has ${inv.threads} threads.`, memoryHint: `Up to ${c.maxMemoryMb} MB. The rest is kept for the hypervisor, which runs from memory.`,
+          coresHint: `This client has ${inv.threads} threads.`, memoryHint: `Up to ${c.goodMemoryMb} MB. The rest is for the client's own Linux, which runs from memory. More than ${c.maxMemoryMb} MB is not possible.`,
           adapters: inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`]),
         });
         const frm = form(f.els, async () => {

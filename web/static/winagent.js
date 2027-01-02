@@ -7,6 +7,7 @@ import { pickFile } from './storage.js';
 import { groupButtons } from './groups.js';
 import { installsPanel } from './deploy.js';
 import { editShell, words } from './linux.js';
+import { diagButton } from './diag.js';
 
 export const osOf = c => c.windows?.linux ? 'Linux' : 'Windows';
 const page = c => `client/${c.id}/system`; // where its agent is shown
@@ -429,7 +430,7 @@ export function agentPanels(s, c, refresh) {
     w.online ? null : h('div', { class: 'note', role: 'status' }, h('span', {}, `${osInVM(c) ? `${os} in the main VM` : `${os} on this PC`} is off, or its agent does not answer. This page shows what was known last. New jobs wait until it starts.`)),
     panel(osPlace(c), h('div', { class: 'in' }, list([['State', w.online ? 'Running' : `Off, last seen ${when(w.lastSeen)}`], ...systemRows(w), ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`], w.wazuh && ['Wazuh agent', `Version ${w.wazuh}`]])),
       w.online && c.online ? button(`Restart ${os}`, () => windowsPower(c, true, refresh), '', { 'data-k': 'win-restart' }) : null,
-      w.linux ? [b('Updates', (x, ids, r) => updatesDialog(x, ids, r, true)), b('Run command', shellDialog), ...wz, b('Install packages', packagesDialog, 'primary')] : [b('Windows updates', updatesDialog), b('Run command', commandDialog), ...wz, b('Install software', installDialog, 'primary')]),
+      diagButton(s, c, 'system'), w.linux ? [b('Updates', (x, ids, r) => updatesDialog(x, ids, r, true)), b('Run command', shellDialog), ...wz, b('Install packages', packagesDialog, 'primary')] : [b('Windows updates', updatesDialog), b('Run command', commandDialog), ...wz, b('Install software', installDialog, 'primary')]),
     panel('Jobs', table(['Job', 'Result', 'Requested', ''], w.jobs.map(j => h('tr', {}, h('td', {}, j.name), h('td', {}, jobCell(j)), h('td', { class: 'num' }, when(j.created)),
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];
 }
@@ -452,7 +453,7 @@ export const winSummary = {
           h('div', { class: 'cols' }, panel(osOf(c), h('div', { class: 'in' }, st ? [meter('Processor', `${pct(st.cpuPercent)} of ${st.threads} threads`, st.cpuPercent / 100),
             meter('Memory', `${bytes(st.memUsed)} of ${bytes(st.memTotal)}, ${bytes(st.memTotal - st.memUsed)} available`, st.memUsed / st.memTotal)] : null,
           list([['State', windowsState(c)], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Address', w.ip], ['Signed in', usersOf(c).join(', ') || 'Nobody'], st && ['Running for', duration(st.uptimeSec)]])),
-            labelButton(s, () => printLabels({ clients: [c.id] }, () => toast('Start the QEMU hypervisor on this client once and press Send to GLPI there. Its hardware is read then', true)), { 'data-k': 'print-label' })),
+            diagButton(s, c, 'system'), labelButton(s, () => printLabels({ clients: [c.id] }, () => toast('Start the QEMU hypervisor on this client once and press Send to GLPI there. Its hardware is read then', true)), { 'data-k': 'print-label' })),
           panel('Drives', h('div', { class: 'in' }, st?.drives.length ? st.drives.map(d => meter(d.label ? `${d.name} ${d.label}` : d.name, `${bytes(d.total - d.free)} of ${bytes(d.total)}, ${bytes(d.free)} free`, (d.total - d.free) / d.total)) : 'None'))));
         if (Date.now() - at > 4500) {
           at = Date.now();

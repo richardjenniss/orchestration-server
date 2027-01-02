@@ -168,7 +168,7 @@ func reachFinding(x reachItem) (finding, string) {
 func (s *Server) savingFinding(rules LampRules) (finding, string) {
 	dir := s.cfg.DataDir
 	if sysfs("/run/orch-save") == "none" {
-		return foundFailure, "The settings are not saved, because this server started from a drive that can't be written to. A restart forgets everything"
+		return foundFailure, notSavedText(sysfs("/run/orch-save-why"))
 	}
 	var fs unix.Statfs_t
 	if err := unix.Statfs(dir, &fs); err != nil {
@@ -189,6 +189,14 @@ func (s *Server) savingFinding(rules LampRules) (finding, string) {
 		}
 	}
 	return foundGood, "The settings are saved"
+}
+
+// notSavedText takes the reason that orch-setup found.
+func notSavedText(why string) string {
+	if why != "" {
+		why = " (" + why + ")"
+	}
+	return "The settings are not saved, because this server started from a drive that can't be written to" + why + ". A restart forgets everything"
 }
 
 func usedPercent(total, free uint64) float64 {
