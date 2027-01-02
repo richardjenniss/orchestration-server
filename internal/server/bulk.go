@@ -75,9 +75,9 @@ func (r *bulkRequest) validate(st *State) error {
 }
 
 // bulkWaits are the limits for what a client may take.
-type bulkWaits struct{ shutdown, start, off, fallback, vm, poll time.Duration }
+type bulkWaits struct{ shutdown, start, off, fallback, vm, poll, gap, wake time.Duration }
 
-var defaultBulkWaits = bulkWaits{shutdown: 3 * time.Minute, start: 15 * time.Minute, off: 10 * time.Minute, fallback: 90 * time.Second, vm: 150 * time.Second, poll: time.Second}
+var defaultBulkWaits = bulkWaits{shutdown: 3 * time.Minute, start: 15 * time.Minute, off: 10 * time.Minute, fallback: 90 * time.Second, vm: 150 * time.Second, poll: time.Second, gap: 10 * time.Second, wake: 5 * time.Minute}
 
 // bulkRun is one command and what became of it on each client.
 type bulkRun struct {

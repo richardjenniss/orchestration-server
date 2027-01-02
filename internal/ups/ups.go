@@ -184,7 +184,11 @@ func (u *unit) state(up bool, err string) {
 	status := u.vars["ups.status"]
 	c := proto.UPSChange{Up: up, Status: status, Volts: u.vars["input.voltage"], Charge: u.vars["battery.charge"]}
 	n := len(u.changes)
-	differs := n == 0 || u.changes[n-1].Up != up || up && u.changes[n-1].Status != status
+	differs := n == 0 || u.changes[n-1].Up != up
+	if !differs && up {
+		old := u.changes[n-1]
+		differs = old.Status != status || proto.OnBattery(old.Status, old.Volts) != proto.OnBattery(status, c.Volts)
+	}
 	if differs && (up || n > 0) { // before the first success there is nothing to tell
 		u.seq++
 		c.Seq = u.seq
@@ -380,7 +384,7 @@ func (u *unit) once(ctx context.Context) error {
 		}
 		ready := full && u.vars["ups.status"] != "" && u.vars["ups.status"] != "WAIT"
 		u.mu.Unlock()
-		if !full || f[0] != "DUMPDONE" && f[0] != "DATAOK" && f[0] != "DATASTALE" && f[len(f)-1] != "quiet" && (len(f) < 2 || f[1] != "ups.status") {
+		if !full || f[0] != "DUMPDONE" && f[0] != "DATAOK" && f[0] != "DATASTALE" && f[len(f)-1] != "quiet" && (len(f) < 2 || f[1] != "ups.status" && f[1] != "input.voltage") {
 			continue
 		}
 		if fresh && ready {

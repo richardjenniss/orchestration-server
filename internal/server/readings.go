@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -420,4 +421,26 @@ func (r *readings) prune(now time.Time, days int, most int64) {
 			total -= fi.Size()
 		}
 	}
+}
+
+// historyOf adds what only Zabbix still has to our own history.
+func (s *Server) historyOf(ctx context.Context, keys []string, from, to time.Time) map[string][]Point {
+	own := time.Now().AddDate(0, 0, -s.store.Get().measure().Days)
+	out := s.readings.history(keys, from, to)
+	for _, k := range keys {
+		end := to
+		if l := out[k]; len(l) > 0 {
+			end = time.UnixMilli(l[0].T)
+		}
+		if !from.Before(own) && len(out[k]) > 0 || end.Sub(from) < time.Hour {
+			continue
+		}
+		old, err := s.zabbixHistory(ctx, k, from, end)
+		if err != nil {
+			log.Print("history from Zabbix: ", err)
+			return out
+		}
+		out[k] = append(slices.DeleteFunc(old, func(p Point) bool { return p.T >= end.UnixMilli() }), out[k]...)
+	}
+	return out
 }

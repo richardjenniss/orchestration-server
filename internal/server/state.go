@@ -71,6 +71,12 @@ type State struct {
 	Alarms    []*Alarm             `json:"alarms,omitempty"`    // oldest first
 	TextsSent []time.Time          `json:"textsSent,omitempty"` // in the last 24 hours
 
+	UPS      []*UPS           `json:"ups,omitempty"`      // see ups.go
+	PowerCut *PowerCut        `json:"powerCut,omitempty"` // what has to start again, see powercut.go
+	Probes   []*Probe         `json:"probes,omitempty"`   // values that are read over SNMP, see probes.go
+	Measure  *MeasureSettings `json:"measure,omitempty"`
+	Told     []string         `json:"told,omitempty"` // kinds of alerts that were turned on once by themselves, see tellAbout
+
 	TimeZone string `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
 
 	Schedules []*Schedule `json:"schedules,omitempty"`
