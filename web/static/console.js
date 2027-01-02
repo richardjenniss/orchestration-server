@@ -124,8 +124,8 @@ const EDGES = ['top', 'right', 'bottom', 'left'];
 function drawer(buttons) {
   let pos = { edge: 'top', at: 0.5 };
   try { const p = JSON.parse(localStorage.getItem('console-drawer')); if (EDGES.includes(p?.edge) && p.at >= 0 && p.at <= 1) pos = p; } catch { /* nothing saved */ }
-  const handle = h('button', { type: 'button', class: 'handle', 'aria-expanded': 'false', 'aria-label': 'Buttons', title: 'Buttons. Drag to move.' }, h('i'));
-  const el = h('div', { class: 'drawer', role: 'toolbar', 'aria-label': 'Console' }, h('div', { class: 'inner' }, buttons), handle);
+  const handle = h('button', { type: 'button', class: 'congrip', 'aria-expanded': 'false', 'aria-label': 'Buttons', title: 'Buttons. Drag to move.' }, h('i'));
+  const el = h('div', { class: 'condrawer', role: 'toolbar', 'aria-label': 'Console' }, h('div', { class: 'inner' }, buttons), handle);
   const draw = () => { el.dataset.edge = pos.edge; el.style.setProperty('--at', pos.at); fit(); };
   const save = () => { try { localStorage.setItem('console-drawer', JSON.stringify(pos)); } catch { /* private window */ } };
   const show = on => { el.classList.toggle('open', on); handle.setAttribute('aria-expanded', String(on)); fit(); };
