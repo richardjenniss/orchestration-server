@@ -100,7 +100,10 @@ func TestStaticAddress(t *testing.T) {
 	if w := do(t, h, "POST", "/api/network/subnets", floor2); w.Code != 200 {
 		t.Fatal(w.Body)
 	}
-	if err := s.store.Update(func(st *State) error { reg(t, st, hello("1c1c1c1c-2222-3333-4444-5555aaaabbbb", proto.ModeInventory, macB), ""); return nil }); err != nil {
+	if err := s.store.Update(func(st *State) error {
+		reg(t, st, hello("1c1c1c1c-2222-3333-4444-5555aaaabbbb", proto.ModeInventory, macB), "")
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	put := func(body string) int { return do(t, h, "PUT", "/api/clients/100/network", body).Code }
