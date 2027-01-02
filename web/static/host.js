@@ -8,6 +8,7 @@ import { chart } from './chart.js';
 import { reachRows } from './reach.js';
 import { sendServer } from './glpi.js';
 import { labelButton, printLabels } from './labels.js';
+import { pictureButton, takePictures } from './pictures.js';
 import { machinePanel, processorPanel, devicePanels } from './machine.js';
 import { reportButtons } from './paper.js';
 import { diagButton } from './diag.js';
@@ -15,6 +16,7 @@ import { diagButton } from './diag.js';
 const speedText = m => m > 0 ? m >= 1000 ? `${m / 1000} Gb/s` : `${m} Mb/s` : '';
 const glpiButton = (s, refresh) => button('Send to GLPI', () => sendServer(s, refresh), '', { disabled: !s.host.inventory, 'data-k': 'host-glpi' });
 const hostLabel = (s, refresh) => labelButton(s, () => printLabels({ clients: [0] }, () => sendServer(s, refresh, true)), { 'data-k': 'host-label' });
+const hostPicture = (s, refresh) => pictureButton(s, () => takePictures({ client: 0 }, () => sendServer(s, refresh)));
 const refreshButton = refresh => button('Refresh hardware', async e => {
   const b = e.currentTarget;
   b.disabled = true; b.textContent = 'Looking...';
@@ -62,7 +64,7 @@ export const hostSummary = {
             meter('Memory', `${bytes(x.memUsed)} of ${bytes(x.memTotal)}, ${bytes(x.memTotal - x.memUsed)} available`, x.memUsed / x.memTotal),
             now.swapTotal ? meter('Swap (compressed memory)', `${bytes(now.swapUsed)} of ${bytes(now.swapTotal)}`, now.swapUsed / now.swapTotal) : null,
             list([now.swapTotal ? null : ['Swap', 'None'], ['Model', `${x.vendor} ${x.product}`.trim() || 'Unknown'], ['Processor', x.cpu], ['Running for', duration(x.uptime)], ['Version', x.version], ['Kernel', x.kernel]])),
-          diagButton(s, null, 'server'), refreshButton(refresh), glpiButton(s, refresh), hostLabel(s, refresh)),
+          diagButton(s, null, 'server'), refreshButton(refresh), glpiButton(s, refresh), hostLabel(s, refresh), hostPicture(s, refresh)),
           panel('System drive', h('div', { class: 'in' },
             x.noSave ? null : space('Save area for settings', x.saveSize, x.saveFree),
             list([['Drive', d ? d.disc ? 'Disc' : `${d.model || 'Unknown model'} (${d.name})` : 'Unknown'], d && !d.disc && ['Connected by', (d.kind || 'unknown').toUpperCase()], d && ['Size', bytes(d.size)], d && ['Traffic', `${speed(d.readPs)} read, ${speed(d.writePs)} written`],
@@ -94,7 +96,7 @@ export const hostHardware = {
       update(s) {
         last = s;
         const c = s.host.own, i = s.host.inventory;
-        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Everything found in this server'), i ? h('span', { class: 'muted' }, `Updated ${when(s.host.inventoryAt)}`) : null, h('span', { class: 'sp' }), i ? reportButtons('hardware') : null, refreshButton(refresh), glpiButton(s, refresh), hostLabel(s, refresh)),
+        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Everything found in this server'), i ? h('span', { class: 'muted' }, `Updated ${when(s.host.inventoryAt)}`) : null, h('span', { class: 'sp' }), i ? reportButtons('hardware') : null, refreshButton(refresh), glpiButton(s, refresh), hostLabel(s, refresh), hostPicture(s, refresh)),
           !i ? h('p', { class: 'muted' }, 'Looking at the hardware...') : [
             jobsPanel(c, refresh),
             h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves.'),

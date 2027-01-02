@@ -177,6 +177,15 @@ with the asset's address in GLPI, followed by its name. Scan it with a phone to 
 The labels need a name for GLPI, such as `glpi.orch.lan`. A GLPI that this server deployed has one. For another GLPI, enter it on the **GLPI** page under **Change**, **Name for people**, and tick
 the box to add it to the server's DNS. The phone has to find that name, so its network has to use this server's DNS or know the name itself.
 
+### Pictures of assets
+
+**Take picture** is on the **Summary** or **Overview** page of each client and of the server, and for network devices on the **GLPI** page and the network map. On a phone it opens the
+camera. On a PC, scan the code in the window with a phone, or choose files. Say what each picture shows, add a note if you like, and press **Send to GLPI**. The pictures are then
+documents of the asset in GLPI, with its name and the date, and without the place where they were taken. The asset has to be in GLPI first.
+
+To get there from an asset label, press **Add the link to GLPI** on the **GLPI** page once. Every computer, network device, monitor, printer, peripheral and phone in
+GLPI then has **Take picture** under **Links**, also those that this server doesn't know. The phone has to reach this server.
+
 ## What it does
 
 | Part | How |
@@ -223,6 +232,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Partitions | What is on each drive, how full it is, how much it grew, and its biggest folders, also for VMs' virtual drives. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
+| Pictures of assets | Takes pictures of clients, servers and network devices with a phone and attaches them to the asset in GLPI, without the place where they were taken. |
 | Asset labels | Prints a QR code with the asset's address in GLPI and its name, for clients, the server and network devices, on a Brother PT-E550W at the server. |
 | Reports | Hardware, health, tests, virus findings, backups, the network map and a summary, printed by the server or saved as a PDF. Problems and a regular summary can be printed automatically. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |

@@ -7,6 +7,7 @@ import { deployPage } from './deploy.js';
 import { osOf, osInVM, osPlace, winOnly, windowsState, winSummary } from './winagent.js';
 import { sendClients } from './glpi.js';
 import { labelButton, printLabels } from './labels.js';
+import { pictureButton, takePictures } from './pictures.js';
 import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, waiting } from './boot.js';
 import { bitLockerPanel, keysMissing } from './bitlocker.js';
 import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
@@ -206,7 +207,8 @@ const summary = {
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
           list([['State', clientState(c)], ['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
             c.test && ['Hardware test', h('a', { href: `#client/${c.id}/hardware/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/hardware` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
-          diagButton(state, c, 'client'), refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), labelButton(state, () => printLabels({ clients: [c.id] }, () => c.online ? sendClients([c], state, refresh, true) : toast('Turn the client on first, so that its hardware can be read', true)), { 'data-k': 'print-label' }), button('Delete client', () => deleteClient(c, refresh), 'danger')),
+          diagButton(state, c, 'client'), refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), labelButton(state, () => printLabels({ clients: [c.id] }, () => c.online ? sendClients([c], state, refresh, true) : toast('Turn the client on first, so that its hardware can be read', true)), { 'data-k': 'print-label' }),
+          pictureButton(state, () => takePictures({ client: c.id }, () => c.online ? sendClients([c], state, refresh) : toast('Turn the client on first, so that its hardware can be read', true))), button('Delete client', () => deleteClient(c, refresh), 'danger')),
           guestsPanel(c, () => client, refresh)),
         hst ? panel('Client network adapters', table(['Adapter', 'Address', 'Cable', '#Receiving', '#Sending'], hst.nics.map(n => h('tr', {}, h('td', {}, n.name, n.mac === c.bootMac ? h('span', { class: 'muted' }, ' (boot adapter)') : null),
           h('td', { class: 'mono' }, n.mac), h('td', {}, n.up ? 'Connected' : 'No cable'), h('td', { class: 'num' }, speed(n.rxPs)), h('td', { class: 'num' }, speed(n.txPs)))), 'None')) : null);

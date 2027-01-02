@@ -9,12 +9,13 @@ import { powerGroup } from './power.js';
 import { drawer } from './drawers.js';
 import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
+import { picturePage } from './pictures.js';
 import { tasksPanel } from './tasks.js';
 import { topBar } from './topbar.js';
 import { savingWarning } from './saving.js';
 
 // Pages over all clients, without a menu of their own.
-const pages = { screens: screensPage, 'network-map': networkPage };
+const pages = { screens: screensPage, 'network-map': networkPage, picture: picturePage };
 
 const app = document.getElementById('app');
 let me = {}, state = null, view = null, shell = null, timer = 0;
@@ -23,7 +24,7 @@ let me = {}, state = null, view = null, shell = null, timer = 0;
 function route() {
   const p = location.hash.slice(1).split('/');
   if (p[0] === 'client') return { kind: 'client', id: Number(p[1]), page: p.slice(2).join('/') };
-  if (pages[p[0]]) return { kind: p[0], id: 0, page: '' };
+  if (pages[p[0]]) return { kind: p[0], id: 0, page: '', sub: p.slice(1) };
   return { kind: 'server', id: 0, page: p.slice(1).join('/') };
 }
 export const go = to => { location.hash = to; };
@@ -81,7 +82,7 @@ function drawFrame() {
   // part is the VM, container, service or client that the page is about, and has the buttons above it. The server and pages like Screens have none.
   const part = client ? partOf(client, address) : r.kind === 'server' && address.startsWith('services/') ? servicePart(state, address.split('/')[1]) : null;
   const menu = whole ? [] : client ? clientMenu(state, part) : part ? servicePages(part.x) : serverMenu(state), menuKind = part ? part.kind : r.kind;
-  const page = whole ? { node: whole, up: [], sub: [] } : findPage(menu, address), entry = page.node, sub = page.sub;
+  const page = whole ? { node: whole, up: [], sub: r.sub } : findPage(menu, address), entry = page.node, sub = page.sub;
   const key = [r.kind, r.id, entry.id || '', entry.vm ?? '-', ...sub].join('/'), fresh = view?.key !== key;
   swap(shell.tree, drawTree(state, part?.key || r.kind, whole ? '' : [entry.id, ...sub].join('/'), pages, { go: to => { shell.root.classList.remove('open'); go(to); }, redraw: drawFrame, latest, refresh }));
   if (fresh && !whole) { showPage(menuKind, page); shell.closeMenu(); }

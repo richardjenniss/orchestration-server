@@ -736,6 +736,7 @@ func (s *Server) api() http.Handler {
 	s.usageRoutes(mux)
 	s.paperRoutes(mux)
 	s.labelRoutes(mux)
+	s.pictureRoutes(mux)
 	s.imageRoutes(mux)
 	s.vlanRoutes(mux)
 	s.switchRoutes(mux)

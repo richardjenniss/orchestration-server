@@ -436,3 +436,9 @@ td .failed { color: var(--bad); }
 .tl.bad .ic { color: var(--bad); } .tl.bad .what > div:first-child { font-weight: 600; } .tl.warn .ic { color: var(--warn); } .tl.good .ic { color: var(--good); } .tl .tag { margin-left: 8px; padding: 0 7px; border: 1px solid var(--warn); border-radius: 9px; color: var(--warn); font-size: 12px; }
 @media (max-width: 600px) { .tl { grid-template-columns: 84px 18px minmax(0, 1fr); gap: 6px; padding: 7px 10px; } .tl .act { grid-column: 3; } .tl .act:empty { display: none; } }
 .tplitem .in-check { margin-left: 23px; } .tplpart { border-top: 1px solid var(--line-soft); padding: 6px 0; margin: 0; } .tplitem { padding: 5px 0; overflow-wrap: anywhere; } .tplitem .facts { font-size: 12px; } .tplitem .caution { color: var(--warn); font-size: 12px; } td.long { overflow-wrap: anywhere; max-width: 260px; }
+
+/* pictures */
+.picinput { margin: 12px 0; } .btn.big { padding: 12px 20px; font-size: 16px; } .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; } .pics:empty { display: none; }
+.pics figure { margin: 0; position: relative; min-width: 0; } .pics img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); } .pics figcaption { margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.pics figure > .x { position: absolute; top: 6px; right: 6px; background-color: var(--panel); box-shadow: 0 0 0 1px var(--line); border-radius: 50%; } .picsof { margin: 0; } .picsold > h3 { margin: 22px 0 10px; }
+.byphone { display: flex; gap: 14px; align-items: center; margin: 12px 0; } .byphone img { flex: none; border-radius: 4px; background: #fff; } .byphone p { margin: 4px 0 0; overflow-wrap: anywhere; }
