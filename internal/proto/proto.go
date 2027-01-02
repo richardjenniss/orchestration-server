@@ -261,6 +261,9 @@ type VMNIC struct {
 	Model   string `json:"model"`   // "e1000e" or "virtio"
 	MAC     string `json:"mac"`
 	VLAN    int    `json:"vlan,omitempty"` // 0 for none, see NetChange
+	// Switch says whether the server sets the port of the network switch to match
+	// the VLAN. The client doesn't use it.
+	Switch string `json:"switch,omitempty"`
 }
 
 // Where the TPM of a VM comes from.
@@ -276,6 +279,12 @@ type VMStore struct {
 	NVRAM      []byte `json:"nvram,omitempty"`      // UEFI variables
 	TPM        []byte `json:"tpm,omitempty"`        // of a virtual TPM
 }
+
+// What VMNIC.Switch can be, besides empty for nothing.
+const (
+	SwitchPort   = "port"   // the port of the client
+	SwitchRouter = "router" // and all ports on the way to the router
+)
 
 // NetChange puts the network adapters of a VM or container that runs into other
 // VLANs. Frames in a VLAN have its tag on the cable, and none in the VM or container.

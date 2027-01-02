@@ -54,9 +54,11 @@ type State struct {
 	// StartGUI opens the web interface on the server's own screen at each start.
 	StartGUI bool `json:"startGui,omitempty"`
 
-	GLPI       *GLPISettings `json:"glpi,omitempty"`
-	NetDevices []*NetDevice  `json:"netDevices,omitempty"` // to scan over SNMP
-	NetLimits  *NetLimits    `json:"netLimits,omitempty"`
+	GLPI       *GLPISettings  `json:"glpi,omitempty"`
+	NetDevices []*NetDevice   `json:"netDevices,omitempty"` // to scan over SNMP
+	NetLimits  *NetLimits     `json:"netLimits,omitempty"`
+	Switches   []*SwitchLogin `json:"switches,omitempty"`  // whose ports this server may change, see switches.go
+	PortVLANs  []*PortVLAN    `json:"portVlans,omitempty"` // that it has set on them
 
 	Reservations []*Reservation `json:"reservations,omitempty"` // addresses, see leases.go
 
@@ -425,6 +427,15 @@ func (s *Store) Erase() error {
 	return nil
 }
 
+func (s *State) clone() (*State, error) {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	next := &State{}
+	return next, json.Unmarshal(b, next)
+}
+
 // Update applies fn to a copy of the state, saves it and makes it current.
 // When fn or the save fails, nothing changes.
 func (s *Store) Update(fn func(*State) error) error {
@@ -433,19 +444,16 @@ func (s *Store) Update(fn func(*State) error) error {
 	if s.closed != nil {
 		return s.closed
 	}
-	b, err := json.Marshal(s.cur.Load())
+	next, err := s.cur.Load().clone()
 	if err != nil {
-		return err
-	}
-	next := &State{}
-	if err := json.Unmarshal(b, next); err != nil {
 		return err
 	}
 	if err := fn(next); err != nil {
 		return err
 	}
 	next.followDesktops()
-	if b, err = json.Marshal(next); err != nil {
+	b, err := json.Marshal(next)
+	if err != nil {
 		return err
 	}
 	if s.failed = writeAtomic(s.path, b, 0o600); s.failed != nil {

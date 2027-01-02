@@ -326,3 +326,5 @@ dialog.leases { width: min(1180px, calc(100vw - 32px)); } .leases .scroll { marg
 tr.drive > td { border-bottom: 0; padding-bottom: 2px; } tr.driveacts > td { padding-top: 2px; }
 optgroup { font-style: normal; }
 .rdppick { min-width: 0; max-width: 600px; } .rdppick:has(select:not([hidden])) { flex-basis: 100%; margin: 0 0 6px 29px; } .rdppick select { flex: 1 1 200px; min-width: 0; } .rdppick select[hidden] { display: none; } .rdppick .hint { color: var(--muted); font-size: 13px; }
+.swport { order: 9; flex: 1 1 100%; display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; } .swport > .check { margin: 0; }
+.swplan ul { padding-left: 20px; }
