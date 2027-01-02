@@ -16,6 +16,7 @@ type sensorView struct {
 	*Sensor
 	Live   sensorLive `json:"live"`
 	Silent bool       `json:"isSilent"`
+	Source string     `json:"source,omitempty"` // how a found device calls itself
 }
 
 type roomView struct {
@@ -45,7 +46,11 @@ func (s *Server) sensorsView(st *State) sensorsView {
 		l := *h.of(x.ID)
 		l.Values = slices.Clone(l.Values)
 		used[x.Found] = true
-		out.Sensors = append(out.Sensors, sensorView{x, l, l.silent})
+		v := sensorView{x, l, l.silent, ""}
+		if d := h.found[x.Found]; d != nil {
+			v.Source = d.Via + ", " + d.Name
+		}
+		out.Sensors = append(out.Sensors, v)
 	}
 	for _, r := range st.Rooms {
 		v := roomView{Room: r}

@@ -1,4 +1,5 @@
 // The views of the server itself: its menu, network and administration.
+import { sensorsPage, roomsPage } from './sensors.js';
 import { h, api, toast, button, panel, table, field, text, number, select, form, confirmBox } from './ui.js';
 import { windowsPage, windowsServerPage } from './windows.js';
 import { softwarePage, windowsPCsPage } from './winagent.js';
@@ -132,7 +133,7 @@ const admin = {
     let state = null;
     el.replaceChildren(version,
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
-        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote desktops and the saved logins of the server services are left out.')], async () => {
+        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote desktops the saved logins of the server services and the numbers of badges are left out.')], async () => {
           await downloadBackup(seal.value); seal.value = '';
         }, 'Download backup'))),
       panel('Restore', h('div', { class: 'in' }, form([field('Backup file', file, 'Replaces everything saved on this server. Your current password stays.'), field('Password', unseal, 'Only for a backup that was made with one.')], async () => {
@@ -175,6 +176,9 @@ export const serverMenu = () => [
   { id: 'devices', name: 'Storage and devices', kids: [
     { id: 'storage', name: 'Storage', ...storagePage },
     { id: 'usb', name: 'USB and printers', ...usbPage }] },
+  { id: 'monitoring', name: 'Monitoring', kids: [
+    { id: 'sensors', name: 'Sensors', ...sensorsPage },
+    { id: 'rooms', name: 'Rooms', ...roomsPage }] },
   { id: 'protection', name: 'Protection', kids: [
     { id: 'schedules', name: 'Schedules', ...schedulePage },
     { id: 'virus', name: 'Virus scan', ...virusPage },

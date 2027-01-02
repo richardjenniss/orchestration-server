@@ -6,6 +6,7 @@ const kinds = [
   ['backup', 'A scheduled backup failed'], ['virus', 'A virus scan found something'], ['drive', 'A drive is failing'],
   ['firmware', 'The firmware or hardware of a machine needs attention'], ['storage', 'A storage is nearly full'], ['network', 'A network link is at its limit for several minutes'],
   ['internet', 'The internet or DNS stops working for three minutes'],
+  ['door', 'A sensor at a door or window asks for a notice'], ['motion', 'A motion or presence sensor asks for a notice'], ['button', 'A button asks for a notice'], ['badge', 'A reader for badges asks for a notice'], ['sensor', 'A sensor is gone, or its battery is low'],
 ];
 const ways = [['text', 'Text'], ['telegram', 'Telegram'], ['teams', 'Teams'], ['webhook', 'Webhook']];
 const wayNames = { text: 'Text message', telegram: 'Telegram', teams: 'Teams', webhook: 'Webhook', email: 'Email' };
