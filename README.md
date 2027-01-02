@@ -246,6 +246,10 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | NetFlow server | Deploys nfsen-ng with nfdump the same way. Clients find it by themselves, and a MikroTik router can be told to report to it. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
+| Power | Reads UPSs by USB, on the server or a client, and by network card (SNMP). In a long power cut it shuts the clients and itself down in order, and starts the clients when the power is back. |
+| Measured values | Temperature, humidity, voltage and any other number that an SNMP device has, with graphs, limits and alerts. |
+| Timeline and incident reports | Power, sensors, PCs, problems and tasks in one list. A report explains a stretch of time later, as a PDF, on paper or as a document in GLPI. |
+| Time | The server gives the time to the clients' network, so that all logs agree. |
 | Memory | A new VM gets about half of the client's memory. A VM that leaves too little for the client itself gets a warning with a button that corrects it. |
 | Diagnostics | Text about the server, clients, Windows and Linux machines, to copy or save when something doesn't work. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
@@ -614,6 +618,25 @@ button in Telegram. **STATUS** gets a short summary. Only the people on the list
 
 Under **If this server fails**, choose a client that tells you when the server is down. It sends over the internet, so the server needs the
 **Router** setting, and a modem in the server is no help then.
+
+## Power cuts and sensors
+
+Everything here is on the server under **Monitoring**.
+
+1. Plug the UPS into the server or a client by USB, or its network card into the switch. Open **Power**. A UPS on USB appears by itself: press
+   **Set up**. For a network card press **Add UPS with a network card** and enter its address and its SNMP access. Reading is enough.
+2. Enter the **Circuit** that feeds it. With UPSs on two circuits, a report can tell a power cut of the building from a blown fuse.
+3. Tick **Shut down in order before the battery is empty**, choose what is plugged into this UPS, and when it shuts down. The switch needs the UPS too.
+4. In the BIOS of the server, set it to turn on when the power returns, and Wake-on-LAN on the clients.
+5. Try it once: pull the plug of the UPS, with a limit of 1 minute.
+
+Under **Measured values**, **Add a device** reads the temperature sensor of a network card, a switch or any other SNMP device. Click a value for its
+graph and to enter limits.
+
+**Timeline** shows what happened when. Press **Report** beside a power cut, or **Make a report** for any stretch of time. Add what you know, such as what the
+power provider said, then print it, save the PDF or send it to GLPI. The report keeps its own copy of everything.
+
+Smoke, gas and water sensors here only give more information. **They don't replace approved smoke alarms.**
 
 ## Installing the server on a local drive
 

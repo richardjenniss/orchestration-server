@@ -16,11 +16,12 @@ td { vertical-align: top; border-bottom: .4pt solid #999; padding: 3pt 6pt 3pt 0
 .chart b { font-size: 9pt; }
 svg { display: block; width: 100%; }
 svg text { font: 9px "Open Sans", sans-serif; fill: #333; }
+.times td:first-child { white-space: pre; overflow-wrap: normal; }
 .facts td:first-child { width: 32%; font-weight: 600; }
 </style></head><body>
 <header><h1>{{.Title}}</h1>{{if .About}}<div>{{.About}}</div>{{end}}<div>{{.When}}</div></header>
 {{range .Sections}}<section>{{if .Title}}<h2>{{.Title}}</h2>{{end}}{{if .Text}}<p>{{.Text}}</p>{{end}}
 {{if .Chart}}<div class="chart"><b>{{.ChartTitle}}</b>{{.Chart}}</div>{{end}}
 {{if .Facts}}<table class="facts">{{range .Facts}}{{if index . 1}}<tr><td>{{index . 0}}</td><td>{{index . 1}}</td></tr>{{end}}{{end}}</table>{{end}}
-{{if .Head}}{{if .Rows}}<table><thead><tr>{{range .Head}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table>{{else}}<p>{{.Empty}}</p>{{end}}{{end}}</section>
+{{if .Head}}{{if .Rows}}<table{{if eq .Title "Timeline"}} class="times"{{end}}><thead><tr>{{range .Head}}<th>{{.}}</th>{{end}}</tr></thead><tbody>{{range .Rows}}<tr>{{range .}}<td>{{.}}</td>{{end}}</tr>{{end}}</tbody></table>{{else}}<p>{{.Empty}}</p>{{end}}{{end}}</section>
 {{end}}</body></html>
