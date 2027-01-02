@@ -22,10 +22,17 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/svc"
 )
 
-// serviceTemplate is the Debian that all services start from. They share it.
-const (
-	serviceTemplate = "Debian 13 for server services"
-	serviceSystem   = "debian:trixie:amd64:default" // in the list of linuxcontainers.org
+// serviceSystem is the Linux that a service starts from. Services share it.
+type serviceSystem struct {
+	Name     string
+	Template string // name of the container template
+	Image    string // in the list of linuxcontainers.org
+	Mirrors  []string
+}
+
+var (
+	debian = serviceSystem{"Debian 13", "Debian 13 for server services", "debian:trixie:amd64:default", []string{"deb.debian.org", "security.debian.org"}}
+	ubuntu = serviceSystem{"Ubuntu 24.04", "Ubuntu 24.04 for server services", "ubuntu:noble:amd64:default", []string{"archive.ubuntu.com", "security.ubuntu.com"}}
 )
 
 // The release of GLPI that is used when GitHub's list can't be read.
@@ -55,16 +62,17 @@ type fileRef struct {
 
 const (
 	doNetwork   = "Prepare the network of this server for containers"
-	doDebian    = "Get Debian 13"
 	doGLPI      = "Get GLPI"
 	doContainer = "Make and start the container"
-	doUpdates   = "Set the address and install the updates of Debian"
+	doUpdates   = "Set the address and install the updates of the system"
 	doProgram   = "Install the program"
 	doHarden    = "Apply the CIS Level 1 rules"
 	doSeal      = "Record the files for the integrity check"
 	doRestart   = "Restart the container as a test"
 	doPerson    = "Add your account and test the sign-in"
 	doTry       = "Test GLPI and fill in the GLPI page"
+	doTryWazuh  = "Test the sign-in to Wazuh"
+	doAgents    = "Get the Wazuh agents for Windows and Linux"
 )
 
 func partStep(key string) string {
@@ -79,22 +87,29 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 		return "", errNoService
 	}
 	return s.serviceTask(from, id, "Deploy "+v.name(), true, func(ctx context.Context, t *work) error {
-		steps := []string{doNetwork, doDebian}
+		steps := []string{doNetwork, "Get " + v.kind().System.Name}
 		if v.Kind == svcGLPI {
 			steps = append(steps, doGLPI)
 		}
-		steps = append(steps, doContainer, doUpdates, partStep("zone"), partStep("access"), partStep("cert"), doProgram, doHarden)
+		steps = append(steps, doContainer, doUpdates, partStep("zone"), partStep("access"), partStep("cert"), doProgram)
+		if v.Kind == svcWazuh {
+			steps = append(steps, doAgents)
+		}
+		steps = append(steps, doHarden)
 		if v.Kind != svcLDAP && st.ldap() != nil {
 			steps = append(steps, partStep("ldap"))
 		}
-		if v.Kind == svcGLPI {
+		if v.Kind != svcLDAP {
 			steps = append(steps, partStep("app"))
 		}
 		steps = append(steps, doSeal, doRestart)
-		if v.Kind == svcLDAP {
+		switch v.Kind {
+		case svcLDAP:
 			steps = append(steps, doPerson)
-		} else {
+		case svcGLPI:
 			steps = append(steps, doTry)
+		case svcWazuh:
+			steps = append(steps, doTryWazuh)
 		}
 		t.plan(steps...)
 		err := s.deploySteps(ctx, id)
@@ -152,12 +167,16 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 	}); err != nil {
 		return err
 	}
-	if err := do(doDebian, func(ctx context.Context, t *work) error { return s.serviceDebian(ctx, id, t) }); err != nil {
-		return err
-	}
 	st := s.store.Get()
 	v := st.service(id)
 	if v == nil {
+		return errNoService
+	}
+	if err := do("Get "+v.kind().System.Name, func(ctx context.Context, t *work) error { return s.serviceTemplate(ctx, id, t) }); err != nil {
+		return err
+	}
+	st = s.store.Get()
+	if v = st.service(id); v == nil {
 		return errNoService
 	}
 	defer s.packages(st, v)()
@@ -196,6 +215,11 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 	if err := do(doProgram, func(ctx context.Context, t *work) error { return s.installProgram(ctx, st, v, archive) }); err != nil {
 		return err
 	}
+	if v.Kind == svcWazuh {
+		if err := do(doAgents, func(ctx context.Context, t *work) error { return s.fetchWazuhAgents(ctx, id, t) }); err != nil {
+			return err
+		}
+	}
 	if err := do(doHarden, func(ctx context.Context, t *work) error {
 		return s.inService(ctx, v, svc.Vars{"KEEP": v.kind().Keep, "USER": v.Linux.User, "PROXY": s.proxyURL(st)}, "harden")
 	}); err != nil {
@@ -210,6 +234,8 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		if err := part("zone"); err != nil { // for PHP, which was not there before
 			return err
 		}
+	}
+	if v.Kind != svcLDAP {
 		if err := part("app"); err != nil {
 			return err
 		}
@@ -230,8 +256,11 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 	}); err != nil {
 		return err
 	}
-	if v.Kind == svcLDAP {
+	switch v.Kind {
+	case svcLDAP:
 		return do(doPerson, func(ctx context.Context, t *work) error { return s.addFirst(id) })
+	case svcWazuh:
+		return do(doTryWazuh, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	}
 	return do(doTry, func(ctx context.Context, t *work) error { return s.fillGLPI(ctx, id, true) })
 }
@@ -291,13 +320,14 @@ func (s *Server) addressFree(ctx context.Context, address, mac string) error {
 
 var neighborRE = regexp.MustCompile(`lladdr ([0-9a-f:]{17})`)
 
-// serviceDebian finds the shared template, or downloads it.
-func (s *Server) serviceDebian(ctx context.Context, id string, t *work) error {
+// serviceTemplate finds the shared template, or downloads it.
+func (s *Server) serviceTemplate(ctx context.Context, id string, t *work) error {
 	st := s.store.Get()
 	v := st.service(id)
 	if v == nil {
 		return errNoService
 	}
+	sys := v.kind().System
 	use := func(x *Template) error {
 		return s.store.Update(func(st *State) error {
 			if v := st.service(id); v != nil {
@@ -308,7 +338,7 @@ func (s *Server) serviceDebian(ctx context.Context, id string, t *work) error {
 	}
 	var old *Template
 	for _, x := range st.Templates {
-		if x.Name == serviceTemplate || x.ID == v.Template {
+		if x.Name == sys.Template || x.ID == v.Template {
 			old = x
 		}
 	}
@@ -322,17 +352,17 @@ func (s *Server) serviceDebian(ctx context.Context, id string, t *work) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(l, func(e catalogEntry) bool { return e.ID == serviceSystem })
+	i := slices.IndexFunc(l, func(e catalogEntry) bool { return e.ID == sys.Image })
 	if i < 0 {
-		return errors.New("linuxcontainers.org has no Debian 13 at the moment")
+		return errors.New("linuxcontainers.org has no " + sys.Name + " at the moment")
 	}
 	r, err := fetch(ctx, lxcImages+l[i].url)
 	if err != nil {
 		return err
 	}
 	defer r.Body.Close()
-	sum := newSumReader(&followed{r: r.Body, t: t, what: "Downloading Debian 13", total: max(r.ContentLength, l[i].Size)}, l[i].sum)
-	x, err := s.makeTemplate(ctx, sum, v.Storage, serviceTemplate, "linuxcontainers.org", r.ContentLength, sum.check)
+	sum := newSumReader(&followed{r: r.Body, t: t, what: "Downloading " + sys.Name, total: max(r.ContentLength, l[i].Size)}, l[i].sum)
+	x, err := s.makeTemplate(ctx, sum, v.Storage, sys.Template, "linuxcontainers.org", r.ContentLength, sum.check)
 	if err != nil {
 		return err
 	}
@@ -486,6 +516,12 @@ func (s *Server) installProgram(ctx context.Context, st *State, v *Service, arch
 			}
 		}
 		return s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": at, "PROXY": s.proxyURL(st)}, "glpi")
+	case svcWazuh:
+		vars, err := s.wazuhVars(ctx, st, v)
+		if err != nil {
+			return err
+		}
+		return s.inService(ctx, v, vars, "wazuh")
 	}
 	return errors.New("unknown service")
 }
@@ -524,7 +560,11 @@ func (s *Server) dropDisk(v *Service) error {
 // answers waits until the program of a service does what it is there for.
 func (s *Server) answers(ctx context.Context, id string) error {
 	var last error
-	err := s.wait(ctx, 2*time.Minute, errors.New("it does not answer"), func() (bool, error) {
+	patience := 2 * time.Minute
+	if v := s.store.Get().service(id); v != nil && v.Kind == svcWazuh {
+		patience = 10 * time.Minute // three programs, and a large database
+	}
+	err := s.wait(ctx, patience, errors.New("it does not answer"), func() (bool, error) {
 		last = s.ping(ctx, id)
 		return last == nil, nil
 	})
@@ -546,6 +586,9 @@ func (s *Server) ping(ctx context.Context, id string) error {
 			return err
 		}
 		return d.Ping()
+	}
+	if v.Kind == svcWazuh {
+		return st.tryWazuh(ctx, v)
 	}
 	l, err := st.glpiLogin(v)
 	if err != nil {
@@ -647,7 +690,7 @@ func (s *Server) fillGLPI(ctx context.Context, id string, first bool) error {
 
 // ---- update ----
 
-// updateService brings in the updates of Debian and a new version of the program.
+// updateService brings in the updates of the system and a new version of the program.
 func (s *Server) updateService(from context.Context, id string, own *fileRef, backup string) (string, error) {
 	v := s.store.Get().service(id)
 	if v == nil {
@@ -695,7 +738,18 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 				}
 			}
 		}
-		if err := do("Install the updates of Debian", func(ctx context.Context, t *work) error {
+		if v.Kind == svcWazuh {
+			if err := do(doProgram, func(ctx context.Context, t *work) error { return s.installProgram(ctx, st, v, nil) }); err != nil {
+				return err
+			}
+			if err := do(doAgents, func(ctx context.Context, t *work) error { return s.fetchWazuhAgents(ctx, id, t) }); err != nil {
+				return err
+			}
+			if err := s.applyPart(ctx, id, "app"); err != nil {
+				return err
+			}
+		}
+		if err := do("Install the updates of "+v.kind().System.Name, func(ctx context.Context, t *work) error {
 			return s.inService(ctx, v, svc.Vars{"PROXY": s.proxyURL(st)}, "update", "seal")
 		}); err != nil {
 			return err
@@ -711,11 +765,23 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 		}); err != nil {
 			return err
 		}
-		return s.store.Update(func(st *State) error {
+		if err := s.store.Update(func(st *State) error {
 			if v := st.service(id); v != nil {
 				v.Updated = time.Now()
 			}
 			return nil
-		})
+		}); err != nil {
+			return err
+		}
+		if x := s.store.Get().service(id); x != nil && x.Wazuh != nil && x.Version != v.Version {
+			n, err := s.queueWazuh(ctx, false, func(c *Client) bool { return c.Windows.Wazuh != "" && c.Windows.Wazuh != x.Version })
+			if err != nil {
+				t.note("Not every agent can be updated: " + err.Error())
+			}
+			if n > 0 {
+				t.note(fmt.Sprintf("%d computers get the agent %s, too.", n, x.Version))
+			}
+		}
+		return nil
 	})
 }

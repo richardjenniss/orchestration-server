@@ -426,6 +426,7 @@ func (s *Server) plainHandler() http.Handler {
 	mux.HandleFunc("GET /iso/{token}/{storage}/{path...}", s.storage.serveISO(func() []byte { return s.store.Get().Secret }))
 	mux.HandleFunc("GET /start/{token}/{id}", s.handleStart)
 	mux.HandleFunc("GET /linux/agent/{key}/"+proto.LinuxAgentFile, s.handleLinuxSetup)
+	mux.HandleFunc("GET /wazuh/agent/{file}", s.handleWazuhAgent)
 	mux.HandleFunc("GET /linux/{token}/boot", s.handleLinuxBoot)
 	mux.HandleFunc("GET /linux/{token}/{file}", s.handleLinuxFile)
 	mux.HandleFunc("POST /windows/{token}/ready", s.handleWindowsReady)

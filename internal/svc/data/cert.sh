@@ -6,3 +6,4 @@ printf '%s\n' "$KEY" | put 0640 root:ssl-cert /etc/ssl/orchestration/service.key
 printf '%s\n' "$CA" | put 0644 root:root /usr/local/share/ca-certificates/orchestration.crt
 update-ca-certificates >/dev/null
 for u in slapd.service apache2.service; do systemctl try-reload-or-restart "$u" 2>/dev/null || :; done
+systemctl try-restart wazuh-dashboard.service 2>/dev/null || :

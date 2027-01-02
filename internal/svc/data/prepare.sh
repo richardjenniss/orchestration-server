@@ -1,7 +1,7 @@
 # The first steps in a new container: its network, packages and local login.
 # ADDRESS PREFIX GATEWAY DNS DOMAIN HOST USER PASSWORD PORTS
 step "Setting the address $ADDRESS"
-rm -f /etc/systemd/network/*.network
+rm -f /etc/systemd/network/*.network /etc/netplan/*.yaml /run/systemd/network/*netplan*
 {
   printf '[Match]\nName=eth0\n\n[Network]\nAddress=%s/%s\nDNS=%s\nDomains=%s\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n' "$ADDRESS" "$PREFIX" "$DNS" "$DOMAIN"
   [ -z "$GATEWAY" ] || printf 'Gateway=%s\n' "$GATEWAY"
@@ -20,6 +20,8 @@ systemctl mask sys-kernel-debug.mount sys-kernel-tracing.mount proc-sys-fs-binfm
 systemctl reset-failed >/dev/null 2>&1 || :
 
 if [ -z "${ADDRESS_ONLY:-}" ]; then
+# The image of Ubuntu has an account of its own.
+if getent passwd ubuntu >/dev/null; then userdel -r ubuntu >/dev/null 2>&1 || :; rm -f /etc/sudoers.d/*ubuntu* /etc/sudoers.d/90-*; fi
 step "Loading the lists of packages"
 lists
 step "Installing updates"

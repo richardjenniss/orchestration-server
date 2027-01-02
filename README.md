@@ -207,6 +207,7 @@ summary. If the printer is off, the documents wait for it. The same printer can 
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32, LVM thin storage for VM disks) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
 | LDAP and GLPI on the server | Deploys an LDAP server and GLPI on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to both, and to this web interface, with one account. |
+| Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
 
@@ -333,6 +334,18 @@ and the **Notes** with two local logins: one of the Linux in the container and o
 
 The name works for every machine that uses this server as its DNS. Phones and PCs elsewhere need it in their own DNS. Browsers warn about the
 certificate until you install the one under **Certificate authority** on them, or upload a certificate of your own.
+
+### Wazuh
+
+**Deploy** beside Wazuh, on the same page, makes a container with Wazuh 5 on Ubuntu 24.04. It is meant for up to 25 machines with 4 processor cores,
+8 GB of memory and 120 GB on the storage. Besides the internet for the deployment, Wazuh needs the router under **Network** later on, because it loads its rules and the list of known security holes from its maker.
+
+- Members of **administrators** may do everything in Wazuh, those of **readonly** may look. Change that under **Edit**.
+- The local login `admin` and the Linux login are in the **Notes** of the service, each with **Change password**.
+- The **Wazuh agent** appears under **Software** for Windows and for Linux. Install it on single PCs, put it into a package list, or name `wazuh-agent` in a
+  Linux profile. It comes from this server and joins your Wazuh by itself. On Linux it needs Debian, Ubuntu or a relative.
+- The LDAP server and GLPI get the agent by themselves, unless you turn that off under **Edit**.
+- **Update** brings a newer Wazuh 5, and the machines with the agent from here follow. **Delete** asks whether the agents should go, too.
 
 ## One Windows for many clients
 

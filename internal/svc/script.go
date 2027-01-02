@@ -61,5 +61,25 @@ var LeftOut = []Exception{
 	{"6.1.2: Log of the kernel", "It belongs to the server."},
 }
 
+// WazuhSetup is the program that sets up Wazuh from the inside.
+func WazuhSetup() string { return file("wazuh-setup.py") }
+
+// WazuhAgent is a script of its own for a computer with Linux, or with Windows.
+// Its variables are the same for both, see there.
+func WazuhAgent(linux bool, v Vars) string {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(v)) {
+		if linux {
+			fmt.Fprintf(&b, "%s='%s'\n", k, strings.ReplaceAll(v[k], "'", `'\''`))
+		} else {
+			fmt.Fprintf(&b, "$%s = '%s'\n", k, strings.ReplaceAll(v[k], "'", "''"))
+		}
+	}
+	if linux {
+		return b.String() + file("wazuh-agent.sh")
+	}
+	return b.String() + file("wazuh-agent.ps1")
+}
+
 // GLPISetup is the program that sets up GLPI from the inside.
 func GLPISetup() string { return file("glpi-setup.php") }

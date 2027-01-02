@@ -42,7 +42,8 @@ fallback_homedir = /home/%u
 override_shell = /bin/bash
 min_id = 20000
 EOF
-getent passwd sssd >/dev/null && { chown root:sssd /etc/sssd/sssd.conf; chmod 0640 /etc/sssd/sssd.conf; }
+# Newer versions run as an account of their own. Older ones insist on root.
+if grep -qsE "^User=sssd" /usr/lib/systemd/system/sssd.service; then chown root:sssd /etc/sssd/sssd.conf; chmod 0640 /etc/sssd/sssd.conf; fi
 pam-auth-update --package --force --enable sss mkhomedir
 echo '%administrators ALL=(ALL:ALL) ALL' | put 0440 root:root /etc/sudoers.d/50-ldap-administrators
 visudo -cq || fail "the settings of sudo are not valid"

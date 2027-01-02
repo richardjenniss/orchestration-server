@@ -411,6 +411,7 @@ func (s *Server) beginDeploy(ctx context.Context, id int) (context.Context, *wor
 		t.plan(stepSetup, stepCopy, stepRestart, stepFirst)
 	}
 	if jobs, err := d.jobs(st.Software); err == nil {
+		jobs, _ = st.splitWazuh(jobs, d.linux())
 		for _, j := range jobs {
 			t.plan(j.Name)
 		}

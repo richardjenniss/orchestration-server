@@ -48,7 +48,9 @@ type serviceView struct {
 	Rights   []groupRight `json:"rights,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
-	CertEnds time.Time    `json:"certEnds,omitzero"`
+	// Agents is for Wazuh.
+	Agents   *wazuhView `json:"agents,omitempty"`
+	CertEnds time.Time  `json:"certEnds,omitzero"`
 	// Restart is set when it runs with other hardware than it should have.
 	Restart bool            `json:"restart"`
 	Busy    *serviceWork    `json:"busy"`
@@ -68,15 +70,15 @@ type servicesView struct {
 	MemoryMB uint64                    `json:"memoryMb"` // of the server
 	FreeMB   uint64                    `json:"freeMb"`
 	LeftOut  []svc.Exception           `json:"leftOut"`
-	Profiles []string                  `json:"profiles"`
-	Rights   []groupRight              `json:"rights"`
+	Profiles map[string][]string       `json:"profiles"` // by kind
+	Rights   map[string][]groupRight   `json:"rights"`
 }
 
 func (s *Server) servicesView() servicesView {
 	st := s.store.Get()
 	mi := memInfo()
 	out := servicesView{Services: []serviceView{}, SignIn: st.LDAPSignIn, GLPI: st.GLPI != nil, Address: st.freeAddress(), Hosts: map[string]string{}, Sizes: map[string]map[string]int{},
-		MemoryMB: mi["MemTotal"] >> 20, FreeMB: mi["MemAvailable"] >> 20, LeftOut: svc.LeftOut, Profiles: glpiProfiles, Rights: defaultRights}
+		MemoryMB: mi["MemTotal"] >> 20, FreeMB: mi["MemAvailable"] >> 20, LeftOut: svc.LeftOut, Profiles: map[string][]string{}, Rights: map[string][]groupRight{}}
 	if err := agent.CanRun(); err != nil && !s.cfg.Dev {
 		out.Problem = err.Error()
 	}
@@ -85,6 +87,7 @@ func (s *Server) servicesView() servicesView {
 	}
 	for k, x := range serviceKinds {
 		out.Hosts[k], out.Sizes[k] = x.Host, map[string]int{"cores": x.Cores, "memoryMb": x.MemoryMB, "diskGb": x.DiskGB}
+		out.Profiles[k], out.Rights[k] = x.Profiles, x.Rights
 	}
 	var status []proto.CTStatus
 	if h, err := s.svc.containers(); err == nil {
@@ -99,8 +102,11 @@ func (s *Server) servicesView() servicesView {
 		if v.LDAP != nil {
 			x.Base = v.LDAP.Base
 		}
-		if v.GLPI != nil {
-			x.Rights = v.GLPI.Rights
+		if r := v.rights(); r != nil {
+			x.Rights = *r
+		}
+		if v.Wazuh != nil {
+			x.Agents = st.wazuhView(v)
 		}
 		for _, c := range status {
 			if c.ID == v.ID {
@@ -129,7 +135,10 @@ func newService(kind string) *Service {
 	case svcLDAP:
 		v.LDAP = &ldapService{}
 	case svcGLPI:
-		v.GLPI = &glpiService{Rights: slices.Clone(defaultRights)}
+		v.GLPI = &glpiService{Rights: slices.Clone(k.Rights)}
+	case svcWazuh:
+		v.App.User = wazuhAdmin
+		v.Wazuh = &wazuhService{Rights: slices.Clone(k.Rights), Services: true}
 	}
 	return v
 }
@@ -219,6 +228,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Password                     string // of the program's local login. Empty: a random one
 			Archive                      *fileRef
 			Rights                       []groupRight
+			Services                     *bool // Wazuh: the other services get its agent
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -232,10 +242,13 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		v.Cores, v.MemoryMB, v.DiskGB, v.Storage, v.Archive = cmp.Or(in.Cores, v.Cores), cmp.Or(in.MemoryMB, v.MemoryMB), cmp.Or(in.DiskGB, v.DiskGB), in.Storage, in.Archive
 		var err error
 		if in.Password != "" {
-			err = svc.CheckPassword(in.Password)
+			err = checkAppPassword(in.Kind, in.Password)
 		}
-		if err == nil && len(in.Rights) > 0 && v.GLPI != nil {
-			v.GLPI.Rights, err = in.Rights, checkRights(in.Rights)
+		if r := v.rights(); err == nil && len(in.Rights) > 0 && r != nil {
+			*r, err = in.Rights, v.kind().checkRights(in.Rights)
+		}
+		if in.Services != nil && v.Wazuh != nil {
+			v.Wazuh.Services = *in.Services
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -294,6 +307,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Host, Address   string
 			Cores, MemoryMB int
 			Rights          []groupRight
+			Services        *bool
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -313,7 +327,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				return errors.New("wait until the deployment is over")
 			}
 			in.Host = strings.ToLower(strings.TrimSpace(in.Host))
-			if err := errors.Join(st.checkHost(v, in.Host), checkRights(in.Rights)); err != nil {
+			if err := errors.Join(st.checkHost(v, in.Host), v.kind().checkRights(in.Rights)); err != nil {
 				return err
 			}
 			a, err := st.serviceAddress(v, in.Address)
@@ -324,8 +338,11 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				return errors.New("its own certificate is for the name it has now. Remove the certificate first")
 			}
 			v.Host, v.Address, v.Cores, v.MemoryMB = in.Host, a, in.Cores, in.MemoryMB
-			if v.GLPI != nil {
-				v.GLPI.Rights = in.Rights
+			if r := v.rights(); r != nil {
+				*r = in.Rights
+			}
+			if in.Services != nil && v.Wazuh != nil {
+				v.Wazuh.Services = *in.Services
 			}
 			if err := v.checkSize(); err != nil {
 				return err
@@ -343,7 +360,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if v == nil {
 			return
 		}
-		task, err := s.deleteService(r.Context(), v)
+		task, err := s.deleteService(r.Context(), v, r.URL.Query().Get("agents") == "1")
 		answer(w, task, err)
 	})
 
@@ -604,8 +621,15 @@ func (s *Server) changeLogin(from context.Context, v *Service, which, password s
 	}
 	if password == "" {
 		password = newPassword()
+		if which == "app" {
+			password = newAppPassword(v.Kind)
+		}
 	} else if err := svc.CheckPassword(password); err != nil {
 		return "", err
+	} else if which == "app" {
+		if err := checkAppPassword(v.Kind, password); err != nil {
+			return "", err
+		}
 	}
 	if v.State != svcReady || !s.svc.running(v.ID) {
 		return "", errors.New("start the service first, because the password is changed inside of it")
@@ -641,7 +665,8 @@ func (s *Server) changeLogin(from context.Context, v *Service, which, password s
 }
 
 // deleteService removes a service with all of its data.
-func (s *Server) deleteService(from context.Context, v *Service) (string, error) {
+// agents also removes the agents of Wazuh from the other machines.
+func (s *Server) deleteService(from context.Context, v *Service, agents bool) (string, error) {
 	return s.serviceTask(from, v.ID, "Delete "+v.name(), false, func(ctx context.Context, t *work) error {
 		if h, err := s.svc.containers(); err == nil && h.Running(v.ID) {
 			if err := h.Stop(ctx, v.ID, v.State != svcReady); err != nil {
@@ -676,6 +701,9 @@ func (s *Server) deleteService(from context.Context, v *Service) (string, error)
 		})
 		if v.Kind == svcLDAP {
 			s.auth.drop("")
+		}
+		if v.Wazuh != nil && err == nil {
+			s.forgetWazuh(ctx, v, agents, t)
 		}
 		s.svc.forget(v.ID)
 		s.changed()

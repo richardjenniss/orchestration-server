@@ -166,6 +166,9 @@ func (s *Server) startService(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if v.Kind == svcWazuh {
+		s.manyMaps()
+	}
 	if err := s.holdFor(v); err != nil {
 		return err
 	}
@@ -376,6 +379,7 @@ func (x *serviceHub) forget(id string) {
 var serviceParts = []struct{ key, what string }{
 	{"net", "Set the name and the address"}, {"zone", "Set the time zone"}, {"access", "Set the local login and the firewall"},
 	{"cert", "Install the certificate"}, {"ldap", "Connect the sign-in with LDAP"}, {"app", "Set up the program"},
+	{"wazuh", "Install or remove the Wazuh agent"},
 }
 
 // wanted says by a short digest what each part should be.
@@ -405,6 +409,14 @@ func (s *State) wanted(v *Service) map[string]string {
 		out["app"] = sum(open(v.App.Password))
 	case svcGLPI:
 		out["app"] = sum(s.fqdn(v), v.App.User, open(v.App.Password), open(v.GLPI.Password), open(v.GLPI.Token), v.GLPI.Rights, c.IP(), conn)
+	case svcWazuh:
+		out["app"] = sum(s.fqdn(v), v.Address, v.App.User, open(v.App.Password), v.Wazuh.Rights, v.MemoryMB, conn)
+	}
+	if v.Kind != svcWazuh {
+		out["wazuh"] = "" // not there, which is how a service begins
+		if w := s.wazuh(); w != nil && w.Wazuh.Services {
+			out["wazuh"] = sum(w.ID, w.Created, s.fqdn(w), w.Version)
+		}
 	}
 	return out
 }
@@ -416,6 +428,9 @@ func (s *Server) unsettled(st *State, v *Service) (out []string) {
 	for _, p := range serviceParts {
 		if w, ok := want[p.key]; ok && v.Applied[p.key] != w {
 			if l := st.ldap(); l != nil && v.Kind != svcLDAP && (p.key == "ldap" || p.key == "app") && !s.svc.running(l.ID) {
+				continue
+			}
+			if x := st.wazuh(); p.key == "wazuh" && w != "" && (!s.svc.running(x.ID) || x.Wazuh.agent(false) == nil) {
 				continue
 			}
 			out = append(out, p.key)
@@ -500,6 +515,13 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 			}
 			break
 		}
+		if v.Kind == svcWazuh {
+			var vars svc.Vars
+			if vars, err = st.wazuhSetup(v); err == nil {
+				err = s.inService(ctx, v, vars, "wazuh-setup")
+			}
+			break
+		}
 		var set []byte
 		if set, err = st.glpiSetup(v); err == nil {
 			err = s.inService(ctx, v, svc.Vars{"SETUP": svc.GLPISetup(), "SETTINGS": string(set)}, "glpi-setup")
@@ -507,6 +529,9 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		if err == nil && v.State == svcReady {
 			err = s.fillGLPI(ctx, id, false)
 		}
+	}
+	if key == "wazuh" {
+		err = s.agentPart(ctx, st, v, want != "")
 	}
 	if err != nil {
 		return err
@@ -523,9 +548,13 @@ func (s *Server) proxyURL(st *State) string {
 	return "http://" + net.JoinHostPort(st.Settings.IP(), proxyPort)
 }
 
-// packages lets a container load packages of Debian until the result is called.
+// packages lets a container load the packages of its system until the result is called.
 func (s *Server) packages(st *State, v *Service) func() {
-	return s.svc.proxy.Allow(v.Address, "deb.debian.org", "security.debian.org")
+	hosts := v.kind().System.Mirrors
+	if v.Kind == svcWazuh {
+		hosts = append(slices.Clone(hosts), "packages.wazuh.com")
+	}
+	return s.svc.proxy.Allow(v.Address, hosts...)
 }
 
 // inService runs scripts of internal/svc in the container. What they say about

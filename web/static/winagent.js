@@ -59,9 +59,26 @@ async function send(body, d, refresh) {
   d.close(); toast('Requested'); refresh();
 }
 
+// The agent of Wazuh is offered like a package once Wazuh runs on this server.
+const packagesOf = s => s.wazuhAgent ? [...s.software.packages, { id: s.wazuhAgent.windows, name: s.wazuhAgent.name, version: s.wazuhAgent.version, wazuh: true }] : s.software.packages;
+
+export function agentDialog(s, chosen, refresh, linux) {
+  const a = s.wazuhAgent, pick = clientPicker(s, chosen, linux);
+  const d = modal(`Install the ${a.name} on ${linux ? 'Linux' : 'Windows'}`, form([h('p', { style: 'margin-top:0' }, `The agent ${a.version} comes from this server, so the computer needs no internet. It knows your Wazuh already and joins it by itself.${linux ? ' It needs Debian, Ubuntu or a system based on them.' : ''}`),
+    a.running ? null : h('div', { class: 'note warn' }, h('span', {}, 'Wazuh is not running. The installation waits until it does.')), field('On', pick.box)],
+  () => send({ linux, clients: pick.ids(), kind: 'software', packages: [linux ? a.linux : a.windows] }, d, refresh), 'Install', [button('Cancel', () => d.close())]));
+}
+
+export async function removeAgent(s, id, refresh) {
+  const c = s.clients.find(x => x.id === id);
+  if (!c || !await confirmBox('Remove the Wazuh agent', `Wazuh then no longer watches ${c.name}. What it has found so far stays in Wazuh.`, 'Remove', true)) return;
+  try { await api('POST', '/windows/jobs', { clients: [id], linux: !!c.windows?.linux, kind: 'command', builtin: 'wazuh-remove' }); toast('Requested'); } catch (e) { toast(e.message, true); }
+  refresh();
+}
+
 // chosen are clients, preset is a list or a package to start with.
 export function installDialog(s, chosen, refresh, preset = {}) {
-  const sw = s.software;
+  const sw = { ...s.software, packages: packagesOf(s) };
   if (!sw.packages.length) {
     const d = modal('Install software', [h('p', { style: 'margin-top:0' }, 'There are no packages yet. Add the ones you use on the Software page.'), h('div', { class: 'actions' }, button('Cancel', () => d.close()), button('Open Software', () => { d.close(); location.hash = 'server/software'; }, 'primary'))]);
     return;
@@ -188,7 +205,7 @@ const remove = async (title, msg, change, refresh) => {
 const fileName = path => path.split('/').pop();
 const fileKind = path => path.toLowerCase().match(/\.(msu|cab|msi|exe)$/)?.[1] || '';
 export const isUpdate = p => !!p.files?.length && ['msu', 'cab'].includes(fileKind(p.files[0].path));
-const kindName = p => !p.files?.length ? 'winget' : isUpdate(p) ? 'Windows update file' : 'Installer file';
+const kindName = p => p.wazuh ? 'From the Wazuh of this server' : !p.files?.length ? 'winget' : isUpdate(p) ? 'Windows update file' : 'Installer file';
 
 function editPackage(p, refresh) {
   const isFile = !!p?.files?.length;
@@ -247,7 +264,7 @@ function editPackage(p, refresh) {
 
 function editList(l, refresh) {
   const name = text(l?.name, { required: true, placeholder: 'Office PC', maxlength: 80 });
-  const boxes = last.software.packages.map(p => check(p.name, l?.packages.includes(p.id), { 'data-id': p.id }));
+  const boxes = packagesOf(last).map(p => check(p.name, l?.packages.includes(p.id), { 'data-id': p.id }));
   const d = modal(l ? 'Change package list' : 'New package list', form([field('Name', name), field('Packages', h('div', { class: 'grid' }, boxes))], async () => {
     const packages = boxes.filter(b => b.input.checked).map(b => b.input.dataset.id);
     await saveSoftware(s => {
@@ -322,11 +339,11 @@ export const softwarePage = {
     return {
       update(s) {
         last = s;
-        const sw = s.software, any = !withAgent(s).length;
+        const sw = { ...s.software, packages: packagesOf(s) }, any = !withAgent(s).length;
         swap(el, sw.packages.length ? offlineNote(s) : null,
           panel('Packages', table(['Name', 'Type', 'Package', ''], sw.packages.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, kindName(p)),
             h('td', { class: 'mono' }, p.files?.length ? p.files.map(f => h('div', {}, fileName(f.path))) : p.id + (p.version ? ` ${p.version}` : '')),
-            row(button('Install', () => installDialog(last, [], refresh, { package: p.id }), '', { disabled: any }), button('Edit', () => editPackage(p, refresh)), button('Remove', () => remove('Remove the package', `${p.name} is removed from this server and its package lists. PCs that have it keep it.`, x => {
+            row(p.wazuh ? button('Install', () => agentDialog(last, [], refresh, false), '', { disabled: any, 'data-k': 'wazuh' }) : button('Install', () => installDialog(last, [], refresh, { package: p.id }), '', { disabled: any }), p.wazuh ? button('Show Wazuh', go('server/services')) : button('Edit', () => editPackage(p, refresh)), p.wazuh ? null : button('Remove', () => remove('Remove the package', `${p.name} is removed from this server and its package lists. PCs that have it keep it.`, x => {
               x.packages = x.packages.filter(y => y.id !== p.id);
               for (const l of x.lists) l.packages = l.packages.filter(y => y !== p.id);
               x.lists = x.lists.filter(l => l.packages.length);
@@ -400,10 +417,10 @@ export function agentPanels(s, c, refresh) {
   const w = c.windows;
   if (!w) return null;
   const st = w.status, b = (label, fn, cls) => button(label, () => fn(last, [c.id], refresh), cls, { 'data-k': 'win-' + label });
-  const os = osOf(c);
+  const os = osOf(c), wz = w.wazuh ? [b('Remove Wazuh agent', (x, ids, r) => removeAgent(x, ids[0], r))] : s.wazuhAgent ? [b('Install Wazuh agent', (x, ids, r) => agentDialog(x, ids, r, w.linux))] : [];
   return [st?.restartNeeded && w.online ? h('div', { class: 'note warn' }, h('span', {}, `${os} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary', { 'data-k': 'win-note' })) : null,
-    panel(`${os} ${w.online && c.online ? 'in the VM' : 'on this PC'}`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`]])),
-      w.linux ? [b('Updates', (x, ids, r) => updatesDialog(x, ids, r, true)), b('Run command', shellDialog), b('Install packages', packagesDialog, 'primary')] : [b('Windows updates', updatesDialog), b('Run command', commandDialog), b('Install software', installDialog, 'primary')]),
+    panel(`${os} ${w.online && c.online ? 'in the VM' : 'on this PC'}`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`], w.wazuh && ['Wazuh agent', `Version ${w.wazuh}`]])),
+      w.linux ? [b('Updates', (x, ids, r) => updatesDialog(x, ids, r, true)), b('Run command', shellDialog), ...wz, b('Install packages', packagesDialog, 'primary')] : [b('Windows updates', updatesDialog), b('Run command', commandDialog), ...wz, b('Install software', installDialog, 'primary')]),
     panel('Jobs', table(['Job', 'Result', 'Requested', ''], w.jobs.map(j => h('tr', {}, h('td', {}, j.name), h('td', {}, jobCell(j)), h('td', { class: 'num' }, when(j.created)),
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];
 }

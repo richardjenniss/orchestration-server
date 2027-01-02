@@ -28,6 +28,7 @@ type fakeHost struct {
 	on      map[string]proto.StartCT
 	scripts []string
 	fail    string // a script with this in it fails
+	token   string // what Wazuh answers
 }
 
 func (h *fakeHost) Run(context.Context)      {}
@@ -58,6 +59,9 @@ func (h *fakeHost) Script(_ context.Context, _ string, script string, line func(
 	h.scripts = append(h.scripts, script)
 	if h.fail != "" && strings.Contains(script, h.fail) {
 		return errors.New("it did not work")
+	}
+	if strings.Contains(script, "--create-enrollment-token") {
+		line("TOKEN " + h.token)
 	}
 	return nil
 }
@@ -95,7 +99,7 @@ func serviceServer(t *testing.T) (*Server, *fakeHost, string) {
 		hash, err := bcrypt.GenerateFromPassword([]byte("correct horse"), bcrypt.MinCost)
 		st.AdminHash, st.Settings.Domain = string(hash), "orch.internal"
 		st.Storages = []*Storage{{ID: "s00000001", Name: "Drive", Kind: "usb", FSUUID: "1234-ABCD"}}
-		st.Templates = []*Template{{ID: "t00000001", Name: serviceTemplate, Storage: "s00000001", File: templateFolder + "/t00000001.squashfs", Size: 6}}
+		st.Templates = []*Template{{ID: "t00000001", Name: debian.Template, Storage: "s00000001", File: templateFolder + "/t00000001.squashfs", Size: 6}}
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -416,10 +420,10 @@ func TestBridge(t *testing.T) {
 }
 
 func TestDefaultRights(t *testing.T) {
-	if err := checkRights(defaultRights); err != nil {
+	if err := serviceKinds[svcGLPI].checkRights(defaultRights); err != nil {
 		t.Error(err)
 	}
-	if checkRights([]groupRight{{"users", "Self-Service"}, {"users", "Admin"}}) == nil || checkRights([]groupRight{{"users", "Nobody"}}) == nil {
+	if serviceKinds[svcGLPI].checkRights([]groupRight{{"users", "Self-Service"}, {"users", "Admin"}}) == nil || serviceKinds[svcGLPI].checkRights([]groupRight{{"users", "Nobody"}}) == nil {
 		t.Error("bad rights were accepted")
 	}
 	if !slices.IsSortedFunc([]string{"12.0.3", "12.0.10", "12.1.0"}, func(a, b string) int {
