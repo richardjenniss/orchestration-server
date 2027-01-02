@@ -224,9 +224,9 @@ if ($features['Web-WebServer']) { Part 'Websites' {
     $x = Get-Item "IIS:\Sites\$($w.Name)"
     $apps = @(); $dirs = @()
     foreach ($a in Get-WebConfiguration "/system.applicationHost/sites/site[@name='$($w.Name)']/application") {
-      $root = @($a.virtualDirectory.Collection | Where-Object path -eq '/')[0]
+      $root = @($a.Collection | Where-Object path -eq '/')[0]
       if ($a.path -ne '/') { $apps += [ordered]@{ path = $a.path; folder = (Folder $root.physicalPath); pool = $a.applicationPool } }
-      foreach ($v in $a.virtualDirectory.Collection | Where-Object path -ne '/') { $dirs += [ordered]@{ path = $a.path.TrimEnd('/') + $v.path; folder = (Folder $v.physicalPath); pool = '' } }
+      foreach ($v in $a.Collection | Where-Object path -ne '/') { $dirs += [ordered]@{ path = $a.path.TrimEnd('/') + $v.path; folder = (Folder $v.physicalPath); pool = '' } }
     }
     $signin = @{}
     foreach ($k in 'anonymousAuthentication', 'windowsAuthentication') { $signin[$k] = try { [bool](Get-WebConfigurationProperty -Filter "$auth$k" -Name enabled -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $w.Name).Value } catch { $null } }
