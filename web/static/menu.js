@@ -10,6 +10,7 @@
 //   hidden  the entry shows up only while its page is open, for pages that are reached from another page
 //   unfold  it is open until somebody closes it, and opening its page leaves that as it is
 //   vm      the ID of the VM that the page is about
+// { group: 'This PC' } is a heading for the entries after it.
 // What follows the id in the address is given to the page as sub.
 import { h } from './ui.js';
 
@@ -23,7 +24,7 @@ const remember = (key, n, on) => {
   try { localStorage.setItem(KEY, JSON.stringify(opened)); } catch { /* only until the page is closed */ }
 };
 
-const walk = (l, f, up = []) => l.forEach(n => { f(n, up); if (n.kids) walk(n.kids, f, [...up, n]); });
+const walk = (l, f, up = []) => l.forEach(n => { if (n.group) return; f(n, up); if (n.kids) walk(n.kids, f, [...up, n]); });
 
 // findPage returns the entry for an address, the sections it is in, and the rest of the address.
 // An address that does not exist leads to the first page.
@@ -44,6 +45,7 @@ export const showPage = (kind, { node, up }) => [...up, node].forEach(n => { if 
 // drawMenu returns the entries as elements. page is from findPage, go opens an address, redraw draws the menu again.
 export function drawMenu(kind, menu, page, go, redraw) {
   const entry = (n, depth) => {
+    if (n.group) return h('div', { class: 'group' }, n.group);
     const here = n === page.node;
     if (n.hidden && !here) return null;
     const kids = (n.kids || []).filter(k => !k.hidden || k === page.node), key = `${kind}:${n.id}`, on = isOpen(key, n);

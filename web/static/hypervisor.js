@@ -1,10 +1,11 @@
-// The Hypervisor section of a client: its VMs, each with its console, summary, settings, boot menu and hardware.
+// The Hypervisor page of a client, and the pages of each VM: summary, console, hardware, boot menu, options and backup.
 import { h, api, toast, bytes, speed, pct, duration, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { vmDrivesPanel } from './drives.js';
 import { vmOf, runningVM, runningVMs, startVM, notes, lastHour, nameOfVM } from './client.js';
 import { virtioKnown, virtioWarning } from './drivers.js';
-import { consoleTab, consoleSettings } from './console.js';
+import { consoleTab, consoleSettings, consolePreview } from './console.js';
+import { setupRuns } from './deploy.js';
 import { ctRunning, ctNames } from './containers.js';
 import { sendClients, vmMachine } from './glpi.js';
 import { diskEditor, discDialog, localParts, diskKind, diskText, storageIdentity } from './disks.js';
@@ -68,13 +69,13 @@ export const hypervisorPage = {
         swap(el, notes(c, refresh),
           panel('Main VM', h('div', { class: 'in' }, h('form', { onsubmit: e => e.preventDefault() }, field('Main VM', pick, 'The client boots the hypervisor with this VM. It starts by itself when Starts with the client is ticked below.'),
             field('At the same time', several, c.several ? 'Each running VM needs its own memory, and a drive of the client belongs to one running VM. VMs that run already are not stopped when you turn this off.' : 'Off: this client runs one VM at a time.'),
-            c.several ? field('Client\'s monitor shows', screen, c.console.noScreen ? 'The client\'s own monitor is turned off for VMs. Change that in the Console settings of a VM.' : 'Its keyboard, mouse and sound belong to that VM.') : null))),
+            c.several ? field('Client\'s monitor shows', screen, c.console.noScreen ? 'The client\'s own monitor is turned off for VMs. Change that under Options of a VM.' : 'Its keyboard, mouse and sound belong to that VM.') : null))),
           c.several ? memoryUse(c) : null,
           panel('VMs on this client', table(['Name', 'State', 'Hardware', 'Drives', 'Starts with the client', ''], c.vms.map(v => h('tr', {},
-            h('td', {}, h('a', { href: `#client/${c.id}/${vmAddress(v)}` }, v.name), h('div', { class: 'muted' }, [v === main && usual ? 'Main VM' : '', v.profile ? 'From a VM profile' : ''].filter(Boolean).join(', '))),
+            h('td', {}, h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), h('div', { class: 'muted' }, [v === main && usual ? 'Main VM' : '', v.profile ? 'From a VM profile' : ''].filter(Boolean).join(', '))),
             h('td', {}, stateCell(c, v)), h('td', {}, hardwareText(v.config)), h('td', {}, v.config.disks.filter(d => d.kind).map(d => h('div', {}, v.diskNames[d.id] || diskText(s, c, d)))),
             h('td', {}, h('input', { type: 'checkbox', checked: v.config.autoStart, 'data-on': v.config.autoStart ? 1 : null, 'aria-label': `Start ${v.name} with the client`, 'data-k': 'auto-' + v.id, onchange: withVM(v.id, (x, e) => { const on = e.target.checked; e.target.checked = !on; setAutoStart(client, x, on, refresh); }) })),
-            h('td', {}, h('div', { class: 'actions tight' }, button('Console', () => goTo(client, vmAddress(v)), '', { disabled: !runningVM(c, v.id), 'data-k': 'con-' + v.id }), button('Settings', () => goTo(client, `${vmAddress(v)}/settings`), '', { 'data-k': 'set-' + v.id }),
+            h('td', {}, h('div', { class: 'actions tight' }, button('Console', () => goTo(client, `${vmAddress(v)}/console`), '', { 'data-k': 'con-' + v.id }), button('Options', () => goTo(client, `${vmAddress(v)}/settings`), '', { 'data-k': 'set-' + v.id }),
               v.id ? button(v.profile ? 'Take off this client' : 'Delete', withVM(v.id, x => deleteVM(client, x, refresh, () => {})), 'danger', { 'data-k': 'del-' + v.id }) : null)))), ''),
           button('Deploy new VM', () => goTo(client, 'new-vm'), 'primary', { 'data-k': 'new-vm' })),
           h('p', { class: 'muted' }, c.several ? 'Every VM that is ticked starts with the client, the main VM first.' : 'A client can have several VMs, and this one runs one of them at a time. Only its main VM can start together with the client.'),
@@ -224,18 +225,21 @@ const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: '
 
 export const vmSummary = vmPage({
   open(el, { refresh, swap, id, vm: vmId }) {
-    const top = h('div'), rest = h('div'), s1 = 'var(--s1)', s2 = 'var(--s2)';
+    const look = consolePreview(id, c => setupRuns(c) && !vmId ? 'main' : vmAddress({ id: vmId })), top = h('div'), rest = h('div'), s1 = 'var(--s1)', s2 = 'var(--s2)';
     const graphs = lastHour(id, [
       chart('Processor', [{ key: 'vmCpu', name: 'VM', color: s1 }], { format: v => `${Math.round(v)}%`, max: 100 }), chart('Memory', [{ key: 'vmMem', name: 'VM', color: s1 }], { format: v => bytes(v, 1) }),
       chart('Network traffic', [{ key: 'rx', name: 'Received', color: s1 }, { key: 'tx', name: 'Sent', color: s2 }], { format: speed }), chart('Disk traffic', [{ key: 'read', name: 'Read', color: s1 }, { key: 'write', name: 'Written', color: s2 }], { format: speed })],
     [['#Processor', d => pct(d.vmCpu)], ['#Memory', d => bytes(d.vmMem)], ['#Received', d => speed(d.rx)], ['#Sent', d => speed(d.tx)], ['#Read', d => speed(d.read)], ['#Written', d => speed(d.write)]], vmId);
-    el.append(top, rest);
+    const warn = h('div');
+    el.append(warn, look.el, top, rest);
     return {
-      close: graphs.close,
+      close() { graphs.close(); look.close(); },
       update(s, c, v) {
+        look.update(s, c);
         const vm = runningVM(c, vmId), cfg = vm?.config || v.config, first = v.config.disks.find(d => d.kind);
         const names = Object.fromEntries((c.inventory?.disks || []).map(d => [d.path, d.model || d.name]));
-        swap(top, notes(c, refresh), silentNote(s, vm?.silentVlans), switchNotes(s, c, 'vm', v.id, refresh), h('div', { class: 'cols' }, panel(v.name, h('div', { class: 'in' }, vm ? [
+        swap(warn, notes(c, refresh), silentNote(s, vm?.silentVlans), switchNotes(s, c, 'vm', v.id, refresh));
+        swap(top, h('div', { class: 'cols' }, panel(v.name, h('div', { class: 'in' }, vm ? [
           meter('Processor', `${pct(vm.cpuPercent)} of ${count(cfg.cores, 'core')}`, vm.cpuPercent / 100),
           vm.guestInfo ? meter('Memory', `${bytes(vm.guestTotal - vm.guestAvail)} of ${bytes(vm.guestTotal)}, ${bytes(vm.guestAvail)} available`, 1 - vm.guestAvail / vm.guestTotal)
             : meter('Memory held on the client', `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
@@ -264,10 +268,10 @@ export const vmSettings = vmPage({
         const f = form([field('Name', name, v.profile ? 'This VM comes from a VM profile. Its name and hardware are changed there.' : null), field('Start', auto, main ? null : c.several ? null : 'This counts when the client boots the hypervisor with this VM.')], async () => {
           if (!v.profile && name.value.trim() !== v.name) await api('PUT', `/clients/${c.id}/vms/${v.id}`, { name: name.value });
           if (auto.input.checked !== v.config.autoStart) await api('POST', `/clients/${c.id}/boot`, { choice: c.orchestration, autoStarts: { [v.choice]: auto.input.checked } });
-          delete f.dataset.dirty; shown = ''; toast('VM settings saved'); refresh();
+          delete f.dataset.dirty; shown = ''; toast('Options saved'); refresh();
         });
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
-        el.replaceChildren(panel(`Settings of ${v.name}`, h('div', { class: 'in' }, f)),
+        el.replaceChildren(panel(`Options of ${v.name}`, h('div', { class: 'in' }, f)),
           panel('Main VM', h('div', { class: 'in' }, main ? 'This is the main VM. The client boots the hypervisor with it.' : 'Another VM or system is what this client boots.'), main ? null : button('Make this the main VM', () => makeMain(c, v, refresh))),
           panel('Console', h('div', { class: 'in' }, 'The client\'s own monitor and sound, and the keyboard layout. These count for every VM of this client.'), button('Console settings', () => consoleSettings(c, refresh))),
           v.id ? panel(v.profile ? 'Take off this client' : 'Delete this VM', h('div', { class: 'in' }, v.profile ? 'The VM profile itself and other clients that have it stay as they are.' : 'Shut it down first. Whole drives of the client are not touched.'),
@@ -277,8 +281,19 @@ export const vmSettings = vmPage({
   },
 });
 
-// The boot menu decides which VM is the main one, so only that one has it.
 export const vmBoot = vmPage({ open: (...a) => vmBootPage.open(...a) });
+
+// vmBackup has the backups of the VM's drives.
+export const vmBackup = vmPage({
+  open(el, { refresh, swap }) {
+    let state = null, client = null;
+    return { update(s, c, v) {
+      state = s; client = c;
+      swap(el, c.inventory && vmDrivesPanel(s, c, v, () => [state, client], refresh, 'backup') || h('div', { class: 'note' }, h('span', {}, c.inventory ? 'This VM has no drive that can be backed up.' : 'Backups become available after the client\'s first start.'), button('Hardware', () => goTo(client, `${vmAddress({ id: v.id })}/hardware`), '', { 'data-k': 'to-hw' })),
+        h('p', { class: 'muted' }, 'Regular backups are under ', h('a', { href: '#server/schedules' }, 'Schedules'), '.'));
+    } };
+  },
+});
 
 export const vmHardware = vmPage({
   open(el, { refresh, swap, vm: vmId }) {
@@ -294,7 +309,7 @@ export const vmHardware = vmPage({
       update(s, c, v) {
         const inv = c.inventory, live = runningVM(c, vmId);
         state = s; client = c;
-        swap(drives, inv ? vmDrivesPanel(s, c, v, () => [state, client], refresh) : null);
+        swap(drives, inv ? vmDrivesPanel(s, c, v, () => [state, client], refresh, 'images') : null);
         inUse.textContent = live?.width ? `In use now: ${live.width} x ${live.height}` : '';
         usb?.draw();
         const key = JSON.stringify([v, c.lastMonitor, c.storageKey, !!live, s.storages.map(t => t.name), s.connections.map(x => x.name), s.vlans, s.switches.logins.length, inv?.nics.map(n => s.switches.adapters[n.mac]), c.bitLockerKeys.length, readyImages(s).map(x => x.name), inv?.disks, inv?.cards, inv?.nics.map(n => [n.mac, n.name])]);

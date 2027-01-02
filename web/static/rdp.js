@@ -155,7 +155,7 @@ export const desktopsPage = {
               try { await api('DELETE', '/desktops/' + x.id); toast('Remote desktop deleted'); } catch (e) { toast(e.message, true); }
               refresh();
             }, 'danger'))))), 'None yet.'), button('Add remote desktop', () => open(s, null, refresh), 'primary')),
-          now.length ? panel('In use now', table(['Client', 'Computer', 'User', 'For', ''], now.map(c => { const r = rdpOf(c); return h('tr', {}, h('td', {}, h('a', { href: `#client/${c.id}/summary` }, label(c))), h('td', { class: 'mono' }, r.host), h('td', {}, r.user),
+          now.length ? panel('In use now', table(['Client', 'Computer', 'User', 'For', ''], now.map(c => { const r = rdpOf(c); return h('tr', {}, h('td', {}, h('a', { href: `#client/${c.id}` }, label(c))), h('td', { class: 'mono' }, r.host), h('td', {}, r.user),
             h('td', {}, r.state === 'connected' ? duration(r.seconds || 0) : 'Connecting'), h('td', {}, h('div', { class: 'actions', style: 'margin:0' }, endSession(c, refresh)))); }), '')) : null);
       },
     };

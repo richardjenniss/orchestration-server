@@ -22,6 +22,16 @@ export const svg = paths => {
   return s;
 };
 
+// swap replaces content only when it changed, so focus and scroll survive.
+export function swap(el, ...kids) {
+  const next = h('div', {}, kids);
+  if (el.innerHTML === next.innerHTML) return;
+  const id = el.contains(document.activeElement) ? document.activeElement.dataset.k : null, top = el.scrollTop;
+  el.replaceChildren(...next.childNodes);
+  el.scrollTop = top;
+  if (id) el.querySelector(`[data-k="${id}"]`)?.focus();
+}
+
 export async function api(method, path, body) {
   const opt = { method, headers: {} };
   if (body !== undefined) {

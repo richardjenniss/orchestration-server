@@ -63,7 +63,7 @@ func (s *Server) vmCommand(ctx context.Context, id int, vm, what, cmd string) er
 	if c := s.store.Get().client(id); c != nil {
 		what = c.vmTask(what, vm)
 	}
-	return s.command(ctx, id, what, cmd, proto.VMAction{VM: vm}, 30*time.Second)
+	return s.command(about(ctx, aboutVM(vm)), id, what, cmd, proto.VMAction{VM: vm}, 30*time.Second)
 }
 
 // console is what the client gets: the settings, and the VM for its monitor.
