@@ -172,6 +172,7 @@ func (s *Server) sensorRoutes(mux *http.ServeMux) {
 			}
 			name = x.Name
 			st.Rooms = slices.DeleteFunc(st.Rooms, func(y *Room) bool { return y == x })
+			st.tidyMaintenance()
 			for _, y := range st.Sensors {
 				if y.Room == x.ID {
 					y.Room = ""

@@ -273,10 +273,7 @@ func (s *Server) upsReport(u *UPS, r *proto.UPSReport, now time.Time) {
 	}
 	s.upsMeasured(u, r.Vars, now)
 	if was != "" && test != was && !strings.Contains(strings.ToLower(test), "progress") && !strings.Contains(strings.ToLower(test), "no test") && test != "" {
-		level, low := levelGood, strings.ToLower(test)
-		if strings.Contains(low, "fail") || strings.Contains(low, "warning") || strings.Contains(low, "error") || strings.Contains(low, "bad") {
-			level = levelWarn
-		}
+		level := testLevel(test)
 		s.timeline.add(Moment{Kind: MomentPower, Level: level, Text: "Battery test of " + u.Name + ": " + test, Room: u.Room, Source: u.source()})
 		if level == levelWarn {
 			s.alert(AlertPower, "", 0, "The battery test of "+u.Name+" failed", "The UPS says: "+test+".\nIts battery probably has to be replaced.")
@@ -726,6 +723,7 @@ func (s *Server) powerRoutes(mux *http.ServeMux) {
 			}
 			name = u.Name
 			st.UPS = slices.DeleteFunc(st.UPS, func(x *UPS) bool { return x.ID == id })
+			st.tidyMaintenance()
 			st.dropLimits("ups:" + id)
 			return nil
 		}) {
@@ -745,18 +743,7 @@ func (s *Server) powerRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusNotFound, errors.New("no such UPS"))
 			return
 		}
-		err := errors.New("the UPS is on battery now")
-		if s.timeline.lasting(u.source()+"/battery") == nil {
-			s.power.mu.Lock()
-			s.power.live(u.ID).tested = time.Now()
-			s.power.mu.Unlock()
-			x, _ := s.upsNow(u.ID)
-			if c := testCommand(x.Commands); c != "" {
-				err = s.upsDo(r.Context(), u, c)
-			} else {
-				err = errors.New("this UPS can't be tested from here at the moment")
-			}
-		}
+		err := s.testUPS(r.Context(), u)
 		s.events.add(r.Context(), 0, "Start the battery test of "+u.Name, err)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
@@ -764,6 +751,31 @@ func (s *Server) powerRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, ok)
 	})
+}
+
+// testUPS starts a short battery test.
+func (s *Server) testUPS(ctx context.Context, u *UPS) error {
+	if s.timeline.lasting(u.source()+"/battery") != nil {
+		return errors.New("the UPS is on battery now")
+	}
+	x, _ := s.upsNow(u.ID)
+	c := testCommand(x.Commands)
+	if c == "" {
+		return errors.New("this UPS can't be tested from here at the moment")
+	}
+	s.power.mu.Lock()
+	s.power.live(u.ID).tested = time.Now()
+	s.power.mu.Unlock()
+	return s.upsDo(ctx, u, c)
+}
+
+// testLevel judges what a UPS says about its battery test.
+func testLevel(result string) string {
+	low := strings.ToLower(result)
+	if strings.Contains(low, "fail") || strings.Contains(low, "warning") || strings.Contains(low, "error") || strings.Contains(low, "bad") {
+		return levelWarn
+	}
+	return levelGood
 }
 
 // upsDir is where the drivers on this server keep their files. Nothing in it lasts.
@@ -807,7 +819,7 @@ func (s *State) tellAbout(kind string) {
 	}
 	if n := s.Notify; n != nil {
 		if _, ok := n.Rules[kind]; !ok {
-			r := AlertRule{Urgent: kind != AlertClimate && kind != AlertButton && kind != AlertSensor, Ways: []string{}}
+			r := AlertRule{Urgent: kind != AlertClimate && kind != AlertButton && kind != AlertSensor && kind != AlertMaintenance, Ways: []string{}}
 			for _, w := range alertWays {
 				if n.on(w) {
 					r.Ways = append(r.Ways, w)

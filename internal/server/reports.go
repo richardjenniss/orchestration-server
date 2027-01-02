@@ -107,6 +107,9 @@ func (s *Server) report(kind string, client int) (*Document, error) {
 	if test, ok := strings.CutPrefix(kind, ReportNetTest); ok {
 		return s.netTestReport(test)
 	}
+	if id, ok := strings.CutPrefix(kind, ReportMaintenance); ok {
+		return s.maintenanceReport(st, id)
+	}
 	if id, ok := strings.CutPrefix(kind, incidentPrefix); ok {
 		x, err := s.incidents.get(id)
 		if err != nil {

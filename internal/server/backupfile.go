@@ -81,7 +81,7 @@ func openBackup(b []byte) ([]byte, error) {
 // is encrypted, and only then complete.
 func (s *Server) settingsBackup(password string) ([]byte, error) {
 	st := *s.store.Get()
-	st.PowerCut = nil
+	st.PowerCut, st.Logbook = nil, s.maint.log.all()
 	if password == "" {
 		st.BitLocker, st.TPMKey = nil, nil
 		st.withoutServiceSecrets()

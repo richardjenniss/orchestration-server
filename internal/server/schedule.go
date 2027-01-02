@@ -45,6 +45,11 @@ type Schedule struct {
 	// OnlyDrives limits a scan to these drives, by Disk.Path. VMs without them go on.
 	OnlyDrives []string `json:"onlyDrives,omitempty"`
 
+	// Tests of the backups on Storage (backuptest.go).
+	Tester int    `json:"tester,omitempty"` // the client that restores and starts them
+	Work   string `json:"work,omitempty"`   // BackupTarget.ID of its drive for that. Empty: on Storage
+	Count  int    `json:"count,omitempty"`  // how many in each run, 0 for all
+
 	Due time.Time `json:"due"` // the next time
 }
 
@@ -55,6 +60,7 @@ const (
 	SchedImages   = "images"   // backs up the root images and container templates (imagebackup.go)
 	SchedServices = "services" // backs up the services of this server (services_backup.go)
 	SchedScan     = "scan"     // looks for viruses
+	SchedTest     = "test"     // restores backups and starts them (backuptest.go)
 	schedAct      = "act"      // does something with findings. Only once, never in a schedule
 )
 
@@ -152,6 +158,7 @@ type RunItem struct {
 	Notes      []string  `json:"notes,omitempty"`
 	Finding    string    `json:"finding,omitempty"` // schedAct: its ID
 	Found      []string  `json:"found,omitempty"`   // virus scan: IDs of findings
+	Test       string    `json:"test,omitempty"`    // ID of the BackupTest
 }
 
 func (i *RunItem) open() bool { return i.State == proto.JobWaiting || i.State == proto.JobRunning }
@@ -208,9 +215,12 @@ func (x *Schedule) validate(st *State) error {
 		}
 	case SchedScan:
 		return x.validateScan(st)
+	case SchedTest:
+		return x.validateTest(st)
 	default:
 		return errors.New("choose what the schedule does")
 	}
+	x.Tester, x.Work, x.Count = 0, "", 0
 	if x.Kind == SchedSettings || x.Kind == SchedImages || x.Kind == SchedServices {
 		if x.Kind != SchedSettings {
 			x.Password = ""
@@ -388,6 +398,13 @@ func (s *Server) runOnce(ctx context.Context, x *Schedule, findings []*FoundFile
 
 func (s *Server) newRun(ctx context.Context, id string, manual bool) (string, error) {
 	r := &Run{ID: randomHex(8), Schedule: id, Manual: manual, State: proto.JobRunning, Started: time.Now(), Items: []*RunItem{}, Visits: map[int]*Visit{}}
+	var tests []*RunItem
+	if x := s.store.Get().schedule(id); x != nil && x.Kind == SchedTest {
+		var err error
+		if tests, err = s.testItems(x); err != nil {
+			return "", err
+		}
+	}
 	err := s.store.Update(func(st *State) error {
 		x := st.schedule(id)
 		if x == nil {
@@ -406,6 +423,10 @@ func (s *Server) newRun(ctx context.Context, id string, manual bool) (string, er
 		} else if x.Kind == SchedServices {
 			if r.Items = st.serviceItems(); len(r.Items) == 0 {
 				return errors.New("this server has no services yet")
+			}
+		} else if x.Kind == SchedTest {
+			if r.Items = tests; slices.ContainsFunc(tests, func(i *RunItem) bool { return i.Client != 0 }) {
+				r.Visits[x.Tester] = &Visit{}
 			}
 		} else {
 			for _, c := range st.targets(x.Targets) {
@@ -530,7 +551,11 @@ func (s *Server) doRun(ctx context.Context, id string) {
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, x.Parallel)
 		var order []int
-		for _, i := range r.Items {
+		for n, i := range r.Items {
+			if i.Client == 0 { // a settings backup needs no client
+				s.doItem(r.ID, n, func(i *RunItem) error { return s.testSettings(x, i) })
+				continue
+			}
 			if !slices.Contains(order, i.Client) {
 				order = append(order, i.Client)
 			}
@@ -603,14 +628,19 @@ func (s *Server) reportRun(r *Run) {
 		}
 		return
 	}
-	if r.State != proto.JobFailed || !r.isBackup() {
+	test := r.Kind == SchedTest
+	if r.State != proto.JobFailed || !r.isBackup() && !test {
 		return
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "The scheduled backup %q has a problem: %s.\n", r.Name, r.Error)
+	if test {
+		fmt.Fprintf(&b, "The test of backups %q has a problem: %s. A backup that fails its test may not help you when you need it.\n", r.Name, r.Error)
+	} else {
+		fmt.Fprintf(&b, "The scheduled backup %q has a problem: %s.\n", r.Name, r.Error)
+	}
 	for _, i := range r.Items {
 		who := i.Name
-		if i.Client != 0 {
+		if i.Client != 0 && !test {
 			who = strings.TrimSuffix(fmt.Sprintf("%d (%s), %s", i.Client, i.ClientName, i.Name), ", ")
 		}
 		switch i.State {
@@ -622,7 +652,11 @@ func (s *Server) reportRun(r *Run) {
 			fmt.Fprintf(&b, "\n%-7s %s: %s", i.State, who, i.Error)
 		}
 	}
-	s.alert(AlertBackup, "", 0, "Backup "+r.Name+" failed", b.String()+"\n")
+	title := "Backup " + r.Name + " failed"
+	if test {
+		title = "A backup failed its test: " + r.Name
+	}
+	s.alert(AlertBackup, "", 0, title, b.String()+"\n")
 }
 
 // doItem runs f for one item and saves the outcome.
@@ -722,7 +756,7 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 	if running := slices.ContainsFunc(r.Items, func(i *RunItem) bool { return i.Client == client && i.Job != "" && i.open() }); !running {
 		o := visitOptions{wake: x.Wake, signed: time.Duration(x.SignedHours) * time.Hour, note: note}
 		visit := s.arrive
-		if x.VMDisks || len(x.OnlyDrives) > 0 {
+		if x.VMDisks || len(x.OnlyDrives) > 0 || x.Kind == SchedTest {
 			visit = s.reach // the VM can run while its own disks are copied, or beside other drives
 		}
 		if x.Engine == EngineDefender {
@@ -759,6 +793,8 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 					return s.defenderClient(ctx, x, i, save)
 				case x.Kind == SchedScan:
 					return s.scanClient(ctx, x, i, save)
+				case x.Kind == SchedTest:
+					return s.testBackup(ctx, x, i, save)
 				case x.Kind == schedAct:
 					return s.actItem(ctx, x, i)
 				}
@@ -1215,6 +1251,11 @@ func (s *State) checkSchedules() error {
 	for _, x := range s.Schedules {
 		if x == nil || !schedIDRE.MatchString(x.ID) || x.When.validate() != nil || x.Parallel < 0 || x.Keep < 1 && x.Storage != "" {
 			return errors.New("its list of schedules is damaged")
+		}
+	}
+	for _, t := range s.BackupTests {
+		if t == nil || !backupTestRE.MatchString(t.ID) {
+			return errors.New("its list of tested backups is damaged")
 		}
 	}
 	for _, r := range s.Runs {

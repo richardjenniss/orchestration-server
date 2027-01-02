@@ -258,7 +258,7 @@ func (s *Server) netEnd(st *State, id int, mac string) (e netEnd, err error) {
 			l = append(l, fmt.Sprintf("%d VMs run", n))
 		}
 		if x.Job.Running() {
-			l = append(l, map[string]string{proto.JobBackup: "a backup", proto.JobRestore: "a restore", proto.JobScan: "a virus scan", proto.JobCopy: "a copy"}[x.Job.Kind]+" runs")
+			l = append(l, map[string]string{proto.JobBackup: "a backup", proto.JobRestore: "a restore", proto.JobScan: "a virus scan", proto.JobCopy: "a copy", proto.JobBackupTest: "the test of a backup"}[x.Job.Kind]+" runs")
 			if strings.HasPrefix(l[len(l)-1], " ") {
 				l[len(l)-1] = "a job runs"
 			}

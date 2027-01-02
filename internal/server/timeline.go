@@ -35,19 +35,20 @@ import (
 
 // Kinds of moments. The page has an icon and a filter for each, see kinds in timeline.js.
 const (
-	MomentPower    = "power"    // a UPS, or the supply that it watches
-	MomentClimate  = "climate"  // temperature, humidity and other measured values
-	MomentSmoke    = "smoke"    // smoke, gas and water
-	MomentDoor     = "door"     // doors and windows
-	MomentPresence = "presence" // motion, badges, who is in a room
-	MomentPC       = "pc"       // a client came or went
-	MomentServer   = "server"   // this server started or stopped
-	MomentAlert    = "alert"    // a problem that s.alert reported
-	MomentNote     = "note"     // written by a person
-	MomentTask     = "task"     // from the task list, never saved here
+	MomentPower       = "power"       // a UPS, or the supply that it watches
+	MomentClimate     = "climate"     // temperature, humidity and other measured values
+	MomentSmoke       = "smoke"       // smoke, gas and water
+	MomentDoor        = "door"        // doors and windows
+	MomentPresence    = "presence"    // motion, badges, who is in a room
+	MomentMaintenance = "maintenance" // a form was filled in, or is late
+	MomentPC          = "pc"          // a client came or went
+	MomentServer      = "server"      // this server started or stopped
+	MomentAlert       = "alert"       // a problem that s.alert reported
+	MomentNote        = "note"        // written by a person
+	MomentTask        = "task"        // from the task list, never saved here
 )
 
-var momentKinds = []string{MomentPower, MomentClimate, MomentSmoke, MomentDoor, MomentPresence, MomentPC, MomentServer, MomentAlert, MomentNote, MomentTask}
+var momentKinds = []string{MomentPower, MomentClimate, MomentSmoke, MomentDoor, MomentPresence, MomentMaintenance, MomentPC, MomentServer, MomentAlert, MomentNote, MomentTask}
 
 // Moment is an entry of the timeline.
 type Moment struct {
