@@ -48,6 +48,7 @@ type serviceCopy struct {
 	Rights   []groupRight `json:"rights,omitempty"`
 	Wiki     *wikiService `json:"wiki,omitempty"`
 	Flow     *flowService `json:"netflow,omitempty"`
+	MQTT     *mqttService `json:"mqtt,omitempty"`
 	Template Template     `json:"template"`
 	Debian   string       `json:"debian"` // file with the copy of the template
 	Made     time.Time    `json:"made"`
@@ -79,6 +80,8 @@ func (c *serviceCopy) check() error {
 		v.Wiki = c.Wiki
 	case svcFlow:
 		v.Flow = c.Flow
+	case svcMQTT:
+		v.MQTT = c.MQTT
 	case svcWazuh:
 		v.Wazuh = &wazuhService{Rights: c.Rights}
 	}
@@ -237,6 +240,9 @@ func (s *Server) backupService(ctx context.Context, id, storage string, x *Sched
 		f.Routers = nil
 		c.Flow = &f
 	}
+	if v.MQTT != nil {
+		c.MQTT = v.MQTT.withoutSecrets()
+	}
 	if x != nil {
 		c.Schedule = x.ID
 	}
@@ -341,6 +347,9 @@ func (s *Server) restoreService(from context.Context, in serviceRestore) (id, ta
 		}
 		if v.Flow != nil && c.Flow != nil {
 			v.Flow = c.Flow
+		}
+		if v.MQTT != nil && c.MQTT != nil {
+			v.MQTT = c.MQTT
 		}
 		if r := v.rights(); r != nil && len(c.Rights) > 0 {
 			*r = c.Rights
