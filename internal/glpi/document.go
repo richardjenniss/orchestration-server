@@ -176,6 +176,9 @@ func (c *Client) PictureLinks(ctx context.Context, base string) (n int, err erro
 			return err
 		}
 		for _, kind := range PictureTypes {
+			if kind == "Rack" {
+				continue // GLPI shows no links there
+			}
 			want, tail := base+kind+"/"+number, "/#picture/"+kind+"/"
 			i := slices.IndexFunc(old, func(r Row) bool { return strings.Contains(r.Str("link"), tail) })
 			if i >= 0 {
@@ -188,7 +191,8 @@ func (c *Client) PictureLinks(ctx context.Context, base string) (n int, err erro
 				n++
 				continue
 			}
-			id, err := c.add(ctx, "Link", F{"name": "Take picture", "link": want, "open_window": 1, "entities_id": 0, "is_recursive": 1})
+			// Without data, which is only for files, GLPI counts the link but doesn't show it.
+			id, err := c.add(ctx, "Link", F{"name": "Take picture", "link": want, "data": "", "open_window": 1, "entities_id": 0, "is_recursive": 1})
 			if err != nil {
 				return err
 			}

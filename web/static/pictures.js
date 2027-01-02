@@ -160,10 +160,10 @@ export const picturePage = {
   },
 };
 
-// pictureLinks puts "Take picture" on all assets in GLPI.
+// pictureLinks puts "Take picture" on the assets in GLPI.
 export async function pictureLinks(e) {
   const b = e.currentTarget;
-  if (!await confirmBox('Add the link to GLPI', 'Each computer, network device, monitor, printer, peripheral, phone and rack in GLPI gets "Take picture" under Links. It leads to the address of this server that you use now. If that address changes, press this button again.', 'Add the link')) return;
+  if (!await confirmBox('Add the link to GLPI', 'Each computer, network device, monitor, printer, peripheral and phone in GLPI gets "Take picture" under Links. It leads to the address of this server that you use now. If that address changes, press this button again.', 'Add the link')) return;
   b.disabled = true;
   try { const r = await api('POST', '/pictures/links'); toast(r.changed ? `Added. The links lead to ${r.page}` : 'GLPI has these links already'); } catch (x) { toast(x.message, true); }
   b.disabled = false;

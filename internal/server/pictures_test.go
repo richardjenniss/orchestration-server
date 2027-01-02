@@ -83,12 +83,12 @@ func TestPictures(t *testing.T) {
 		s.api().ServeHTTP(w, r)
 		return w.Body.String()
 	}
-	for _, x := range [][2]string{{"10.77.0.1", `"changed":7`}, {"10.77.0.1", `"changed":0`}, {"orch.example.com", `"changed":7`}} {
+	for _, x := range [][2]string{{"10.77.0.1", `"changed":6`}, {"10.77.0.1", `"changed":0`}, {"orch.example.com", `"changed":6`}} {
 		if got := host(x[0]); !strings.Contains(got, x[1]) {
 			t.Errorf("%s: %s", x[0], got)
 		}
 	}
-	if k := g.Rows("Link"); len(k) != 7 || k[0]["link"] != "https://orch.example.com/#picture/Computer/{{ ID }}" || len(g.Rows("Link_Itemtype")) != 7 {
+	if k := g.Rows("Link"); len(k) != 6 || k[0]["data"] != "" || k[0]["link"] != "https://orch.example.com/#picture/Computer/{{ ID }}" || len(g.Rows("Link_Itemtype")) != 6 {
 		t.Errorf("%v", k)
 	}
 	if w := do(t, s.webHandler(), "POST", add, p.String()); w.Code != http.StatusUnauthorized {

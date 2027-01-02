@@ -337,7 +337,7 @@ export const glpiPage = {
               try { await api('DELETE', '/net-devices/' + x.id); refresh(); } catch (e) { toast(e.message, true); }
             }, 'danger'))))), 'No network devices yet. Add a switch, router or access point that answers SNMP.'), button('Add network device', () => editDevice(null, !!settings(), refresh, null, tick()))),
           panel('Patch panels', h('div', { class: 'in muted' }, 'Adds a template to GLPI, with a front and a rear socket for every port.'), button('Add patch panel template', () => addPanel(refresh), '', { disabled: !set })),
-          panel('Pictures', h('div', { class: 'in muted' }, 'Take picture is on the page of each client, of this server and of each network device. Pictures go to the asset in GLPI, without the place where they were taken. This button also puts a link "Take picture" on all assets in GLPI, under Links. Whoever scans an asset label with a phone gets there.'), button('Add the link to GLPI', pictureLinks, '', { disabled: !set, 'data-k': 'picture-links' })));
+          panel('Pictures', h('div', { class: 'in muted' }, 'Take picture is on the page of each client, of this server and of each network device. Pictures go to the asset in GLPI, without the place where they were taken. This button also puts a link "Take picture" on the computers, network devices and other assets in GLPI, under Links. Whoever scans an asset label with a phone gets there.'), button('Add the link to GLPI', pictureLinks, '', { disabled: !set, 'data-k': 'picture-links' })));
       },
     };
   },
