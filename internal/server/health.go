@@ -314,8 +314,8 @@ func (s *Server) reportHealth(id int) {
 				s.events.add(s.ctx, id, "Needs attention: "+x.Title+": "+x.Text, nil)
 			}
 		}
-		if st.Mail == nil || !slices.Contains(st.Mail.Events, x.Alert) {
-			continue // it is mailed once somebody wants that
+		if !st.wants(x.Alert) {
+			continue // it is reported once somebody wants that
 		}
 		mailed = append(mailed, x.ID)
 		if !slices.Contains(h.Mailed, x.ID) {

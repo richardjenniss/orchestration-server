@@ -165,7 +165,7 @@ func byKey(l []any) map[string]any {
 	return out
 }
 
-var secretKeyRE = regexp.MustCompile(`(?i)(password|passwordHash|passphrase|secret|secrets|token|hash|^key|key|community)$`)
+var secretKeyRE = regexp.MustCompile(`(?i)(password|passwordHash|passphrase|secret|secrets|token|hash|^key|key|community|simPin)$`)
 
 // Keys that only sound like a secret.
 var openKeys = []string{"storageKey", "keyMode", "publicKey"}
@@ -237,7 +237,7 @@ func (c *secretCache) get(st *State) []string {
 	walk = func(key string, v any) {
 		switch x := v.(type) {
 		case string:
-			if len(x) >= 4 && !seen[x] && isSecretKey(key) {
+			if len(x) >= 4 && !seen[x] && isSecretKey(key) && key != "simPin" /* too short, it would hide other numbers */ {
 				seen[x] = true
 				c.out = append(c.out, x)
 			}

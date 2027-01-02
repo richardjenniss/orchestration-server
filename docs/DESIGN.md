@@ -775,12 +775,34 @@ They are signed by ClamAV, and `clamd` checks that.
 
 ## Notifications and the clock
 
-`alert` in `internal/server/mail.go` is the only way to report a problem by email. A problem has a key and is mailed once,
+`alert` in `internal/server/mail.go` is the only way to report a problem, by email, on paper and as an alarm (see below). A problem has a key and is mailed once,
 until `alertOver` says that it is gone. What was reported is saved, so a restart doesn't mail it again. A message that
 can't be delivered is tried four more times within about three hours.
 
 The server runs in UTC. Schedules and emails use the time zone that was chosen in the web interface. With a way to the
 internet the clock follows `systemd-timesyncd`. Without one, the web interface compares it with the browser's and can set it.
+
+### Text messages, Telegram, Teams and webhooks
+
+`internal/alerts` sends messages and reads answers, `notify.go` decides who is told when, and `web/static/notify.js` has the pages. To add a kind of
+problem, add it to `alertKinds`, to `alarmTexts` and to `kinds` in `notify.js`, and call `alert`, with a key if `alertOver` will report its end.
+
+- An `Alarm` holds all problems of a kind that come within 30 seconds. More of the same kind wait until 10 minutes after the last message.
+- A `Telling` is one message to one person or channel. After a first failure another way is tried, email last. The first one is repeated up to four
+  times, unless the person was reached in the meantime. Both are in the state, so a restart loses nothing.
+- Only urgent alarms go on to the next person. What isn't urgent goes to the first one and waits for the end of the quiet hours.
+- When all problems of an alarm are over, everybody who was told hears of it. What is over before its first message was due is not mentioned.
+  Problems without a key, such as a failed backup, have no end. Somebody takes them.
+- Messages have no names unless the administrator wants them, and a text message has only characters of which 160 fit into one.
+- Answers: `1`, `status` and Telegram's button. Twilio is asked for answers, because it can't reach a server in an isolated network.
+- ModemManager runs only while the modem is used, because it looks at other serial devices too. We talk to it with `mmcli`. It keeps the modem on 4G:
+  Canada's networks turn 3G off, and a modem that sends its text messages over 3G would go silent that day. The PIN is entered only while
+  the SIM card still allows three tries, so a wrong one can't lock it.
+- `guard.go`: one client gets finished messages (`proto.Guard`) and sends them when it has lost the server for the set time, and again when the server is back. It asks
+  the forwarders of our DNS server directly, as our DNS is gone then. Shutting down the server in the web interface calls this off first. The client keeps the
+  messages only in memory.
+- `ORCH_MODEM=+16045550123 go test -v -run RealModem ./internal/alerts` tries a real modem. Without one, `dummy_hcd` with two `acm` functions
+  and Quectel's USB ID (2c7c:0125) is a modem for ModemManager, if a program answers its AT commands.
 
 ## Reports and the server's printer
 
@@ -1392,6 +1414,8 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - The access to change switches is stored readable in the save area. Whoever has it can change the network, so give this server a user of its own with no
   more rights than needed. A settings backup without a password leaves it out. SNMP v1 and v2c and the API of a MikroTik without TLS
   send it in the clear. The certificate of a UniFi controller or router is trusted when it is first seen, and another one is refused later.
+- The tokens and addresses for alerts are stored readable in the save area. A settings backup without a password leaves them out. The client that watches the
+  server gets those it needs. A text message's sender can be forged, but all that an answer can do is stop an alert from going to the next person.
 - Containers share the kernel of the client. A flaw in it can let a container out. A **privileged** container can take over the client, so leave
   that off for anything you don't trust. Templates from elsewhere are programs of others: use sources that you trust.
 - Everybody who is signed in to the web interface is root in every container. The passwords of containers are saved as bcrypt hashes.

@@ -53,7 +53,7 @@ type MailSettings struct {
 	From     string   `json:"from"`
 	To       []string `json:"to"`
 	Events   []string `json:"events"` // of alertKinds
-	// StorageLimit is how full a storage may get, in percent.
+	// StorageLimit counts only until the alert settings have one, see storageLimit.
 	StorageLimit int `json:"storageLimit"`
 }
 
@@ -286,6 +286,7 @@ func (s *Server) alert(kind, key string, client int, subject, text string) {
 		text = fmt.Sprintf("Client %d (%s)\n\n%s", c.ID, c.Name, text)
 	}
 	s.printEvent(kind, subject, text)
+	s.raise(kind, key, client, subject, time.Now())
 	if !st.wantsMail(kind) {
 		return
 	}
@@ -298,12 +299,24 @@ func (s *Server) alertSince(kind, key string, since time.Time, subject, text str
 	if !s.openAlert(kind, key, since) {
 		return
 	}
+	s.raise(kind, key, 0, subject, since)
 	if s.printEvent(kind, subject, text); s.store.Get().wantsMail(kind) {
 		s.emailWhile(subject, text, func() bool {
 			t, open := s.store.Get().Alerts[kind+":"+key]
 			return open && t.Equal(since)
 		})
 	}
+}
+
+// storageLimit is how full a storage may get, in percent.
+func (s *State) storageLimit() int {
+	if s.Notify != nil && s.Notify.StorageLimit != 0 {
+		return s.Notify.StorageLimit
+	}
+	if s.Mail != nil {
+		return s.Mail.StorageLimit
+	}
+	return defaultStorageLimit
 }
 
 func (s *State) wantsMail(kind string) bool {
@@ -339,7 +352,12 @@ func (s *Server) openAlert(kind, key string, since time.Time) bool {
 func (s *Server) alertOver(kind, key string) {
 	key = kind + ":" + key
 	if _, open := s.store.Get().Alerts[key]; open {
-		s.store.Update(func(st *State) error { delete(st.Alerts, key); return nil })
+		s.store.Update(func(st *State) error {
+			delete(st.Alerts, key)
+			st.settled(key, time.Now())
+			return nil
+		})
+		s.kickNotify()
 	}
 }
 
@@ -358,10 +376,8 @@ func (s *Server) watchStorages() {
 }
 
 func (s *Server) checkStorageSpace() {
-	st, limit := s.store.Get(), defaultStorageLimit
-	if st.Mail != nil {
-		limit = st.Mail.StorageLimit
-	}
+	st := s.store.Get()
+	limit := st.storageLimit()
 	for _, x := range st.Storages {
 		l := s.storage.Live(x.ID)
 		if !l.Online || l.Total == 0 {
