@@ -13,6 +13,23 @@ if [ ! -s "$cert" ] || ! openssl x509 -in "$cert" -noout -checkhost "$NAME" | gr
   [ -s "$cert" ] || fail "the certificate for the agents could not be made"
   systemctl start wazuh-manager.service || fail "the manager of Wazuh did not start"
 fi
+# A computer that was installed again, or lost its agent, comes back under the same
+# name. By itself Wazuh refuses that for an hour, and takes a 0 for the same. One
+# that is connected stays safe.
+conf=/etc/wazuh-manager/wazuh-manager.conf
+if ! sed -n '/<auth>/,/<\/auth>/p' "$conf" | grep -q '<force>'; then
+  step "Letting computers come back under their name"
+  cp -p "$conf" "$conf.before"
+  sed -i '/<auth>/,/<\/auth>/{/<use_password>/i\
+    <force>\
+      <enabled>yes</enabled>\
+      <key_mismatch>yes</key_mismatch>\
+      <disconnected_time enabled="yes">1s</disconnected_time>\
+      <after_registration_time>1s</after_registration_time>\
+    </force>
+}' "$conf"
+  systemctl restart wazuh-manager.service || { cp -p "$conf.before" "$conf"; systemctl restart wazuh-manager.service; fail "the manager of Wazuh did not take the settings for joining"; }
+fi
 heap=/etc/wazuh-indexer/jvm.options.d/orchestration.options
 if [ "$(cat $heap 2>/dev/null)" != "$(printf -- '-Xms%sm\n-Xmx%sm' "$HEAP" "$HEAP")" ]; then
   step "Setting the memory of the database"

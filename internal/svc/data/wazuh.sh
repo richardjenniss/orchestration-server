@@ -28,6 +28,15 @@ add() {
   systemctl daemon-reload
   systemctl enable "$2" >/dev/null 2>&1
 }
+# Its service protects folders of the kernel that are not there in a container,
+# and /tmp may not hold programs here (CIS 1.1.2.1), which Java needs.
+put 0644 root:root /etc/systemd/system/wazuh-indexer.service.d/container.conf <<'EOF'
+[Service]
+ReadOnlyPaths=
+ReadOnlyPaths=-/etc/os-release -/usr/lib/os-release
+Environment=OPENSEARCH_TMPDIR=/var/lib/wazuh-indexer/tmp
+ExecStartPre=+/usr/bin/install -d -o wazuh-indexer -g wazuh-indexer -m 0700 /var/lib/wazuh-indexer/tmp
+EOF
 add wazuh-indexer wazuh-indexer.service
 # A container may not lock its memory. This server has no swap for it anyway.
 sed -ri 's/^#?\s*bootstrap\.memory_lock:.*/bootstrap.memory_lock: false/' /etc/wazuh-indexer/opensearch.yml

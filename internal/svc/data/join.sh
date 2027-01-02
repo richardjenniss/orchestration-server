@@ -48,7 +48,8 @@ pam-auth-update --package --force --enable sss mkhomedir
 echo '%administrators ALL=(ALL:ALL) ALL' | put 0440 root:root /etc/sudoers.d/50-ldap-administrators
 visudo -cq || fail "the settings of sudo are not valid"
 rm -f /var/lib/sss/db/*
-systemctl disable --now sssd-nss.socket sssd-pam.socket sssd-pam-priv.socket sssd-sudo.socket sssd-ssh.socket sssd-autofs.socket sssd-pac.socket >/dev/null 2>&1 || :
+# One at a time: with one that this version doesn't have, none would be turned off.
+for s in nss pam pam-priv sudo ssh autofs pac; do systemctl disable --now "sssd-$s.socket" >/dev/null 2>&1 || :; done
 systemctl reset-failed "sssd-*.socket" 2>/dev/null || :
 systemctl enable sssd.service >/dev/null 2>&1
 systemctl restart sssd.service || fail "the sign-in service did not start"

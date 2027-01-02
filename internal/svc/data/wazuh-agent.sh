@@ -3,6 +3,7 @@
 # REMOVE, or URL SUM VERSION NAME TOKEN
 set -eu
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PROXY=${PROXY:-}
 say() { echo "$*"; }
 stop() { echo "FAILED $*"; exit 1; }
 have=$(dpkg-query -W -f='${db:Status-Status} ${Version}' wazuh-agent 2>/dev/null | sed -n 's/^installed //p') || stop "the Wazuh agent can only be installed on Debian, Ubuntu and systems based on them"
@@ -32,7 +33,7 @@ if [ -n "$have" ] && ! grep -qs "$NAME" /var/ossec/etc/ossec.conf; then
   have=; enroll=$TOKEN
 fi
 if [ -n "$enroll" ]; then export WAZUH_ENROLLMENT_TOKEN="$enroll"; fi
-apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --no-install-recommends install "$f" || stop "the Wazuh agent could not be installed"
+apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o Dpkg::Use-Pty=0 ${PROXY:+-o "Acquire::http::Proxy=$PROXY"} --no-install-recommends install "$f" || stop "the Wazuh agent could not be installed"
 unset WAZUH_ENROLLMENT_TOKEN
 systemctl daemon-reload
 systemctl enable wazuh-agent.service >/dev/null 2>&1 || :

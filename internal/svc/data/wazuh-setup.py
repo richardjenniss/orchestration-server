@@ -78,6 +78,13 @@ def put(path, text, mode, like):
     os.rename(path + '.new', path)
 
 
+class Plain(yaml.SafeDumper):
+    """Without aliases for what occurs twice, which Wazuh does not understand."""
+
+    def ignore_aliases(self, data):
+        return True
+
+
 want = json.load(sys.stdin)
 ldap = want['ldap']
 admin = (want['admin']['user'], want['admin']['password'])
@@ -109,10 +116,12 @@ authz = dyn.setdefault('authz', {}).setdefault('roles_from_myldap', {})
 if ldap:
     with open('/usr/local/share/ca-certificates/orchestration.crt') as f:
         put(ca, f.read(), 0o640, SEC + '/config.yml')
+    # Only members of these groups get in at all.
+    allowed = ''.join('(memberOf=cn=%s,ou=groups,%s)' % (r['group'], ldap['base']) for r in ldap['rights']) or '(!(objectClass=*))'
     people = {
         'enable_ssl': True, 'enable_start_tls': False, 'enable_ssl_client_auth': False, 'verify_hostnames': True,
         'pemtrustedcas_filepath': ca, 'hosts': [ldap['host'] + ':636'], 'bind_dn': ldap['user'], 'password': ldap['password'],
-        'userbase': 'ou=people,' + ldap['base'], 'usersearch': '(uid={0})', 'username_attribute': 'uid',
+        'userbase': 'ou=people,' + ldap['base'], 'usersearch': '(&(uid={0})(|%s))' % allowed, 'username_attribute': 'uid',
     }
     auth.update({
         'description': 'Accounts of the LDAP server', 'http_enabled': True, 'transport_enabled': False, 'order': 5,
@@ -130,7 +139,7 @@ else:
     for x in auth.get('authentication_backend', {}), authz.get('authorization_backend', {}):
         (x.get('config') or {}).update({'password': None, 'bind_dn': None})
 if json.dumps(conf, sort_keys=True) != before:
-    put(SEC + '/config.yml', '---\n# Changed by the orchestration server.\n' + yaml.safe_dump(conf, sort_keys=False), 0o640, SEC + '/config.yml')
+    put(SEC + '/config.yml', '---\n# Changed by the orchestration server.\n' + yaml.dump(conf, Dumper=Plain, sort_keys=False), 0o640, SEC + '/config.yml')
 # Loaded each time: a restored database may have another one.
 for i in range(6):
     p = subprocess.run([HOME + '/plugins/wazuh-indexer-security/tools/securityadmin.sh', '-f', SEC + '/config.yml', '-t', 'config', '-icl', '-nhnv', '-h', '127.0.0.1', '-p', '9200',
@@ -188,7 +197,13 @@ token = wait('the manager of Wazuh', sign_in)
 
 
 def manager(method, path, body=None):
-    code, a = call(MANAGER + path, method, body, ctx=inside, token=token)
+    global token
+    for _ in range(20):
+        code, a = call(MANAGER + path, method, body, ctx=inside, token=token)
+        if code not in (0, 401, 503):
+            break
+        time.sleep(3)  # it was started a moment ago, and forgets who signed in before
+        token = wait('the manager of Wazuh', sign_in)
     if code != 200 or a.get('error', 0) not in (0, 2):
         fail('the rights in Wazuh could not be set: %s' % (a.get('detail') or a.get('message') if isinstance(a, dict) else a))
     return a.get('data', {})
