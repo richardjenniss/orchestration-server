@@ -139,7 +139,11 @@ func (g *storageManager) check(st *Storage, c Settings) *StorageLive {
 	if why := g.paused[st.ID]; why != "" {
 		return fail(errors.New(why))
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); errors.Is(err, os.ErrExist) {
+		// It is mounted, but not even the folder can be looked at. The kernel
+		// connects again by itself.
+		return fail(errors.New("the computer with this share does not answer"))
+	} else if err != nil {
 		return fail(err)
 	}
 	if !g.sys.Dev {
