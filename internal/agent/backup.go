@@ -35,7 +35,7 @@ func (a *Agent) backup(ctx context.Context, j *job, in *proto.StartBackup) (err 
 	if !backupDirRE.MatchString(in.Dir) || in.File != filepath.Base(in.File) || strings.HasPrefix(in.File, ".") {
 		return errors.New("the backup target is not valid")
 	}
-	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time, Source: in.Source, ClientID: in.ClientID, Schedule: in.Schedule}
+	info := image.Info{Method: in.Method, Client: in.Client, Drive: in.Drive, Made: in.Time, Source: in.Source, ClientID: in.ClientID, Schedule: in.Schedule, TPM: in.TPM}
 	if in.VMDisk != nil {
 		info.Source = in.VMDisk.Drive
 	} else if err := describe(in.Source, &info); err != nil {
@@ -187,6 +187,7 @@ func finishInfo(file string, dir bool, info image.Info) error {
 		return err
 	}
 	x.Client, x.Drive, x.Made, x.Source, x.ClientID, x.Schedule = info.Client, info.Drive, info.Made, info.Source, info.ClientID, info.Schedule
+	x.TPM = info.TPM
 	return x.Write(p)
 }
 

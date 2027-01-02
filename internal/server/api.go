@@ -330,6 +330,8 @@ type stateView struct {
 	Storages   []storageView    `json:"storages"`
 	Tasks      []taskView       `json:"tasks"` // the last ones
 	TaskLimits TaskLimits       `json:"taskLimits"`
+	Lamps      map[string]Lamp  `json:"lamps"`
+	LampRules  LampRules        `json:"lampRules"`
 	Answers    []answerView     `json:"answers"`
 	Software   Software         `json:"software"`
 	Builtins   []BuiltinCommand `json:"builtinCommands"`
@@ -346,6 +348,7 @@ type stateView struct {
 	LVFS       lvfsView         `json:"lvfs"`
 	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
+	VLANs      []VLANName       `json:"vlans"`
 
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
@@ -416,13 +419,14 @@ func (s *Server) hostInfo() hostView {
 func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(),
-		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
+		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Lamps: s.lamps(), LampRules: st.lampRules(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), Builtins: builtins,
 		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	recent, _ := s.events.find(taskQuery{Client: -1, Limit: taskPage})
 	v.Tasks = s.taskViews(recent)
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	v.Reach = s.reachView(st.Settings)
+	v.VLANs = append([]VLANName{}, st.VLANs...)
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -435,7 +439,7 @@ func (s *Server) view() stateView {
 		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
-			HasNVRAM: len(*shown.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
+			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
@@ -616,6 +620,7 @@ func (s *Server) api() http.Handler {
 		writeJSON(w, map[string]string{"key": inv.WindowsKey})
 	})
 	s.taskRoutes(mux)
+	s.lampRoutes(mux)
 	s.windowsRoutes(mux)
 	s.softwareRoutes(mux)
 	s.linuxRoutes(mux)
@@ -630,6 +635,7 @@ func (s *Server) api() http.Handler {
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
 	s.imageRoutes(mux)
+	s.vlanRoutes(mux)
 	s.poolRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
@@ -810,6 +816,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var what []string
+	before := s.store.Get()
 	if !s.save(w, func(st *State) error {
 		c := st.client(id)
 		if c == nil {
@@ -869,7 +876,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if in.VM.Firmware == "bios" {
-				*r.NVRAM = nil
+				*r.NVRAM, *r.SecureNVRAM = nil, nil
 			}
 			*r.Config = *in.VM
 			what = append(what, "VM hardware changed")
@@ -880,6 +887,9 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, x := range what {
 		s.events.add(r.Context(), id, x, nil)
+	}
+	if in.VM != nil {
+		s.changeVLANs(r.Context(), before)
 	}
 	if in.DNS != nil && s.hub.get(id) != nil {
 		go s.command(r.Context(), id, "Apply DNS on the client", proto.CmdSetDNS, *in.DNS, 20*time.Second)
@@ -917,7 +927,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"rdp-end":  {"Disconnect remote desktop", proto.CmdRDPEnd},
 	}
 	var err error
-	if in.Action == "start" {
+	if in.Action == "rdp-retry" {
+		err = s.retryDesktop(r.Context(), id)
+	} else if in.Action == "start" {
 		if in.VM == nil {
 			vm := s.store.Get().client(id).usualVM().ID
 			in.VM = &vm
@@ -1009,6 +1021,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		}
 		in.forgetRuns()
 		in.keepBitLockerKeys(st)
+		in.keepTPMs(st)
 		in.keepDesktopPasswords(st)
 		*st = *in
 		return nil
@@ -1097,6 +1110,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkImages(); err != nil {
+		return err
+	}
+	if err := s.checkVLANs(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {

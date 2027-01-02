@@ -95,7 +95,8 @@ type Server struct {
 	checking   holds // machines that are being checked
 	healthMu   sync.Mutex
 	startMu    sync.Mutex
-	startingVM map[int]int    // VMs that are about to start, by client
+	startingVM map[int]int // VMs that are about to start, by client
+	lampState  lampState
 	ctUsers    sync.Map       // who started a container, by ctRef
 	startingCT map[string]int // the same for containers, by client and ID
 	vmShareMu  sync.Mutex
@@ -303,6 +304,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.changed()
 	go s.events.run(ctx)
 	go s.watchTasks()
+	go s.watchLamps()
 	go s.applyLoop()
 	go s.host.run(ctx)
 	go s.storage.Run(ctx, s.store.Get)
