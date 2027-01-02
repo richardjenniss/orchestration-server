@@ -73,6 +73,9 @@ type vmManager struct {
 	tty        string
 	input      *qmp // a second control connection, so that typing never waits for the first
 	session    session
+	asked      bool // the server wanted it to shut down
+	guestOff   bool // the system in it ended it
+	offAlone   bool // the same, still to be told to the server
 	typing     *typing
 	unlock     *proto.Unlock
 	armed      time.Time // a BitLocker recovery screen may come up until then
@@ -97,6 +100,7 @@ type session struct {
 	Sound   string               `json:"sound"`
 	Labels  map[string]string    `json:"labels"` // names of the disks that are not whole drives, by ID
 	Remote  bool                 `json:"remote"`
+	Best    string               `json:"best"` // size that its monitor asks for
 }
 
 func newVMManager(dir, bootMAC, tty string) *vmManager {
@@ -187,6 +191,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		v.since = fi.ModTime()
 	}
 	v.unlock, v.armed = nil, time.Now().Add(unlockWindow)
+	v.asked, v.guestOff, v.offAlone = false, false, false
 	v.width, v.height = 0, 0
 	v.st = proto.VMStatus{State: proto.VMRunning, Disks: []proto.DiskRate{}, Config: cfg}
 	v.mu.Unlock()
@@ -231,6 +236,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 			v.rereadTables()
 			v.mu.Lock()
 			v.cfg, v.st = nil, proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}
+			v.offAlone = v.guestOff && !v.asked
 			v.mu.Unlock()
 			v.notify()
 		}
@@ -287,6 +293,9 @@ func (v *vmManager) shutdown(ctx context.Context) error {
 	if paused {
 		return errors.New("the VM is paused. Resume it before you shut it down")
 	}
+	v.mu.Lock()
+	v.asked = true
+	v.mu.Unlock()
 	return v.simple(ctx, "system_powerdown")
 }
 
@@ -393,6 +402,7 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 			return err
 		}
 	}
+	setOwnScreen(in.Console.Own)
 	args := qemuArgs(&in.Config, disks, v.dir, hasKVM(), v.tap)
 	ses := session{VMID: in.VMID, Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
 	for _, d := range disks {
@@ -401,8 +411,13 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 		}
 		ses.Remote = ses.Remote || d.remote
 	}
+	args = append(args, bootArgs(in.Console.Own.ShowStart || in.Install != nil)...)
 	args = append(args, tpm...)
-	args = append(args, v.screenArgs(in)...)
+	screen := v.screenArgs(in)
+	args = append(args, screen...)
+	if in.Config.GPU == nil && len(screen) > 0 {
+		ses.Best = bestSize(screen)
+	}
 	if in.Install == nil && !in.Console.NoSound {
 		var a []string
 		a, ses.Sound = soundArgs(ctx, in.Several)
@@ -443,6 +458,15 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 		go v.pressKey()
 	}
 	return nil
+}
+
+// bootArgs gives people two seconds to press Esc for the firmware's own menu. It
+// says so on the screen, which a hidden start doesn't want.
+func bootArgs(show bool) []string {
+	if show {
+		return []string{"-boot", "menu=on,splash-time=2000"}
+	}
+	return []string{"-boot", "menu=off"}
 }
 
 func (v *vmManager) launch(ctx context.Context, logf string, args []string) error {
@@ -503,8 +527,7 @@ func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool, tap func(
 		a = append(a, "-device", usbTablet)
 	}
 	a = append(a, "-device", "usb-kbd,bus=usb.0",
-		"-device", "virtio-balloon-pci,id=balloon0", "-device", "virtio-rng-pci",
-		"-boot", "menu=on,splash-time=2000")
+		"-device", "virtio-balloon-pci,id=balloon0", "-device", "virtio-rng-pci")
 	if c.Firmware == "uefi" {
 		code, _ := firmware(c.SecureBoot)
 		a = append(a, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+code,
@@ -576,7 +599,7 @@ func (v *vmManager) status() proto.VMStatus {
 	if st.State != proto.VMStopped {
 		st.VMID, st.Width, st.Height = v.vmID, v.width, v.height
 		st.Unlock, st.Screen, st.Sound = v.unlock, v.onLocal, v.session.Sound
-		st.Files = v.filesState
+		st.Files, st.Best = v.filesState, v.session.Best
 		if v.typing != nil {
 			t := v.typing.Typing
 			st.Typing = &t

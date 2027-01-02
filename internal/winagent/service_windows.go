@@ -81,6 +81,8 @@ func Main() {
 		err = showScreen()
 	case filesArg: // the same, see transfer_windows.go
 		err = serveFiles()
+	case resolutionArg: // the same, see resolution_windows.go
+		err = setResolution(fs.Arg(0))
 	case "version":
 		fmt.Println(Version)
 	default:

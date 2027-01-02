@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -103,6 +104,9 @@ func hypot(a, b float64) float64 {
 
 // monitorSize is the size of the monitor that shows the VMs, empty without one.
 func monitorSize() string {
+	if s := ownScreen().Size; s != "" {
+		return s
+	}
 	if l := monitors(); len(l) > 0 {
 		return l[0].Size()
 	}
@@ -142,6 +146,8 @@ func monitorConnected() bool {
 // prepareGraphics loads the drivers of the graphics chips once after a start,
 // so that the monitor can have its best size. Nothing is on the monitor yet
 // then but text. Without a driver, the picture of the firmware stays.
+//
+// What went wrong is kept for the inventory.
 func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 	a.graphicsOnce.Do(func() {
 		go func() {
@@ -150,8 +156,12 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			marker := filepath.Join(a.runDir, "graphics")
-			if _, err := os.Stat(marker); err == nil || len(a.vms.running()) > 0 {
-				return // the agent restarted
+			if b, err := os.ReadFile(marker); err == nil || len(a.vms.running()) > 0 { // the agent restarted
+				if len(b) > 0 {
+					driverError.Store(string(b))
+				}
+				driverTried.Store(!simple)
+				return
 			}
 			os.WriteFile(marker, nil, 0o600)
 			reserveCards(ctx, cards)
@@ -165,9 +175,14 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 				}
 				if err := a.installGraphics(ctx, pack); err != nil {
 					log.Printf("graphics driver (%s): %v", pack, err)
+					driverError.Store(err.Error())
 				}
 			}
 			graphics(ctx, false)
+			driverTried.Store(true)
+			if e, _ := driverError.Load().(string); e != "" {
+				os.WriteFile(marker, []byte(e), 0o600)
+			}
 			for _, m := range monitors() {
 				log.Printf("monitor %s: %s, %s", m.Port, m.Name, m.Size())
 			}
@@ -177,6 +192,27 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 			}
 		}()
 	})
+}
+
+var (
+	driverTried atomic.Bool  // since the start of this client, and not turned off
+	driverError atomic.Value // a string
+)
+
+// graphicsProblem says why there is no driver for the monitor.
+func graphicsProblem() string {
+	if !driverTried.Load() || len(displayChips()) == 0 {
+		return ""
+	}
+	l := monitors()
+	if len(l) != 1 || l[0].Port != "" {
+		return ""
+	}
+	why := "There is no driver for this graphics chip on the client."
+	if e, _ := driverError.Load().(string); e != "" {
+		why = "The driver of the graphics chip could not be loaded: " + strings.TrimSuffix(e, ".") + "."
+	}
+	return why + fmt.Sprintf(" So the client keeps the picture that its BIOS set up, %d x %d, and can't find out the size of its monitor.", l[0].Width, l[0].Height)
 }
 
 // awaitGraphics returns when the size of the monitor is known.

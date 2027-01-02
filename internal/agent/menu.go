@@ -32,6 +32,16 @@ type monitor struct {
 	shown   bool
 	drawn   string
 
+	// With a hidden start, the text stays away until somebody presses F12.
+	reveal  bool
+	offline time.Time   // since when the server doesn't answer
+	lone    time.Time   // since when nothing runs here
+	asked   func() bool // somebody switched from the VM to the text
+	working func() bool // a job or an installation runs, so nobody should turn the PC off
+	status  bool        // what these said last
+	works   bool
+	begun   bool // the first picture is there
+
 	sign    *signIn // for a remote desktop, in place of the menu
 	arrange func()  // after that has come or gone, for the containers
 }
@@ -58,6 +68,52 @@ func (m *monitor) setOnline(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.online = on
+	m.offline = time.Time{}
+}
+
+const (
+	keyF12Text  = "\033[24~" // what Linux makes of the key
+	hideTrouble = 45 * time.Second
+	hideAlone   = time.Minute
+)
+
+// hidden tells whether the screen stays empty now. The caller holds m.mu.
+func (m *monitor) hidden(now time.Time) bool {
+	if ownScreen().ShowStart || m.reveal || m.sign != nil || m.status {
+		return false
+	}
+	if m.shown && !m.menu.Hidden {
+		return false
+	}
+	return m.offline.IsZero() || now.Sub(m.offline) < hideTrouble // a PC that stays black would be worse
+}
+
+// splash tells whether the administrator's picture may be there.
+func (m *monitor) splash() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !ownScreen().ShowStart && !m.works && m.hidden(time.Now())
+}
+
+// f12 takes that key out of what was typed, and shows or hides the text. The
+// countdown goes on until the menu is there to see.
+func (m *monitor) f12(b string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ownScreen().ShowStart || m.sign != nil {
+		return b
+	}
+	was := m.hidden(time.Now())
+	if n := strings.Count(b, keyF12Text); n%2 == 1 && (was || m.reveal) {
+		m.reveal = was
+		if was {
+			m.until = time.Time{}
+		}
+	}
+	if was {
+		return "" // nobody sees what it would do
+	}
+	return strings.ReplaceAll(b, keyF12Text, "")
 }
 
 // setSign shows the page to sign in to a remote desktop, or with nil the menu again.
@@ -167,6 +223,19 @@ func (m *monitor) tick(now time.Time, idle bool) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id := ""
+	if !idle {
+		m.reveal = false
+	}
+	if m.online {
+		m.offline = time.Time{}
+	} else if m.offline.IsZero() {
+		m.offline = now
+	}
+	if !idle || m.picked != "" || !m.until.IsZero() {
+		m.lone = time.Time{}
+	} else if m.lone.IsZero() {
+		m.lone = now
+	}
 	if !idle { // whatever was chosen runs now
 		m.picked, m.until, m.menu.Note = "", time.Time{}, ""
 	}
@@ -197,11 +266,22 @@ func (m *monitor) tick(now time.Time, idle bool) string {
 
 func (m *monitor) render(now time.Time) string {
 	var b strings.Builder
+	if m.hidden(now) {
+		if m.works {
+			return "\n  This computer is working. Please leave it on.\n"
+		}
+		if !m.lone.IsZero() && now.Sub(m.lone) > hideAlone {
+			return "\n  This computer is on, but nothing is running.\n  Press F12 for more.\n"
+		}
+		return ""
+	}
 	text := m.text
 	if m.shown && m.sign != nil { // what is said about VMs only confuses there
 		text, _, _ = strings.Cut(text, "\n")
 	}
-	b.WriteString("\n  Orchestration client\n  --------------------\n\n  " + strings.ReplaceAll(text, "\n", "\n  ") + "\n")
+	if ownScreen().ShowStart || m.reveal || !m.shown || m.sign != nil || !m.online {
+		b.WriteString("\n  Orchestration client\n  --------------------\n\n  " + strings.ReplaceAll(text, "\n", "\n  ") + "\n")
+	}
 	if !m.shown {
 		return b.String()
 	}
@@ -249,7 +329,7 @@ func (m *monitor) render(now time.Time) string {
 
 func (m *monitor) draw(now time.Time) {
 	s := m.render(now)
-	if s == m.drawn || m.path == "" {
+	if s == m.drawn && m.begun || m.path == "" {
 		return
 	}
 	f, err := os.OpenFile(m.path, os.O_WRONLY|unix.O_NOCTTY, 0)
@@ -257,7 +337,7 @@ func (m *monitor) draw(now time.Time) {
 		return
 	}
 	defer f.Close()
-	m.drawn = s
+	m.drawn, m.begun = s, true
 	// Every line is cleared to its end, which flickers less than clearing all first.
 	fmt.Fprintf(f, "\033[?25l\033[H%s\033[J", strings.ReplaceAll(s, "\n", "\033[K\r\n"))
 }
@@ -284,9 +364,13 @@ func (m *monitor) run(ctx context.Context) {
 	defer unix.IoctlSetTermios(tty, unix.TCSETS, old)
 	buf, was := make([]byte, 64), false
 	for ctx.Err() == nil {
+		status, works := m.asked != nil && m.asked(), m.working != nil && m.working() // these have locks of their own
+		m.mu.Lock()
+		m.status, m.works = status, works
+		m.mu.Unlock()
 		id := m.tick(time.Now(), m.idle())
 		m.mu.Lock()
-		shown := m.shown
+		shown := m.shown || !ownScreen().ShowStart && m.idle() // F12 works also without a menu
 		m.mu.Unlock()
 		if shown && !was {
 			unix.IoctlSetTermios(tty, unix.TCSETS, &raw)
@@ -299,7 +383,7 @@ func (m *monitor) run(ctx context.Context) {
 			p := []unix.PollFd{{Fd: int32(tty), Events: unix.POLLIN}}
 			if n, _ := unix.Poll(p, 250); n > 0 {
 				if k, err := unix.Read(tty, buf); err == nil && k > 0 {
-					id = m.keys(string(buf[:k]), time.Now())
+					id = m.keys(m.f12(string(buf[:k])), time.Now())
 				} else {
 					time.Sleep(250 * time.Millisecond)
 				}

@@ -34,6 +34,9 @@ func ValidScreen(s string) bool {
 	return s == ScreenAuto || s == ScreenFull || slices.Contains(ScreenSizes, s)
 }
 
+// ValidMonitor tells whether s can be the size of a client's monitor.
+func ValidMonitor(s string) bool { return s == "" || slices.Contains(ScreenSizes, s) }
+
 // The largest picture that QEMU's VNC server can show.
 const (
 	maxScreenW = 5120

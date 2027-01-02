@@ -42,7 +42,7 @@ func (v *vmManager) screenArgs(in *proto.StartVM) []string {
 	if in.Config.OnlyCard() {
 		return nil
 	}
-	size := in.Monitor
+	size := cmp.Or(in.Console.Own.Size, in.Monitor)
 	if v.monitorSize != nil {
 		size = cmp.Or(v.monitorSize(), size)
 	}
@@ -59,6 +59,16 @@ func (v *vmManager) screenArgs(in *proto.StartVM) []string {
 		card += fmt.Sprintf(",refresh_rate=%d", min(hz, 50)*1000)
 	}
 	return []string{"-device", card}
+}
+
+// bestSize is what screenArgs chose.
+func bestSize(args []string) string {
+	var w, h int
+	for _, f := range strings.Split(args[len(args)-1], ",") {
+		fmt.Sscanf(f, "xres=%d", &w)
+		fmt.Sscanf(f, "yres=%d", &h)
+	}
+	return fmt.Sprintf("%dx%d", w, h)
 }
 
 // measure finds out which size the VM's picture has now.
@@ -123,7 +133,12 @@ func (v *vmManager) event(name string) {
 	if strings.HasPrefix(name, "VNC_") {
 		return // somebody looks at the screen, or measure does
 	}
+	name, why, _ := strings.Cut(name, " ")
 	switch name {
+	case "SHUTDOWN":
+		v.mu.Lock()
+		v.guestOff = why == "guest-shutdown"
+		v.mu.Unlock()
 	case "RESET", "STOP":
 		v.mu.Lock()
 		if v.typing != nil {
@@ -135,4 +150,15 @@ func (v *vmManager) event(name string) {
 		v.mu.Unlock()
 	}
 	v.notify()
+}
+
+// takeOff tells once that the system in the VM shut it down by itself.
+func (v *vmManager) takeOff() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	off := v.offAlone && v.q == nil
+	if v.q == nil {
+		v.offAlone = false
+	}
+	return off
 }

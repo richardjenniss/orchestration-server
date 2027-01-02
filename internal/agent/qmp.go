@@ -28,8 +28,11 @@ type qmpMsg struct {
 	Error  *struct {
 		Desc string `json:"desc"`
 	} `json:"error"`
-	QMP json.RawMessage `json:"QMP"`
-	ID  uint64          `json:"id"`
+	QMP  json.RawMessage `json:"QMP"`
+	Data struct {
+		Reason string `json:"reason"`
+	} `json:"data"`
+	ID uint64 `json:"id"`
 }
 
 func dialQMP(path string, onEvent func(string)) (*qmp, error) {
@@ -53,7 +56,7 @@ func dialQMP(path string, onEvent func(string)) (*qmp, error) {
 			}
 			switch {
 			case m.Event != "":
-				onEvent(m.Event)
+				onEvent(strings.TrimSpace(m.Event + " " + m.Data.Reason))
 			case m.QMP != nil:
 			default:
 				select {
