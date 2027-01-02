@@ -80,6 +80,9 @@ RestartSec=5
 TimeoutStopSec=90
 EOF
 
+# The package lets it run nmap as root, which is not installed. Nobody needs that here.
+echo '# Emptied by the orchestration server.' | put 0440 root:root /etc/sudoers.d/zabbix
+
 step "Setting up the web server"
 put 0640 root:www-data /etc/zabbix/zabbix.conf.php <<'EOF'
 <?php

@@ -314,7 +314,7 @@ func (s *Server) zabbixItem(ctx context.Context, c *zabbix.Client, x Reading) er
 		_, what, _ := strings.Cut(x.Key, "/")
 		if x.What != "" {
 			title := strings.ReplaceAll(x.What, "_", " ")
-			if what != x.What && source != "server:0" && !strings.HasPrefix(source, "client:") {
+			if strings.NewReplacer(".", " ", "_", " ").Replace(what) != title && source != "server:0" && !strings.HasPrefix(source, "client:") {
 				title += " (" + what + ")"
 			}
 			what = upperFirst(title)
