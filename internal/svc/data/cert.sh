@@ -7,3 +7,4 @@ printf '%s\n' "$CA" | put 0644 root:root /usr/local/share/ca-certificates/orches
 update-ca-certificates >/dev/null
 for u in slapd.service apache2.service mosquitto.service; do systemctl try-reload-or-restart "$u" 2>/dev/null || :; done
 systemctl try-restart wazuh-dashboard.service 2>/dev/null || :
+[ ! -f /etc/rsyslog.d/50-orchestration-server.conf ] || systemctl try-restart rsyslog.service

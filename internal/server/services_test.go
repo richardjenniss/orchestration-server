@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,11 +31,13 @@ type fakeHost struct {
 	fail    string // a script with this in it fails
 	token   string // what Wazuh answers
 	seen    string // what the NetFlow server answers
+	file    string // what Get gives
+	status  []proto.CTStatus
 }
 
 func (h *fakeHost) Run(context.Context)      {}
 func (h *fakeHost) Recovered() []string      { return nil }
-func (h *fakeHost) Status() []proto.CTStatus { return nil }
+func (h *fakeHost) Status() []proto.CTStatus { return h.status }
 func (h *fakeHost) Start(_ context.Context, in proto.StartCT) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -71,7 +74,7 @@ func (h *fakeHost) Script(_ context.Context, _ string, script string, line func(
 }
 func (h *fakeHost) Put(context.Context, string, string, io.Reader) error { return nil }
 func (h *fakeHost) Get(_ context.Context, _, _ string, w io.Writer) error {
-	_, err := w.Write([]byte("PK"))
+	_, err := w.Write([]byte(cmp.Or(h.file, "PK")))
 	return err
 }
 func (h *fakeHost) Shell(string) (net.Conn, error) { return nil, errors.New("none") }

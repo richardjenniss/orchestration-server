@@ -81,6 +81,9 @@ func WazuhAgent(linux bool, v Vars) string {
 	return b.String() + file("wazuh-agent.ps1")
 }
 
+// WazuhCEF is the program that gives Wazuh the decoders for the CEF format.
+func WazuhCEF() string { return file("wazuh-syslog.py") }
+
 // WikiFiles are the files of the wiki's own extension and its settings, for wiki.sh.
 func WikiFiles() Vars {
 	v := Vars{}

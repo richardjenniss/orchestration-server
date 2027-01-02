@@ -1368,7 +1368,7 @@ Not possible: the client's real graphics chip in a container, because the client
 
 ## Services of the server
 
-The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki, Wazuh, a NetFlow server, Zabbix, an MQTT broker, Node-RED and Home Assistant. `internal/server/services_*.go` decide what has to be
+The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki, Wazuh, a NetFlow server, a syslog server, Zabbix, an MQTT broker, Node-RED and Home Assistant. `internal/server/services_*.go` decide what has to be
 done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
 
 **A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
@@ -1432,6 +1432,22 @@ Zabbix keeps numbers. Events, such as a power cut, belong to this server.
 - *Alarms.* Each round reads the open problems. Those of the chosen severity go through `s.alert` with the kind `zabbix`, and end there when they end in Zabbix. Problems that another one explains are left out. Tickets in GLPI are opened once per
   problem, and get a note when it is over. When Zabbix itself can't be reached for 10 minutes, that is an alarm too.
 - *Gone.* A device or client that was deleted here is turned off in Zabbix, and its values stay until somebody deletes them on the page.
+
+**The syslog server** (`syslog.go`, `data/syslog*.sh`) is Debian's rsyslog.
+- *Ports.* 514 with UDP and TCP, 6514 with TLS, for the networks in the settings or all that this server knows (`logNets`). 2514 with RELP is open only for the other services of this server (`openPorts`). Plain TCP loses the first lines when
+  the other side goes away, and RELP confirms each message.
+- *Files.* Each address has a folder in `/var/log/remote`, with a file for each day. A line is the time of arrival in UTC, severity, facility, and the message as it came. `syslog-clean` packs earlier days, and deletes what is older than the chosen days, then the
+  oldest until the rest fits. It is a service that stays, because each run of a timer would be a message.
+- *The other services* send their journal, and the files of programs that don't use it (`logFiles`). That is the part `syslog` in `serviceParts`. `syslog-client.sh` needs only rsyslog, an address and the list of files, so it fits into any container with Debian or Ubuntu, and a new kind
+  of service gets it without further work. What can't be sent waits on the disk. A line is lost only if the sender is switched off hard while it is on its way.
+- *Search.* `syslog-search.sh` goes through the files from the newest day back and stops after some seconds, and the page then says how far it came. There is no index, so a search over months for a rare word is slow. Times are compared as text.
+- *Silence.* Every minute `syslog-devices.sh` tells when each address wrote last. `lookForSilence` raises the alert `logs`, unless the service is turned off or the device may be silent. After a start of the syslog server each device has the whole time again, because nobody could send before.
+- *MikroTik.* `switches.LogReporter` adds an action named `orchestration` and its rules. It tries CEF over TCP first, and plain syslog when the router's version doesn't know that.
+
+**The syslog server and Wazuh.** The container of the syslog server gets the Wazuh agent even when the others don't. It reads two files that rsyslog writes for it: `cef.log` and `syslog.log`. Messages of services that have an agent are left out (`LOCAL`), so nothing comes twice.
+`wazuh-syslog.py` adds our decoders to Wazuh's custom space, as the part `cef` of Wazuh. They read CEF, and name the actions of UniFi and MikroTik as Wazuh's own rules expect it (`authentication-failure`, `config-modified` and so on), so no rules of ours are needed.
+- The custom space has a root decoder of its own (`orchestration-root`). It sits in an integration with the category `unclassified`, which Wazuh doesn't store. In any other category each event would be stored twice.
+- Wazuh takes changes only through a draft and a test. It refuses them while somebody's own integration waits in the draft. The script then says so, and this server tries again later. Only our own entries are ever changed.
 
 **The MQTT broker** (`mqtt.go`, `data/mqtt*.sh`) is Debian's Mosquitto. Its accounts belong to this server and are written as a whole into its password and rights files, which it reads again without a restart.
 - *Accounts.* Each device has its own, limited to the topics that are entered for it. Node-RED, Home Assistant and this server (`mqttBroker`) have one each, and the local login sees everything. LDAP accounts can't sign in: a device can't change its password every few months.
@@ -1683,6 +1699,9 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   over the encrypted connection of our agent, works once, and ends after two hours.
 - NetFlow has no encryption and no sign-in: whoever is in the client network can read the reports on their way and send false ones. The container takes UDP port 9995 from everybody
   there. Who talks to whom can be personal. Keep it only as long as you need it, and check what your rules for employees say.
+- Syslog on port 514 has no encryption and no sign-in: whoever is in an allowed network can read messages on their way, and send false ones in the name of another device. Port 6514 encrypts, but doesn't ask the device for a certificate either.
+- Logs can hold names, addresses and now and then a password that was typed into the wrong field. Only administrators can search them here. A backup of the syslog server holds all of them.
+- The messages between the services of this server and the syslog server are not encrypted. They stay on the bridge inside the server.
 - On port 1883, MQTT has no encryption: whoever is in the client network can read the passwords and messages of devices there. Such an account opens only its own topics. Turn the port off when all devices can do TLS.
 - Whoever may edit flows in Node-RED, or manages Home Assistant, can run programs in that container and read the passwords in it, among them the one of its account in the LDAP server, which can read names and groups but no passwords.
 - Home Assistant loads parts for many devices from the internet by itself, and integrations from elsewhere are programs of others.
