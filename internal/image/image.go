@@ -45,6 +45,8 @@ type Info struct {
 	SectorBytes int       `json:"sectorBytes"`        // 0 when unknown
 	Layout
 	Parts []Part `json:"parts,omitempty"` // partclone only
+	// TPM is that of the VM with this drive. Only the server that made the backup can read it.
+	TPM []byte `json:"tpm,omitempty"`
 }
 
 // Layout is what the first sectors of a drive tell.
@@ -79,6 +81,7 @@ type Found struct {
 	Path string `json:"path"` // below the storage, with slashes
 	Size uint64 `json:"size"`
 	Info
+	HasTPM bool `json:"hasTpm,omitempty"` // for the web interface, in place of TPM
 }
 
 const maxFound = 1000

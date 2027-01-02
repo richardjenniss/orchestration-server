@@ -495,7 +495,7 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 		if d.InVM {
 			c.Orchestration = OrchHypervisor
 			c.VM = installedVM(c, d)
-			c.NVRAM = nil // a new one finds Windows by itself
+			c.NVRAM, c.SecureNVRAM, c.TPM = nil, nil, nil // a new one finds Windows by itself
 			return nil
 		}
 		c.Orchestration = choiceDrive + d.Disk
