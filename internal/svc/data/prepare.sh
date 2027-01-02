@@ -16,7 +16,7 @@ rm -f /etc/resolv.conf
 printf 'nameserver %s\nsearch %s\n' "$DNS" "$DOMAIN" | put 0644 root:root /etc/resolv.conf
 systemctl disable --now systemd-resolved.service >/dev/null 2>&1 || :
 # The kernel belongs to the server.
-systemctl mask sys-kernel-debug.mount sys-kernel-tracing.mount proc-sys-fs-binfmt_misc.automount systemd-binfmt.service >/dev/null 2>&1
+systemctl mask sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount proc-sys-fs-binfmt_misc.automount systemd-binfmt.service >/dev/null 2>&1
 systemctl reset-failed >/dev/null 2>&1 || :
 
 if [ -z "${ADDRESS_ONLY:-}" ]; then
