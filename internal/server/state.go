@@ -68,6 +68,11 @@ type State struct {
 	Members  []*Member      `json:"members,omitempty"` // people with a badge or tag, see presence.go
 	Presence *PresenceRules `json:"presence,omitempty"`
 
+	Equipment []*Equipment `json:"equipment,omitempty"` // that is maintained, see maintenance.go
+	Routines  []*Routine   `json:"routines,omitempty"`
+	Logbook   []*LogEntry  `json:"logbook,omitempty"` // only in a backup, see keepMaintenance
+	LogTodo   []*logTodo   `json:"logTodo,omitempty"` // what GLPI has not heard of yet
+
 	Reservations []*Reservation `json:"reservations,omitempty"` // addresses, see leases.go
 
 	Mail      *MailSettings        `json:"mail,omitempty"`

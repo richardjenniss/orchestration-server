@@ -59,9 +59,10 @@ type Server struct {
 	sys         *System
 	storage     *storageManager
 	events      *eventLog
-	timeline    *timeline // see timeline.go
-	readings    readings  // see readings.go
-	power       upsState  // see ups.go
+	timeline    *timeline     // see timeline.go
+	maint       maintainState // see maintainwork.go
+	readings    readings      // see readings.go
+	power       upsState      // see ups.go
 	probes      probeState
 	started     time.Time
 	incidents   incidentStore
@@ -208,6 +209,7 @@ func New(cfg Config) (*Server, error) {
 	s.initPaper()
 	s.initNotify()
 	s.initSensors()
+	s.initMaintenance()
 	return s, err
 }
 
@@ -370,6 +372,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchReach()
 	go s.watchUSB()
 	go s.watchSensors()
+	go s.watchMaintenance()
 	go s.watchUsage()
 	go s.watchServices()
 	s.timelineStart()
@@ -426,6 +429,7 @@ func (s *Server) webHandler() http.Handler {
 	mux.HandleFunc("GET /agent/tunnel", s.handleTunnel)
 	mux.HandleFunc("GET /agent/drivers", s.handleInstallDrivers)
 	mux.HandleFunc("PUT /agent/template/{key}", s.handleTemplateFiles)
+	mux.HandleFunc("GET /m/{id}", s.openEquipment)
 	mux.HandleFunc("GET /agent/clamav", s.serveDefinitions)
 	mux.HandleFunc("GET /agent/firmware/{sha}", s.serveFirmware)
 	mux.HandleFunc("GET /agent/clamav/{name}", s.serveDefinitions)

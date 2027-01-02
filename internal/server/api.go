@@ -158,8 +158,8 @@ func (s *Server) requireLogin(h http.Handler) http.Handler {
 			httpError(w, http.StatusUnauthorized, errors.New("please sign in"))
 			return
 		}
-		if !open[r.URL.Path] && who.ReadOnly && !readOnlyRoute(r) {
-			httpError(w, http.StatusForbidden, errors.New("your account may only look. Someone in the group Administrators can do this"))
+		if err := who.mayOnly(r); err != nil && !open[r.URL.Path] {
+			httpError(w, http.StatusForbidden, err)
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -578,7 +578,7 @@ func (s *Server) api() http.Handler {
 		st, who := s.store.Get(), s.auth.account(r)
 		v := map[string]any{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": st.AdminHash != "", "onServer": onServer(r), "ldap": st.LDAPSignIn && !onServer(r)}
 		if v["signedIn"] == true {
-			v["user"], v["readOnly"] = cmp.Or(who.User, userLocal), who.ReadOnly
+			v["user"], v["readOnly"], v["technician"] = cmp.Or(who.User, userLocal), who.ReadOnly, who.Technician
 		} else if v["ldap"] == true {
 			v["ldapDown"] = s.ldapDown()
 		}
@@ -758,6 +758,7 @@ func (s *Server) api() http.Handler {
 	s.healthRoutes(mux)
 	s.netTestRoutes(mux)
 	s.sensorRoutes(mux)
+	s.maintenanceRoutes(mux)
 	s.powerRoutes(mux)
 	s.probeRoutes(mux)
 	s.measureRoutes(mux)
@@ -1194,6 +1195,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		in.keepDesktopPasswords(st)
 		in.forgetServices(st)
 		in.forgetAlarms(st)
+		in.keepMaintenance(s.maint.log)
 		in.Notify.restore(st.Notify)
 		*st = *in
 		return nil
@@ -1308,6 +1310,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkSensors(); err != nil {
+		return err
+	}
+	if err := s.checkMaintenance(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {

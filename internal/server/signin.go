@@ -23,7 +23,21 @@ import (
 // account is who a session belongs to. The zero value is the first administrator.
 type account struct {
 	User     string // of the LDAP server
-	ReadOnly bool
+	Name     string // of the person
+	ReadOnly bool   // may look at everything but secrets
+	// Technician may only fill in the forms of the maintenance. Together with ReadOnly both count.
+	Technician bool
+}
+
+// mayOnly says why this account can't use an address, or nothing.
+func (a account) mayOnly(r *http.Request) error {
+	switch {
+	case !a.ReadOnly && !a.Technician || a.ReadOnly && readOnlyRoute(r) || a.Technician && technicianRoute(r):
+		return nil
+	case a.ReadOnly:
+		return errors.New("your account may only look. Someone in the group Administrators can do this")
+	}
+	return errors.New("your account is for the forms of the maintenance only. Someone in the group Administrators can do this")
 }
 
 // account of a request, also when its session has ended.
@@ -59,7 +73,7 @@ func peer(r *http.Request) string {
 	return h
 }
 
-var errNotAllowed = errors.New("this account may not use this server. It must be in the group Administrators or Read only")
+var errNotAllowed = errors.New("this account may not use this server. It must be in the group Administrators, Technicians or Read only")
 
 func (s *Server) ldapSignIn(r *http.Request, user, password string) (account, error) {
 	user = strings.ToLower(strings.TrimSpace(user))
@@ -86,12 +100,16 @@ func roleOf(p *svc.Person, err error) (account, error) {
 	switch {
 	case err != nil:
 		return account{}, err
-	case slices.Contains(p.Groups, svc.Administrators):
-		return account{User: p.User}, nil
-	case slices.Contains(p.Groups, svc.ReadOnly):
-		return account{User: p.User, ReadOnly: true}, nil
 	}
-	return account{}, errNotAllowed
+	a := account{User: p.User, Name: strings.TrimSpace(p.First + " " + p.Last)}
+	if slices.Contains(p.Groups, svc.Administrators) {
+		return a, nil
+	}
+	a.ReadOnly, a.Technician = slices.Contains(p.Groups, svc.ReadOnly), slices.Contains(p.Groups, svc.Technicians)
+	if !a.ReadOnly && !a.Technician {
+		return account{}, errNotAllowed
+	}
+	return a, nil
 }
 
 // ldapState remembers for a moment whether the LDAP server answers, because
@@ -149,7 +167,24 @@ func (s *Server) confirm(w http.ResponseWriter, r *http.Request, password string
 
 // readOnlyRE are the addresses that somebody in the group Read only can use.
 // What holds passwords or keys, and every console and terminal, is not in it.
-var readOnlyRE = regexp.MustCompile(`^/api/(state|session|tasks(/[^/]+(/file)?)?|clients/[0-9]+/(history|backups|windows/jobs/[^/]+)|clients/-?[0-9]+/usage|drives|usb-drives|keyboards|images/[^/]+/[0-9]+/backups|template-backups/[^/]+|templates/catalog/[^/]+|nettests(/[^/]+)?|timeline|measure/history|incidents(/[^/]+)?|network/(history|leases|map)|screens/[^/]+|sensors|server/history|storages/[^/]+/files|printer-models|reports/[^/]+|windows/(catalog|drivers|images)|services|services/ca|service-backups|zabbix/[^/]+(/[0-9]+)?|directory)$`)
+var readOnlyRE = regexp.MustCompile(`^/api/(state|session|tasks(/[^/]+(/file)?)?|clients/[0-9]+/(history|backups|windows/jobs/[^/]+)|clients/-?[0-9]+/usage|drives|usb-drives|keyboards|images/[^/]+/[0-9]+/backups|template-backups/[^/]+|templates/catalog/[^/]+|nettests(/[^/]+)?|timeline|measure/history|incidents(/[^/]+)?|maintenance(/equipment/[^/]+/(entries|csv)|/pictures/[^/]+)?|network/(history|leases|map)|screens/[^/]+|sensors|server/history|storages/[^/]+/files|printer-models|reports/[^/]+|windows/(catalog|drivers|images)|services|services/ca|service-backups|zabbix/[^/]+(/[0-9]+)?|directory)$`)
+
+// technicianRE are the addresses for the group Technicians, and technicianWrites those
+// that change something.
+var (
+	technicianRE     = regexp.MustCompile(`^/api/(session|maintenance(/equipment/[^/]+/(entries|csv))?|reports/maintenance-[^/]+)$`)
+	technicianWrites = regexp.MustCompile(`^/api/maintenance/(entries(/[^/]+)?|equipment/[^/]+/strings/[^/]+/replace)$`)
+)
+
+func technicianRoute(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet:
+		return technicianRE.MatchString(r.URL.Path)
+	case http.MethodPost, http.MethodPut:
+		return r.URL.Path == "/api/logout" || technicianWrites.MatchString(r.URL.Path)
+	}
+	return false
+}
 
 func readOnlyRoute(r *http.Request) bool {
 	if r.URL.Path == "/api/logout" {
@@ -286,7 +321,7 @@ func (s *Server) directoryRoutes(mux *http.ServeMux) {
 		}
 		if d := open(w); d != nil {
 			err := d.PutGroup(&svc.Group{Name: name, Title: in.Title, Members: in.Members}, in.New)
-			if err == nil && (name == svc.Administrators || name == svc.ReadOnly) {
+			if err == nil && (name == svc.Administrators || name == svc.ReadOnly || name == svc.Technicians) {
 				s.dropOthers(r)
 			}
 			done(w, r, "Save the group "+name, err)
@@ -312,7 +347,7 @@ func (s *Server) directoryRoutes(mux *http.ServeMux) {
 				return
 			}
 			a, err := roleOf(d.SignIn(strings.ToLower(strings.TrimSpace(in.User)), in.Password))
-			if err == nil && a.ReadOnly {
+			if err == nil && (a.ReadOnly || a.Technician) {
 				err = errors.New("test it with an account of the group Administrators")
 			}
 			if err != nil {
