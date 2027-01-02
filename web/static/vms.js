@@ -5,6 +5,7 @@ import { diskEditor, diskText, diskKind } from './disks.js';
 import { usbEditor } from './usb.js';
 import { targetPicker, label, count } from './groups.js';
 import { securityFields, securityText, vlanPicker, vlanNote, vlanText } from './security.js';
+import { switchPreview } from './switchports.js';
 
 // The same list is in internal/proto.
 const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080', '1920x1200', '2560x1080', '2560x1440', '3440x1440', '3840x2160'];
@@ -62,9 +63,9 @@ export function vmFields(v, o) {
   const nicRow = n => {
     const known = o.adapters.some(a => a[0] === n.adapter), mac = o.mac ? text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }) : null;
     const on = select(n.adapter, known ? o.adapters : [...o.adapters, [n.adapter, `Missing: ${n.adapter}`]], { class: 'wide', 'aria-label': 'Connected to' }), model = select(n.model, nicModels, { 'aria-label': 'Model' });
-    const vlan = vlanPicker(o.state(), n.vlan, () => vlans.draw()), row = h('div', { class: 'line' }, on, model, vlan.els, mac, button('Remove', () => { row.remove(); vlans.draw(); o.mark(); }, 'danger'));
-    row.vlan = vlan;
-    row.read = () => ({ adapter: on.value, model: model.value, mac: mac?.value || '', vlan: vlan.value });
+    const vlan = vlanPicker(o.state(), n.vlan, n.switch, () => o.client && on.value, () => vlans.draw()), row = h('div', { class: 'line' }, on, model, vlan.els, mac, button('Remove', () => { row.remove(); vlans.draw(); o.mark(); }, 'danger'));
+    row.vlan = vlan; on.addEventListener('change', vlan.sync);
+    row.read = () => ({ adapter: on.value, model: model.value, mac: mac?.value || '', vlan: vlan.value, switch: vlan.follow });
     nics.append(row);
   };
   v.nics.forEach(nicRow); vlans.draw();
@@ -100,7 +101,7 @@ const fresh = { cores: 4, memoryMb: 4096, firmware: 'uefi', screen: 'auto', loca
 export function profileFrom(c, v) {
   const x = structuredClone(v.config), left = x.disks.filter(d => d.kind === 'drive' || d.kind === 'local').length;
   x.disks = x.disks.filter(d => d.kind !== 'drive' && d.kind !== 'local');
-  x.nics = x.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', model: n.model, vlan: n.vlan }));
+  x.nics = x.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', model: n.model, vlan: n.vlan, switch: n.switch }));
   return { profile: { name: v.name + ' profile', config: x }, left };
 }
 
@@ -116,7 +117,10 @@ export function editProfile(state, p, refresh, lead) {
   const d = modal(p?.id ? 'Edit VM profile' : 'New VM profile', form([lead ? h('p', { class: 'lead' }, lead) : null, field('Name', name), ...f.els], async () => {
     const l = shared();
     if (l.length && !await confirmBox('One disk for all clients', h('div', {}, h('p', { style: 'margin-top:0' }, 'These files have no {id} in their name, so all clients share them, and only one client at a time can run this VM:'), h('ul', {}, l.map(x => h('li', { class: 'mono' }, x.file)))), 'Save anyway')) return;
-    await api(p?.id ? 'PUT' : 'POST', '/profiles' + (p?.id ? '/' + p.id : ''), { name: name.value, config: f.get() });
+    const config = f.get(), after = p?.id ? await switchPreview(state(), v.nics, { profile: true, kind: 'vm', id: p.id, nics: config.nics }) : async () => {};
+    if (!after) return;
+    await api(p?.id ? 'PUT' : 'POST', '/profiles' + (p?.id ? '/' + p.id : ''), { name: name.value, config });
+    await after();
     d.close(); toast('VM profile saved'); refresh();
   }, 'Save VM profile', [button('Cancel', () => d.close())]));
   d.classList.add('wide');

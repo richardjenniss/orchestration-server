@@ -1,5 +1,6 @@
 // TPM and Secure Boot of a VM, and the VLANs of network adapters.
 import { h, api, toast, button, panel, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { switchBox } from './switchports.js';
 
 // ---- TPM and Secure Boot ----
 
@@ -56,22 +57,26 @@ export async function tpmWarning(c, was, next) {
 
 export const vlanText = (s, id) => id ? `VLAN ${id}${(s.vlans || []).find(v => v.id === id) ? ` (${s.vlans.find(v => v.id === id).name})` : ''}` : '';
 
-// vlanPicker chooses the VLAN of a network adapter: a named one, or any number.
-export function vlanPicker(s, value, changed = () => {}) {
+// vlanPicker chooses the VLAN of a network adapter: a named one, or any number,
+// and whether the switch follows. adapter returns the MAC address of the client's
+// adapter, or nothing in a profile.
+export function vlanPicker(s, value, follow, adapter, changed = () => {}) {
   const named = s.vlans || [], known = !value || named.some(v => v.id === value);
   const pick = select(String(value || 0), [['0', 'No VLAN'], ...named.map(v => [String(v.id), `${v.id} ${v.name}`]), ...(known ? [] : [[String(value), `VLAN ${value}`]]), ['other', 'Another VLAN']], { 'aria-label': 'VLAN' });
   const id = number('', { min: 2, max: 4094, placeholder: '2 to 4094', 'aria-label': 'VLAN number', class: 'vlanid' });
-  const sync = () => { id.hidden = !(id.required = pick.value === 'other'); };
+  const vlan = () => Number(pick.value === 'other' ? id.value : pick.value) || 0, box = switchBox(s, follow, adapter, () => changed());
+  const sync = () => { id.hidden = !(id.required = pick.value === 'other'); box.draw(vlan()); };
   pick.addEventListener('change', () => { sync(); changed(); if (!id.hidden) id.focus(); });
+  id.addEventListener('input', () => { sync(); changed(); });
   sync();
-  return { els: [pick, id], get value() { return Number(pick.value === 'other' ? id.value : pick.value) || 0; } };
+  return { els: [pick, id, box.el], sync, get value() { return vlan(); }, get follow() { return box.value; } };
 }
 
 // vlanNote reminds of the switch as soon as an adapter is in a VLAN. rows returns the pickers.
 export function vlanNote(rows) {
-  const el = h('div', { class: 'note', hidden: true }, h('div', {}, h('strong', {}, 'The switch has to know the VLAN too. '),
-    'Set the switch port of the client to carry this VLAN tagged, and the client\'s normal network untagged. The system inside sees a normal network without tags. In another VLAN, this server\'s DHCP and DNS don\'t answer, and our agent needs a router to reach this server. The console always works.'));
-  const draw = () => { el.hidden = !rows().some(r => r.vlan.value || r.vlan.els[0].value === 'other'); el.style.display = el.hidden ? 'none' : ''; };
+  const hand = h('span', {}, h('strong', {}, 'The switch has to know the VLAN too. '), 'Set the switch port of the client to carry this VLAN tagged, and the client\'s normal network untagged. ');
+  const el = h('div', { class: 'note', hidden: true }, h('div', {}, hand, 'The system inside sees a normal network without tags. In another VLAN, this server\'s DHCP and DNS don\'t answer, and our agent needs a router to reach this server. The console always works.'));
+  const draw = () => { hand.hidden = !rows().some(r => (r.vlan.value || r.vlan.els[0].value === 'other') && !r.vlan.follow); el.hidden = !rows().some(r => r.vlan.value || r.vlan.els[0].value === 'other'); el.style.display = el.hidden ? 'none' : ''; };
   draw();
   return { el, draw };
 }

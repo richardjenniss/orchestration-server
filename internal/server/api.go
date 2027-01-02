@@ -392,6 +392,7 @@ type stateView struct {
 	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
 	VLANs      []VLANName       `json:"vlans"`
+	Switches   switchesView     `json:"switches"`
 
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
@@ -473,6 +474,7 @@ func (s *Server) view() stateView {
 	v.Paper = s.paperView(st)
 	v.Reach = s.reachView(st.Settings)
 	v.VLANs = append([]VLANName{}, st.VLANs...)
+	v.Switches = s.switchesView(st)
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -697,6 +699,7 @@ func (s *Server) api() http.Handler {
 	s.paperRoutes(mux)
 	s.imageRoutes(mux)
 	s.vlanRoutes(mux)
+	s.switchRoutes(mux)
 	s.poolRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
@@ -1196,6 +1199,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkVLANs(); err != nil {
+		return err
+	}
+	if err := s.checkSwitches(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {

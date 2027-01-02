@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
-	"github.com/richardjenniss/orchestration-server/internal/vlan"
 )
 
 func randomHex(n int) string {
@@ -217,7 +216,7 @@ func validateVM(st *State, c *Client, old, v *proto.VMConfig) error {
 		if n.Model != "e1000e" && n.Model != "virtio" {
 			return errors.New("unknown network adapter model")
 		}
-		if err := vlan.Check(n.VLAN); err != nil {
+		if err := checkVLAN(n.VLAN, &n.Switch); err != nil {
 			return err
 		}
 		n.MAC = strings.ToLower(strings.TrimSpace(n.MAC))

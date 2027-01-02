@@ -39,6 +39,7 @@ type NetDevice struct {
 	// For the network map.
 	OnMap  bool   `json:"onMap,omitempty"`
 	Uplink string `json:"uplink,omitempty"` // name of the port that leads to the router or the internet
+	Switch string `json:"switch,omitempty"` // for one that a SwitchLogin found: its ID there
 }
 
 const maxNetDevices = 500
@@ -728,6 +729,7 @@ func (s *Server) glpiRoutes(mux *http.ServeMux) {
 		d := s.pathDevice(w, r)
 		if d != nil && s.save(w, func(st *State) error {
 			st.NetDevices = slices.DeleteFunc(st.NetDevices, func(x *NetDevice) bool { return x.ID == d.ID })
+			st.dropSwitches(func(x *SwitchLogin) bool { return x.Device == d.ID })
 			return nil
 		}) {
 			s.glpi.mu.Lock()
