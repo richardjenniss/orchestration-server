@@ -323,6 +323,9 @@ func dnsNames(s *State) map[string]string {
 			out[c.Name] = a.String()
 		}
 	}
+	if name, _, a := s.glpiRecord(); name != "" {
+		out[name] = a
+	}
 	for _, v := range s.Services {
 		if a, err := netip.ParseAddr(v.Address); err == nil && ip.Contains(a) {
 			out[v.Host] = a.String()
@@ -332,7 +335,7 @@ func dnsNames(s *State) map[string]string {
 	return out
 }
 
-func bindFiles(s *State) (options, local, fwd, rev string) {
+func bindFiles(s *State) (options, local, fwd, rev, glpi string) {
 	c := s.Settings
 	p, _ := netip.ParsePrefix(c.Address)
 	var b strings.Builder
@@ -354,6 +357,10 @@ func bindFiles(s *State) (options, local, fwd, rev string) {
 	revZone := fmt.Sprintf("%d.%d.%d.in-addr.arpa", o[2], o[1], o[0])
 	local = fmt.Sprintf("zone \"%s\" { type primary; file \"/var/lib/bind/orch.zone\"; };\nzone \"%s\" { type primary; file \"/var/lib/bind/orch.rev\"; };\n", c.Domain, revZone)
 	local += forwardZones(s.Domains)
+	_, glpiZone, glpiAddress := s.glpiRecord()
+	if glpiZone != "" {
+		local += fmt.Sprintf("zone \"%s\" { type primary; file \"/var/lib/bind/orch.glpi\"; };\n", glpiZone)
+	}
 
 	names := dnsNames(s)
 	keys := make([]string, 0, len(names))
@@ -371,11 +378,18 @@ func bindFiles(s *State) (options, local, fwd, rev string) {
 			rev += fmt.Sprintf("%d IN PTR %s.%s.\n", a[3], k, c.Domain)
 		}
 	}
-	return b.String(), local, fwd, rev
+	if glpiZone != "" { // a zone for this one name, so that the rest of its domain is still asked elsewhere
+		glpi = head + "@ IN A " + glpiAddress + "\n"
+	}
+	return b.String(), local, fwd, rev, glpi
 }
 
 func (y *System) applyBIND(s *State) error {
-	options, local, fwd, rev := bindFiles(s)
+	options, local, fwd, rev, glpi := bindFiles(s)
+	zones := map[string]string{"/var/lib/bind/orch.zone": fwd, "/var/lib/bind/orch.rev": rev}
+	if glpi != "" {
+		zones["/var/lib/bind/orch.glpi"] = glpi
+	}
 	conf, err := y.put("/etc/bind/named.conf.options", options, 0o644)
 	if err != nil {
 		return err
@@ -384,15 +398,15 @@ func (y *System) applyBIND(s *State) error {
 	if err != nil {
 		return err
 	}
-	zones := false
+	changed := false
 	serial := fmt.Sprint(uint32(time.Now().Unix()))
-	for name, body := range map[string]string{"/var/lib/bind/orch.zone": fwd, "/var/lib/bind/orch.rev": rev} {
+	for name, body := range zones {
 		ch, err := y.put(name+".src", body, 0o644)
 		if err != nil {
 			return err
 		}
 		if ch {
-			zones = true
+			changed = true
 			if _, err := y.put(name, strings.Replace(body, "SERIAL", serial, 1), 0o644); err != nil {
 				return err
 			}
@@ -403,7 +417,7 @@ func (y *System) applyBIND(s *State) error {
 			return err
 		}
 		_, err = y.run("systemctl", "restart", "named")
-	} else if zones {
+	} else if changed {
 		_, err = y.run("rndc", "reload")
 	}
 	return err

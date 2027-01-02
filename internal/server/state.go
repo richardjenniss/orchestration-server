@@ -101,6 +101,7 @@ type State struct {
 
 	ReportPrinters []*ReportPrinter `json:"reportPrinters,omitempty"` // that this server prints on, see paper.go
 	Paper          *PaperRules      `json:"paper,omitempty"`
+	Labels         *LabelSettings   `json:"labels,omitempty"` // see labels.go
 }
 
 type Settings struct {

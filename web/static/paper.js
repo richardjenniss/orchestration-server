@@ -1,6 +1,7 @@
 // Reports: the Print and PDF buttons, and the Printer page of the server's settings.
 import { h, api, toast, sentence, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { often, whenFields } from './schedule.js';
+import { labelPanel } from './labels.js';
 import { isPrinter, same, ref, line } from './usb.js';
 
 // printing sends a report or a test page to a printer and says what happens.
@@ -147,12 +148,13 @@ export const printerPage = {
               main && rules.printer !== p.id ? button('Make default', act(() => api('PUT', '/paper-rules', { ...now.paper.rules, printer: p.id }), 'Saved'), '', { 'data-k': 'pm' + p.id, title: 'Problems and the regular summary are printed on this one' }) : null,
               button('Change', () => editPrinter(now, printer(p.id), null, refresh), '', { 'data-k': 'pc' + p.id }), button('Remove', remove(p.id), 'danger', { 'data-k': 'pr' + p.id }))))), 'No printer is set up. Reports can still be saved as a PDF.'),
           button('Add printer', () => editPrinter(now, null, null, refresh), 'primary', { 'data-k': 'add' })),
+          labelPanel(s, refresh),
           panel('Printed automatically', h('div', { class: 'in' },
             h('p', { class: 'plain' }, h('strong', {}, 'Regular summary: '), rules.summary ? `${often(rules.summary)}${rules.next ? `, next time ${when(rules.next)}` : ''}` : 'off'),
             h('p', { class: 'plain' }, h('strong', {}, 'Problems: '), rules.events.length ? rules.events.length === 1 ? 'one kind is printed. ' : `${rules.events.length} kinds are printed. ` : 'none are printed. ', h('a', { href: '#server/mail' }, 'Choose them under Notifications'), '. Problems that come within two minutes share a page.')),
           ...reportButtons('summary'), button('Change summary', () => editSummary(now, refresh), '', { disabled: !printers.length, 'data-k': 'summary' })),
           panel('Documents', table(['Document', 'Printer', 'From', 'Time', 'State', ''], jobs.map(j => h('tr', {},
-            h('td', {}, j.title), h('td', {}, printer(j.printer)?.name || 'A removed printer'), h('td', {}, j.by), h('td', {}, when(j.at)),
+            h('td', {}, j.title), h('td', {}, j.printer === 'labels' ? 'Label printer' : printer(j.printer)?.name || 'A removed printer'), h('td', {}, j.by), h('td', {}, when(j.at)),
             h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (dots[j.state] || '') }), states[j.state] || j.state), j.error ? h('div', { class: j.state === 'failed' ? 'fail' : 'muted' }, sentence(j.error)) : null),
             h('td', {}, h('div', { class: 'actions tight' }, ['failed', 'canceled'].includes(j.state) ? button('Print again', act(() => api('POST', `/paper-jobs/${j.id}/again`)), '', { 'data-k': 'ja' + j.id }) : null,
               button(['running', 'waiting'].includes(j.state) ? 'Cancel' : 'Delete', act(() => api('DELETE', '/paper-jobs/' + j.id)), 'danger', { 'data-k': 'jd' + j.id }))))), 'Nothing was printed so far.')));

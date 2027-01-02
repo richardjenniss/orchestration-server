@@ -498,6 +498,18 @@ func (c *Client) URL() string {
 	return strings.TrimSuffix(strings.TrimSuffix(c.base, "/apirest.php"), "/api.php/v1")
 }
 
+// AppURL is the address that GLPI itself puts into its links and QR codes, from
+// its settings. It is empty when GLPI doesn't say.
+func (c *Client) AppURL(ctx context.Context) string {
+	var in struct {
+		Conf Row `json:"cfg_glpi"`
+	}
+	if c.call(ctx, "GET", "getGlpiConfig", nil, &in, nil) != nil {
+		return ""
+	}
+	return strings.TrimSuffix(in.Conf.Str("url_base"), "/")
+}
+
 func (c *Client) link(page string, id int) string {
 	return fmt.Sprintf("%s/front/%s.form.php?id=%d", c.URL(), page, id)
 }

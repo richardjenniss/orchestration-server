@@ -216,7 +216,7 @@ func TestServiceConfig(t *testing.T) {
 	if strings.Contains(string(b), "routers") {
 		t.Error("clients get a gateway although no router is set")
 	}
-	o, _, fwd, rev := bindFiles(s)
+	o, _, fwd, rev, _ := bindFiles(s)
 	if !strings.Contains(o, "recursion no") || !strings.Contains(fwd, "client-100 IN A 10.77.0.100") || !strings.Contains(rev, "100 IN PTR client-100.orch.lan.") {
 		t.Errorf("%s\n%s\n%s", o, fwd, rev)
 	}
@@ -228,7 +228,7 @@ func TestServiceConfig(t *testing.T) {
 			t.Errorf("DHCP configuration lacks %s", w)
 		}
 	}
-	if o, _, _, _ := bindFiles(s); !strings.Contains(o, "forwarders { 10.77.0.254; }") {
+	if o, _, _, _, _ := bindFiles(s); !strings.Contains(o, "forwarders { 10.77.0.254; }") {
 		t.Error(o)
 	}
 }
