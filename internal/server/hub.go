@@ -543,6 +543,15 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if ref == nil {
 		return fail(errors.New("that VM does not exist any more"))
 	}
+	if g, _ := st.guestOf(id, vm); g != nil {
+		return fail(fmt.Errorf("this VM is on %s now. Start it there, or return it first", g.Name))
+	}
+	if g := st.runsElsewhere(id, ref.Config.UUID); g != nil {
+		return fail(fmt.Errorf("this VM still runs on %s, or that client was not shut down properly", g.Name))
+	}
+	if v := c.more(vm); v != nil && v.Move != nil {
+		return fail(errors.New("the disks of this VM are being copied to this client. It can start afterwards"))
+	}
 	if s.heldFor(id, ref.Config) {
 		return fail(errHeld)
 	}
@@ -556,6 +565,9 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 		return fail(fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version))
 	}
 	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: st.console(c), Several: c.Several, Monitor: cmp.Or(c.Own.Size, c.LastMonitor), Unlock: st.unlockKeys(c, ref.Config)}
+	if h, hv := st.origin(c, vm); h != c {
+		req.Unlock = st.unlockKeys(h, h.vm(hv).Config)
+	}
 	if ref.Config.Firmware == "uefi" {
 		req.NVRAM = *ref.vars(ref.Config.SecureBoot)
 	}
@@ -585,6 +597,11 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if a := s.hub.get(id); a == nil {
 		return fail(errOffline)
 	}
+	if err := s.lendable(ctx, id, vm); errors.Is(err, errLenderOff) {
+		return s.wakeLender(ctx, id, vm, func(ctx context.Context) error { return s.startVMAnyway(ctx, id, vm, force) })
+	} else if err != nil {
+		return fail(err)
+	}
 	if err := s.takeStart(s.ctx, c); err != nil {
 		return fail(err)
 	}
@@ -596,7 +613,7 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	case len(l) > 0 && !c.Several:
 		return fail(errors.New("a VM is already running on this client"))
 	}
-	if err := c.drivesFree(l, vm, ref.Config); err != nil {
+	if err := c.drivesFree(append(slices.Clone(l), st.lentVMs(c)...), vm, ref.Config); err != nil {
 		return fail(err)
 	}
 	if err := c.memoryFor(l, ref.Config); err != nil && !force {
@@ -630,6 +647,10 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 		s.events.add(ctx, id, what+" waits until its disk is copied", nil)
 		go s.menuNote(id, "The disk is being copied. The VM starts when that is done.")
 		return nil
+	}
+	// A drive that was lent until now has to be back.
+	if err := s.syncLends(ctx, id); err != nil {
+		return fail(err)
 	}
 	if req.Sources, err = s.openDisks(id, vm, ref.Config); err != nil {
 		return fail(err)

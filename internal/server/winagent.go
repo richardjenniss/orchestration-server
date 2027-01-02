@@ -258,7 +258,7 @@ func (s *Server) otherAgent(st *State, h *proto.WinHello) error {
 func vmClient(st *State, uuid string) *Client {
 	if usableUUID(uuid) {
 		for _, c := range st.Clients {
-			if c.vmByUUID(uuid) != nil {
+			if r := c.vmByUUID(uuid); r != nil && r.Home == nil { // the agent of a guest stays with its own client
 				return c
 			}
 		}
@@ -311,7 +311,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		created = isNew
-		if s.hub.get(c.ID) == nil {
+		if s.hub.get(c.ID) == nil && !st.isAway(c.ID, hello.UUID) {
 			c.LastIP = ip // its DNS name follows
 		}
 		wel = proto.WinWelcome{ClientID: c.ID, Name: c.Name, Domain: st.Settings.Domain}
@@ -391,7 +391,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 				conn.setup = time.Now()
 			}
 			conn.mu.Unlock()
-			if s.hub.get(id) == nil { // otherwise Windows runs in the client's own VM
+			if s.hub.get(id) == nil && s.windowsOnline(id) { // otherwise Windows runs in the client's own VM
 				s.hub.record(id, &proto.Status{Host: proto.HostStatus{CPUPercent: st.CPUPercent, MemUsed: st.MemUsed}, VM: proto.VMStatus{State: proto.VMStopped}})
 			}
 			if c := s.store.Get().client(id); c != nil && c.Windows != nil && c.Windows.VirtIO != st.VirtIO {
@@ -501,7 +501,10 @@ func (s *Server) runs(id int) string {
 }
 
 // windowsOnline says whether the client runs a Windows that listens to us.
-func (s *Server) windowsOnline(id int) bool { return s.win.get(id) != nil }
+func (s *Server) windowsOnline(id int) bool {
+	w := s.win.get(id)
+	return w != nil && !s.store.Get().isAway(id, w.uuid) // that one runs in a VM on another client
+}
 
 // windowsPower restarts Windows or turns the PC off. People who are signed in
 // get a minute to save their work. Without force it refuses while a job runs.

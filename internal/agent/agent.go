@@ -69,6 +69,7 @@ type Agent struct {
 	flows  *netflow.Watcher
 	san    *sanManager
 	shares *shareManager
+	lends  *lendManager
 	lent   lentUSB
 	gate   sync.Mutex    // a VM and a job never start at the same moment
 	rescan chan struct{} // hardware was plugged in or pulled
@@ -124,6 +125,8 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 	}
 	a.net = newOwnNet(b, runDir, vm.notify)
 	a.vms = newVMSet(vm)
+	a.lends = newLends(runDir, vm)
+	a.vms.lent = a.lends.disks
 	a.ct = newCTManager(a.vms, screen)
 	a.mon = &monitor{path: screen, pick: a.pick, idle: func() bool {
 		return len(a.vms.running()) == 0 && a.jobs.busy() == nil && !a.ct.onScreen()
@@ -468,7 +471,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 				res.Err = err.Error()
 			}
 			reports.Flush(sendTrace) // before the answer, which ends the task
-			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "nettest.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") || m.Name == proto.CmdNetRenew {
+			if strings.HasPrefix(m.Name, "vm.") || strings.HasPrefix(m.Name, "job.") || strings.HasPrefix(m.Name, "nettest.") || strings.HasPrefix(m.Name, "san.") || m.Name == proto.CmdShares || m.Name == proto.CmdLend || strings.HasPrefix(m.Name, "rdp.") || strings.HasPrefix(m.Name, "ct.") || m.Name == proto.CmdNetRenew {
 				// The server must know the new state by the time it gets the answer.
 				b, _ := json.Marshal(a.status())
 				wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -522,7 +525,7 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true, proto.CmdNetFlow: true}
 
 func (a *Agent) status() proto.Status {
-	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Containers: a.ct.status(), Net: a.net.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Containers: a.ct.status(), Net: a.net.status()}
 	a.vms.fill(&st)
 	return st
 }
@@ -590,6 +593,9 @@ func onlyParts(st proto.JobStatus) bool {
 // no VM may run at all.
 func (a *Agent) drivesOff(drives []string) error {
 	if len(drives) == 0 {
+		if len(a.vms.lentDisks()) > 0 {
+			return errLending
+		}
 		return a.vms.off()
 	}
 	for _, x := range a.vms.drives() {
@@ -855,6 +861,17 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		a.gate.Lock()
 		defer a.gate.Unlock()
 		return a.shares.apply(ctx, in)
+	case proto.CmdLend:
+		if a.boot.Mode != proto.ModeHypervisor {
+			return errors.New("this client is not running the QEMU hypervisor, which lends its drives")
+		}
+		var in []proto.Lend
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		return a.lends.apply(ctx, in, a.lendFree)
 	case proto.CmdSAN:
 		if a.boot.Mode != proto.ModeStorage {
 			return errors.New("this client was not started as iSCSI storage")

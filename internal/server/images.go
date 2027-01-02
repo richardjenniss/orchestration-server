@@ -293,11 +293,12 @@ func (s *State) preparation(c *Client, d *proto.VMDisk) (*proto.Prepare, error) 
 
 // planClone says how a client reaches its copy, which has to exist.
 func (s *Server) planClone(st *State, c *Client, vm string, d proto.VMDisk) (*diskPlan, error) {
-	k := st.copyOf(c.ID, vm, d.ID)
+	o, ovm := st.origin(c, vm)
+	k := st.copyOf(o.ID, ovm, d.ID)
 	if k == nil || k.State != imageReady {
 		return nil, errors.New("the copy of the root image is not ready yet")
 	}
-	p, err := s.planVolume(st, c, k.Place, k.File, d.Via, true)
+	p, err := s.planVolumeAs(st, c, st.namesFor(c, vm, k.Place), k.Place, k.File, d.Via, true)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +309,7 @@ func (s *Server) planClone(st *State, c *Client, vm string, d proto.VMDisk) (*di
 	}
 	p.source.Label = fmt.Sprintf("Copy of %s on %s", x.Name, st.placeName(k.Place))
 	if v := x.version(k.Version); !k.Prepared && v != nil && v.Sysprep {
-		if p.source.Prepare, err = st.preparation(c, &d); err != nil {
+		if p.source.Prepare, err = st.preparation(o, &d); err != nil {
 			return nil, err
 		}
 	}
@@ -322,8 +323,9 @@ func (s *Server) planClone(st *State, c *Client, vm string, d proto.VMDisk) (*di
 func (s *Server) prepareCopies(ctx context.Context, id int, vm string) (later bool, err error) {
 	st := s.store.Get()
 	c := st.client(id)
+	o, _ := st.origin(c, vm)
 	for _, d := range c.vm(vm).Config.Disks {
-		if d.Kind != proto.DiskClone {
+		if d.Kind != proto.DiskClone || o != c { // a guest brought its copies
 			continue
 		}
 		if k := st.copyOf(id, vm, d.ID); k != nil {
@@ -482,6 +484,9 @@ func (s *Server) diskBytes(ctx context.Context, id int, p *diskPlan) (uint64, er
 // copyDone is called when a client has finished a copy, or gave up.
 func (s *Server) copyDone(id int, j *proto.JobStatus) {
 	s.releaseUses(id, jobOwner)
+	if s.moveDone(id, j) {
+		return
+	}
 	ok := j.State == proto.JobPassed
 	st := s.store.Get()
 	for _, x := range st.Images {
@@ -644,6 +649,9 @@ func (s *Server) requestImage(ctx context.Context, in imageRequest) (string, err
 	c := st.client(in.Client)
 	if c == nil || c.vm(in.VM) == nil {
 		return "", errors.New("that VM does not exist any more")
+	}
+	if g, _ := st.guestOf(c.ID, in.VM); g != nil || c.vm(in.VM).Home != nil {
+		return "", errors.New("this VM is on another client than its own now. Return it first")
 	}
 	ref := c.vm(in.VM)
 	d := ref.Config.Disk(in.Disk)
@@ -1037,6 +1045,11 @@ func (s *Server) imageRoutes(mux *http.ServeMux) {
 
 // copiesPrepared remembers that the system on them has its own identity now.
 func (s *Server) copiesPrepared(id int, vm string) {
+	st := s.store.Get()
+	if c := st.client(id); c != nil {
+		c, vm = st.origin(c, vm)
+		id = c.ID
+	}
 	open := func(k *DiskCopy) bool {
 		return k.Client == id && k.VM == vm && k.State == imageReady && !k.Prepared
 	}

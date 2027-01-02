@@ -502,7 +502,7 @@ func (s *Server) view() stateView {
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, Static: c.Static, NetTrial: s.trials.view(c.ID, time.Now()), VM: *shown.Config,
 			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, NetFlow: c.NetFlow, Shares: c.shareViews(), Backups: c.Backups}
-		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
+		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), shownUses(c.Uses)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
 		cv.Several, cv.MonitorVM, cv.LastMonitor = c.Several, c.MonitorVM, c.LastMonitor
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
@@ -651,6 +651,10 @@ func (s *Server) api() http.Handler {
 		if !found {
 			return
 		}
+		if err := s.store.Get().noGuests(id); err != nil {
+			httpError(w, http.StatusConflict, err)
+			return
+		}
 		if s.hub.get(id) != nil {
 			// With a restart, the machine comes back as a new client that starts fresh.
 			if r.URL.Query().Get("restart") != "" {
@@ -664,6 +668,9 @@ func (s *Server) api() http.Handler {
 			}
 		}
 		if s.save(w, func(st *State) error {
+			if err := st.noGuests(id); err != nil {
+				return err
+			}
 			st.dropBitLockerKeys(id)
 			st.dropDomains(id)
 			st.leaveGroups(id)
@@ -710,6 +717,7 @@ func (s *Server) api() http.Handler {
 	s.diskRoutes(mux)
 	s.profileRoutes(mux)
 	s.severalRoutes(mux)
+	s.awayRoutes(mux)
 	s.desktopRoutes(mux)
 	s.templateRoutes(mux)
 	s.containerRoutes(mux)
@@ -975,6 +983,9 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			}
 			if r.Profile {
 				return errProfileVM
+			}
+			if r.Home != nil {
+				return errGuestVM
 			}
 			if err := validateVM(st, c, r.Config, in.VM); err != nil {
 				return err

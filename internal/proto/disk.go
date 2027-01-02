@@ -13,6 +13,7 @@ const (
 	DiskLocal = "local" // a file on a drive of the client
 	DiskSAN   = "san"   // block storage, through a saved connection
 	DiskClone = "clone" // this client's own copy of a root image
+	DiskLent  = "lent"  // on a drive of another client, whose VM runs here for now
 )
 
 // VMDisk is a hard disk or CD/DVD drive of a VM.
@@ -106,12 +107,13 @@ func (c *VMConfig) Migrate() {
 }
 
 // DiskSource tells the client how to reach a disk. Exactly one of Share,
-// Device, SAN and Own is set.
+// Device, SAN, NBD and Own is set.
 type DiskSource struct {
 	Label  string     `json:"label"`            // shown to people
 	Share  *ISOSource `json:"share,omitempty"`  // the file is on a share, or a URL
 	Device string     `json:"device,omitempty"` // the file is on this file system of the client
 	SAN    *SANDisk   `json:"san,omitempty"`
+	NBD    *NBDDisk   `json:"nbd,omitempty"`   // another client lends it
 	Own    string     `json:"own,omitempty"`   // a file that the agent made itself
 	Local  string     `json:"local,omitempty"` // the file is in this folder. Only for containers on the server itself
 
@@ -139,6 +141,32 @@ type CopyDisk struct {
 	Blank bool       `json:"blank"` // the target is new and reads as zeros
 	// Sysprep refuses a Windows that sysprep did not prepare.
 	Sysprep bool `json:"sysprep"`
+	// Plain copies without a look at what is on the disk. The target is a new
+	// file, which goes away again when the copy fails.
+	Plain bool `json:"plain,omitempty"`
+}
+
+// CmdLend lends disks of this client to another one. It always has the full
+// list. What is lent already stays as it is.
+const CmdLend = "lend.apply"
+
+// LendUser is the name that belongs to the key of every lent disk.
+const LendUser = "client"
+
+// Lend is a disk of this client that a VM on another client uses.
+type Lend struct {
+	ID     string     `json:"id"`
+	Disk   VMDisk     `json:"disk"`
+	Source DiskSource `json:"source"`
+	Port   int        `json:"port"`
+	Key    string     `json:"key"` // hex, made anew for every start
+}
+
+// NBDDisk is how the other client reaches it.
+type NBDDisk struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	Key  string `json:"key"`
 }
 
 // Kinds of block storage.

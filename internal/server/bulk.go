@@ -851,6 +851,9 @@ func (s *Server) leave(ctx context.Context, id int, restart, force bool, step fu
 	if err := a.occupied(); err != nil {
 		return err
 	}
+	if err := s.lending(id); err != nil && !force {
+		return err
+	}
 	if a.mode == proto.ModeHypervisor && a.vmState() != "" {
 		if err := s.vmDown(ctx, id, force, step); err != nil {
 			return err

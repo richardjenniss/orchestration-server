@@ -278,6 +278,11 @@ func (s *Server) rbdLogin(x *Connection) (args []string, done func(), err error)
 
 // planVolume says how a client reaches a volume.
 func (s *Server) planVolume(st *State, c *Client, place, file, via string, write bool) (*diskPlan, error) {
+	return s.planVolumeAs(st, c, c, place, file, via, write)
+}
+
+// planVolumeAs is for a client c with the names of another one on block storage.
+func (s *Server) planVolumeAs(st *State, c, as *Client, place, file, via string, write bool) (*diskPlan, error) {
 	p := &diskPlan{file: file, disk: proto.VMDisk{Kind: proto.DiskClone}}
 	label := file[strings.LastIndex(file, "/")+1:] + " on " + st.placeName(place)
 	// Several clients can read the same image.
@@ -298,7 +303,7 @@ func (s *Server) planVolume(st *State, c *Client, place, file, via string, write
 		p.source.SAN = exportOf(c, p.use).source(st)
 	case placeCeph, placeSAN:
 		x := st.connection(place)
-		d, err := x.check(c)
+		d, err := x.check(as)
 		if err != nil {
 			return nil, err
 		}
