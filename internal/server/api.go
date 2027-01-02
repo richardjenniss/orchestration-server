@@ -427,6 +427,9 @@ type stateView struct {
 	MeasureDays int              `json:"measureDays"`
 	Probes      []probeView      `json:"probes"`
 	Clock       clockView        `json:"clock"`
+
+	// ServerTemplates are without their content, see srvtemplates.go.
+	ServerTemplates []serverTemplateView `json:"serverTemplates"`
 }
 
 func memInfo() map[string]uint64 {
@@ -484,7 +487,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(), Services: s.serviceBriefs(st),
 		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Lamps: s.lamps(), LampRules: st.lampRules(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), WazuhAgent: s.offeredAgent(st), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), BackupTests: st.backupTestsView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
+		ServerTemplates: st.serverTemplateViews(), Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), BackupTests: st.backupTestsView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	recent, _ := s.events.find(taskQuery{Client: -1, Limit: taskPage})
 	v.Tasks = s.taskViews(recent)
 	v.USB, v.USBNotes = s.usbViews(st)

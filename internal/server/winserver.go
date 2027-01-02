@@ -28,6 +28,8 @@ type ServerSetup struct {
 	Secrets map[string]string  `json:"secrets,omitempty"`
 	Adapter string             `json:"adapter,omitempty"` // MAC of the one for the DHCP role
 	Remove  []string           `json:"remove,omitempty"`
+	// Template is another server whose settings this one gets.
+	Template *TemplateUse `json:"template,omitempty"`
 }
 
 // serverInput is what the administrator enters when a server is made, or gets more roles.
@@ -35,6 +37,8 @@ type serverInput struct {
 	Address string            `json:"address"`
 	Secrets map[string]string `json:"secrets"`
 	Adapter string            `json:"adapter"` // MAC of the client's own adapter
+	// Template brings the settings of another server along.
+	Template *templateInput `json:"template"`
 }
 
 const serverJob = "server-"
@@ -75,6 +79,9 @@ func forwardZones(l []domainServer) string {
 // nics are the adapters as a Windows that runs already sees them, or nil.
 // domain is the one that this Windows is in.
 func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, nics []proto.NetRate, domain string) (*ServerSetup, error) {
+	if o == nil && in.Template != nil {
+		o = &winserver.Options{}
+	}
 	if o == nil {
 		return nil, nil
 	}
@@ -85,6 +92,10 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 	}
 	if in.Address != "" {
 		o.Address = in.Address
+	}
+	use, err := in.Template.plan(st, c, o, domain)
+	if err != nil {
+		return nil, err
 	}
 	if o.AD != nil && o.AD.Mode == "present" && domain == "" {
 		return nil, errors.New("this server is not in a domain. Choose one under Active Directory")
@@ -114,12 +125,18 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 	if o.AD != nil && strings.EqualFold(o.AD.Domain, st.Settings.Domain) {
 		return nil, fmt.Errorf("%s is the DNS domain of this orchestration server. The Windows domain needs another name, such as ad.%s", o.AD.Domain, st.Settings.Domain)
 	}
-	setup, err := &ServerSetup{Options: o}, error(nil)
+	setup := &ServerSetup{Options: o, Template: use}
 	if setup.Secrets, err = o.CheckSecrets(in.Secrets); err != nil {
 		return nil, err
 	}
+	dhcp := ""
 	if o.DHCP != nil {
-		if p, _ := netip.ParsePrefix(o.DHCP.Address); slices.ContainsFunc(st.Settings.lans(), func(l lan) bool { return l.prefix.Overlaps(p) }) {
+		dhcp = o.DHCP.Address
+	} else if use != nil {
+		dhcp = use.DHCPAddress
+	}
+	if dhcp != "" {
+		if p, _ := netip.ParsePrefix(dhcp); slices.ContainsFunc(st.Settings.lans(), func(l lan) bool { return l.prefix.Overlaps(p) }) {
 			return nil, errors.New("this server hands out the addresses in the client network. The DHCP role needs another network")
 		}
 		setup.Adapter = strings.ToLower(in.Adapter)
@@ -156,6 +173,11 @@ func (x *ServerSetup) jobs() (features, rest []*WinRecord) {
 	if o.HasRoles() {
 		rest = append(rest, job(winserver.StepRoles, "Settings of the roles"))
 	}
+	if x.Template != nil {
+		r := job(winserver.StepTemplate, "Settings from the template "+x.Template.Name)
+		r.Job.Input = true
+		rest = append(rest, r, readJob("Read the settings to compare them", &ReadFor{}))
+	}
 	return features, rest
 }
 
@@ -188,8 +210,14 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 			}
 		}
 	}
+	dhcp := ""
+	if x.Template != nil {
+		if dhcp = x.Template.DHCPAddress; step == winserver.StepTemplate && st.serverTemplate(x.Template.ID) == nil {
+			return errTemplateGone
+		}
+	}
 	if job.Script, err = winserver.Script(step, winserver.Context{Options: x.Options, Server: st.Settings.IP(), Prefix: here.prefix.Bits(), Gateway: here.router,
-		DNS: []string{st.Settings.IP()}, Adapter: adapter, Remove: x.Remove}); err != nil {
+		DNS: []string{st.Settings.IP()}, Adapter: adapter, Remove: x.Remove, DHCPAddress: dhcp}); err != nil {
 		return err
 	}
 	if len(x.Secrets) > 0 {
@@ -238,6 +266,9 @@ func serverStepDone(st *State, c *Client, r *WinRecord, j *proto.WinJobStatus) {
 	}
 	if x := w.Setup; x != nil && x.Options.AD != nil && r.Job.Builtin == serverJob+winserver.StepDomain && j.State == proto.JobPassed && x.Options.AD.Mode != "join" {
 		st.addDomain(domainServer{Domain: x.Options.AD.Domain, Address: x.Options.Address, Client: c.ID})
+	}
+	if x := w.Setup; x != nil && r.Job.Builtin == serverJob+winserver.StepTemplate {
+		w.From = x.Template
 	}
 	w.forgetSetup()
 }
@@ -292,6 +323,13 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		x.Remove = in.Remove
+		if x.Template != nil {
+			for _, r := range c.Windows.Jobs {
+				if r.Status.State == proto.JobWaiting {
+					return errors.New("this server still has other jobs. Wait until those have finished")
+				}
+			}
+		}
 		first, rest := x.jobs()
 		name := "Roles and features"
 		if len(first) == 0 {

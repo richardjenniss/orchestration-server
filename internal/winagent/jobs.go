@@ -38,6 +38,8 @@ type jobRunner struct {
 	changed chan struct{}
 	open    func(ctx context.Context, f proto.WinFile, from int64) (io.ReadCloser, int64, error) // a file on the server
 	drivers func(ctx context.Context, dir string) error                                          // the VirtIO drivers from the server
+	input   func(ctx context.Context, job, file string) error                                    // saves what the server has for a script
+	output  func(ctx context.Context, job, file string) error                                    // sends it what the script wrote
 
 	mu      sync.Mutex
 	cur     *savedJob
@@ -321,6 +323,26 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 		}
 		env = append(env, "ORCH_DRIVERS="+dir)
 	}
+	result := ""
+	if j.Input || j.Output {
+		dir, err := os.MkdirTemp(r.m.tempDir(), "job-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		if j.Input {
+			in := filepath.Join(dir, "data")
+			r.set(false, func(s *proto.WinJobStatus) { s.Step = "Loading the settings" })
+			if err := r.input(ctx, j.ID, in); err != nil {
+				return fmt.Errorf("the settings could not be loaded from the server: %w", err)
+			}
+			env = append(env, "ORCH_DATA="+in)
+		}
+		if j.Output {
+			result = filepath.Join(dir, "result")
+			env = append(env, "ORCH_RESULT="+result)
+		}
+	}
 	r.set(false, func(s *proto.WinJobStatus) { s.Step = "Running the command" })
 	limit := time.Duration(max(1, j.Minutes)) * time.Minute
 	tctx, cancel := context.WithTimeout(ctx, limit)
@@ -355,6 +377,12 @@ func (r *jobRunner) script(ctx context.Context, j proto.WinJob) error {
 			return err
 		}
 		r.set(false, func(s *proto.WinJobStatus) { s.Restart = how })
+	}
+	if result != "" && code == 0 {
+		r.set(false, func(s *proto.WinJobStatus) { s.Step = "Sending the result to the server" })
+		if err := r.output(ctx, j.ID, result); err != nil {
+			return fmt.Errorf("the server could not take the result: %w", err)
+		}
 	}
 	if j.Settings && code == 0 {
 		return settingsResult(r.status().Items)

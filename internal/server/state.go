@@ -44,6 +44,8 @@ type State struct {
 	Answers  []*Answer      `json:"answers,omitempty"` // for Windows Setup
 	WinKey   string         `json:"winKey,omitempty"`  // lets the agent of a new Windows PC introduce itself
 	Software *Software      `json:"software,omitempty"`
+	// ServerTemplates are the settings of Windows Servers, see srvtemplates.go.
+	ServerTemplates []*ServerTemplate `json:"serverTemplates,omitempty"`
 
 	BitLocker []*BitLockerKey `json:"bitLocker,omitempty"`
 	TPMKey    []byte          `json:"tpmKey,omitempty"` // encrypts the TPMs of the VMs, see tpm.go

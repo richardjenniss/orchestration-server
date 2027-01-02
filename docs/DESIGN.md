@@ -490,6 +490,31 @@ what it did. One that fails doesn't stop the others.
   Server 2025 build 26100.1742 without updates accepted MS-CHAP v2 sign-ins with a wrong password, with its own policies too.
 - The hardening commands are for Windows 10 and 11 and are refused on servers.
 
+### A server's settings as a template
+
+`internal/wintemplate` has the format, the script that reads a server (`data/read.ps1`), and the comparison.
+`internal/winserver/data/template.ps1` gives the settings to another server. `internal/server/srvtemplates.go` keeps the templates.
+
+- **Reading** is a job of the agent that only reads. It writes lines of JSON, one for each item, to a file that the agent sends
+  to the server (`WinJob.Output`). The server checks every item, because its names and values end up in commands. What it
+  can't use becomes a note, and so does a part that Windows could not read. The last line says "end", so a cut file is refused.
+- **Accounts** that every Windows has are saved as SIDs, since their names depend on the language. Others are `.\anna` for the
+  server itself and `CORP\anna` for a domain.
+- **Not in a template:** passwords, private keys, files, and the settings of programs. Programs are only listed. Passwords that
+  somebody typed into the command of a task can't be recognized for sure: such tasks are marked and not ticked at first.
+- **Using it** adds the needed features, the RADIUS clients and network printers to the options for the roles. The rest is a fourth
+  job, after the roles. It gets the ticked items from the server (`WinJob.Input`), already changed for the new domain, drives and
+  addresses (`Mapping`). Then the server is read again, for the comparison.
+- **What exists stays as it is.** Only single values are set: time zone, Remote Desktop, firewall profiles, DNS forwarders,
+  DHCP options, password rules, and the settings of websites with the same name. New users are turned off and have a random password.
+  Tasks that ran with a saved password are turned off.
+- **DHCP** serves no adapter until one is chosen, and never the client network. In a domain it also has to be allowed there.
+- **Comparing** is by kind and name of an item, and by its properties as they are shown. The schedule "Compare Windows Servers with
+  their templates" reads each server that belongs to a template, and reports the differences when they are not the same
+  as last time. For the server that the template came from, new things count as well.
+- Templates are in the state, compressed, at most 30 of 2 MB each. They hold names of people, folders and computers, so only
+  administrators can open them.
+
 ### Installing on a VM's own disk
 
 Windows and Linux can also go on a disk of a VM that is a file or block storage, from the boot menu of the main VM
