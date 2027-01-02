@@ -420,6 +420,11 @@ type stateView struct {
 	Paper       paperView        `json:"paper"`
 	Labels      labelView        `json:"labels"`
 	Reach       reachView        `json:"reach"` // the internet and DNS
+	Power       powerView        `json:"power"` // the UPSs, see ups.go
+	Readings    []readingView    `json:"readings"`
+	MeasureDays int              `json:"measureDays"`
+	Probes      []probeView      `json:"probes"`
+	Clock       clockView        `json:"clock"`
 }
 
 func memInfo() map[string]uint64 {
@@ -485,6 +490,8 @@ func (s *Server) view() stateView {
 	v.Paper = s.paperView(st)
 	v.Labels = s.labelView(st)
 	v.Reach = s.reachView(st.Settings)
+	v.Clock = clockView{s.timeline.unsure(), append([]string{}, st.TimeServers...), usualTime}
+	v.Power, v.Readings, v.Probes, v.MeasureDays = s.powerView(st), s.readingViews(st), s.probeViews(st), st.measure().Days
 	v.Notify = s.notifyView(st)
 	v.VLANs = append([]VLANName{}, st.VLANs...)
 	v.Switches = s.switchesView(st)
@@ -750,6 +757,11 @@ func (s *Server) api() http.Handler {
 	s.scanRoutes(mux)
 	s.healthRoutes(mux)
 	s.netTestRoutes(mux)
+	s.powerRoutes(mux)
+	s.probeRoutes(mux)
+	s.measureRoutes(mux)
+	s.timelineRoutes(mux)
+	s.incidentRoutes(mux)
 	s.flowRoutes(mux)
 	s.mqttRoutes(mux)
 	s.zabbixRoutes(mux)
@@ -1297,6 +1309,20 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkReservations(); err != nil {
+		return err
+	}
+	if err := s.checkUPS(); err != nil {
+		return err
+	}
+	if err := s.checkProbes(); err != nil {
+		return err
+	}
+	if l, err := checkTimeServers(s.TimeServers); err != nil {
+		return err
+	} else {
+		s.TimeServers = l
+	}
+	if err := s.checkMeasure(); err != nil {
 		return err
 	}
 	for _, st := range s.Storages {

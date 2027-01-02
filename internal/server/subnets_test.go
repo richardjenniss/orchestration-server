@@ -60,7 +60,7 @@ func TestOtherNetworks(t *testing.T) {
 		t.Fatalf("%+v", n)
 	}
 	k := keaNets(t, st)
-	if len(k) != 2 || k[0].ID != 1 || k[1].ID != n.ID || k[1].Subnet != "10.80.0.0/24" || k[1].Relay != nil || k[1].OptionData[2]["data"] != "10.80.0.1" {
+	if len(k) != 2 || k[0].ID != 1 || k[1].ID != n.ID || k[1].Subnet != "10.80.0.0/24" || k[1].Relay != nil || k[1].OptionData[2]["data"] != "10.77.0.1" || k[1].OptionData[3]["data"] != "10.80.0.1" {
 		t.Errorf("%+v", k)
 	}
 	if r := st.Settings.routes(); !strings.Contains(r, "Destination=10.80.0.0/24\nGateway=10.77.0.254\n") {

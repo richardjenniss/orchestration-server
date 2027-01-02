@@ -6,6 +6,7 @@ const kinds = [
   ['internet', 'Internet', ['M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0', 'M3.5 9h17', 'M3.5 15h17', 'M12 3c-5 5.5 -5 12.500 0 18', 'M12 3c5 5.5 5 12.500 0 18']],
   ['dns', 'DNS', ['M4 4h16v6h-16z', 'M4 14h16v6h-16z', 'M7.500 7h.01', 'M7.500 17h.01', 'M12 7h5', 'M12 17h5']],
   ['saving', 'Settings saved', ['M5 4h11l4 4v12h-16v-15a1 1 0 0 1 1 -1z', 'M8 4v5h7v-5', 'M8 20v-6h8v6']],
+  ['power', 'Power', ['M13 3l-8 11h6l-1 7l8 -11h-6z']],
   ['storage', 'Storage', ['M4 6c0 -1.700 3.600 -3 8 -3s8 1.300 8 3s-3.600 3 -8 3s-8 -1.300 -8 -3', 'M4 6v12c0 1.700 3.600 3 8 3s8 -1.300 8 -3v-12', 'M4 12c0 1.700 3.600 3 8 3s8 -1.300 8 -3']],
 ];
 const words = { green: 'Works', yellow: 'Needs attention', red: 'Does not work', grey: 'Not set up' };

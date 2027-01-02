@@ -79,6 +79,7 @@ func (s *Server) initTasks() {
 		}
 		return ""
 	}
+	s.timeline.name = l.name
 	l.load()
 }
 

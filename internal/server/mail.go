@@ -31,10 +31,13 @@ const (
 	AlertVirus    = "virus"    // a scan found something
 	AlertFirmware = "firmware" // the firmware or hardware of a machine needs attention
 	AlertInternet = "internet" // the internet or DNS stopped working, see reach.go
+	AlertPower    = "power"    // a power cut, or a UPS that needs attention
+	AlertClimate  = "climate"  // a measured value is outside its limits
+	AlertSmoke    = "smoke"    // smoke, gas or water
 	AlertZabbix   = "zabbix"   // Zabbix found a problem, or does not work itself
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertZabbix}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertZabbix}
 
 // How the connection to the mail server is protected.
 const (
@@ -286,6 +289,7 @@ func (s *Server) alert(kind, key string, client int, subject, text string) {
 	if c := st.client(client); c != nil {
 		text = fmt.Sprintf("Client %d (%s)\n\n%s", c.ID, c.Name, text)
 	}
+	s.noteAlert(kind, key, client, subject, time.Time{})
 	s.printEvent(kind, subject, text)
 	s.raise(kind, key, client, subject, time.Now())
 	if !st.wantsMail(kind) {
@@ -300,6 +304,7 @@ func (s *Server) alertSince(kind, key string, since time.Time, subject, text str
 	if !s.openAlert(kind, key, since) {
 		return
 	}
+	s.noteAlert(kind, key, 0, subject, since)
 	s.raise(kind, key, 0, subject, since)
 	if s.printEvent(kind, subject, text); s.store.Get().wantsMail(kind) {
 		s.emailWhile(subject, text, func() bool {
@@ -351,6 +356,7 @@ func (s *Server) openAlert(kind, key string, since time.Time) bool {
 
 // alertOver lets the same problem be reported again.
 func (s *Server) alertOver(kind, key string) {
+	s.timeline.over("alert:"+kind+":"+key, time.Now(), "")
 	key = kind + ":" + key
 	if _, open := s.store.Get().Alerts[key]; open {
 		s.store.Update(func(st *State) error {
@@ -480,6 +486,8 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Zone string `json:"zone"`
 		Time int64  `json:"time"` // milliseconds, 0 to leave the clock alone
+
+		Servers *[]string `json:"servers"` // time servers, null to leave them alone
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -487,6 +495,14 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 	if _, err := time.LoadLocation(in.Zone); err != nil || in.Zone == "" || in.Zone == "Local" {
 		httpError(w, http.StatusBadRequest, errors.New("the time zone is not known"))
 		return
+	}
+	var servers []string
+	if in.Servers != nil {
+		var err error
+		if servers, err = checkTimeServers(*in.Servers); err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	if in.Time != 0 {
 		t := time.UnixMilli(in.Time)
@@ -504,7 +520,14 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 			log.Print("hwclock: ", err)
 		}
 	}
-	if s.save(w, func(st *State) error { st.TimeZone = in.Zone; st.resetDue(); return nil }) {
+	if s.save(w, func(st *State) error {
+		st.TimeZone = in.Zone
+		if in.Servers != nil {
+			st.TimeServers = servers
+		}
+		st.resetDue()
+		return nil
+	}) {
 		writeJSON(w, map[string]bool{"ok": true})
 	}
 }

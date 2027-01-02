@@ -158,6 +158,8 @@ func (s *Server) lamps() map[string]Lamp {
 	set("saving", f, text, "#server/summary")
 	f, text, link := s.storageFinding(st, rules)
 	set("storage", f, text, link)
+	f, text = s.powerFinding(st)
+	set("power", f, text, "#server/power")
 	return out
 }
 

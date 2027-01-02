@@ -647,6 +647,9 @@ var alarmTexts = map[string][2]string{ // one and several
 	AlertFirmware: {"The firmware or hardware of a machine needs attention", "The firmware or hardware of %d machines needs attention"},
 	AlertZabbix:   {"Zabbix reports a problem", "Zabbix reports %d problems"},
 	AlertInternet: {"The internet or DNS stopped working", "The internet and DNS stopped working"},
+	AlertPower:    {"A power cut, or a UPS that needs attention", "%d messages about the power or a UPS"},
+	AlertClimate:  {"A temperature or another measured value is outside its limits", "%d measured values are outside their limits"},
+	AlertSmoke:    {"Smoke, gas or water was detected", "%d sensors detect smoke, gas or water"},
 }
 
 // summary describes the problems. Without names it has only the numbers of clients.

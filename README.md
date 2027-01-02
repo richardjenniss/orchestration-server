@@ -248,6 +248,10 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Zabbix on the server | Deploys Zabbix 7.0 the same way. It measures your network devices over SNMP, keeps the numbers of sensors, clients and this server for years, and its alarms go out through the notifications of this server. |
 | MQTT, Node-RED and Home Assistant | Deploys an MQTT broker for sensors and buttons, with a login for each device, and Node-RED and Home Assistant that are connected to it by themselves. People sign in with their LDAP accounts. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
+| Power | Reads UPSs by USB, on the server or a client, and by network card (SNMP). In a long power cut it shuts the clients and itself down in order, and starts the clients when the power is back. |
+| Measured values | Temperature, humidity, voltage and any other number that an SNMP device has, with graphs, limits and alerts. |
+| Timeline and incident reports | Power, sensors, PCs, problems and tasks in one list. A report explains a stretch of time later, as a PDF, on paper or as a document in GLPI. |
+| Time | The server gives the time to the clients' network, so that all logs agree. |
 | Memory | A new VM gets about half of the client's memory. A VM that leaves too little for the client itself gets a warning with a button that corrects it. |
 | Diagnostics | Text about the server, clients, Windows and Linux machines, to copy or save when something doesn't work. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
@@ -639,6 +643,35 @@ button in Telegram. **STATUS** gets a short summary. Only the people on the list
 
 Under **If this server fails**, choose a client that tells you when the server is down. It sends over the internet, so the server needs the
 **Router** setting, and a modem in the server is no help then.
+
+## Power cuts and sensors
+
+Everything here is on the server under **Monitoring**.
+
+1. Plug the UPS into the server or a client by USB, or its network card into the switch. Open **Power**. A UPS on USB appears by itself: press
+   **Set up**. For a network card press **Add UPS with a network card** and enter its address and its SNMP access. Reading is enough.
+   A UPS with both needs only one of them here. USB is the better one: it works without the switch, and only then can the UPS turn its output
+   off and on again after the server. The card's own web page works beside it.
+2. Enter the **Circuit** that feeds it. With UPSs on two circuits, a report can tell a power cut of the building from a blown fuse.
+3. Tick **Shut down in order before the battery is empty**, choose what is plugged into this UPS, and when it shuts down. The switch needs the UPS too.
+4. In the BIOS of the server, set it to turn on when the power returns, and Wake-on-LAN on the clients.
+5. Try it once: pull the plug of the UPS, with a limit of 1 minute.
+
+**CyberPower RMCARD205:** the card knows SNMP v3 and v1, not v2c, and newer firmware has both turned off. On the card's web page open **System**,
+**Network Service**, **SNMPv3 Service**. Set **Allow Access** to **Enable**, and open one of the users: a name, **SHA** with a password and **AES** with another
+password, each of 16 to 31 characters, and this server's address as **IP Address**. Enter the same here, with AES-128. For v1, give a community of your own
+the access type **Read Only**, and set the others to **Forbidden**. The **Test battery** button needs **Write/Read** with v1.
+
+Choose the limits by how long the battery lasts at your load, which the page **Power** shows. Shutting down can take 8 minutes, so a small battery needs a
+limit of 1 or 2 minutes, or fewer machines on it.
+
+Under **Measured values**, **Add a device** reads the temperature sensor of a network card, a switch or any other SNMP device. Click a value for its
+graph and to enter limits.
+
+**Timeline** shows what happened when. Press **Report** beside a power cut, or **Make a report** for any stretch of time. Add what you know, such as what the
+power provider said, then print it, save the PDF or send it to GLPI. The report keeps its own copy of everything.
+
+Smoke, gas and water sensors here only give more information. **They don't replace approved smoke alarms.**
 
 ## Installing the server on a local drive
 

@@ -27,6 +27,7 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/unattend"
+	"github.com/richardjenniss/orchestration-server/internal/ups"
 	"github.com/richardjenniss/orchestration-server/web"
 )
 
@@ -58,7 +59,16 @@ type Server struct {
 	sys         *System
 	storage     *storageManager
 	events      *eventLog
+	timeline    *timeline // see timeline.go
 	readings    readings  // see readings.go
+	power       upsState  // see ups.go
+	probes      probeState
+	started     time.Time
+	incidents   incidentStore
+	limitMu     sync.Mutex
+	beyond      map[string]time.Time // when a value went past its limit, see limits.go
+	cutMu       sync.Mutex
+	cutting     bool      // machines shut down or start because of a power cut
 	zabbix      zabbixHub // see zabbixsync.go
 	auth        *sessions
 	shares      smbShares
@@ -150,7 +160,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
-		storage: newStorageManager(cfg.StorageDir, sys), events: newEventLog(filepath.Join(cfg.DataDir, "tasks")), auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
+		storage: newStorageManager(cfg.StorageDir, sys), events: newEventLog(filepath.Join(cfg.DataDir, "tasks")), timeline: newTimeline(filepath.Join(cfg.DataDir, "timeline")), readings: readings{dir: filepath.Join(cfg.DataDir, "readings")}, auth: newSessions(), started: time.Now(), power: upsState{kick: make(chan struct{}, 1), reader: ups.New(upsDir(cfg))}, shares: smbShares{open: map[shareKey]shareUse{}},
 		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, lends: lends{waking: map[string]bool{}, apply: map[int]*sync.Mutex{}}, startingCT: map[string]int{}, mountISO: mountISO, waits: defaultBulkWaits,
 		pools: map[string]poolLive{}, exports: kernelExports{root: "/sys/kernel/config", load: func(modules ...string) error {
 			for _, m := range modules {
@@ -161,6 +171,7 @@ func New(cfg Config) (*Server, error) {
 			return nil
 		}}}
 	s.nettests.load(filepath.Join(cfg.DataDir, "nettests"))
+	s.incidents.load(filepath.Join(cfg.DataDir, "incidents"))
 	err = store.Update(func(st *State) error {
 		if st.TLSCert == "" {
 			c, k, err := newCertificate()
@@ -358,6 +369,10 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchUSB()
 	go s.watchUsage()
 	go s.watchServices()
+	s.timelineStart()
+	go s.watchReadings()
+	go s.watchUPS()
+	go s.watchProbes()
 	go s.watchZabbix()
 
 	os.Remove(s.cfg.Socket)
@@ -396,6 +411,7 @@ func (s *Server) Run(ctx context.Context) error {
 		for _, x := range []*http.Server{local, web, plain} {
 			x.Close()
 		}
+		s.timelineStop()
 		return nil
 	}
 }

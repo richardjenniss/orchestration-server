@@ -32,6 +32,9 @@ export function swap(el, ...kids) {
   if (id) el.querySelector(`[data-k="${id}"]`)?.focus();
 }
 
+// me is who is signed in, filled in by app.js.
+export const me = {};
+
 export async function api(method, path, body) {
   const opt = { method, headers: {} };
   if (body !== undefined) {

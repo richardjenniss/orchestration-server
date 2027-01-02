@@ -76,7 +76,10 @@ func (y *System) Apply(s *State) error {
 	if err := y.applyKea(s); err != nil {
 		return err
 	}
-	return y.applyBIND(s)
+	if err := y.applyBIND(s); err != nil {
+		return err
+	}
+	return y.applyTime(s)
 }
 
 func (y *System) applyNetwork(c Settings) error {
@@ -198,6 +201,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 		opts := []m{
 			{"name": "domain-name-servers", "data": strings.Join(c.nameServers(), ", ")},
 			{"name": "domain-name", "data": c.Domain},
+			{"name": "ntp-servers", "data": c.IP()},
 		}
 		if l.router != "" {
 			opts = append(opts, m{"name": "routers", "data": l.router})
