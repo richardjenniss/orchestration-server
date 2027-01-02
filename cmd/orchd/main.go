@@ -33,6 +33,7 @@ func main() {
 	fs.StringVar(&c.Socket, "socket", "/run/orchd.sock", "local control socket")
 	fs.StringVar(&c.DataDir, "data", "/var/lib/orchestration", "save area")
 	fs.StringVar(&c.BootDir, "boot", "", "client boot images, if not those of the medium that this server runs from")
+	fs.StringVar(&c.AddDir, "additions", "/usr/local/share/orchestration/client", "drivers and programs that clients load when they need them")
 	fs.StringVar(&c.WinAgent, "winagent", "/usr/local/share/orchestration/orch-agent.exe", "agent for Windows PCs")
 	fs.StringVar(&c.NFSen, "nfsen", "/usr/local/share/orchestration/nfsen-ng.tar.gz", "archive with nfsen-ng, for the NetFlow server")
 	fs.StringVar(&c.NodeRED, "nodered", "/usr/local/share/orchestration/node-red.tar.gz", "archive with Node-RED and Node.js, for the Node-RED service")

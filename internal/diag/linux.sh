@@ -63,7 +63,13 @@ echo "Addresses:"; t ip -br address
 echo "Routes:"; t ip route
 echo "DNS:"; f=/run/systemd/resolve/resolv.conf; [ -r $f ] || f=/etc/resolv.conf; grep -E '^(nameserver|search)' $f
 
-sec first 25 "Graphics"
+sec first 30 "Graphics"
+for d in /sys/bus/pci/devices/*; do
+  case "$(val "$d/class")" in 0x03*) drv=$(readlink "$d/driver"); drv=${drv##*/}; echo "Chip ${d##*/}: $(val "$d/vendor"):$(val "$d/device"), driver ${drv:-none}" ;; esac
+done
+echo "Drivers in memory: $(awk '$1 ~ /^(amdgpu|radeon|i915|xe|nouveau|nvidia|ast|mgag200|bochs|virtio_gpu|vfio_pci)$/ { print $1 }' /proc/modules | xargs)"
+d=/var/lib/orch-graphics # on a client, what it got from the server
+[ -d $d ] && (cd $d && for f in *.squashfs; do [ -e "$f" ] && echo "Loaded from the server: $f, $(stat -c %s "$f") bytes, $(mountpoint -q "${f%.squashfs}" && echo in use || echo not in use)"; done)
 for d in /sys/class/drm/card*; do
   n=${d##*/}
   case "$n" in
@@ -72,7 +78,7 @@ for d in /sys/class/drm/card*; do
   esac
 done | grep -v '^card\*' | none
 echo "Picture of the text screen: $(val /proc/fb | tr '\n' ' ') $(val /sys/class/graphics/fb0/virtual_size)"
-t journalctl -k -b -q --no-pager -o cat -g 'drm|\bfb0|simpledrm|amdgpu|i915|nouveau|\bxe\b' | cut -c1-200 | tail -15
+t journalctl -k -b -q --no-pager -o cat -g 'drm|\bfb0|simpledrm|amdgpu|radeon|i915|nouveau|\bxe\b|firmware' | cut -c1-200 | awk '{ l[NR] = $0 } END { for (i = 1; i <= NR; i++) if (NR <= 60 || i <= 20 || i > NR - 40) print l[i]; else if (i == 21) print "..." }'
 
 sec first 15 "Devices without a driver"
 for d in /sys/bus/pci/devices/*; do
