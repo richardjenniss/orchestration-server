@@ -35,6 +35,7 @@ type WinPC struct {
 	VM       string       `json:"vm,omitempty"`       // UUID of the client's VM that it ran in last
 	Features []string     `json:"features,omitempty"` // that a server had last
 	Setup    *ServerSetup `json:"setup,omitempty"`    // what a server still gets
+	Wazuh    string       `json:"wazuh,omitempty"`    // version of the Wazuh agent that this server installed
 	Jobs     []*WinRecord `json:"jobs"`               // oldest first
 }
 
@@ -560,10 +561,12 @@ func (s *Server) deployReady(id int, deploy string) {
 	} else {
 		s.events.add(ctx, id, stepFirst, nil)
 	}
-	sw := s.store.Get().Software
+	st := s.store.Get()
 	err = s.updateDeploy(id, deploy, func(c *Client, d *Deploy) error {
 		var jobs []*WinRecord
-		if jobs, problem = d.jobs(sw); len(jobs) == 0 {
+		jobs, problem = d.jobs(st.Software)
+		jobs, err := st.splitWazuh(jobs, d.linux())
+		if problem = errors.Join(problem, err); len(jobs) == 0 {
 			return nil
 		}
 		if c.Windows == nil {
@@ -814,8 +817,9 @@ func (s *Server) pumpWindows(id int) {
 	}) {
 		return // it restarts any moment
 	}
+	now := s.store.Get()
 	i := slices.IndexFunc(c.Windows.Jobs, func(r *WinRecord) bool {
-		return r.Status.State == proto.JobWaiting && r.Linux == c.Windows.Linux && !(r.AfterStart && started.Before(r.Created))
+		return r.Status.State == proto.JobWaiting && r.Linux == c.Windows.Linux && !(r.AfterStart && started.Before(r.Created)) && !s.wazuhWaits(now, r)
 	})
 	if i < 0 {
 		return
@@ -841,6 +845,8 @@ func (s *Server) pumpWindows(id int) {
 	}
 	if strings.HasPrefix(job.Builtin, serverJob) {
 		err = s.serverScript(id, &job)
+	} else if strings.HasPrefix(job.Builtin, wazuhJob) {
+		err = s.wazuhScript(ctx, c, &job, task)
 	} else if job.Builtin != "" {
 		if job.Script = builtinScript(job.Builtin, job.CheckOnly); job.Script == "" {
 			err = errors.New("this server does not have this command any more")
@@ -901,14 +907,21 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 		}
 		return
 	}
-	again := false
+	again, version := false, ""
+	if v := s.store.Get().wazuh(); v != nil {
+		version = v.Version
+	}
 	var ended, next *WinRecord
 	err := s.updateWinJob(id, r.Job.ID, func(p *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobRunning {
 			return errors.New("already finished")
 		}
 		r.Status, r.Finished = *j, time.Now()
+		if strings.HasPrefix(r.Job.Builtin, wazuhJob) && j.State == proto.JobFailed {
+			r.Status.Error = cmp.Or(failedLine(j.Output), r.Status.Error)
+		}
 		ended = r
+		wazuhDone(p, r, version)
 		done := slices.ContainsFunc(j.Items, func(x proto.WinItem) bool { return x.State == proto.JobPassed })
 		// Some updates only show up after others were installed.
 		restarts := j.Restart == proto.RestartStarted
@@ -1074,6 +1087,7 @@ type winView struct {
 	Setup    bool             `json:"setup"`    // and still gets its roles
 	Features []string         `json:"features"` // that it had last
 	Status   *proto.WinStatus `json:"status"`   // without the job
+	Wazuh    string           `json:"wazuh"`    // version of its Wazuh agent
 	Jobs     []winJobView     `json:"jobs"`     // newest first
 }
 
@@ -1097,7 +1111,7 @@ func (s *Server) winView(c *Client) *winView {
 		return nil // prepared for an installation, but never connected
 	}
 	conn := s.win.get(c.ID)
-	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, VMID: c.windowsVM().ID, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, Jobs: []winJobView{}}
+	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, VMID: c.windowsVM().ID, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, Wazuh: p.Wazuh, Jobs: []winJobView{}}
 	if conn != nil {
 		if st := conn.last(); st != nil {
 			x := *st

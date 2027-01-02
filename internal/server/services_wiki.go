@@ -58,6 +58,9 @@ func (s *State) wikiLinks(v *Service) []m {
 	if u := s.glpiURL(); u != "" {
 		l = append(l, m{"name": "GLPI", "url": u, "about": "inventory and help desk, to report a problem or ask for something"})
 	}
+	if w := s.wazuh(); w != nil {
+		l = append(l, m{"name": "Wazuh", "url": "https://" + s.fqdn(w), "about": "security of the machines, for administrators"})
+	}
 	return l
 }
 

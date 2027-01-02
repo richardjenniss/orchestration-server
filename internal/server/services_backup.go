@@ -70,7 +70,15 @@ type serviceBackupView struct {
 
 func (c *serviceCopy) check() error {
 	v := &Service{ID: c.Service, Kind: c.Kind, Host: c.Host, Address: c.Address, MAC: "52:54:00:00:00:01", Cores: c.Cores, MemoryMB: c.MemoryMB, DiskGB: c.DiskGB, File: "x", Template: c.Template.ID,
-		Linux: sealedLogin{User: svc.LocalUser}, LDAP: &ldapService{Base: c.Base}, GLPI: &glpiService{Rights: c.Rights}, Wiki: c.Wiki}
+		Linux: sealedLogin{User: svc.LocalUser}, LDAP: &ldapService{Base: c.Base}}
+	switch c.Kind {
+	case svcGLPI:
+		v.GLPI = &glpiService{Rights: c.Rights}
+	case svcWiki:
+		v.Wiki = c.Wiki
+	case svcWazuh:
+		v.Wazuh = &wazuhService{Rights: c.Rights}
+	}
 	if c.Format != serviceFormat || c.Made.IsZero() || checkFilePath(c.Debian) != nil || checkFilePath(c.Template.File) != nil {
 		return errors.New("the description of this backup is damaged")
 	}
@@ -430,6 +438,9 @@ func (s *Server) restoreSteps(ctx context.Context, id string, in serviceRestore,
 	if v.Kind == svcGLPI && st.GLPI == nil {
 		return s.fillGLPI(ctx, id, true)
 	}
+	if v.Kind == svcWazuh {
+		return s.wazuhRestored(ctx, id)
+	}
 	if v.Kind == svcLDAP { // the others have accounts in it that the backup may not know
 		return s.store.Update(func(st *State) error {
 			for _, x := range st.Services {
@@ -466,7 +477,7 @@ func (s *Server) restoreTemplate(ctx context.Context, dir, place string, c servi
 	src := filepath.Join(dir, c.Debian)
 	fi, err := os.Stat(src)
 	if err != nil || fi.Size() != c.Template.Size {
-		return errors.New("the copy of the Debian template that belongs to this backup is missing or damaged")
+		return errors.New("the copy of the container template that belongs to this backup is missing or damaged")
 	}
 	t := c.Template
 	t.Storage, t.File = place, path.Join(templateFolder, t.ID+".squashfs")

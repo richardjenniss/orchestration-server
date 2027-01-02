@@ -1016,7 +1016,7 @@ Not possible: the client's real graphics chip in a container, because the client
 
 ## Services of the server
 
-The server itself can run services in Linux containers: an LDAP server, GLPI and MediaWiki. `internal/server/services_*.go` decide what has to be
+The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki and Wazuh. `internal/server/services_*.go` decide what has to be
 done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
 
 **A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
@@ -1038,7 +1038,7 @@ over its MAC address and address. The network stops for a few seconds then. A se
 BIND. There is no VLAN for a service: this server has no address in a VLAN, so it could not reach the service, nor the service its DNS.
 
 **Packages** come through a small proxy in the server (`svc.Proxy`), so the client network needs no router. It is open only for the
-container of a running deployment or update, and only to Debian's package servers. GLPI's own package is loaded by the server
+container of a running deployment or update, and only to the package servers of its system (and those of Wazuh). GLPI's own package is loaded by the server
 and compared with the checksum that GitHub gives, or uploaded.
 
 **Certificates.** The server is a certificate authority for its services (`svc/ca.go`). Certificates are renewed by themselves 60 days
@@ -1070,6 +1070,20 @@ screen always uses that one.
 **Backups** are in `services/` on a storage: a compressed copy of the disk, a description without passwords, and the template
 that the disk needs. The service is off meanwhile, for the same reason as other containers. A backup from elsewhere is refused
 when its disk refers to another file (`plainQcow2`), because it would be read as root.
+
+**Wazuh** (`wazuh.go`) runs the indexer, the manager and the dashboard in one container with Ubuntu 24.04, because Wazuh supports no Debian.
+The hardening is the same script as for Debian. `wazuh.sh` installs the packages, holds them, so that only an update of the service changes
+them, and lets them make their own certificates and passwords. `wazuh-setup.py` then sets the local administrator, the LDAP sign-in of the
+indexer, and the rights by group: **Administrator** and **Read only**, each in the indexer and in the manager. What somebody set up in Wazuh itself stays.
+The server raises `vm.max_map_count` of its kernel for the indexer. The key of Wazuh's packages is loaded by the server over HTTPS, not by the container.
+
+**The Wazuh agent** is offered like a package (`wazuh.agent` for Windows, `wazuh-agent` for Linux) as long as there is a Wazuh here. Its
+installers lie next to the disk of the service, were checked against Wazuh's checksum, and always have the version of the service. `splitWazuh` takes the
+agent out of a list and makes a job of its own, which runs `wazuh-agent.ps1` or `wazuh-agent.sh`. The script is only written when the PC gets
+the job, with a key that lets one agent join within two hours. The PC compares the installer with the checksum in the script.
+An agent is known by the name of its computer. `wazuh-setup.sh` lets a computer take the place of an agent with its name that is not connected,
+so installing it again works at once. Wazuh itself makes it wait for an hour.
+`WinPC.Wazuh` remembers the version, for updates and removal. The other services get the agent as one of their parts (`wazuh` in `serviceParts`).
 
 ## ISO files
 
@@ -1203,6 +1217,8 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - Services of the server share its kernel. Their containers are unprivileged, but a flaw in the kernel can let one out, and then it has
   the server. The passwords, keys and notes of services are encrypted in the save area, but the key is there too. This protects
   settings backups without a password, which don't contain them, not a stolen drive of the server.
+- The installers of the Wazuh agent are given to everybody in the client network, as they are public. The key for joining Wazuh is not: it goes
+  over the encrypted connection of our agent, works once, and ends after two hours.
 - A backup of a service is not encrypted. It holds everything the service knows, such as GLPI's data or the directory with
   hashed passwords.
 - Whoever is in the LDAP group `administrators` can do everything here, in GLPI and as root in the service containers.

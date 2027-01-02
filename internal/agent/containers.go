@@ -586,6 +586,8 @@ func (c *container) config(ctx context.Context, bootMAC string) (string, error) 
 		}
 	}
 	add("lxc.signal.halt", c.haltSignal())
+	// As on a usual computer. Databases refuse to start with less than 65535.
+	add("lxc.prlimit.nofile", "1024:524288")
 	// Notes that the container restarts, see endedItself.
 	hook := "[ \"$LXC_TARGET\" != reboot ] || : > " + c.file("reboot") + "\n"
 	if err := os.WriteFile(c.file("hook"), []byte(hook), 0o600); err != nil {

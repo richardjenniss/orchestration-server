@@ -20,7 +20,7 @@ lists() {
     if apt -o APT::Update::Error-Mode=any update; then return 0; fi
     sleep 5
   done
-  fail "the package servers of Debian can't be reached. The server needs the internet for this, through the router under Network or a second adapter"
+  fail "the package servers can't be reached. The server needs the internet for this, through the router under Network or a second adapter"
 }
 install_packages() { apt --no-install-recommends install "$@" || fail "the packages could not be installed"; }
 # hashed makes what /etc/shadow holds from the password in $1, which is not
