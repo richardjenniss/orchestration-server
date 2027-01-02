@@ -339,7 +339,7 @@ func (s *State) putProfile(p *Profile) error {
 	if v.Screen = cmp.Or(v.Screen, s.profileScreen(p.ID)); !proto.ValidScreen(v.Screen) {
 		return errors.New("unknown screen size")
 	}
-	if err := s.checkSecurity(nil, v); err != nil {
+	if err := cmp.Or(s.checkSecurity(nil, v), checkGPU(nil, v)); err != nil {
 		return err
 	}
 	if v.Disks == nil {

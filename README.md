@@ -205,6 +205,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Reports | Hardware, health, tests, virus findings, backups, the network map and a summary, printed by the server or saved as a PDF. Problems and a regular summary can be printed automatically. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | TPM and Secure Boot | A virtual TPM 2.0 and Secure Boot for VMs that start with UEFI, as Windows 11 wants them. On by default for new Windows 11 and Windows Server VMs. Each VM and each copy of a root image has a TPM of its own. Or, as an experiment, the client's own TPM. |
+| Graphics card for a VM | Experimental and off by default. A VM gets a graphics card of its client for itself, for games and 3D programs. The picture is on the monitor at that card. |
 | VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. With **Set up the switch**, this server also sets the switch port of the client: switches with SNMP, MikroTik and UniFi. |
 | Several VMs | A client can have several VMs and runs one at a time, or several at once when you allow it on its Hypervisor page. Each has its own line in the boot menu, its own console and its own start box. Deploy new VM makes one from an ISO file, a root image or a VM profile. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
@@ -275,6 +276,38 @@ Leave the TPM off for a VM that starts the Windows on the PC's own drive, if tha
 It would meet another TPM whenever it changes between the PC and the VM, and ask for the recovery key.
 
 If you choose **None** later, the server keeps the contents, and **Virtual TPM 2.0** brings the same TPM back. They are deleted with the VM.
+
+## A graphics card for a VM (experimental)
+
+A VM can have a real graphics card of its client for itself. For everyday use, Windows installed directly on the PC is
+the better choice: a card can stop working until the client restarts, or freeze the whole client.
+
+1. In the client's BIOS setup, turn on **VT-d** (Intel) or **IOMMU** (AMD). For an Intel Arc, also turn on **Resizable BAR**
+   and **Above 4G decoding**. An AMD Radeon may work better with Resizable BAR turned off.
+2. Install the system in the VM first, without the card. The VM needs UEFI.
+3. Under **Hardware** of the VM, choose the card under **Graphics card**. Cards that a VM can't have are listed with the reason.
+4. Restart the client once, so that it keeps the card free for the VM. This is not possible for the card that shows the client's own screen.
+5. Connect a monitor to the card, start the VM, and install the maker's driver in it.
+
+The client's keyboard and mouse belong to the VM while it runs. **Ctrl+Alt+F12** takes them away and gives them back. The VM sees
+a second, simple monitor, which the web console shows. You can turn that off once the card works.
+
+If the client has only this card, its own screen and menu go dark when the VM starts. Expect to restart the client before they
+come back: they return by themselves only when the client has a working driver of its own for the card. Use the web interface meanwhile.
+
+With graphics built into the processor as well, connect a second monitor or cable to the mainboard, and choose the built-in graphics
+as the primary display in the BIOS setup. The client then keeps its own screen there while the VM runs.
+
+What to expect, from reports of other people. None of these cards was tested by us:
+
+- **Intel Arc B580**: the picture works for most. The sound over HDMI or DisplayPort often does not, so use the client's normal
+  sound output. Some clients freeze after hours.
+- **AMD Radeon RX 7900 XTX**: often works once, and then not again until the client restarts.
+- **NVIDIA RTX 5090**: can hang when the VM stops. Turn off the sound of the card for the first try. A laptop's card can also refuse to
+  work in a VM, and its own display is usually connected to the other graphics chip, so use an external monitor.
+
+Shut the VM down from inside. **Stop** and **Reset** are harder on the card. Graphics chips that are built into the processor or the
+mainboard can't be given to a VM.
 
 ## VLANs for VMs and containers
 

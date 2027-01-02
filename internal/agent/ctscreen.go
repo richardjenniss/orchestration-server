@@ -54,7 +54,7 @@ func (m *ctManager) frontNow(vm bool) string {
 func (v *vmManager) wantsScreen() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.q != nil && !v.session.Console.NoScreen && (v.inst == nil || v.inst.State != proto.InstallRunning)
+	return v.q != nil && (!v.session.Console.NoScreen || v.card != nil) && (v.inst == nil || v.inst.State != proto.InstallRunning)
 }
 
 // onScreen tells whether a container is on the monitor.

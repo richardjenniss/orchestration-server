@@ -108,7 +108,7 @@ export function clientBar(c, refresh, page) {
 
 // ---- summary ----
 
-const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode' };
+const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode', card: 'The one at the graphics card shows the VM' };
 
 // hardwareOf leaves out what has no effect on a running VM.
 const hardwareOf = vm => JSON.stringify({ ...vm, autoStart: null, usb: null });

@@ -278,7 +278,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	if cl == nil {
 		return
 	}
-	wel := proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Display: cl.Display}
+	wel := proto.Welcome{ClientID: cl.ID, Name: cl.Name, DNS: cl.DNS, Display: cl.Display, Cards: cl.wantedCards()}
 	mode := hello.Mode
 	if reg.created && token != cl.Token {
 		wel.Token = cl.Token
@@ -551,6 +551,15 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 			return fail(err)
 		}
 	}
+	wait := 2 * time.Minute
+	if g := ref.Config.GPU; g != nil {
+		x := *g
+		req.Config.GPU = &x
+		if err := checkGPU(c, &req.Config); err != nil {
+			return fail(err)
+		}
+		wait = 4 * time.Minute // all of its memory is made ready first
+	}
 	if !slices.ContainsFunc(ref.Config.Disks, func(d proto.VMDisk) bool { return !d.Empty() }) {
 		return fail(errors.New("the VM has nothing to start from. Add a drive or insert a disc, under Hardware of the VM"))
 	}
@@ -606,7 +615,7 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if req.Sources, err = s.openDisks(id, vm, ref.Config); err != nil {
 		return fail(err)
 	}
-	err = s.command(ctx, id, what, proto.CmdVMStart, req, 2*time.Minute)
+	err = s.command(ctx, id, what, proto.CmdVMStart, req, wait)
 	if a := s.hub.get(id); err != nil && a != nil && a.runs(vm) == nil {
 		s.releaseUses(id, ref.Config.UUID)
 	} else if err == nil || a != nil {

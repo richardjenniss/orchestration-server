@@ -12,6 +12,7 @@ import { usbEditor } from './usb.js';
 import { makeImage, readyImages, cloneFields } from './images.js';
 import { count } from './groups.js';
 import { securityFields, securityText, tpmWarning, wantsTPM, vlanPicker, vlanNote, vlanText, silentNote } from './security.js';
+import { gpuText, gpuWarning } from './gpu.js';
 import { switchPreview, switchNotes, switchText } from './switchports.js';
 import { vmFields, screenPicker, deleteVM, profileFrom, editProfile, profileNote } from './vms.js';
 
@@ -149,7 +150,7 @@ function newVMForm(state, c, refresh) {
     }
     if (k === 'image') disks.push({ ...clone.get(), bus: clone.version().bus || 'sata' });
     if (k === 'profile') disks.push(...structuredClone(p.disks).map(({ id, ...d }) => d));
-    return { cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, localTime: clock.input.checked, ...sec.get(), screen: size.value, disks, usb: k === 'profile' ? p.usb : undefined,
+    return { cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, localTime: clock.input.checked, ...sec.get(), screen: size.value, disks, usb: k === 'profile' ? p.usb : undefined, gpu: k === 'profile' && fw.value === 'uefi' ? p.gpu : undefined,
       nics: nic.value ? [{ adapter: nic.value, model: k === 'profile' && p.nics[0]?.model || 'e1000e', vlan: vlan.value, switch: vlan.follow }] : [] };
   };
   const f = form([
@@ -215,7 +216,7 @@ const vmPage = page => ({
 // The two files need each other, so this looks it up only when a console is opened.
 export const vmScreen = { flush: true, open: (...a) => consoleTab.open(...a) };
 
-const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode' };
+const monitor = { vm: 'Shows the VM', status: 'Shows the status screen', none: 'Has no picture mode', card: 'The one at the graphics card shows the VM' };
 
 export const vmSummary = vmPage({
   open(el, { refresh, swap, id, vm: vmId }) {
@@ -234,7 +235,7 @@ export const vmSummary = vmPage({
           meter('Processor', `${pct(vm.cpuPercent)} of ${count(cfg.cores, 'core')}`, vm.cpuPercent / 100),
           vm.guestInfo ? meter('Memory', `${bytes(vm.guestTotal - vm.guestAvail)} of ${bytes(vm.guestTotal)}, ${bytes(vm.guestAvail)} available`, 1 - vm.guestAvail / vm.guestTotal)
             : meter('Memory held on the client', `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
-        list([['State', vmState(c, v)], vm && ['Running for', duration(vm.uptimeSec)], ['Hardware', hardwareText(cfg)], ['Security', securityText(cfg)], cfg.nics.some(n => n.vlan) && ['VLAN', cfg.nics.map(n => vlanText(s, n.vlan) || 'None').join('; ')], switchText(s, c, 'vm', v.id) && ['Switch', switchText(s, c, 'vm', v.id)], ['Boots from', first ? v.diskNames[first.id] : 'Nothing, it has no disk'],
+        list([['State', vmState(c, v)], vm && ['Running for', duration(vm.uptimeSec)], ['Hardware', hardwareText(cfg)], ['Security', securityText(cfg)], cfg.gpu && ['Graphics card', gpuText(c, cfg.gpu)], cfg.nics.some(n => n.vlan) && ['VLAN', cfg.nics.map(n => vlanText(s, n.vlan) || 'None').join('; ')], switchText(s, c, 'vm', v.id) && ['Switch', switchText(s, c, 'vm', v.id)], ['Boots from', first ? v.diskNames[first.id] : 'Nothing, it has no disk'],
           vm?.guestInfo && ['Swap in the VM', `${bytes(vm.swapIn)} read, ${bytes(vm.swapOut)} written`], vm && ['Network', `${speed(vm.netRxPs)} received, ${speed(vm.netTxPs)} sent`],
           vm?.width && ['Screen size', `${vm.width} x ${vm.height}`], vm && ['Client\'s monitor', c.console.noScreen ? 'Turned off' : monitor[vm.screen] || 'Not in use'], vm && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
           button('Send to GLPI', () => sendClients([vmMachine(c, v)], s, refresh), '', { disabled: !c.online, 'data-k': 'vm-glpi' }))),
@@ -317,7 +318,7 @@ export const vmHardware = vmPage({
         swap(drives, inv ? vmDrivesPanel(s, c, v, () => [state, client], refresh) : null);
         inUse.textContent = live?.width ? `In use now: ${live.width} x ${live.height}` : '';
         usb?.draw();
-        const key = JSON.stringify([v, c.lastMonitor, c.storageKey, !!live, s.storages.map(t => t.name), s.connections.map(x => x.name), s.vlans, s.switches.logins.length, inv?.nics.map(n => s.switches.adapters[n.mac]), c.bitLockerKeys.length, readyImages(s).map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
+        const key = JSON.stringify([v, c.lastMonitor, c.storageKey, !!live, s.storages.map(t => t.name), s.connections.map(x => x.name), s.vlans, s.switches.logins.length, inv?.nics.map(n => s.switches.adapters[n.mac]), c.bitLockerKeys.length, readyImages(s).map(x => x.name), inv?.disks, inv?.cards, inv?.nics.map(n => [n.mac, n.name])]);
         if (key === shown || (shown && dirty())) return;
         shown = key;
         if (!inv) { page.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
@@ -336,7 +337,7 @@ export const vmHardware = vmPage({
           if (added.length && !await confirmBox('Attach local drives', h('div', {}, 'The VM will be able to change or erase everything on:', h('ul', {}, added.map(d => { const x = inv.disks.find(y => y.path === d.path); return h('li', {}, `${x.model || x.name}, ${bytes(x.sizeBytes)}`, x.partitions.length ? h('span', { class: 'muted' }, ` (has ${x.partitions.length} partition${x.partitions.length > 1 ? 's' : ''})`) : null); }))), 'Attach')) return;
           const next = f.get(), faster = next.disks.filter(d => !d.cdrom && d.bus === 'virtio' && v.config.disks.some(x => x.id === d.id && x.bus !== 'virtio')).map(d => d.file || d.path || 'block storage');
           if (faster.length && !virtioKnown(c, v) && !await virtioWarning(c, faster)) return;
-          if (!await tpmWarning(c, v.config, next)) return;
+          if (!await tpmWarning(c, v.config, next) || !await gpuWarning(c, v.config, next)) return;
           const after = await switchPreview(state, v.config.nics, { client: c.id, kind: 'vm', id: v.id, nics: next.nics });
           if (!after) return;
           await api('PATCH', '/clients/' + c.id, { vm: next, vmId: v.id });

@@ -126,6 +126,9 @@ func displayChips() []displayChip {
 	for _, p := range l {
 		if strings.HasPrefix(readFile(p), "0x03") {
 			d := filepath.Dir(p)
+			if pciDriver(pciRoot, filepath.Base(d)) == vfio {
+				continue // kept for a VM
+			}
 			out = append(out, displayChip{readFile(d + "/vendor"), readFile(d + "/modalias")})
 		}
 	}
@@ -139,7 +142,7 @@ func monitorConnected() bool {
 // prepareGraphics loads the drivers of the graphics chips once after a start,
 // so that the monitor can have its best size. Nothing is on the monitor yet
 // then but text. Without a driver, the picture of the firmware stays.
-func (a *Agent) prepareGraphics(simple bool) {
+func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 	a.graphicsOnce.Do(func() {
 		go func() {
 			defer close(a.graphicsDone)
@@ -147,10 +150,14 @@ func (a *Agent) prepareGraphics(simple bool) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			marker := filepath.Join(a.runDir, "graphics")
-			if _, err := os.Stat(marker); err == nil || simple || len(a.vms.running()) > 0 {
-				return // the agent restarted, or the administrator doesn't want it
+			if _, err := os.Stat(marker); err == nil || len(a.vms.running()) > 0 {
+				return // the agent restarted
 			}
 			os.WriteFile(marker, nil, 0o600)
+			reserveCards(ctx, cards)
+			if simple {
+				return // the administrator doesn't want it
+			}
 			for _, c := range displayChips() {
 				pack := graphicsPacks[c.vendor]
 				if pack == "" || exec.Command("modprobe", "-n", "-q", "-b", c.modalias).Run() == nil {

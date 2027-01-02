@@ -39,6 +39,9 @@ func (v *vmManager) setConsole(c proto.Console) error {
 // screenArgs gives the VM a monitor whose best size is the chosen one. The
 // system in the VM reads that when it starts and can still choose another.
 func (v *vmManager) screenArgs(in *proto.StartVM) []string {
+	if in.Config.OnlyCard() {
+		return nil
+	}
 	size := in.Monitor
 	if v.monitorSize != nil {
 		size = cmp.Or(v.monitorSize(), size)
@@ -49,7 +52,7 @@ func (v *vmManager) screenArgs(in *proto.StartVM) []string {
 		mem *= 2
 	}
 	// The card only has widths that are a multiple of 8, so 1366 becomes 1360.
-	card := fmt.Sprintf("VGA,vgamem_mb=%d,xres=%d,yres=%d", mem, w&^7, h)
+	card := fmt.Sprintf("VGA,id="+webScreen+",vgamem_mb=%d,xres=%d,yres=%d", mem, w&^7, h)
 	// At QEMU's 75 Hz, a 4K picture doesn't fit into the part of the EDID that
 	// UEFI firmware reads, and the VM would start with 1280x800.
 	if hz := 655_000_000 * 5 / 7 / (w * h); hz < 75 {
@@ -84,7 +87,7 @@ func (v *vmManager) localScreen() {
 	front := v.front == nil || v.front()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	want := front && v.q != nil && v.input != nil && !v.session.Console.NoScreen && v.tty != "" && (v.inst == nil || v.inst.State != proto.InstallRunning)
+	want := front && v.q != nil && v.input != nil && (!v.session.Console.NoScreen || v.card != nil) && v.tty != "" && (v.inst == nil || v.inst.State != proto.InstallRunning)
 	if want == (v.screen != nil) {
 		return
 	}
@@ -94,7 +97,7 @@ func (v *vmManager) localScreen() {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &localScreen{tty: v.tty, dial: func() (net.Conn, error) { return net.DialTimeout("unix", v.vncSocket(), 3*time.Second) }, redraw: make(chan struct{}, 1), send: func(ev []any) { v.sendInput(ev) }, state: func(st string) {
+	s := &localScreen{tty: v.tty, card: v.card != nil, dial: func() (net.Conn, error) { return net.DialTimeout("unix", v.vncSocket(), 3*time.Second) }, redraw: make(chan struct{}, 1), send: func(ev []any) { v.sendInput(ev) }, state: func(st string) {
 		v.mu.Lock()
 		changed := v.onLocal != st
 		v.onLocal = st

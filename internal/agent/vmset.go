@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
@@ -25,6 +26,9 @@ type vmSet struct {
 	mu      sync.Mutex
 	list    map[string]*vmManager
 	monitor string // the VM that belongs on the client's monitor when several run
+
+	handing atomic.Bool // a graphics card is on its way to a VM
+	screens func()      // like arrange, and looks at the containers too
 }
 
 var vmIDRE = regexp.MustCompile(`^[a-z][0-9a-f]{8}$`)
@@ -51,7 +55,7 @@ func (s *vmSet) get(id string) (*vmManager, error) {
 		return nil, errors.New("the server sent an unknown VM")
 	}
 	v := newVMManager(filepath.Join(s.dir, "vm-"+id), s.first.bootMAC, s.first.tty)
-	v.vmID, v.identity, v.changed, v.monitorSize = id, s.first.identity, s.first.changed, s.first.monitorSize
+	v.vmID, v.identity, v.changed, v.monitorSize, v.cardMoved = id, s.first.identity, s.first.changed, s.first.monitorSize, s.first.cardMoved
 	s.adopt(v)
 	if err := os.MkdirAll(v.dir, 0o700); err != nil {
 		return nil, err
@@ -130,6 +134,7 @@ func (s *vmSet) start(ctx context.Context, in *proto.StartVM) error {
 	}
 	var taken []proto.VMDisk
 	chip := false
+	var cards []string
 	for _, x := range s.running() {
 		if x == v {
 			continue
@@ -141,6 +146,9 @@ func (s *vmSet) start(ctx context.Context, in *proto.StartVM) error {
 		if x.cfg != nil {
 			taken = append(taken, x.cfg.Disks...)
 			chip = chip || x.cfg.TPM == proto.TPMHost
+		}
+		if x.card != nil {
+			cards = append(cards, x.card.ID)
 		}
 		x.mu.Unlock()
 	}
@@ -161,6 +169,22 @@ func (s *vmSet) start(ctx context.Context, in *proto.StartVM) error {
 		}
 	}
 	s.setMonitor(in.Console.Monitor)
+	if want := in.Config.GPU; want != nil {
+		if v.monitorSize != nil {
+			v.monitorSize() // waits until this client has found its graphics cards
+		}
+		c, err := pickCard(graphicsCards(), want, cards)
+		if err != nil {
+			return err
+		}
+		g := *want
+		g.ID, g.Kind, g.Name = c.ID, c.Kind, c.Name
+		in.Config.GPU = &g
+		// A container's desktop must not hold on to the card.
+		s.handing.Store(true)
+		s.arrangeAll()
+		defer func() { s.handing.Store(false); s.arrangeAll() }()
+	}
 	return v.start(ctx, in)
 }
 
@@ -196,7 +220,13 @@ func (s *vmSet) onMonitor() *vmManager {
 	s.mu.Unlock()
 	var best *vmManager
 	for _, v := range s.running() {
-		if v.wantsScreen() && (best == nil || v.vmID == want) {
+		if !v.wantsScreen() {
+			continue
+		}
+		// One with a graphics card of its own has the picture on that, and needs
+		// the keyboard and mouse.
+		card := v.cardID() != ""
+		if best == nil || card && best.cardID() == "" || v.vmID == want && card == (best.cardID() != "") {
 			best = v
 		}
 	}
@@ -204,6 +234,13 @@ func (s *vmSet) onMonitor() *vmManager {
 }
 
 func (s *vmSet) wantsScreen() bool { return s.onMonitor() != nil }
+
+// arrangeAll also looks at the containers.
+func (s *vmSet) arrangeAll() {
+	if s.screens != nil {
+		s.screens()
+	}
+}
 
 // arrange brings the right VM to the monitor and takes the others off it.
 func (s *vmSet) arrange() {

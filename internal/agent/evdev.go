@@ -94,6 +94,9 @@ type localInput struct {
 	devs    map[string]*inputDevice
 	leds    byte
 	closed  bool
+
+	relative bool // only tell how far the mouse moved, not where it is
+	rx, ry   float64
 }
 
 func newLocalInput(send func([]any), hotkey func()) *localInput {
@@ -352,6 +355,10 @@ func wheel(n int) []any {
 
 // move adds a mouse's movement. Fast movements reach further.
 func (l *localInput) move(dx, dy float64) {
+	if l.relative { // the system in the VM makes fast movements reach further
+		l.rx, l.ry = l.rx+dx, l.ry+dy
+		return
+	}
 	f := 1 + min(math.Hypot(dx, dy)/12, 1.5)
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -360,6 +367,20 @@ func (l *localInput) move(dx, dy float64) {
 }
 
 func (l *localInput) position() []any {
+	if l.relative {
+		x, y := math.Trunc(l.rx), math.Trunc(l.ry)
+		l.rx, l.ry = l.rx-x, l.ry-y
+		var ev []any
+		for _, a := range []struct {
+			name string
+			n    float64
+		}{{"x", x}, {"y", y}} {
+			if a.n != 0 {
+				ev = append(ev, obj{"type": "rel", "data": obj{"axis": a.name, "value": int(a.n)}})
+			}
+		}
+		return ev
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	axis := func(name string, v, size float64) any {
