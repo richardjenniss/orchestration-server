@@ -152,3 +152,4 @@ systemctl enable apache2.service "php$php-fpm.service" glpi-cron.timer >/dev/nul
 systemctl restart "php$php-fpm.service" apache2.service || fail "the web server did not start"
 systemctl restart glpi-cron.timer
 rm -rf "$at.old"
+echo "VERSION $(php -r 'chdir("/usr/share/glpi"); require "vendor/autoload.php"; echo defined("GLPI_VERSION") ? GLPI_VERSION : "";' 2>/dev/null)"

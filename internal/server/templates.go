@@ -71,6 +71,11 @@ func (s *State) templateUser(id string) string {
 			}
 		}
 	}
+	for _, v := range s.Services {
+		if v.Template == id {
+			return v.name() + " on this server"
+		}
+	}
 	return ""
 }
 

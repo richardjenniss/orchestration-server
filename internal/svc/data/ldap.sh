@@ -186,3 +186,4 @@ fi
 chown -R openldap:openldap /etc/ldap/slapd.d /var/lib/ldap
 systemctl enable slapd.service >/dev/null 2>&1
 systemctl restart slapd.service || fail "OpenLDAP did not start"
+echo "VERSION $(dpkg-query -W -f='${Version}' slapd | sed 's/^[0-9]*://; s/[+-].*//')"

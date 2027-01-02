@@ -83,6 +83,7 @@ func (s *Server) settingsBackup(password string) ([]byte, error) {
 	st := *s.store.Get()
 	if password == "" {
 		st.BitLocker, st.TPMKey = nil, nil
+		st.withoutServiceSecrets()
 		st.Desktops = withoutPasswords(st.Desktops)
 		st.Clients = withoutTPMs(st.Clients)
 		for i, c := range st.Clients {

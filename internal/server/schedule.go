@@ -51,6 +51,7 @@ const (
 	SchedDrives   = "drives"   // backs up the clients' drives
 	SchedSettings = "settings" // backs up this server's settings
 	SchedImages   = "images"   // backs up the root images and container templates (imagebackup.go)
+	SchedServices = "services" // backs up the services of this server (services_backup.go)
 	SchedScan     = "scan"     // looks for viruses
 	schedAct      = "act"      // does something with findings. Only once, never in a schedule
 )
@@ -195,7 +196,7 @@ func (x *Schedule) validate(st *State) error {
 		return err
 	}
 	switch x.Kind {
-	case SchedDrives, SchedSettings, SchedImages:
+	case SchedDrives, SchedSettings, SchedImages, SchedServices:
 		d := st.storage(x.Storage)
 		if d == nil || !d.forBackups() {
 			return errors.New("choose a storage for the backups")
@@ -208,8 +209,8 @@ func (x *Schedule) validate(st *State) error {
 	default:
 		return errors.New("choose what the schedule does")
 	}
-	if x.Kind == SchedSettings || x.Kind == SchedImages {
-		if x.Kind == SchedImages {
+	if x.Kind == SchedSettings || x.Kind == SchedImages || x.Kind == SchedServices {
+		if x.Kind != SchedSettings {
 			x.Password = ""
 		}
 		if x.Password != "" {
@@ -400,6 +401,10 @@ func (s *Server) newRun(ctx context.Context, id string, manual bool) (string, er
 			if r.Items = append(st.imageItems(), st.templateItems()...); len(r.Items) == 0 {
 				return errors.New("there is no finished root image and no container template yet")
 			}
+		} else if x.Kind == SchedServices {
+			if r.Items = st.serviceItems(); len(r.Items) == 0 {
+				return errors.New("this server has no services yet")
+			}
 		} else {
 			for _, c := range st.targets(x.Targets) {
 				r.Items = append(r.Items, &RunItem{Client: c.ID, ClientName: c.Name, State: proto.JobWaiting})
@@ -512,6 +517,13 @@ func (s *Server) doRun(ctx context.Context, id string) {
 				return copyOne(ctx, x, i, func(t string) { s.updateRun(id, func(r *Run) { r.Items[n].Note = t }) })
 			})
 		}
+	} else if x.Kind == SchedServices {
+		for n := range r.Items {
+			if ctx.Err() != nil {
+				break
+			}
+			s.doItem(r.ID, n, func(i *RunItem) error { return s.backupScheduled(ctx, x, i) })
+		}
 	} else {
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, x.Parallel)
@@ -574,7 +586,7 @@ func (s *Server) doRun(ctx context.Context, id string) {
 }
 
 func (r *Run) isBackup() bool {
-	return r.Kind == SchedDrives || r.Kind == SchedSettings || r.Kind == SchedImages
+	return r.Kind == SchedDrives || r.Kind == SchedSettings || r.Kind == SchedImages || r.Kind == SchedServices
 }
 
 // reportRun mails what failed, and what a virus scan found.

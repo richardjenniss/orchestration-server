@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/richardjenniss/orchestration-server/internal/agent"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
@@ -79,9 +80,17 @@ func (y *System) Apply(s *State) error {
 }
 
 func (y *System) applyNetwork(c Settings) error {
+	match, dev, port := fmt.Sprintf("MACAddress=%s\nType=ether", c.Interface), "", ""
+	if c.Bridge {
+		// The bridge has the same address and type, but a kind, unlike a real adapter.
+		port = fmt.Sprintf("[Match]\n%s\nKind=!*\n\n[Link]\nRequiredForOnline=no\n\n[Network]\nBridge=%s\nLinkLocalAddressing=no\n", match, agent.HostBridge)
+		// The same MAC address as before, so that nothing changes for others. The
+		// adapters of containers may come and go without the bridge losing it.
+		dev = fmt.Sprintf("[NetDev]\nName=%s\nKind=bridge\nMACAddress=%s\n\n[Bridge]\nSTP=no\nForwardDelaySec=0\n", agent.HostBridge, c.Interface)
+		match = "Name=" + agent.HostBridge
+	}
 	lan := fmt.Sprintf(`[Match]
-MACAddress=%s
-Type=ether
+%s
 
 [Link]
 RequiredForOnline=no
@@ -92,7 +101,7 @@ LinkLocalAddressing=no
 IPv6AcceptRA=no
 ConfigureWithoutCarrier=yes
 IgnoreCarrierLoss=yes
-`, c.Interface, c.Address)
+`, match, c.Address)
 	if c.Router != "" {
 		// A direct uplink wins over the router when both exist.
 		lan += fmt.Sprintf("\n[Route]\nGateway=%s\nMetric=2048\n", c.Router)
@@ -130,7 +139,15 @@ IgnoreCarrierLoss=yes
 			return err
 		}
 	}
-	if ch1 || ch2 {
+	ch4, err := y.put("/etc/systemd/network/10-orch-bridge.netdev", dev, 0o644)
+	if err != nil {
+		return err
+	}
+	ch5, err := y.put("/etc/systemd/network/05-orch-bridge-port.network", port, 0o644)
+	if err != nil {
+		return err
+	}
+	if ch1 || ch2 || ch4 || ch5 {
 		// A restart also drops addresses that are no longer configured.
 		if _, err := y.run("systemctl", "restart", "systemd-networkd"); err != nil {
 			return err
@@ -276,7 +293,7 @@ func (y *System) applyKea(s *State) error {
 	ifname := "eth0"
 	if !y.Dev {
 		var err error
-		if ifname, err = ifaceByMAC(s.Settings.Interface); err != nil {
+		if ifname, err = s.Settings.iface(); err != nil {
 			return err
 		}
 	}
@@ -304,6 +321,11 @@ func dnsNames(s *State) map[string]string {
 	for _, c := range s.Clients {
 		if a, err := netip.ParseAddr(c.LastIP); err == nil && ip.Contains(a) && nameRE.MatchString(c.Name) {
 			out[c.Name] = a.String()
+		}
+	}
+	for _, v := range s.Services {
+		if a, err := netip.ParseAddr(v.Address); err == nil && ip.Contains(a) {
+			out[v.Host] = a.String()
 		}
 	}
 	out["server"] = ip.Addr().String()
@@ -385,6 +407,15 @@ func (y *System) applyBIND(s *State) error {
 		_, err = y.run("rndc", "reload")
 	}
 	return err
+}
+
+// iface is the network device with the address on the client network.
+func (c *Settings) iface() (string, error) {
+	name, err := ifaceByMAC(c.Interface)
+	if err == nil && c.Bridge {
+		name = agent.HostBridge
+	}
+	return name, err
 }
 
 func ifaceByMAC(mac string) (string, error) {

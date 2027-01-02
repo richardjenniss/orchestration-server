@@ -88,6 +88,12 @@ type State struct {
 	Pools      []*Pool      `json:"pools,omitempty"`      // thin storages
 	Images     []*RootImage `json:"images,omitempty"`     // root images
 	Copies     []*DiskCopy  `json:"copies,omitempty"`     // and the clients' copies of them
+	// Services run in containers on this server, see services_state.go.
+	Services   []*Service `json:"services,omitempty"`
+	ServiceKey []byte     `json:"serviceKey,omitempty"` // encrypts their passwords
+	ServiceCA  *serviceCA `json:"serviceCa,omitempty"`  // signs their certificates
+	// LDAPSignIn makes this server ask its LDAP server who may sign in.
+	LDAPSignIn bool `json:"ldapSignIn,omitempty"`
 	// NewClients is the VM profile that every new client gets and starts.
 	NewClients string `json:"newClients,omitempty"`
 }
@@ -103,6 +109,8 @@ type Settings struct {
 	Router       string   `json:"router"`      // default gateway for clients, optional
 	UpstreamDNS  []string `json:"upstreamDns"` // where BIND forwards outside names
 	Uplink       Uplink   `json:"uplink"`
+	// Bridge puts the address on a bridge that the services of this server share.
+	Bridge bool `json:"bridge,omitempty"`
 }
 
 // Uplink is an optional second adapter that reaches another network, for

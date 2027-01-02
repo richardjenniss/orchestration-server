@@ -20,8 +20,9 @@ import (
 // GLPISettings is the GLPI server that assets are sent to.
 type GLPISettings struct {
 	glpi.Login
-	EntityName string `json:"entityName"` // for people
-	URL        string `json:"url"`        // where GLPI answered the last test
+	EntityName string `json:"entityName"`        // for people
+	Service    string `json:"service,omitempty"` // of this server, which filled this in
+	URL        string `json:"url"`               // where GLPI answered the last test
 }
 
 // NetDevice is a network device that is scanned over SNMP.
@@ -175,8 +176,10 @@ func (g *GLPISettings) validate() error {
 // account on the same server.
 func (g *GLPISettings) keep(old *GLPISettings) {
 	if old == nil || strings.TrimSpace(g.Address) != old.Address {
+		g.Service, g.Link = "", ""
 		return
 	}
+	g.Service, g.Link = old.Service, old.Link
 	if g.Password == "" && strings.TrimSpace(g.User) == old.User {
 		g.Password = old.Password
 	}

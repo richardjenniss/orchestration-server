@@ -72,6 +72,9 @@ var (
 	ErrDown = errors.New("the LDAP server does not answer")
 )
 
+// GroupName tells whether a group can have this name.
+func GroupName(n string) bool { return groupRE.MatchString(n) }
+
 // BaseOf makes the name of a directory from a DNS domain.
 func BaseOf(domain string) string { return "dc=" + strings.ReplaceAll(domain, ".", ",dc=") }
 
@@ -251,7 +254,8 @@ func plain(err error) error {
 	return fmt.Errorf("the LDAP server refused it: %w", err)
 }
 
-func (p *Person) validate() error {
+// Check cleans up what somebody typed.
+func (p *Person) Check() error {
 	p.User, p.First, p.Last, p.Mail = strings.ToLower(strings.TrimSpace(p.User)), strings.TrimSpace(p.First), strings.TrimSpace(p.Last), strings.TrimSpace(p.Mail)
 	switch {
 	case !userRE.MatchString(p.User):
@@ -298,7 +302,7 @@ func (d *Directory) setPassword(c *ldap.Conn, dn, password string) error {
 // Put adds a person, or changes the one with this user name. An empty password
 // keeps the old one.
 func (d *Directory) Put(p *Person, password string, isNew bool) error {
-	if err := p.validate(); err != nil {
+	if err := p.Check(); err != nil {
 		return err
 	}
 	if password != "" || isNew {

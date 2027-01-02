@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/richardjenniss/orchestration-server/internal/agent"
 )
 
 // Whether the internet and DNS work for the clients. The server checks both
@@ -185,6 +187,9 @@ func (p *reachProbes) internet(ctx context.Context, c Settings) reachItem {
 	iface, err := p.iface(c.Interface)
 	if err != nil {
 		return reachItem{State: reachBad, Text: "The client network adapter is not in this server"}
+	}
+	if c.Bridge {
+		iface = agent.HostBridge
 	}
 	var wg sync.WaitGroup
 	var there error
