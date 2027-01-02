@@ -954,6 +954,8 @@ The server raises `vm.max_map_count` of its kernel for the indexer. The key of W
 installers lie next to the disk of the service, were checked against Wazuh's checksum, and always have the version of the service. `splitWazuh` takes the
 agent out of a list and makes a job of its own, which runs `wazuh-agent.ps1` or `wazuh-agent.sh`. The script is only written when the PC gets
 the job, with a key that lets one agent join within two hours. The PC compares the installer with the checksum in the script.
+An agent is known by the name of its computer. `wazuh-setup.sh` lets a computer take the place of an agent with its name that is not connected,
+so installing it again works at once. Wazuh itself makes it wait for an hour.
 `WinPC.Wazuh` remembers the version, for updates and removal. The other services get the agent as one of their parts (`wazuh` in `serviceParts`).
 
 ## ISO files
