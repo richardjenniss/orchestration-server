@@ -62,6 +62,20 @@ func (h *holds) by(id int) string {
 // held says whether a scheduled job uses the client now.
 func (s *Server) held(id int) bool { return s.visits.by(id) != "" }
 
+// heldFor is held for the start of a VM. A scan of some drives doesn't hold up a
+// VM that has none of them.
+func (s *Server) heldFor(id int, cfg *proto.VMConfig) bool {
+	by := s.visits.by(id)
+	if by == "" {
+		return false
+	}
+	st := s.store.Get()
+	if r := st.run(by); r != nil && r.Plan != nil && len(r.Plan.OnlyDrives) > 0 {
+		return slices.ContainsFunc(st.client(id).drivesIn(cfg), func(p string) bool { return slices.Contains(r.Plan.OnlyDrives, p) })
+	}
+	return true
+}
+
 var errHeld = errors.New("a scheduled job uses this client now. Wait for it or cancel it under Schedules")
 
 // Limits of a visit. Variables, so that tests don't take hours.

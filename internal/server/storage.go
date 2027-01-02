@@ -53,11 +53,11 @@ type storageManager struct {
 	writeMu sync.Mutex
 	holds   map[string]int      // how many are writing to a storage now
 	writers map[string][]string // addresses of the clients whose VMs write over NFS. Guarded by mu
-	paused  string              // the storage whose drive is being checked
+	paused  map[string]string   // storages that are not mounted for a while, and why
 }
 
 func newStorageManager(base string, sys *System) *storageManager {
-	return &storageManager{base: base, sys: sys, kick: make(chan struct{}, 1), live: map[string]*StorageLive{}, holds: map[string]int{}}
+	return &storageManager{base: base, sys: sys, kick: make(chan struct{}, 1), live: map[string]*StorageLive{}, holds: map[string]int{}, paused: map[string]string{}}
 }
 
 func (g *storageManager) Kick() {
@@ -136,10 +136,14 @@ func (g *storageManager) check(st *Storage, c Settings) *StorageLive {
 	fail := func(err error) *StorageLive { l.Error = err.Error(); return l }
 	g.syncMu.RLock()
 	defer g.syncMu.RUnlock()
-	if g.paused == st.ID {
-		return fail(errors.New("the drive is being checked"))
+	if why := g.paused[st.ID]; why != "" {
+		return fail(errors.New(why))
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); errors.Is(err, os.ErrExist) {
+		// It is mounted, but not even the folder can be looked at. The kernel
+		// connects again by itself.
+		return fail(errors.New("the computer with this share does not answer"))
+	} else if err != nil {
 		return fail(err)
 	}
 	if !g.sys.Dev {
@@ -386,6 +390,11 @@ func (s *State) freeName(st *Storage) error {
 
 // addStorage saves a checked storage under a new ID.
 func (s *Server) addStorage(st *Storage) error {
+	if st.Kind == "usb" {
+		if n := s.sharedPart(s.store.Get(), func(p ServerPart) bool { return p.FSUUID == st.FSUUID }); n != "" {
+			return fmt.Errorf("the folder %s on this drive is shared over the network. Stop sharing it first, and share it again afterwards", n)
+		}
+	}
 	st.ID = "s" + randomHex(4)
 	err := s.store.Update(func(x *State) error {
 		if err := x.freeName(st); err != nil {
@@ -402,22 +411,22 @@ func (s *Server) addStorage(st *Storage) error {
 }
 
 // pause keeps a drive unmounted until resume. It fails while someone writes.
-func (g *storageManager) pause(id string) bool {
+func (g *storageManager) pause(id, why string) bool {
 	if g.held(id) {
 		return false
 	}
 	g.syncMu.Lock() // waits for a check that is running
-	g.paused = id
+	g.paused[id] = why
 	g.syncMu.Unlock()
 	g.mu.Lock()
-	g.live[id] = &StorageLive{ISOs: []ISOFile{}, Error: "the drive is being checked"}
+	g.live[id] = &StorageLive{ISOs: []ISOFile{}, Error: why}
 	g.mu.Unlock()
 	return true
 }
 
-func (g *storageManager) resume() {
+func (g *storageManager) resume(id string) {
 	g.syncMu.Lock()
-	g.paused = ""
+	delete(g.paused, id)
 	g.syncMu.Unlock()
 }
 

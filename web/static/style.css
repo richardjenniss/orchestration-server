@@ -322,4 +322,7 @@ td.mono { overflow-wrap: anywhere; }
 dialog.leases { width: min(1180px, calc(100vw - 32px)); } .leases .scroll { margin-top: 12px; max-height: 60vh; overflow: auto; } .leases th { position: sticky; top: 0; background: var(--panel); }
 .leases td.mono, .leases td:nth-child(5), .leases td:nth-child(6) { white-space: nowrap; } .leases th, .leases td { padding: 6px 10px; } .leases .hint { color: var(--muted); font-size: 13px; } .leases .hint.fail { color: var(--bad); white-space: normal; }
 .sort { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; text-align: left; } .sort:hover { text-decoration: underline; }
+.btn.attention { border-color: var(--warn); background: var(--warn-bg); }
+tr.drive > td { border-bottom: 0; padding-bottom: 2px; } tr.driveacts > td { padding-top: 2px; }
+optgroup { font-style: normal; }
 .rdppick { min-width: 0; max-width: 600px; } .rdppick:has(select:not([hidden])) { flex-basis: 100%; margin: 0 0 6px 29px; } .rdppick select { flex: 1 1 200px; min-width: 0; } .rdppick select[hidden] { display: none; } .rdppick .hint { color: var(--muted); font-size: 13px; }

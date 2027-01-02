@@ -156,6 +156,9 @@ func New(cfg Config) (*Server, error) {
 			st.Secret = make([]byte, 32)
 			rand.Read(st.Secret)
 		}
+		if st.Host == nil {
+			st.Host = newHost()
+		}
 		if st.WinKey == "" {
 			st.WinKey = randomHex(16)
 		}
@@ -168,6 +171,7 @@ func New(cfg Config) (*Server, error) {
 	s.online.kick, s.online.probes = make(chan struct{}, 1), realProbes
 	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
 	s.host, s.install = newHostMonitor(sys), &progress{log: s.events}
+	s.host.found = s.updateHost
 	s.initTasks()
 	return s, err
 }
@@ -306,6 +310,11 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchLamps()
 	go s.applyLoop()
 	go s.host.run(ctx)
+	if !s.cfg.Dev {
+		if err := s.startLocal(); err != nil {
+			s.events.add(ctx, 0, "Prepare the server's own drives", err)
+		}
+	}
 	go s.storage.Run(ctx, s.store.Get)
 	go s.watchPools()
 	go s.watchVMShares()

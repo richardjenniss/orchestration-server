@@ -163,10 +163,25 @@ func (s *Server) bitLockerRoutes(mux *http.ServeMux) {
 		httpError(w, http.StatusNotFound, errors.New("no key is saved for that drive"))
 		return nil
 	}
-	mux.HandleFunc("GET /api/bitlocker/{key}", func(w http.ResponseWriter, r *http.Request) {
-		if k := find(w, r); k != nil {
-			writeJSON(w, map[string]string{"key": k.Key})
+	// Whoever finds a signed-in browser must not get the keys from it.
+	mux.HandleFunc("POST /api/bitlocker/{key}/show", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Password string `json:"password"`
 		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		k := find(w, r)
+		if k == nil {
+			return
+		}
+		if code, err := s.checkAdmin(r, in.Password); err != nil {
+			s.events.add(r.Context(), k.Client, "Show the BitLocker key of "+k.Drive, err)
+			httpError(w, code, err)
+			return
+		}
+		s.events.add(r.Context(), k.Client, "BitLocker key of "+k.Drive+" shown", nil)
+		writeJSON(w, map[string]string{"key": k.Key})
 	})
 	mux.HandleFunc("DELETE /api/bitlocker/{key}", func(w http.ResponseWriter, r *http.Request) {
 		k := find(w, r)

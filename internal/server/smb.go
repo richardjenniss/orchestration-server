@@ -27,6 +27,9 @@ const smbUser = "orchbackup" // made by the image build
 type smbShares struct {
 	mu   sync.Mutex
 	open map[shareKey]shareUse
+	own  shareUse        // by a job of the server itself, without Samba
+	held map[string]bool // drives whose folders wait for a backup
+	host hostSMB         // folders that the server shares from its own drives
 }
 
 // shareKey tells what a share is for: a backup or restore of a client, or with
@@ -84,6 +87,9 @@ func (s *Server) openShare(client int, id string, write bool) (*proto.ISOSource,
 	if l := s.storage.Live(id); !l.Online {
 		return nil, fmt.Errorf("the storage is not available: %s", l.Error)
 	}
+	if client == hostID {
+		return s.openOwn(id, write)
+	}
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
 	before := s.shares.uses()
@@ -97,15 +103,34 @@ func (s *Server) openShare(client int, id string, write bool) (*proto.ISOSource,
 	return &proto.ISOSource{Kind: "cifs", Server: st.Settings.IP(), Share: id, User: smbUser, Password: smbPassword(st.Secret)}, nil
 }
 
+// openOwn lets a job of the server itself use one of its storages.
+func (s *Server) openOwn(id string, write bool) (*proto.ISOSource, error) {
+	s.shares.mu.Lock()
+	defer s.shares.mu.Unlock()
+	if old := s.shares.own; old.id != "" {
+		return nil, errWriting
+	}
+	if x := s.store.Get().storage(id); write && x != nil {
+		if err := s.storage.hold(x); err != nil {
+			return nil, err
+		}
+	}
+	s.shares.own = shareUse{id, write}
+	return &proto.ISOSource{Kind: proto.SourceLocal, Path: filepath.Join(s.cfg.StorageDir, id)}, nil
+}
+
 var errWriting = errors.New("this storage is in use for an upload, a backup, a restore or a running VM. Wait for it or end it first")
 
 func (s *Server) shareOpen(id string) bool {
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
-	return id != "" && (slices.Contains(s.shares.uses().ids(), id) || s.storage.held(id))
+	return id != "" && (slices.Contains(s.shares.uses().ids(), id) || s.shares.own.id == id || s.storage.held(id))
 }
 
 func (s *Server) reopenShare(client int, id string, write bool) {
+	if client == hostID {
+		return // its jobs end with this program
+	}
 	s.shares.mu.Lock()
 	known := s.shares.open[shareKey{client: client}] == shareUse{id, write}
 	s.shares.mu.Unlock()
@@ -119,6 +144,16 @@ func (s *Server) reopenShare(client int, id string, write bool) {
 func (s *Server) closeShare(client int) {
 	s.shares.mu.Lock()
 	defer s.shares.mu.Unlock()
+	if old := s.shares.own; client == hostID {
+		s.shares.own = shareUse{}
+		if x := s.store.Get().storage(old.id); x != nil && old.write {
+			if err := s.storage.release(x); err != nil {
+				s.events.add(s.ctx, 0, "Close the backup storage", err)
+			}
+		}
+		s.storage.Kick()
+		return
+	}
 	if _, ok := s.shares.open[shareKey{client: client}]; !ok {
 		return
 	}
@@ -132,6 +167,9 @@ func (s *Server) closeShare(client int) {
 
 // adopt remembers a share that was opened before this program restarted.
 func (x *smbShares) adopt(g *storageManager, client int, id string, write bool) {
+	if client == hostID {
+		return
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.open[shareKey{client: client}].id == "" {
@@ -171,25 +209,16 @@ func (s *Server) applyShares(st *State, was shareUses) error {
 			}
 		}
 	}
-	if _, err := s.sys.put("/etc/samba/smb.conf", smbConfig(st.Settings, s.cfg.StorageDir, now, rw), 0o644); err != nil {
-		return err
+	if len(now) > 0 && len(before) == 0 && !s.sys.Dev {
+		pw := smbPassword(st.Secret)
+		cmd := exec.Command("smbpasswd", "-s", "-a", smbUser)
+		cmd.Stdin = strings.NewReader(pw + "\n" + pw + "\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("smbpasswd: %v: %s", err, strings.TrimSpace(string(out)))
+		}
 	}
-	if len(now) == 0 {
-		s.sys.run("systemctl", "stop", "smbd")
-	} else if len(before) == 0 {
-		if !s.sys.Dev {
-			pw := smbPassword(st.Secret)
-			cmd := exec.Command("smbpasswd", "-s", "-a", smbUser)
-			cmd.Stdin = strings.NewReader(pw + "\n" + pw + "\n")
-			if out, err := cmd.CombinedOutput(); err != nil {
-				return fmt.Errorf("smbpasswd: %v: %s", err, strings.TrimSpace(string(out)))
-			}
-		}
-		if _, err := s.sys.run("systemctl", "restart", "smbd"); err != nil {
-			return err
-		}
-	} else {
-		s.sys.run("smbcontrol", "smbd", "reload-config")
+	if err := s.writeSamba(s.ctx, st, uses, s.shares.host); err != nil {
+		return err
 	}
 	for _, id := range before {
 		if !slices.Contains(now, id) {
