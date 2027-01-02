@@ -1,13 +1,13 @@
 // The console: the screen of a VM, of a container or of the client itself, in a
 // page or in a window of its own, with its buttons in a drawer.
 import { h, api, toast, sentence, button, table, meter, field, select, check, form, modal } from './ui.js';
-import { vmOf, nameOfVM, runningVM, runningVMs } from './client.js';
+import { vmOf, nameOfVM, runningVM, runningVMs, vmActions } from './client.js';
 import { isStorage } from './boot.js';
 import { winOnly, osOf } from './winagent.js';
 import { rdpBusy } from './rdp.js';
 import { setupRuns } from './deploy.js';
 import { mainVM } from './hypervisor.js';
-import { terminal } from './containers.js';
+import { terminal, startCT } from './containers.js';
 import RFB from './novnc/core/rfb.js';
 import { keyboardPanel, loadKeyboards } from './keyboard.js';
 import { connectUSB, targetsOf } from './usbconnect.js';
@@ -76,31 +76,34 @@ export function consoleSettings(c, refresh) {
 const shownVM = c => setupRuns(c) ? '' : mainVM(c).id;
 
 // resolve tells what a console shows now. target is "main" for the main VM, and the client's
-// own screen while that is off, "vm/first", "vm/<id>", "ct/<id>/screen" or "ct/<id>/shell".
+// own screen while that is off, "own" for that screen alone, "vm/first", "vm/<id>", "ct/<id>/screen" or "ct/<id>/shell".
 // The answer changes its key when another screen has to be opened, and has a note instead when there is none.
+// stopped is the ID of a VM or container that only has to be started for it.
 export function resolve(s, c, target) {
   const [kind, id, what] = target.split('/');
   if (kind === 'ct') {
     const x = c.containers.find(y => y.id === id), name = x?.name || 'Container', shell = what === 'shell';
     const live = c.online && c.mode === 'hypervisor' ? (c.status?.containers || []).find(y => y.id === id) : null;
     const no = note => ({ kind: 'none', name, note });
+    if (x && c.online && c.mode !== 'hypervisor') return no('This client is not running the QEMU hypervisor.');
     if (!x) return no('That container does not exist any more.');
-    if (live?.state !== 'running') return no(!c.online ? 'The client is offline.' : live && live.state !== 'stopped' ? 'The container is starting or stopping.' : 'The container is stopped. Start it first.');
+    if (live?.state !== 'running') return !c.online ? no('The client is offline.') : live && live.state !== 'stopped' ? no('The container is starting or stopping.') : { ...no(`${name} is stopped.`), stopped: { ct: id } };
     if (!shell && !live.desktop) return no(live.setup === 'running' ? `${sentence(live.setupStep || 'The desktop is being installed')} This can take several minutes.` : live.setup === 'failed' ? 'The desktop could not be installed: ' + sentence(live.setupError) : 'The desktop is starting.');
     return { kind: shell ? 'shell' : 'ct', key: target, name, files: 'ct:' + id, url: `/api/clients/${c.id}/containers/${id}/${shell ? 'shell' : 'screen'}` };
   }
+  const own = { kind: 'own', key: 'own', name: `Screen of ${c.name}`, url: `/api/clients/${c.id}/console?own=1` }, busy = 'Somebody uses a remote desktop on this client. What they see is not shown here.';
+  if (target === 'own') return c.online && !rdpBusy(c) ? own : { kind: 'none', name: c.name, note: c.online ? busy : 'The client is offline.' };
   const main = target === 'main', vm = main ? shownVM(c) : id === 'first' ? '' : id, name = main && setupRuns(c) ? 'the installation' : nameOfVM(c, vm), run = runningVM(c, vm);
-  const no = note => ({ kind: 'none', name: main ? c.name : name, note });
+  const no = (note, stopped) => ({ kind: 'none', name: main ? c.name : name, note, stopped });
   if (run) return { kind: 'vm', key: 'vm/' + vm, vm, run, name, files: 'vm:' + vm, url: `/api/clients/${c.id}/console?vm=${vm}` };
   if (!main) {
     const first = c.several ? null : runningVMs(c)[0];
-    return no(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : !vmOf(c) ? 'Waiting for the client.' : first ? `This VM is stopped. ${nameOfVM(c, first.vmId || '')} runs now.` : 'The VM is stopped. Start it to see its screen.');
+    return no(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : !vmOf(c) ? 'Waiting for the client.' : first ? `${name} is stopped. ${nameOfVM(c, first.vmId || '')} runs now, and this client runs one VM at a time.` : `${name} is stopped.`, !!vmOf(c) && { vm });
   }
   if (winOnly(c)) return c.screen === 'agent' ? { kind: 'pc', key: 'pc', name: osOf(c), files: 'pc' }
     : { ...no(c.windows.linux ? `${osOf(c)} runs directly on this PC. Pictures of its screen are not available.` : `${osOf(c)} runs directly on this PC. Pictures of its screen are off. They can be turned on for a group of clients.`), files: 'pc' };
   if (!c.online) return no('The client is offline.');
-  if (rdpBusy(c)) return no('Somebody uses a remote desktop on this client. What they see is not shown here.');
-  return { kind: 'own', key: 'own', name: `Screen of ${c.name}`, url: `/api/clients/${c.id}/console?own=1` };
+  return rdpBusy(c) ? no(busy) : own;
 }
 
 // ---- a window of its own ----
@@ -113,7 +116,7 @@ const kiosk = () => document.documentElement.classList.contains('kiosk');
 export function openConsole(c, target, page) {
   const key = `${c.id}/${target}`, old = windows.get(key);
   if (old && !old.closed) { old.focus(); return; }
-  const run = target.startsWith('ct') ? null : runningVM(c, target === 'main' ? shownVM(c) : target.slice(3).replace(/^first$/, ''));
+  const run = target.startsWith('ct') || target === 'own' ? null : runningVM(c, target === 'main' ? shownVM(c) : target.slice(3).replace(/^first$/, ''));
   const w = Math.min(run?.width || 1100, screen.availWidth - 20), ht = Math.min(run?.height || 700, screen.availHeight - 80);
   const win = kiosk() ? null : open(`console.html#${key}`, `orch-${key.replace(/\W/g, '-')}`, `popup,width=${w},height=${ht},left=${Math.max(0, (screen.availWidth - w) / 2)},top=${Math.max(0, (screen.availHeight - ht) / 2 - 20)}`);
   if (win) { windows.set(key, win); return; }
@@ -214,7 +217,20 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
   place();
 
   const fill = x => stage.replaceChildren(x, pull.el, hint);
-  const show = (t, more) => { msg.replaceChildren(t, ...(more ? [' ', more] : [])); if (!msg.isConnected) fill(msg); };
+  // The message is made again only when it says something else, so that its button can be pressed.
+  let said = '';
+  const show = (t, more, key = '') => { if (said !== t + key || !msg.isConnected) { said = t + key; msg.replaceChildren(t, ...(more ? [' ', more] : [])); } if (!msg.isConnected) fill(msg); };
+  const start = button('Start now', async () => {
+    const { vm, ct } = now.stopped || {}, x = ct && c.containers.find(y => y.id === ct);
+    start.disabled = true;
+    try { if (x) await startCT(c, x, refresh); else if (vm !== undefined) await vmActions(c, vm, refresh).start(); } finally { start.disabled = false; }
+  }, 'primary big');
+  const startable = () => {
+    const { vm } = now.stopped, a = vm === undefined ? null : vmActions(c, vm, refresh), setup = setupRuns(c);
+    start.disabled = !!a && (setup || !a.can.start);
+    start.title = !start.disabled ? '' : setup ? 'An installation is running on this client' : a.why || 'A test, scan, backup or restore is running';
+    return start;
+  };
   const again = button('Connect again', () => { stopped = false; update(s, c); });
 
   let was = ''; // the size that the window was told
@@ -325,7 +341,7 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
     s = state; c = next;
     now = resolve(s, c, target);
     if (conn && conn.key !== now.key) { drop(); wait = 0; stopped = false; }
-    if (now.kind === 'none') { stopped = false; show(now.note); } else if (!conn && !stopped && Date.now() > wait) connect();
+    if (now.kind === 'none') { stopped = false; if (now.stopped) show(now.note, startable(), 'start'); else show(now.note); } else if (!conn && !stopped && Date.now() > wait) connect();
     buttons();
     const vm = now.run, u = vm?.unlock, parts = (c.inventory?.disks || []).filter(d => vm?.config?.disks?.some(x => x.path === d.path)).flatMap(d => d.partitions).flatMap(p => p.bitLocker?.keyIds || []);
     b.unlock.hidden = !vm || !c.bitLockerKeys.some(k => k.keyIds.some(i => parts.includes(i)));
@@ -349,23 +365,25 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
 
 export const consoleTab = {
   flush: true,
-  open: (el, ctx) => consolePane(el, { ...ctx, target: 'vm/' + (ctx.vm || 'first'), page: `client/${ctx.id}/vm/${ctx.vm || 'first'}` }),
+  open: (el, ctx) => consolePane(el, { ...ctx, target: 'vm/' + (ctx.vm || 'first'), page: `client/${ctx.id}/vm/${ctx.vm || 'first'}/console` }),
 };
 
 // ---- the small live picture on the Summary page ----
 
 // picture loads what the console window would show: { url } or { note }.
-async function picture(id, width, signal) {
-  const r = await fetch(`/api/screens/${id}?console=1&width=${width}`, { signal });
+async function picture(id, width, signal, target = 'main') {
+  const r = await fetch(`/api/screens/${id}?${target === 'main' ? 'console=1' : 'vm=' + target.slice(3).replace(/^first$/, '')}&width=${width}`, { signal });
   if (r.headers.get('Content-Type') === 'image/jpeg') return { url: URL.createObjectURL(await r.blob()) };
   const d = await r.json().catch(() => ({}));
   return { note: d.note || (d.error ? sentence(d.error) : '') };
 }
 
-export function consolePreview(id) {
+// consolePreview shows the screen of a client, or of one of its VMs. targetOf tells which one from the client.
+export function consolePreview(id, targetOf) {
   const img = h('img', { alt: '' }), note = h('span', { class: 'note2' }), what = h('div'), how = h('p', { class: 'muted' }), stop = new AbortController();
   let c = null, next = 0, busy = false, url = '', has = false;
-  const openIt = () => openConsole(c, 'main', `client/${c.id}/screen`);
+  let target = 'main';
+  const openIt = () => openConsole(c, target, `client/${c.id}/${target === 'main' ? 'screen' : target + '/console'}`);
   const shot = h('button', { type: 'button', class: 'preview', 'aria-label': 'Open the console in its own window', onclick: openIt }, note, img);
   const el = h('section', { class: 'panel conpreview' }, h('header', {}, h('h3', {}, 'Console')), h('div', { class: 'in' }, shot, h('div', {}, what, how, button('Open console', openIt))));
   img.hidden = true;
@@ -373,7 +391,7 @@ export function consolePreview(id) {
   const load = async () => {
     busy = true;
     try {
-      const p = await picture(id, Math.ceil(shot.clientWidth * (devicePixelRatio || 1)), stop.signal);
+      const p = await picture(id, Math.ceil(shot.clientWidth * (devicePixelRatio || 1)), stop.signal, target);
       if (p.url) {
         const old = url;
         img.src = url = p.url; await img.decode().catch(() => {});
@@ -389,9 +407,10 @@ export function consolePreview(id) {
     el,
     update(s, next) {
       c = next;
-      const r = resolve(s, c, 'main');
+      target = targetOf(c);
+      const r = resolve(s, c, target);
       has = r.kind !== 'none';
-      what.textContent = { vm: `The screen of ${r.name}.`, own: 'No main VM is running, so this is the client\'s own screen. You can use it from here as if you sat at the PC.', pc: `${r.name} runs directly on this PC. You can look at it, but not use it from here.`, none: r.note }[r.kind];
+      what.textContent = { vm: `The screen of ${r.name}.`, own: 'This is the client\'s own screen. You can use it from here as if you sat at the PC.', pc: `${r.name} runs directly on this PC. You can look at it, but not use it from here.`, none: r.note }[r.kind];
       how.textContent = has ? 'Click the picture to open it in a window of its own, which can also fill the whole screen.' : r.files ? 'In the window of the console you can still send files and get some.' : '';
       if (!has) { wipe(); note.textContent = 'No picture'; } else if (img.hidden && !note.textContent) note.textContent = 'Loading the picture...';
     },

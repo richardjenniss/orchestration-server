@@ -1,5 +1,6 @@
 // The task list below every page, and the window with what a task did.
-import { h, api, toast, sentence, button, modal, table, list, when, duration, select, check, number, field, form } from './ui.js';
+import { swap, h, api, toast, sentence, button, modal, table, list, when, duration, select, check, number, field, form } from './ui.js';
+import { drawer } from './drawers.js';
 
 const words = { running: 'Running', passed: 'OK', failed: 'Failed', canceled: 'Canceled', skipped: 'Skipped', waiting: 'Waiting' };
 const mark = state => h('i', { class: 'mark ' + state, role: 'img', 'aria-label': words[state] || state });
@@ -23,19 +24,59 @@ const columns = [
   ['Description', t => t.what.toLowerCase()], ['Result', t => ['running', 'failed', 'canceled', 'passed'].indexOf(t.state)],
 ];
 
-// tasksPanel is the list at the bottom. swap is the one of app.js.
-export function tasksPanel(swap) {
+// taskHistory is the page with the tasks of a client, or of one VM, container or service: guest is 'vm:' and its ID, 'ct:...' or 'svc:...'.
+// Client 0 is the server.
+export const taskHistory = (client, guest) => ({
+  open(el) {
+    let state = null, older = [], more = null, first = null, busy = false, gone = false;
+    const q = before => `/tasks?${new URLSearchParams({ client, ...(guest ? { guest } : {}), ...(before ? { before } : {}) })}`;
+    const draw = () => {
+      if (!first || !state) return;
+      const ids = new Set(first.tasks.map(t => t.id)), l = [...first.tasks, ...older.filter(t => !ids.has(t.id))], name = guest?.startsWith('vm:') ? 'VM' : guest?.startsWith('ct:') ? 'container' : guest ? 'service' : '';
+      swap(el, h('section', { class: 'panel' }, h('header', {}, h('h3', {}, 'Task history')), h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Start time', 'Description', 'User name', 'Took', 'Result'].map(x => h('th', {}, x)))),
+        h('tbody', {}, l.length ? l.map(t => h('tr', { class: 'go', onclick: () => taskWindow(t.id, state, swap) }, h('td', { style: 'white-space:nowrap' }, when(t.start)), h('td', {}, h('button', { type: 'button', class: 'lnk', 'data-k': t.id, 'aria-haspopup': 'dialog' }, t.what)), h('td', {}, t.user),
+          h('td', { style: 'white-space:nowrap' }, t.state === 'running' ? progress(t) : took(t.start, t.end)), h('td', {}, h('span', { class: 'st' + (t.state === 'failed' ? ' fail' : '') }, mark(t.state), h('span', { class: 'why' }, result(t))))))
+          : h('tr', {}, h('td', { colspan: 5, class: 'muted' }, guest ? `Nothing was done with this ${name} yet.` : 'Nothing has been done yet.')))))),
+      more ?? first.more ? button('Load older tasks', async () => {
+        try { const d = await api('GET', q(l.filter(t => t.state !== 'running').at(-1)?.id)); older = [...l, ...d.tasks]; more = d.more; draw(); } catch (e) { toast(e.message, true); }
+      }, '', { 'data-k': 'older' }) : null,
+      guest ? h('p', { class: 'muted' }, `Tasks from before version 1.14 don't say which ${name} they were for. They are in the history of ${client ? 'the PC' : 'the server'}.`) : null);
+    };
+    return {
+      async update(s) {
+        state = s; draw();
+        if (busy) return;
+        busy = true;
+        try { const d = await api('GET', q()); if (!gone) { first = d; draw(); } } catch (e) { if (!first && !gone) swap(el, h('p', { class: 'fail' }, sentence(e.message))); }
+        busy = false;
+      },
+      close() { gone = true; },
+    };
+  },
+});
+
+// tasksPanel is the drawer at the bottom with the list. Closed, it is one line with the latest task.
+export function tasksPanel() {
   let state = null, sort = { by: 0, down: true }, found = null, older = [], more = null, asked = 0, known = '', timer = 0;
   const search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search the tasks', oninput: () => { clearTimeout(timer); timer = setTimeout(filter, 250); } });
   const who = h('select', { 'aria-label': 'Node', onchange: () => filter() });
   const how = select('', [['', 'Any result'], ['running', 'Running'], ['failed', 'Failed'], ['passed', 'OK'], ['canceled', 'Canceled']], { 'aria-label': 'Result', onchange: () => filter() });
   const people = check('Hide what the server does by itself', false, { onchange: () => filter() });
-  const size = button('', () => { store.set('orch-tasks', root.classList.contains('tall') ? '' : 'tall'); grow(); }, 'small');
   const rows = h('div', { class: 'rows', tabindex: 0, 'aria-label': 'Task list' });
-  const root = h('section', { class: 'log', 'aria-label': 'Tasks' },
-    h('div', { class: 'logbar' }, h('h2', {}, 'Tasks'), search, who, how, people, h('span', { class: 'sp' }), button('Keep for...', () => limits(state), 'small'), size), rows);
-  const grow = () => { const tall = store.get('orch-tasks') === 'tall'; root.classList.toggle('tall', tall); size.textContent = tall ? 'Smaller' : 'Larger'; };
-  grow();
+  const brief = h('div', { class: 'brief' });
+  const root = h('section', { class: 'log', 'aria-label': 'Tasks' }, brief,
+    h('div', { class: 'logbar' }, h('h2', {}, 'Tasks'), search, who, how, people, h('span', { class: 'sp' }), button('Keep for...', () => limits(state), 'small')), rows);
+  const pull = drawer(root, { key: 'orch-log', side: 'bottom', name: 'the task list', size: [190, 110, 0.75], closed: 32, shut: innerWidth <= 760, changed: () => { short(); draw(); } });
+  // short draws the line of the closed drawer. A task that failed stays there, in red, until somebody opens the drawer.
+  function short() {
+    if (!state) return;
+    const last = state.tasks.reduce((a, t) => ended(t.end) && t.end > a ? t.end : a, ''), seen = store.get('orch-log-seen');
+    if (!pull.shut || seen === null) store.set('orch-log-seen', last);
+    const run = state.tasks.filter(t => t.state === 'running' && !t.parent), bad = pull.shut && seen !== null && state.tasks.find(t => t.state === 'failed' && ended(t.end) && t.end > seen), t = bad || run[0] || state.tasks[0];
+    root.classList.toggle('alarm', !!bad);
+    swap(brief, t ? [h('button', { type: 'button', class: 'latest', 'data-k': 'latest', title: 'Show this task', onclick: () => taskWindow(t.id, state, swap) }, mark(t.state), h('span', { class: 'what' }, t.what, t.client ? h('span', { class: 'far' }, ` on ${nodeName(t, state)}`) : null), h('b', {}, t.state === 'running' ? t.percent ? `${Math.floor(t.percent)}%` : 'Running' : result(t))),
+      run.length > (t.state === 'running' ? 1 : 0) ? h('span', { class: 'far' }, `${run.length} tasks are running`) : null, h('span', { class: 'when far' }, when(t.start))] : h('span', {}, 'Nothing has been done yet'));
+  }
 
   const query = () => {
     const q = new URLSearchParams();
@@ -99,6 +140,8 @@ export function tasksPanel(swap) {
         who.value = v;
         if (who.selectedIndex < 0) who.value = '';
       }
+      short();
+      if (pull.shut) return;
       if ([...query()].length) load();
       draw();
     },

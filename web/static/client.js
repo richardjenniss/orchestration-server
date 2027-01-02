@@ -1,5 +1,5 @@
 // The views of one client: its menu, status, hardware, tests and settings. Its VMs are in hypervisor.js.
-import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
+import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { deployWindows, windowsPC, deployState, installing } from './windows.js';
 import { deployLinux, linuxPC } from './linux.js';
@@ -7,7 +7,7 @@ import { deployPage } from './deploy.js';
 import { osOf, osInVM, osPlace, winOnly, windowsState, winSummary } from './winagent.js';
 import { sendClients } from './glpi.js';
 import { labelButton, printLabels } from './labels.js';
-import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton, waiting } from './boot.js';
+import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, waiting } from './boot.js';
 import { bitLockerPanel, keysMissing } from './bitlocker.js';
 import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
 import { windowsKeyPanel } from './windowskey.js';

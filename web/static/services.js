@@ -1,7 +1,7 @@
 // Services that run in containers on the server itself: the LDAP server, GLPI, MediaWiki and Wazuh.
-import { h, api, toast, sentence, button, panel, table, list, meter, field, text, number, select, check, form, modal, confirmBox, bytes, duration, when } from './ui.js';
+import { swap as swapNow, h, api, toast, sentence, button, panel, table, list, meter, field, text, number, select, check, form, modal, confirmBox, bytes, duration, when } from './ui.js';
 import { pickFile } from './storage.js';
-import { taskWindow } from './tasks.js';
+import { taskWindow, taskHistory } from './tasks.js';
 import { terminal } from './containers.js';
 import { agentDialog, removeAgent } from './winagent.js';
 
@@ -84,24 +84,30 @@ function deploy(kind, s, v, refresh) {
   d.classList.add('wide');
 }
 
-let swapNow; // the swap of app.js, for the windows of tasks
-
 // ---- states ----
 
-function stateOf(x) {
+export function serviceLook(x) {
   const run = x.status?.state === 'running';
   if (x.busy) return ['pause', x.busy.what];
   if (x.state === 'failed') return ['err', 'The deployment failed'];
   if (x.state === 'deploying') return ['pause', 'Being deployed'];
   return run ? ['run', 'Running'] : x.on ? ['err', 'Not running'] : ['', 'Stopped'];
 }
-const stateEl = x => { const [dot, t] = stateOf(x); return h('span', { class: 'st' }, h('span', { class: 'dot ' + dot }), h('span', {}, t)); };
+const stateEl = x => { const [dot, t] = serviceLook(x); return h('span', { class: 'st' }, h('span', { class: 'dot ' + dot }), h('span', {}, t)); };
 
 // act asks the server for something that runs as a task.
 const act = (s, refresh, method, path, body) => async () => {
   try { const r = await api(method, path, body); if (r.task) taskWindow(r.task, s(), swapNow); } catch (e) { toast(e.message, true); }
   refresh();
 };
+
+// serviceAct starts, stops or restarts a service, and asks before others lose it.
+export async function serviceAct(s, x, action, refresh) {
+  const away = x.kind === 'ldap' ? 'Nobody can sign in with an LDAP account meanwhile. Use the local logins.' : 'Nobody can use it meanwhile.';
+  if (action === 'stop' && !await confirmBox(`Shut down ${x.name}`, `It stays off until you start it again. ${away}`, 'Shut down', true)) return;
+  if (action === 'restart' && !await confirmBox(`Restart ${x.name}`, `It is shut down and started again, which usually takes less than a minute. ${away}`, 'Restart')) return;
+  await act(() => s, refresh, 'POST', `/services/${x.id}/${action}`)();
+}
 
 const warnings = (x, tools) => [
   x.state === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, `The deployment failed: ${sentence(x.error || 'unknown reason')} "Try again" starts over with the same settings.`), tools) : null,
@@ -208,7 +214,7 @@ function notesPanel(x, now, refresh) {
   function draw() {
     const login = (name, l, which, hint) => h('tr', {}, h('td', {}, name), h('td', { class: 'mono' }, l ? l.user : ''), h('td', { class: 'mono' }, l ? l.password : '••••••••'), h('td', { class: 'num' }, button('Change password', () => change(which, `Change the password: ${name}`, hint), '', { disabled: x.state !== 'ready' })));
     const area = open ? h('textarea', { rows: 5, 'aria-label': 'Notes' }, open.text) : null;
-    el.replaceChildren(panel('Notes', h('div', {}, table(['Login', 'User', 'Password', ''], [
+    el.replaceChildren(panel('Logins and notes', h('div', {}, table(['Login', 'User', 'Password', ''], [
       login('Linux login of the container', open?.linux, 'linux', 'The password is changed in the container and here together. The login works over SSH and with sudo, also while LDAP is down.'),
       login(app, open?.app, 'app', 'The password is changed in the program and here together.')]),
     h('div', { class: 'in' }, open ? form([field('Own notes', area)], async () => { await api('PUT', `/services/${x.id}/notes`, { text: area.value }); open.text = area.value; toast('Notes saved'); }, 'Save notes')
@@ -235,44 +241,43 @@ const copyPanel = (x, run, busy, go) => panel('Readable copy', h('div', { class:
   x.wiki.copied ? h('p', { style: 'margin:0' }, `The last one is from ${when(x.wiki.copied)}. `, run ? h('a', { href: `api/services/${x.id}/copy`, download: '' }, 'Download it') : 'Start the wiki to download it.') : null),
 button('Make a readable copy', go('copy'), '', { disabled: busy || !run, 'data-k': 'copy' }));
 
-function detailPage(el, { swap, sub: [id] }, remove) {
-  const top = h('div'), notes = h('div'), rest = h('div');
+// detailPage is a page of one service. See servicePages for them.
+function detailPage(el, { swap, sub: [id, page] }) {
+  const top = h('div'), notes = h('div');
   let note = null;
-  el.append(top, notes, rest);
+  el.append(top, notes);
   const draw = (s, v, backups, refresh, now) => {
     const x = v.services.find(y => y.id === id);
     if (!x) return swap(top, h('p', {}, 'This service is not on this server any more. ', h('a', { href: '#server/services' }, 'All services')));
-    if (!note) { note = notesPanel(x, now, refresh); notes.append(note.el); } else note.set(x);
+    if (page === 'logins' && !note) { note = notesPanel(x, now, refresh); notes.append(note.el); } else note?.set(x);
     const run = x.status?.state === 'running', ready = x.state === 'ready', busy = !!x.busy, go = (path, body) => act(() => now().s, refresh, 'POST', `/services/${id}/${path}`, body), st = x.status;
     const on = x.agents?.on || [], too = check(`Also remove the agent from the ${on.length === 1 ? 'computer that has' : `${on.length} computers that have`} it`, true);
     const del = async () => {
       const text2 = x.kind === 'ldap' ? 'All users, groups and passwords in it are deleted. This server and the other services then only know their local logins.' : x.kind === 'wiki' ? 'All pages, their history and all files in it are deleted.' : x.kind === 'wazuh' ? 'All events and settings in it are deleted. Its agent is no longer offered as software, and the other services of this server lose it.' : 'All of its data is deleted, and the GLPI page of this server becomes empty.';
       if (await confirmBox(`Delete ${x.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, text2), on.length ? h('div', {}, too, h('p', { class: 'hint' }, 'Without that, the agents stay and look for a Wazuh that is not there any more. Computers that are off are done when they start.')) : null, h('p', {}, 'Backups stay on their storage. This can\'t be undone.')), 'Delete service', true)) { await act(() => now().s, refresh, 'DELETE', `/services/${id}${on.length && too.input.checked ? '?agents=1' : ''}`)(); location.hash = 'server/services'; }
     };
-    swap(top,
-      h('p', {}, h('a', { href: '#server/services' }, 'All services')),
+    const say = [
       warnings(x, x.state === 'failed' && !busy ? [button('Try again', go('retry'), 'primary', { 'data-k': 'retry' }), button('Delete', del, 'danger', { 'data-k': 'delfailed' })] : null),
-      x.restart ? h('div', { class: 'note' }, h('span', {}, 'The new memory and cores are used after a restart.'), button('Restart', go('restart'), '', { disabled: busy, 'data-k': 'restart2' })) : null,
-      busy ? h('div', { class: 'note' }, h('span', {}, `${x.busy.what} is running.`), button('Show the steps', () => taskWindow(x.busy.task, now().s, swapNow), '', { 'data-k': 'steps' })) : null,
-      panel(x.name, h('div', { class: 'in' }, h('div', {}, list([
+      x.restart ? h('div', { class: 'note' }, h('span', {}, 'The new memory and cores are used after a restart.'), button('Restart', () => serviceAct(now().s, x, 'restart', refresh), '', { disabled: busy, 'data-k': 'restart2' })) : null,
+      busy ? h('div', { class: 'note' }, h('span', {}, `${x.busy.what} is running.`), button('Show the steps', () => taskWindow(x.busy.task, now().s, swapNow), '', { 'data-k': 'steps' })) : null];
+    if (page === 'logins') return swap(top, say);
+    if (page === 'agents') return swap(top, say, x.agents && ready ? agentsPanel(s, x, now, refresh) : h('p', { class: 'muted' }, 'The agents are listed here when the deployment is finished.'));
+    if (page === 'backup') return swap(top, say, backupPanel(s, v, backups, x, refresh, now), x.wiki && ready ? copyPanel(x, run, busy, go) : null);
+    if (page !== 'settings') return swap(top, say, h('div', { class: 'cols' },
+      panel(x.name, h('div', { class: 'in' }, list([
         ['State', stateEl(x)], x.url ? ['Web page', link(x.url)] : null, x.kind === 'ldap' ? ['LDAP address', h('span', { class: 'mono' }, `ldaps://${x.fqdn}`)] : null, x.base ? ['Base', h('span', { class: 'mono' }, x.base)] : null,
         ['Address', x.address], ['Version', x.version || '-'], run ? ['Running for', duration(st.uptimeSec)] : null,
         ['Sign-in', x.kind === 'ldap' ? h('span', {}, 'Local logins only. The accounts are on the page ', h('a', { href: '#server/users' }, 'Users and groups')) : x.ldap ? 'With the accounts of the LDAP server, and the local logins' : 'Local logins only, until there is an LDAP server'],
-        x.updated ? ['Last update', when(x.updated)] : null])),
-      run ? h('div', { style: 'margin-top:12px' }, meter('Memory', `${bytes(st.memory)} of ${bytes(x.memoryMb * 1048576)}`, st.memory / (x.memoryMb * 1048576)), meter('Disk', `${bytes(st.diskUsed)} of ${bytes(st.diskSize)}`, st.diskUsed / (st.diskSize || 1)), meter('Processor', `${st.cpuPercent.toFixed(1)}%`, st.cpuPercent / 100)) : null),
-      ready ? [run ? button('Terminal', () => { location.hash = `server/services/${id}/terminal`; }, '', { 'data-k': 'term' }) : null,
-        run ? button('Restart', go('restart'), '', { disabled: busy, 'data-k': 'restart' }) : null,
-        run ? button('Stop', async () => { if (await confirmBox(`Stop ${x.name}`, x.kind === 'ldap' ? 'Nobody can sign in with an LDAP account until you start it again. Use the local logins meanwhile.' : 'Nobody can use it until you start it again.', 'Stop', true)) go('stop')(); }, '', { disabled: busy, 'data-k': 'stop' })
-          : button('Start', go('start'), 'primary', { disabled: busy, 'data-k': 'start' }),
-        button('Update', () => updateWindow(x, now, refresh), '', { disabled: busy || !run, 'data-k': 'update' })] : null),
+        x.updated ? ['Last update', when(x.updated)] : null])), ready ? button('Update', () => updateWindow(x, now, refresh), '', { disabled: busy || !run, title: run ? null : 'Start it first', 'data-k': 'update' }) : null),
+      run ? panel('In use', h('div', { class: 'in' }, meter('Processor', `${st.cpuPercent.toFixed(1)}%`, st.cpuPercent / 100), meter('Memory', `${bytes(st.memory)} of ${bytes(x.memoryMb * 1048576)}`, st.memory / (x.memoryMb * 1048576)), meter('Disk', `${bytes(st.diskUsed)} of ${bytes(st.diskSize)}`, st.diskUsed / (st.diskSize || 1)))) : null));
+    swap(top, say,
       panel('Settings', h('div', { class: 'in' }, list([['Name', x.fqdn], ['Address', x.address], ['Memory', bytes(x.memoryMb * 1048576)], ['Processor cores', x.cores], ['Disk', `Up to ${x.diskGb} GB, on ${s.storages.find(t => t.id === x.storage)?.name || 'a storage that was removed'}`],
         ['Certificate', `${x.ownCert ? 'Your own' : 'From this server'}, valid until ${short(x.certEnds)}${x.ownCert ? '' : '. It is renewed by itself'}`],
         x.rights?.length && x.ldap ? ['Rights', x.rights.map(r => `${r.group}: ${mayName[r.profile]?.toLowerCase() || r.profile}`).join(', ')] : null,
         x.wiki ? ['Title', x.wiki.title] : null, x.wiki ? ['Reading', x.wiki.open ? 'Everybody in the network, without signing in' : 'Only after signing in'] : null])),
       ready ? [x.url ? button(x.ownCert ? 'Replace the certificate' : 'Use my own certificate', () => certWindow(x, refresh), '', { disabled: busy, 'data-k': 'cert' }) : null,
         x.ownCert ? button('Use one of this server again', act(() => now().s, refresh, 'PUT', `/services/${id}/certificate`, {}), '', { disabled: busy, 'data-k': 'cert0' }) : null,
-        button('Edit', () => editWindow(x, now, refresh), '', { disabled: busy, 'data-k': 'edit' })] : null));
-    swap(rest, x.agents && ready ? agentsPanel(s, x, now, refresh) : null, x.wiki && ready ? copyPanel(x, run, busy, go) : null, backupPanel(s, v, backups, x, refresh, now),
+        button('Edit', () => editWindow(x, now, refresh), '', { disabled: busy, 'data-k': 'edit' })] : null),
       panel('CIS Level 1 rules', h('div', {}, h('p', { class: 'in', style: 'margin:0' }, x.kind === 'wazuh' ? 'The container runs Ubuntu 24.04, because Wazuh supports no Debian. It follows the rules of the CIS Benchmark for Debian 13, Level 1, which are mostly the same for Ubuntu, except for these, which don\'t fit a container:' : 'The container follows the CIS Benchmark for Debian 13, Level 1, except for these rules, which don\'t fit a container:'), table(['Rules', 'Why they are left out'], v.leftOut.map(l => h('tr', {}, h('td', {}, l.rules), h('td', {}, l.why)))))),
       panel('Delete', h('div', { class: 'in' }, h('p', { style: 'margin:0' }, 'Deletes the container and all data in it.')), button('Delete service', del, 'danger', { disabled: busy, 'data-k': 'delete' })));
   };
@@ -280,21 +285,23 @@ function detailPage(el, { swap, sub: [id] }, remove) {
   return draw;
 }
 
-function terminalPage(el, { swap, sub: [id] }) {
+function terminalPage(el, ctx) {
+  const [id] = ctx.sub;
   const screen = h('div', { class: 'screen' }), box = h('div', { class: 'term' }), name = h('strong'), info = h('span', { class: 'muted' });
-  let conn = null, over = false;
+  let conn = null, over = false, why = '';
   const connect = () => {
     over = false; box.replaceChildren(); screen.replaceChildren(box);
     conn = terminal(`wss://${location.host}/api/services/${id}/terminal`, box, () => { conn = null; over = true; screen.replaceChildren(h('p', {}, 'The terminal has ended. ', button('Connect again', connect))); });
   };
-  const wrap = h('div', { class: 'conwrap' }, h('div', { class: 'conbar' }, button('Back', () => { location.hash = `server/services/${id}`; }), name, info, h('span', { class: 'sp' }), h('span', { class: 'muted' }, 'You are root here. Copy with Ctrl+Insert, paste with Shift+Insert.'),
+  const wrap = h('div', { class: 'conwrap' }, h('div', { class: 'conbar' }, name, info, h('span', { class: 'sp' }), h('span', { class: 'muted' }, 'You are root here. Copy with Ctrl+Insert, paste with Shift+Insert.'),
     button('Full screen', () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen?.()))), screen);
   el.append(wrap);
   const draw = (s, v) => {
     const x = v.services.find(y => y.id === id);
     name.textContent = x?.name || ''; info.textContent = x?.address || '';
     if (conn || over) return;
-    if (x?.status?.state !== 'running') { screen.replaceChildren(h('p', {}, 'The service is not running.')); return; }
+    if (x?.status?.state !== 'running') { if (why !== 'off') { why = 'off'; screen.replaceChildren(h('p', {}, `${x?.name || 'The service'} is not running. `, x?.state === 'ready' && !x.busy ? button('Start now', () => serviceAct(s, x, 'start', ctx.refresh), 'primary big') : null)); } return; }
+    why = '';
     connect();
   };
   draw.close = () => conn?.close();
@@ -304,7 +311,6 @@ function terminalPage(el, { swap, sub: [id] }) {
 export const servicesPage = {
   flush: sub => sub[1] === 'terminal',
   open(el, ctx) {
-    swapNow = ctx.swap;
     const draw = ctx.sub[1] === 'terminal' ? terminalPage(el, ctx) : ctx.sub[0] ? detailPage(el, ctx) : listPage(el, ctx);
     let s = null, v = null, backups = [], at = 0, busy = false, gone = false;
     const now = () => ({ s, v });
@@ -324,3 +330,9 @@ export const servicesPage = {
     return { update(x) { s = x; if (v) draw(s, v, backups, refresh, now); load(); }, close() { gone = true; draw.close?.(); } };
   },
 };
+
+// servicePages lists the pages of one service, for the menu.
+export function servicePages(x) {
+  const page = (id, name, more) => ({ id: `services/${x.id}/${id}`, name, flush: id === 'terminal', open: (el, ctx) => servicesPage.open(el, { ...ctx, sub: [x.id, id] }), ...more });
+  return [page('summary', 'Summary'), page('terminal', 'Console'), page('logins', 'Logins and notes'), x.kind === 'wazuh' ? page('agents', 'Agents') : null, page('settings', 'Options'), page('backup', 'Backup'), page('history', 'Task history', taskHistory(0, 'svc:' + x.id))].filter(Boolean);
+}

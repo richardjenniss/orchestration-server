@@ -24,7 +24,7 @@ iSCSI storage, all controlled from one web interface.
    order. Or put the USB drive first. Start the client. It appears in the list with its hardware and runs the QEMU hypervisor.
 6. Under **Storage**, format a drive in the server, or add a drive, NAS or Windows share that already holds your ISO files.
    **Upload** copies ISO files there from your browser.
-7. Open the client, then **Hypervisor**, **Main**, **Settings**, **Hardware**. There insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
+7. Open the client on the left. It shows its main VM. Open **Hardware** there and insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
    **Console**. It opens in a window of its own.
 
 To install Windows on a client's own drive instead:
@@ -32,7 +32,7 @@ To install Windows on a client's own drive instead:
 1. Put a Windows 10 or 11 ISO (64-bit, for Intel and AMD) on the storage.
 2. On the server, open **Deployments**, **Windows**, **Windows 11** and make an answer file. The wizard asks for the edition, language, accounts,
    privacy, looks, apps to remove, your own scripts and more.
-3. On the client, open **Settings**, **Boot menu**, choose **Windows** under **Deployments**, then the answer file and the drive, and confirm. **The drive is erased.**
+3. On the client, open **Boot menu** under **This PC**, choose **Windows** under **Deployments**, then the answer file and the drive, and confirm. **The drive is erased.**
 
 The wizard can include the **VirtIO drivers**, which the server downloads, so that the same Windows also runs in the
 client's VM with fast VirtIO drives. It can add drivers from other ISO files, or **pause before the drive is erased** so
@@ -41,7 +41,7 @@ that you choose them then. A client with an Intel RST or VMD storage controller 
 **Windows Server 2025** has a wizard of its own, under **Deployments**, **Windows**, **Server**: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
 Active Directory (a new domain, an extra domain controller, or a member), and roles with their settings: certificate
 authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Remote Desktop. Every other role and feature
-can be ticked in a list. You can add and remove roles later on the client's page **OS on this PC** or **OS in the main VM**, under **Summary**. An installation can run on
+can be ticked in a list. You can add and remove roles later on the client's page **Manage Windows** or, for a VM, **OS in the main VM** under **Summary**. An installation can run on
 the machine itself or in the client's VM.
 
 To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's page
@@ -64,7 +64,7 @@ Turn off Secure Boot on the clients (iPXE is not signed) and turn on VT-x or AMD
 
 ### Installing Linux on a client
 
-On the client, open **Settings**, **Boot menu** and choose **Linux** under **Deployments**. The server offers
+On the client, open **Boot menu** under **This PC** and choose **Linux** under **Deployments**. The server offers
 [Debian Server 13 with kernel 7.3, hardened to CIS Level 1](https://github.com/richardjenniss/Debian_Server_Trixie_Kernel7.3_CIS_L1).
 
 1. On the server, open **Deployments**, **Linux**, **Debian 13 CIS L1**. Get the installer onto a storage: **Download** takes the newest release from GitHub and checks its checksum. Without
@@ -223,6 +223,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
 | Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
 | Remote desktop | A client shows the desktop of a Windows computer on its own monitor, as a thin client, with sound, microphone, several monitors, USB drives and printers. Also through a Remote Desktop Gateway. The password is asked each time or saved. |
+| Tree of machines | The server with its services, and each client with its VMs and containers, on the left with their state. A right click starts, restarts or shuts one down. The left side and the task list are drawers that can be closed and resized. |
+| Power of the PC | The top bar starts, restarts and shuts down the PC itself. Its VMs and containers are shut down properly first. |
 | Buttons on the Summary | Start, shut down, reset and stop each VM and container from the client's **Summary** page. |
 | Boot menu of the main VM | Switch to another VM or a VM profile, set up a new one, or install Windows or Linux on the VM's own virtual drive. The VM from before keeps its drives. |
 | Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
@@ -268,7 +270,7 @@ drive in the server, format that drive with ext4.
 
 ## One VM for many clients
 
-1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open a client whose VM is already right, then **Settings**, **Hardware** of that VM, and press **Save as VM profile** at the top.
+1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open a client whose VM is already right, then **Hardware** of that VM, and press **Save as VM profile** at the top.
 2. Add the drives. Keep {id} in the name of a disk file, so that each client gets a disk of its own.
 3. Press **Clients** beside the profile and choose who gets it.
 4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page, press **Command** and choose what they boot.
@@ -279,7 +281,7 @@ A change to the profile reaches all its clients, at the next start of the VM.
 
 ## TPM and Secure Boot for a VM
 
-Open **Settings**, **Hardware** of the VM, or the VM profile. Both need UEFI as the firmware, and count from the next start of the VM.
+Open **Hardware** of the VM, or the VM profile. Both need UEFI as the firmware, and count from the next start of the VM.
 
 - **Virtual TPM 2.0** is the right choice for Windows 11. The server keeps its contents encrypted, because clients run from
   memory. A backup of the VM's drive includes them, and the restore offers to put them back. A settings backup includes them only
@@ -397,7 +399,7 @@ Server lists no microphone in an administrator's ordinary connection. It probabl
    system template from a Proxmox server. Templates are kept on a storage.
 2. Open **Hypervisor**, **Containers** on a client that runs the QEMU hypervisor and press **Add container**. Choose the template and a disk.
    Without a disk, the container starts fresh from its template each time.
-3. Press **Start**, then **Terminal**.
+3. Press **Start**, then **Console**.
 
 Each container gets an address of its own from this server. To have one container on many clients, add a container profile
 under **Server**, **LXC containers**, and press **Clients** beside it. To start it on many of them at once, use **Start container**
@@ -452,7 +454,7 @@ certificate until you install the one under **Certificate authority** on them, o
 
 1. Install Windows in the VM of one client, with everything that all clients need. Install the Windows agent in it too, from
    **Server**, **Deployments**, **Windows**.
-2. Open **Settings**, **Hardware** of that VM and press **Make root image** beside the drive. Windows is prepared with sysprep and shuts down, and its disk
+2. Open **Hardware** of that VM and press **Make root image** beside the drive. Windows is prepared with sysprep and shuts down, and its disk
    is copied. Without the agent, run `C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown` in the VM first.
 3. Open **Server**, **Deployments**, **Windows**, **Root images** and press **Deploy to clients**. Choose the saved Windows answers and a computer name, tick the
    clients, and press **Deploy**. Each gets its own copy, and the VMs start one after the other.

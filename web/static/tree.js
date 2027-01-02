@@ -115,7 +115,7 @@ export function drawTree(s, at, page, pages, { go, redraw, latest, refresh }) {
   const vmPage = page.match(/^vm\/[^/]+(\/.+)/)?.[1], ctPage = page.match(/^containers\/[^/]+(\/.+)/)?.[1], svcPage = page.match(/^services\/[^/]+(\/.+)/)?.[1];
   const target = p => p.kind === 'vm' ? p.key + (vmPage || '/summary') : p.kind === 'ct' ? p.key + (ctPage || '/summary') : p.kind === 'svc' ? p.key + (svcPage || '/summary')
     : p.key + (p.key === at || !at.startsWith('client/') || vmPage === '/summary' || ctPage ? '' : '/' + page.replace(/^vm\/[^/]+/, 'vm/main'));
-  const row = (key, name, icon, { dot, state, kids, depth = 0, href, part, no }) => h('div', { class: `node${key === at ? ' here' : ''}`, style: `--depth:${depth}` },
+  const row = (key, name, icon, { dot, state, kids, depth = 0, href, part, no }) => h('div', { class: `mach${key === at ? ' here' : ''}`, style: `--depth:${depth}` },
     kids?.length ? h('button', { type: 'button', class: 'fold', 'data-k': 'open-' + key, 'aria-expanded': String(isOpen(key)), 'aria-label': `What is on ${name}`, onclick: () => { setOpen(key, !isOpen(key)); redraw(); } }) : h('span', { class: 'fold' }),
     h('button', { type: 'button', class: 'go', 'data-k': 'tree-' + key, 'aria-current': String(key === at), 'aria-label': state ? `${name}, ${state.replace(/ for .*/, '')}` : name, title: state ? `${name}: ${state.replace(/ for .*/, '')}` : name, onclick: () => go(href),
       oncontextmenu: part ? e => {
@@ -124,7 +124,7 @@ export function drawTree(s, at, page, pages, { go, redraw, latest, refresh }) {
         if (!p) return;
         const l = controls(now, p, refresh), box = e.currentTarget.getBoundingClientRect();
         popup([...pressed([...l.main, ...(l.more.some(Boolean) ? [null, ...l.more] : [])], latest, key, refresh), ...(p.kind === 'client' ? [null, { label: 'Deploy new VM', run: () => go(`client/${p.c.id}/new-vm`) }] : [])], e.clientX ? { x: e.clientX, y: e.clientY } : { x: box.left + 30, y: box.bottom });
-      } : null }, h('span', { class: 'mi ' + (dot === undefined ? 'plain' : dot || 'off') }, svg(icons[icon])), no ? h('small', {}, no) : null, h('span', { class: 'name' }, name)));
+      } : null }, h('span', { class: 'mi ' + (dot === undefined ? 'bare' : dot || 'off') }, svg(icons[icon])), no ? h('small', {}, no) : null, h('span', { class: 'name' }, name)));
   const partRow = (p, depth, kids) => { const a = look(p); return row(p.key, a.name, a.icon, { dot: a.dot, state: a.state, depth, kids, href: target(p), part: true, no: p.kind === 'client' && p.c.id }); };
   const services = s.services.map(x => ({ kind: 'svc', x, key: `server/services/${x.id}` }));
   return [
