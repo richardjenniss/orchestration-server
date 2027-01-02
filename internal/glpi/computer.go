@@ -655,3 +655,13 @@ func (s *sender) software(id int, link F, apps []proto.Software, update bool) {
 		s.stale("software versions", "Item_SoftwareVersion", old)
 	}
 }
+
+// TryOut adds a computer and removes it again, to see that the account can do
+// what a transfer needs.
+func (c *Client) TryOut(ctx context.Context) error {
+	id, err := c.add(ctx, "Computer", F{"name": "Test of the orchestration server", "entities_id": c.entity})
+	if err != nil {
+		return err
+	}
+	return c.call(ctx, "DELETE", fmt.Sprintf("Computer/%d?force_purge=true", id), nil, nil, nil)
+}

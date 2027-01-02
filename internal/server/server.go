@@ -86,7 +86,9 @@ type Server struct {
 	ctExports   sync.Map // of containers, by the key in the client's address
 	mountISO    func(iso, dir string) error
 
-	glpi glpiState
+	glpi   glpiState
+	svc    serviceHub
+	ldapUp ldapState
 
 	visits     holds
 	stopping   holds // canceled installations whose VM is being stopped
@@ -170,6 +172,7 @@ func New(cfg Config) (*Server, error) {
 		}
 		return nil
 	})
+	s.svc = newServiceHub()
 	s.win.m = map[int]*winConn{}
 	s.online.kick, s.online.probes = make(chan struct{}, 1), realProbes
 	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
@@ -255,6 +258,7 @@ func (s *Server) changed() {
 		s.events.add(s.ctx, 0, "Write boot files", err)
 	}
 	s.usb.look()
+	s.svc.look()
 	select {
 	case s.applyKick <- struct{}{}:
 	default:
@@ -335,6 +339,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchSwitches()
 	go s.watchReach()
 	go s.watchUSB()
+	go s.watchServices()
 
 	os.Remove(s.cfg.Socket)
 	ul, err := net.Listen("unix", s.cfg.Socket)

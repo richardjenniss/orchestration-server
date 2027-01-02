@@ -19,7 +19,7 @@ html, body, #app { height: 100%; margin: 0; }
 body { font: 14px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); }
 button, input, select { font: inherit; color: inherit; }
 h1, h2, h3 { margin: 0; font-weight: 600; text-wrap: balance; }
-h2 { font-size: 17px; } h3 { font-size: 14px; }
+h2 { font-size: 17px; } h3 { font-size: 14px; } form > h3:not(:first-child) { margin-top: 18px; }
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .num, td.num { font-variant-numeric: tabular-nums; }
@@ -85,7 +85,7 @@ button.fold[aria-expanded=true]::before { transform: translateY(-2px) rotate(45d
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; margin-bottom: 14px; }
 .panel > header { padding: 9px 14px; border-bottom: 1px solid var(--line-soft); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .panel > header .sp { flex: 1; }
-.panel > .in { padding: 14px; }
+.panel > .in, .panel > div > .in { padding: 14px; }
 .cols { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); align-items: start; }
 .cols > .panel { margin: 0; } .cols { margin-bottom: 14px; }
 dl { display: grid; grid-template-columns: minmax(110px, max-content) minmax(0, 1fr); gap: 5px 16px; margin: 0; }
@@ -322,6 +322,10 @@ td.mono { overflow-wrap: anywhere; }
 dialog.leases { width: min(1180px, calc(100vw - 32px)); } .leases .scroll { margin-top: 12px; max-height: 60vh; overflow: auto; } .leases th { position: sticky; top: 0; background: var(--panel); }
 .leases td.mono, .leases td:nth-child(5), .leases td:nth-child(6) { white-space: nowrap; } .leases th, .leases td { padding: 6px 10px; } .leases .hint { color: var(--muted); font-size: 13px; } .leases .hint.fail { color: var(--bad); white-space: normal; }
 .sort { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; text-align: left; } .sort:hover { text-decoration: underline; }
+.login .check { margin-top: 12px; } .login .check input { width: auto; } .login .row + .row { margin-top: 10px; } .login #user { margin-bottom: 10px; }
+.top .me { opacity: .85; }
+.picks { display: flex; flex-wrap: wrap; gap: 4px 18px; max-height: 220px; overflow: auto; }
+.login label.check[hidden] { display: none; }
 .btn.attention { border-color: var(--warn); background: var(--warn-bg); }
 tr.drive > td { border-bottom: 0; padding-bottom: 2px; } tr.driveacts > td { padding-top: 2px; }
 optgroup { font-style: normal; }

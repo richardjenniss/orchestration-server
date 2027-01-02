@@ -15,16 +15,18 @@ import (
 )
 
 // userOf is the name for the task list of whoever sent a request.
-func userOf(r *http.Request) string { return userLocal }
+func (s *Server) userOf(r *http.Request) string {
+	return cmp.Or(s.auth.account(r).User, userLocal)
+}
 
 // asUser lets the tasks of a request name who sent it, and what it changed.
 func (s *Server) asUser(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			h.ServeHTTP(w, r.WithContext(by(r.Context(), userOf(r))))
+			h.ServeHTTP(w, r.WithContext(by(r.Context(), s.userOf(r))))
 			return
 		}
-		o := origin{user: userOf(r), before: &changes{st: s.store.Get()}}
+		o := origin{user: s.userOf(r), before: &changes{st: s.store.Get()}}
 		ctx, done := s.events.drafted(context.WithValue(r.Context(), originKey{}, o))
 		defer done()
 		h.ServeHTTP(w, r.WithContext(ctx))

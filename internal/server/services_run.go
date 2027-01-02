@@ -1,0 +1,602 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/agent"
+	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/svc"
+)
+
+// containerHost is agent.Host, or a stand-in for the tests.
+type containerHost interface {
+	Run(ctx context.Context)
+	Recovered() []string
+	Start(ctx context.Context, in proto.StartCT) error
+	Stop(ctx context.Context, id string, kill bool) error
+	Status() []proto.CTStatus
+	Running(id string) bool
+	Ready(ctx context.Context, id string) error
+	Script(ctx context.Context, id, script string, line func(string)) error
+	Put(ctx context.Context, id, name string, r io.Reader) error
+	Shell(id string) (net.Conn, error)
+}
+
+// serviceHub is what happens with the services right now.
+type serviceHub struct {
+	mu    sync.Mutex
+	host  containerHost // nil until the bridge is there
+	busy  map[string]*serviceWork
+	held  map[string]*Storage // writable because of a running container
+	again map[string]retry
+	kick  chan struct{}
+	proxy *svc.Proxy
+}
+
+// serviceWork is the one thing that is being done with a service.
+type serviceWork struct {
+	What   string `json:"what"`
+	Task   string `json:"task"`
+	cancel context.CancelFunc
+}
+
+type retry struct {
+	at    time.Time
+	tries int
+	why   string
+}
+
+func newServiceHub() serviceHub {
+	return serviceHub{busy: map[string]*serviceWork{}, held: map[string]*Storage{}, again: map[string]retry{}, kick: make(chan struct{}, 1), proxy: svc.NewProxy()}
+}
+
+// proxyPort is where containers reach svc.Proxy.
+const proxyPort = "3142"
+
+var errNoContainers = errors.New("containers can't run on this server yet. Its network is being changed for them, or it has no LXC. Try again in a minute")
+
+func (x *serviceHub) containers() (containerHost, error) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.host == nil {
+		return nil, errNoContainers
+	}
+	return x.host, nil
+}
+
+func (x *serviceHub) running(id string) bool {
+	h, err := x.containers()
+	return err == nil && h.Running(id)
+}
+
+func (x *serviceHub) look() {
+	select {
+	case x.kick <- struct{}{}:
+	default:
+	}
+}
+
+// serviceTask does something with a service in the background, one thing at a
+// time. after is called in the end, also when it failed.
+func (s *Server) serviceTask(from context.Context, id, what string, stop bool, f func(ctx context.Context, t *work) error) (string, error) {
+	x := &s.svc
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if b := x.busy[id]; b != nil {
+		return "", fmt.Errorf("wait until this is done: %s", b.What)
+	}
+	ctx, cancel := context.WithCancel(values(s.ctx, from))
+	ctx, t := s.events.begin(ctx, 0, what)
+	b := &serviceWork{What: what, Task: t.id, cancel: cancel}
+	x.busy[id] = b
+	if stop {
+		t.stopWith(cancel)
+	}
+	st := s.store.Get()
+	if v := st.service(id); v != nil {
+		t.hide(st.serviceSecrets(v)...)
+	}
+	go func() {
+		defer cancel()
+		err := f(ctx, t)
+		if err != nil && ctx.Err() != nil && s.ctx.Err() == nil {
+			err = errCanceledTask
+		}
+		x.mu.Lock()
+		delete(x.busy, id)
+		x.mu.Unlock()
+		t.end(err)
+		x.look()
+	}()
+	return t.id, nil
+}
+
+// ---- start and stop ----
+
+func (s *Server) startRequest(st *State, v *Service) (proto.StartCT, error) {
+	t := st.template(v.Template)
+	if t == nil {
+		return proto.StartCT{}, errors.New("the container template of this service is gone")
+	}
+	for _, id := range []string{v.Storage, t.Storage} {
+		x := st.storage(id)
+		if x == nil {
+			return proto.StartCT{}, errors.New("the storage of this service was removed")
+		}
+		if l := s.storage.Live(id); !l.Online {
+			return proto.StartCT{}, fmt.Errorf("the storage %q is not available: %s", x.Name, l.Error)
+		}
+	}
+	bytes := uint64(v.DiskGB) << 30
+	return proto.StartCT{ID: v.ID, Name: v.name(), Host: v.Host,
+		Config: proto.CTConfig{Template: t.ID, Cores: v.Cores, MemoryMB: v.MemoryMB, NoScreen: true, NICs: []proto.CTNIC{{Adapter: st.Settings.Interface, MAC: v.MAC, VLAN: v.VLAN}},
+			Disk: proto.VMDisk{Kind: proto.DiskFile, Storage: v.Storage, File: v.File, Format: "qcow2", Bytes: bytes}},
+		Template: &proto.DiskSource{Label: "the container template", Local: filepath.Join(s.cfg.StorageDir, t.Storage), File: t.File, ReadOnly: true},
+		Source:   &proto.DiskSource{Label: "the disk of " + v.name(), Local: filepath.Join(s.cfg.StorageDir, v.Storage), File: v.File, Format: "qcow2", Create: bytes},
+	}, nil
+}
+
+func (s *Server) startService(ctx context.Context, id string) error {
+	h, err := s.svc.containers()
+	if err != nil {
+		return err
+	}
+	if h.Running(id) {
+		return nil
+	}
+	st := s.store.Get()
+	v := st.service(id)
+	if v == nil {
+		return errNoService
+	}
+	in, err := s.startRequest(st, v)
+	if err != nil {
+		return err
+	}
+	if err := s.holdFor(v); err != nil {
+		return err
+	}
+	if err := h.Start(ctx, in); err != nil {
+		s.releaseFor(id)
+		return err
+	}
+	return h.Ready(ctx, id)
+}
+
+func (s *Server) stopService(ctx context.Context, id string) error {
+	h, err := s.svc.containers()
+	if err != nil {
+		return err
+	}
+	if h.Running(id) {
+		if err := h.Stop(ctx, id, false); err != nil {
+			return err
+		}
+		if err := s.wait(ctx, 2*time.Minute, errors.New("the container did not stop"), func() (bool, error) {
+			return !h.Running(id) && !slices.ContainsFunc(h.Status(), func(c proto.CTStatus) bool { return c.ID == id && c.State != proto.CTStopped }), nil
+		}); err != nil {
+			return err
+		}
+	}
+	s.releaseFor(id)
+	return nil
+}
+
+// holdFor keeps the storage of a service writable while its container runs.
+func (s *Server) holdFor(v *Service) error {
+	x := &s.svc
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.held[v.ID] != nil {
+		return nil
+	}
+	st := s.store.Get().storage(v.Storage)
+	if st == nil {
+		return errors.New("the storage of this service was removed")
+	}
+	if err := s.storage.hold(st); err != nil {
+		return err
+	}
+	x.held[v.ID] = st
+	return nil
+}
+
+func (s *Server) releaseFor(id string) {
+	x := &s.svc
+	x.mu.Lock()
+	st := x.held[id]
+	delete(x.held, id)
+	x.mu.Unlock()
+	if st != nil {
+		if err := s.storage.release(st); err != nil {
+			log.Printf("storage %s: %v", st.Name, err)
+		}
+		s.storage.Kick()
+	}
+}
+
+var errNoService = errors.New("this service is not there any more")
+
+// ---- keeping them as they should be ----
+
+func (s *Server) watchServices() {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		s.lookAtServices()
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-t.C:
+		case <-s.svc.kick:
+		}
+	}
+}
+
+// openHost starts to manage containers once the network is ready for them.
+func (s *Server) openHost(st *State) bool {
+	x := &s.svc
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.host != nil {
+		return true
+	}
+	if !st.Settings.Bridge || s.cfg.Dev || agent.CanRun() != nil {
+		return false
+	}
+	if _, err := net.InterfaceByName(agent.HostBridge); err != nil {
+		return false
+	}
+	for _, m := range []string{"nf_tables", "nft_ct", "nft_reject_inet", "veth"} { // a container can't load them itself
+		s.sys.run("modprobe", "-q", m)
+	}
+	h := agent.NewHost(st.Settings.Interface, x.look)
+	for _, id := range h.Recovered() {
+		if v := st.service(id); v != nil {
+			s.storage.adopt(v.Storage)
+			x.held[id] = st.storage(v.Storage)
+		}
+	}
+	h.Recover() // before anybody sees them as stopped and gives their storage back
+	x.host = h
+	go h.Run(s.ctx)
+	go s.serveProxy()
+	return true
+}
+
+// serveProxy gives the containers a way to the package servers, see svc.Proxy.
+func (s *Server) serveProxy() {
+	l, err := net.Listen("tcp4", ":"+proxyPort)
+	if err != nil {
+		log.Printf("packages for services: %v", err)
+		return
+	}
+	h := &http.Server{Handler: s.svc.proxy, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
+	defer context.AfterFunc(s.ctx, func() { h.Close() })()
+	h.Serve(l)
+}
+
+func (s *Server) lookAtServices() {
+	st := s.store.Get()
+	if len(st.Services) == 0 && s.svc.idle() || !s.openHost(st) {
+		return
+	}
+	x := &s.svc
+	s.releaseStopped()
+	for _, v := range st.Services {
+		x.mu.Lock()
+		busy, r := x.busy[v.ID] != nil, x.again[v.ID]
+		x.mu.Unlock()
+		if busy || v.State != svcReady || !v.On || time.Now().Before(r.at) {
+			continue
+		}
+		running := x.running(v.ID)
+		if !running {
+			if _, err := s.startRequest(st, v); err != nil {
+				x.failed(v.ID, err, 15*time.Second)
+				continue
+			}
+			s.serviceTask(s.ctx, v.ID, "Start "+v.name(), false, func(ctx context.Context, t *work) error {
+				return x.tried(v.ID, s.startService(ctx, v.ID))
+			})
+			continue
+		}
+		if l := s.unsettled(st, v); len(l) > 0 {
+			s.serviceTask(s.ctx, v.ID, "Bring the settings into "+v.name(), false, func(ctx context.Context, t *work) error {
+				return x.tried(v.ID, s.settle(ctx, v.ID))
+			})
+		}
+	}
+}
+
+func (x *serviceHub) idle() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.host == nil || len(x.held) == 0
+}
+
+// releaseStopped gives back the storages of containers that ended by themselves.
+func (s *Server) releaseStopped() {
+	x := &s.svc
+	x.mu.Lock()
+	var gone []string
+	for id := range x.held {
+		if x.busy[id] == nil && !x.host.Running(id) && !slices.ContainsFunc(x.host.Status(), func(c proto.CTStatus) bool { return c.ID == id && c.State != proto.CTStopped }) {
+			gone = append(gone, id)
+		}
+	}
+	x.mu.Unlock()
+	for _, id := range gone {
+		s.releaseFor(id)
+	}
+}
+
+// failed waits longer and longer before the next try.
+func (x *serviceHub) failed(id string, err error, first time.Duration) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	r := x.again[id]
+	r.tries++
+	r.at, r.why = time.Now().Add(min(first<<min(r.tries-1, 10), 30*time.Minute)), err.Error()
+	x.again[id] = r
+}
+
+func (x *serviceHub) tried(id string, err error) error {
+	if err != nil {
+		x.failed(id, err, time.Minute)
+		return err
+	}
+	x.forget(id)
+	return nil
+}
+
+func (x *serviceHub) forget(id string) {
+	x.mu.Lock()
+	delete(x.again, id)
+	x.mu.Unlock()
+	x.look()
+}
+
+// ---- what is in the container ----
+
+// Parts of the settings that go into a container, in this order.
+var serviceParts = []struct{ key, what string }{
+	{"net", "Set the name and the address"}, {"zone", "Set the time zone"}, {"access", "Set the local login and the firewall"},
+	{"cert", "Install the certificate"}, {"ldap", "Connect the sign-in with LDAP"}, {"app", "Set up the program"},
+}
+
+// wanted says by a short digest what each part should be.
+func (s *State) wanted(v *Service) map[string]string {
+	c := s.Settings
+	sum := func(l ...any) string { return digest(append(l, s.ServiceKey)...) }
+	open := func(b []byte) string { p, _ := s.unseal(b); return p }
+	ca := ""
+	if s.ServiceCA != nil {
+		ca = s.ServiceCA.Cert
+	}
+	out := map[string]string{
+		"net":    sum(v.Address, prefixBits(c.Address), c.Router, c.IP(), c.Domain, v.Host),
+		"zone":   sum(s.zone().String()),
+		"access": sum(v.Linux.User, open(v.Linux.Password), v.kind().Ports),
+		"cert":   sum(v.Cert, open(v.CertKey), ca),
+	}
+	var conn any
+	if l := s.ldap(); l != nil && v.Kind != svcLDAP {
+		conn = []any{l.ID, l.Created, s.fqdn(l), l.LDAP.Base, open(v.Bind), ca}
+	}
+	if v.kind().LDAP {
+		out["ldap"] = sum(conn)
+	}
+	switch v.Kind {
+	case svcLDAP:
+		out["app"] = sum(open(v.App.Password))
+	case svcGLPI:
+		out["app"] = sum(s.fqdn(v), v.App.User, open(v.App.Password), open(v.GLPI.Password), open(v.GLPI.Token), v.GLPI.Rights, c.IP(), conn)
+	}
+	return out
+}
+
+// unsettled lists the parts that are not in the container yet. Parts that need
+// the LDAP server wait until that runs.
+func (s *Server) unsettled(st *State, v *Service) (out []string) {
+	want := st.wanted(v)
+	for _, p := range serviceParts {
+		if w, ok := want[p.key]; ok && v.Applied[p.key] != w {
+			if l := st.ldap(); l != nil && v.Kind != svcLDAP && (p.key == "ldap" || p.key == "app") && !s.svc.running(l.ID) {
+				continue
+			}
+			out = append(out, p.key)
+		}
+	}
+	return out
+}
+
+// settle brings what changed into a running container.
+func (s *Server) settle(ctx context.Context, id string) error {
+	if err := s.store.Update(func(st *State) error {
+		v := st.service(id)
+		if v == nil {
+			return errNoService
+		}
+		return st.certify(v, time.Now())
+	}); err != nil {
+		return err
+	}
+	st := s.store.Get()
+	for _, key := range s.unsettled(st, st.service(id)) {
+		if err := s.applyPart(ctx, id, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
+	st := s.store.Get()
+	v := st.service(id)
+	if v == nil {
+		return errNoService
+	}
+	i := slices.IndexFunc(serviceParts, func(p struct{ key, what string }) bool { return p.key == key })
+	ctx, t := s.events.begin(ctx, 0, serviceParts[i].what)
+	defer func() { t.end(err) }()
+	want := st.wanted(v)[key]
+	open := func(b []byte) string {
+		p, e := st.unseal(b)
+		err = errors.Join(err, e)
+		return p
+	}
+	switch key {
+	case "net":
+		vars := s.netVars(st, v)
+		vars["ADDRESS_ONLY"] = "1"
+		err = s.inService(ctx, v, vars, "prepare")
+		if err == nil && v.Kind == svcGLPI {
+			err = s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": "", "PROXY": ""}, "glpi")
+		}
+	case "zone":
+		err = s.inService(ctx, v, svc.Vars{"ZONE": st.zone().String()}, "zone")
+	case "access":
+		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": v.kind().Ports}); err == nil {
+			err = s.inService(ctx, v, vars, "access")
+		}
+	case "cert":
+		if vars := (svc.Vars{"CERT": v.Cert, "KEY": open(v.CertKey), "CA": st.ServiceCA.Cert}); err == nil {
+			err = s.inService(ctx, v, vars, "cert")
+		}
+	case "ldap":
+		l := st.ldap()
+		if l == nil {
+			err = s.inService(ctx, v, nil, "leave")
+			break
+		}
+		pw := open(v.Bind)
+		d, derr := st.directory()
+		if err = errors.Join(err, derr); err != nil {
+			break
+		}
+		if err = d.PutService(v.Kind, pw); err != nil {
+			break
+		}
+		defer s.packages(st, v)()
+		err = s.inService(ctx, v, svc.Vars{"LDAP_HOST": st.fqdn(l), "LDAP_BASE": l.LDAP.Base, "LDAP_USER": d.Service(v.Kind), "LDAP_PASSWORD": pw, "PROXY": s.proxyURL(st)}, "join")
+	case "app":
+		if v.Kind == svcLDAP {
+			if pw := open(v.App.Password); err == nil {
+				err = s.inService(ctx, v, svc.Vars{"ADMIN_PASSWORD": pw}, "ldap-password")
+			}
+			break
+		}
+		var set []byte
+		if set, err = st.glpiSetup(v); err == nil {
+			err = s.inService(ctx, v, svc.Vars{"SETUP": svc.GLPISetup(), "SETTINGS": string(set)}, "glpi-setup")
+		}
+		if err == nil && v.State == svcReady {
+			err = s.fillGLPI(ctx, id, false)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return s.markPart(id, key, want)
+}
+
+func (s *Server) netVars(st *State, v *Service) svc.Vars {
+	c := st.Settings
+	return svc.Vars{"ADDRESS": v.Address, "PREFIX": prefixBits(c.Address), "GATEWAY": c.Router, "DNS": c.IP(), "DOMAIN": c.Domain, "HOST": v.Host, "PROXY": s.proxyURL(st)}
+}
+
+func (s *Server) proxyURL(st *State) string {
+	return "http://" + net.JoinHostPort(st.Settings.IP(), proxyPort)
+}
+
+// packages lets a container load packages of Debian until the result is called.
+func (s *Server) packages(st *State, v *Service) func() {
+	return s.svc.proxy.Allow(v.Address, "deb.debian.org", "security.debian.org")
+}
+
+// inService runs scripts of internal/svc in the container. What they say about
+// their progress is shown in the task.
+func (s *Server) inService(ctx context.Context, v *Service, vars svc.Vars, parts ...string) error {
+	h, err := s.svc.containers()
+	if err != nil {
+		return err
+	}
+	return h.Script(ctx, v.ID, svc.Script(vars, parts...), func(l string) {
+		if what, ok := strings.CutPrefix(l, "STEP "); ok {
+			s.svc.at(s, v.ID, what)
+		} else if n, ok := strings.CutPrefix(l, "VERSION "); ok && len(n) < 40 {
+			s.store.Update(func(st *State) error {
+				if v := st.service(v.ID); v != nil {
+					v.Version = strings.TrimSpace(n)
+				}
+				return nil
+			})
+		}
+	})
+}
+
+// at shows what a script does now.
+func (x *serviceHub) at(s *Server, id, what string) {
+	x.mu.Lock()
+	b := x.busy[id]
+	x.mu.Unlock()
+	if b != nil {
+		(&work{l: s.events, id: b.Task}).with(func(e *entry) { e.Step = what })
+	}
+}
+
+// directory is the LDAP server of this server.
+func (s *State) directory() (*svc.Directory, error) {
+	l := s.serviceOf(svcLDAP)
+	if l == nil || s.ServiceCA == nil {
+		return nil, errors.New("there is no LDAP server. Deploy it first, under Server > Deployments > Server services")
+	}
+	pw, err := s.unseal(l.App.Password)
+	if err != nil {
+		return nil, err
+	}
+	return &svc.Directory{Address: l.Address, Name: s.fqdn(l), Base: l.LDAP.Base, CA: s.ServiceCA.Cert, Admin: pw}, nil
+}
+
+// glpiSetup is what glpi-setup.php reads.
+func (s *State) glpiSetup(v *Service) ([]byte, error) {
+	var err error
+	open := func(b []byte) string {
+		p, e := s.unseal(b)
+		err = errors.Join(err, e)
+		return p
+	}
+	in := m{
+		"first": v.State == svcDeploying, "url": "https://" + s.fqdn(v),
+		"admin": m{"user": v.App.User, "password": open(v.App.Password)},
+		"api":   m{"user": apiUser, "password": open(v.GLPI.Password), "token": open(v.GLPI.Token), "address": s.Settings.IP()},
+		"ldap":  nil,
+	}
+	if l := s.ldap(); l != nil {
+		d, derr := s.directory()
+		if derr != nil {
+			return nil, derr
+		}
+		rights := v.GLPI.Rights
+		if len(rights) == 0 {
+			rights = defaultRights
+		}
+		in["ldap"] = m{"host": s.fqdn(l), "base": l.LDAP.Base, "user": d.Service(v.Kind), "password": open(v.Bind), "rights": rights}
+	}
+	b, jerr := json.Marshal(in)
+	return b, cmp.Or(err, jerr)
+}

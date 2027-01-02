@@ -950,7 +950,7 @@ func (s *Server) runChanges(ctx context.Context, t *work, changes []*portChange,
 
 	// A controller takes a while until it says that the switch has it.
 	_, st := s.events.begin(ctx, 0, "Read the switch again")
-	err := s.confirm(ctx, changes, w)
+	err := s.confirmPorts(ctx, changes, w)
 	st.end(err)
 	if err == nil {
 		// That takes a minute, so others may change something meanwhile.
@@ -961,7 +961,7 @@ func (s *Server) runChanges(ctx context.Context, t *work, changes []*portChange,
 		s.sw.work.Lock()
 		defer s.sw.work.Unlock()
 		if err == nil {
-			err = s.confirm(ctx, changes, w)
+			err = s.confirmPorts(ctx, changes, w)
 		}
 	}
 	for _, c := range slices.Backward(changes) {
@@ -1010,9 +1010,9 @@ func (s *Server) change(ctx context.Context, c *portChange) error {
 	})
 }
 
-// confirm reads the ports until they carry their VLANs. A controller that
+// confirmPorts reads the ports until they carry their VLANs. A controller that
 // puts something else there meanwhile is asked again.
-func (s *Server) confirm(ctx context.Context, changes []*portChange, w switchWaits) error {
+func (s *Server) confirmPorts(ctx context.Context, changes []*portChange, w switchWaits) error {
 	var errs []error
 	for _, c := range changes {
 		for end := time.Now().Add(w.settle); ; {

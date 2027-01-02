@@ -18,3 +18,6 @@ chroot "$r" systemctl --quiet disable cups.service cups.socket cups.path 2>/dev/
 ln -sf orchd "$r/usr/local/bin/drive-image" # what the partclone commands call, for the server's own drives
 # For the browser on the server's own screen.
 chroot "$r" useradd --system --no-create-home --home-dir /run/orch-gui --shell /usr/sbin/nologin --groups video orchgui
+# The orchestration server runs its containers and connects them to the network.
+chroot "$r" systemctl --quiet mask lxc.service lxc-net.service lxc-monitord.service
+chroot "$r" systemctl --quiet enable lxcfs

@@ -112,12 +112,13 @@ type DiskSource struct {
 	Share  *ISOSource `json:"share,omitempty"`  // the file is on a share, or a URL
 	Device string     `json:"device,omitempty"` // the file is on this file system of the client
 	SAN    *SANDisk   `json:"san,omitempty"`
-	Own    string     `json:"own,omitempty"` // a file that the agent made itself
+	Own    string     `json:"own,omitempty"`   // a file that the agent made itself
+	Local  string     `json:"local,omitempty"` // the file is in this folder. Only for containers on the server itself
 
-	File     string `json:"file,omitempty"` // below Share or Device
+	File     string `json:"file,omitempty"` // below Share, Device or Local
 	Format   string `json:"format,omitempty"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
-	// Create makes the file with this size if it does not exist. Only for Device.
+	// Create makes the file with this size if it does not exist. Only for Device and Local.
 	Create uint64 `json:"create,omitempty"`
 	// Prepare is done once, before the first start of a copy of a root image.
 	Prepare *Prepare `json:"prepare,omitempty"`

@@ -208,6 +208,7 @@ summary. If the printer is off, the documents wait for it. The same printer can 
 | Dashboard | Processor, memory, swap, drives and network of the client and its VM, with graphs of the last hour. |
 | Storage | For ISO files, packages and backups: a drive in the server, NFS or Windows share. Partitions and formats drives (NTFS, ext4, FAT32, LVM thin storage for VM disks) and finds them again in any port. Upload and delete files in the browser. The server can relay a share that clients can't reach. |
 | Internet for clients | Off, unless you set a router under **Network**. |
+| LDAP and GLPI on the server | Deploys an LDAP server and GLPI on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to both, and to this web interface, with one account. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
 
@@ -328,6 +329,28 @@ container's page you can choose another one. At the client, **Ctrl+Alt+F12** swi
 container without a desktop these are **Ctrl+Alt+F8** and **Ctrl+Alt+F1**.
 
 Containers share the kernel of the client. So they only run Linux, and can't use the client's real graphics chip.
+
+## LDAP and GLPI on the server
+
+The server can run an LDAP server and GLPI by itself, each in a Linux container. It needs a storage drive that is not formatted with FAT32, about 4 GB of
+free memory for both, and the internet while it deploys them: set a router under **Network** first. Start with LDAP.
+
+1. Open **Server**, **Deployments**, **Server services** and press **Deploy** beside the LDAP server. Choose its name, its address and your
+   own account, which becomes the first administrator.
+2. Do the same for GLPI. At the end, people sign in to GLPI with their accounts of the LDAP server, and the **GLPI** page of this server is filled in.
+   GLPI starts empty. If you deployed GLPI first, it is connected when the LDAP server comes.
+3. Add people under **Settings**, **Users and groups**. The group **administrators** may do everything, **readonly** may look, and **users** and
+   **technicians** only matter for GLPI. Which group gets which rights there is in the settings of GLPI.
+
+From then on this web interface asks for your LDAP account too. Tick **Local login** to sign in with the password from the first start.
+It is ticked by itself when the LDAP server doesn't answer.
+
+Each service has a page to start, stop, update, back up and restore it, and a terminal. Its **Settings** have the name, address, memory and certificate,
+and the **Notes** with two local logins: one of the Linux in the container and one of the program. They show after you enter your password.
+**Change password** changes the login and the note together. For regular backups, press **New service backup** under **Protection**, **Schedules**.
+
+The name works for every machine that uses this server as its DNS. Phones and PCs elsewhere need it in their own DNS. Browsers warn about the
+certificate until you install the one under **Certificate authority** on them, or upload a certificate of your own.
 
 ## One Windows for many clients
 

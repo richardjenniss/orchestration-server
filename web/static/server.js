@@ -20,6 +20,8 @@ import { hostSummary, hostHardware } from './host.js';
 import { updatePanel, screenPanel } from './system.js';
 import { lampsPage } from './topbar.js';
 import { vlanPanel } from './security.js';
+import { servicesPage } from './services.js';
+import { directoryPage } from './directory.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
@@ -127,7 +129,7 @@ const admin = {
     };
     el.replaceChildren(version,
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
-        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys and the passwords of remote desktops are left out.')], async () => {
+        form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote desktops and the saved logins of the server services are left out.')], async () => {
           if (!seal.value) { h('a', { href: '/api/backup', download: '' }).click(); return; }
           const data = await api('POST', '/backup', { password: seal.value }), url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
           h('a', { href: url, download: `orchestration-backup-${new Date().toISOString().slice(0, 10)}.json` }).click();
@@ -139,7 +141,7 @@ const admin = {
         await api('POST', '/restore', unseal.value ? { password: unseal.value, backup: await file.files[0].text().then(JSON.parse).catch(() => { throw new Error('this is not a backup file'); }) } : file.files[0]);
         file.value = unseal.value = ''; toast('Backup restored'); refresh();
       }, 'Restore backup'))),
-      panel('Administrator password', h('div', { class: 'in' }, form([field('Current password', cur), field('New password', a, 'At least 8 characters.'), field('New password again', b)], async () => {
+      panel('Administrator password', h('div', { class: 'in' }, h('p', { class: 'hint' }, 'The password of the first administrator. With LDAP, it belongs to the box "Local login".'), form([field('Current password', cur), field('New password', a, 'At least 8 characters.'), field('New password again', b)], async () => {
         if (a.value !== b.value) throw new Error('the two new passwords are different');
         await api('POST', '/password', { current: cur.value, new: a.value });
         toast('Password changed. Please sign in again'); refresh();
@@ -165,7 +167,8 @@ export const serverMenu = () => [
     { id: 'linux-pcs', name: 'Linux', ...linuxPCsPage, kids: [
       { id: 'debian', name: 'Debian 13 CIS L1', ...linuxSystemPage },
       { id: 'linux-software', name: 'Software', ...linuxSoftwarePage },
-      { id: 'containers', name: 'LXC containers', ...containersPage }] }] },
+      { id: 'containers', name: 'LXC containers', ...containersPage }] },
+    { id: 'services', name: 'Server services', ...servicesPage }] },
   { id: 'vms', name: 'VMs and remote desktops', kids: [
     { id: 'profiles', name: 'VM profiles', ...profilesPage },
     { id: 'desktops', name: 'Remote desktops', ...desktopsPage }] },
@@ -178,6 +181,7 @@ export const serverMenu = () => [
     { id: 'health', name: 'Health', ...serverHealth }] },
   { id: 'settings', name: 'Settings', kids: [
     { id: 'network', name: 'Network', ...network },
+    { id: 'users', name: 'Users and groups', ...directoryPage },
     { id: 'mail', name: 'Notifications', ...mailPage },
     { id: 'printer', name: 'Printer', ...printerPage },
     { id: 'lamps', name: 'Status lamps', ...lampsPage },
