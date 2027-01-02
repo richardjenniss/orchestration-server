@@ -47,6 +47,8 @@ type Config struct {
 	WinAgent   string // the agent for PCs that run Windows
 	LinuxAgent string // and for Linux that this server installed
 	NFSen      string // archive with nfsen-ng, for the NetFlow server
+	NodeRED    string // archive with Node-RED and its Node.js
+	SignIn     string // orch-signin, for services that can't ask an LDAP server
 }
 
 type Server struct {

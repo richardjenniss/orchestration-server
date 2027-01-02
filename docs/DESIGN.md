@@ -1287,7 +1287,7 @@ Not possible: the client's real graphics chip in a container, because the client
 
 ## Services of the server
 
-The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki, Wazuh and a NetFlow server. `internal/server/services_*.go` decide what has to be
+The server itself can run services in Linux containers: an LDAP server, GLPI, MediaWiki, Wazuh, a NetFlow server, an MQTT broker, Node-RED and Home Assistant. `internal/server/services_*.go` decide what has to be
 done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
 
 **A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
@@ -1336,6 +1336,30 @@ fixes for damaged reports, so the image build makes all three from fixed commits
 - *Names.* Every minute `netflow-sources` gives nfsen-ng the list of senders, with the names of the clients and network devices that this server knows.
 - *Space.* Every hour `netflow-clean` deletes what is older than the chosen days, then the oldest until the rest fits into the chosen size.
 - *Routers.* `switches.FlowReporter` turns on Traffic Flow in a MikroTik router with the login from the network map. Other targets in the router stay.
+
+**The MQTT broker** (`mqtt.go`, `data/mqtt*.sh`) is Debian's Mosquitto. Its accounts belong to this server and are written as a whole into its password and rights files, which it reads again without a restart.
+- *Accounts.* Each device has its own, limited to the topics that are entered for it. Node-RED, Home Assistant and this server (`mqttBroker`) have one each, and the local login sees everything. LDAP accounts can't sign in: a device can't change its password every few months.
+- *Ports.* 8883 with TLS for everybody, and 1883 without, if that is ticked, for the accounts of devices only. So the passwords that open every topic never cross the network in the clear.
+- *Who is there.* `readVisits` reads the log of the broker for the page **Devices**: who is connected from where, and who was turned away.
+- *Backups.* A description without passwords still has the hashes of the devices' passwords, so devices go on working after a restore. Only their passwords can't be shown any more.
+
+**The connection with the broker** is a part of its own (`mqtt` in `serviceParts`). It comes in when both services are there, in any order, and again when the passwords change. A service whose administrator chose another broker, or removed ours, is left alone.
+
+**Node-RED** (`nodered.go`, `data/nodered*.sh`, `data/nodered/`) comes with this server, because Debian has none and its Node.js is too old. `image/16-node-red.sh` packs it with FlowFuse's dashboard and a Node.js.
+**Update** brings a new one only with a new version of this server. Nodes that somebody added stay.
+- *Sign-in.* Node-RED can't ask an LDAP server, so `settings.js` runs `orch-signin`. The sessions are our own (`tokens`) and only name the person. The rights are looked up again each minute, so a change or a switched-off account counts at once. **Viewer** sees the flows, **Editor** changes them. An editor can run any program as the user `node-red` in the container.
+- *Pages of flows*, such as a dashboard, are protected by Apache with the same accounts, unless the settings open them for everybody.
+- *Settings.* `settings.js` is replaced with each change. `/etc/node-red/own-settings.js` is for the administrator. The broker is in the flows as `${MQTT_HOST}` and so on, with the values in `/etc/node-red/env`, so a new password needs no change of the flows.
+
+**Home Assistant** (`home.go`, `data/home*.sh`, `data/home/`) is the official container image, without Docker. This server loads the image from ghcr.io, or from Docker Hub when that does not work, checks each part with its checksum, and streams it into the container, where the layers are unpacked over each other.
+A unit of systemd runs its Python with that folder as the root directory and without root rights. An update replaces the folder, and `/var/lib/home-assistant/config` stays.
+- *First start.* `talk.py` goes through the first steps with the local login, sets the time zone and the address, and lets Home Assistant listen only for Apache in front of it. It uses the same API as the web page. If the local login has another password, as after a restore, it is set while Home Assistant is off.
+- *Sign-in.* LDAP accounts come in through Home Assistant's `command_line` provider, which runs `orch-signin`. Home Assistant gives rights only at the first sign-in, so a small integration of ours (`data/home/__init__.py`) compares them every five minutes and switches people off who may not sign in any more.
+- *Certificates.* Home Assistant trusts the list that comes with Python's `certifi`. `ca.py` adds our authority to it before each start.
+- *Versions.* The newest one is used unless the settings name one. `homeTested` is the one that this was tested with. The setup depends on the API, so test it again with a newer one from time to time.
+- *Left out.* Apps (add-ons) need Home Assistant OS. USB sticks and Bluetooth of the server are not given to the container.
+
+`cmd/orch-signin` (`internal/signin`) checks a name and password with the LDAP server for programs that can't, looks somebody up, or lists everybody with their rights. It reads a file that this server writes, and runs as the user of the program.
 
 **Sign-in.** People come from the LDAP directory (`svc/directory.go`), also on the console and over SSH in the container of a service: only the group
 `administrators` gets in, with `sudo`. Each container has two local logins that work without LDAP, one of its Linux and one of its program. They are
@@ -1562,6 +1586,10 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   over the encrypted connection of our agent, works once, and ends after two hours.
 - NetFlow has no encryption and no sign-in: whoever is in the client network can read the reports on their way and send false ones. The container takes UDP port 9995 from everybody
   there. Who talks to whom can be personal. Keep it only as long as you need it, and check what your rules for employees say.
+- On port 1883, MQTT has no encryption: whoever is in the client network can read the passwords and messages of devices there. Such an account opens only its own topics. Turn the port off when all devices can do TLS.
+- Whoever may edit flows in Node-RED, or manages Home Assistant, can run programs in that container and read the passwords in it, among them the one of its account in the LDAP server, which can read names and groups but no passwords.
+- Home Assistant loads parts for many devices from the internet by itself, and integrations from elsewhere are programs of others.
+- Sensors and automations here are a convenience. They don't replace an approved fire or burglar alarm.
 - A network test fills the network for its time. Frames of a test between two clients go through the switches like any others, so others there notice it, unless there is a speed limit.
 - Smart loopback answers anyone who sends UDP to the client while it runs, unless the address of the tester is entered. Ports that the client itself uses are left alone.
 - A backup of a service is not encrypted. It holds everything the service knows, such as GLPI's data or the directory with

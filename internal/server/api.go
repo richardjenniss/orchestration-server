@@ -763,6 +763,7 @@ func (s *Server) api() http.Handler {
 	s.timelineRoutes(mux)
 	s.incidentRoutes(mux)
 	s.flowRoutes(mux)
+	s.mqttRoutes(mux)
 
 	// ---- storage ----
 	mux.HandleFunc("GET /api/usb-drives", func(w http.ResponseWriter, r *http.Request) {

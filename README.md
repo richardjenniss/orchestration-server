@@ -245,6 +245,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | LDAP, GLPI and a wiki on the server | Deploys an LDAP server, GLPI and MediaWiki on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to all of them, and to this web interface, with one account. |
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | NetFlow server | Deploys nfsen-ng with nfdump the same way. Clients find it by themselves, and a MikroTik router can be told to report to it. |
+| MQTT, Node-RED and Home Assistant | Deploys an MQTT broker for sensors and buttons, with a login for each device, and Node-RED and Home Assistant that are connected to it by themselves. People sign in with their LDAP accounts. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
 | Power | Reads UPSs by USB, on the server or a client, and by network card (SNMP). In a long power cut it shuts the clients and itself down in order, and starts the clients when the power is back. |
 | Measured values | Temperature, humidity, voltage and any other number that an SNMP device has, with graphs, limits and alerts. |
@@ -300,6 +301,16 @@ Tick two earlier tests of the same kind and press **Compare** to see what a new 
 
 A client only sees its own traffic and that of its VMs. To see the whole network, either let the router report (on the page **Who reports** of the NetFlow server, with one click for a MikroTik
 router that is on the network map), or mirror the router's port of the switch to a second adapter of a client and tick **Only listens** there. A hEX reports what it routes, not what its switch chip moves from port to port.
+
+## Sensors, buttons and automations
+
+1. Under **Server services**, deploy the **LDAP server** if you have none yet, then the **MQTT broker**. After that, deploy **Node-RED**, **Home Assistant** or both. They find the broker by themselves, also when you deploy it later.
+2. Open the page **Devices** of the MQTT broker and press **Add a device**. Enter the server, port, user and password that it shows in the sensor. A device that announces itself under `homeassistant/`, as many do, then appears in Home Assistant.
+3. In Home Assistant, enter where you are under **Settings > System > General**, so that sunrise and weather are right.
+4. In Node-RED, drag **mqtt in** into a flow and choose **MQTT broker of the server**. The topic `#` shows every message.
+
+A Zigbee stick needs a program such as Zigbee2MQTT on another machine, which then reports to the broker. Give it a login with the topics `zigbee2mqtt/#` and `homeassistant/#`.
+Home Assistant needs the router under **Network** to load what many devices need, and about 700 MB for each new version.
 
 ## Clients in another network
 
