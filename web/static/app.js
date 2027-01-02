@@ -1,4 +1,4 @@
-import { h, swap, api, toast, button, form, check } from './ui.js';
+import { me as signedIn, h, swap, api, toast, button, form, check } from './ui.js';
 import { startKiosk } from './kiosk.js';
 import { findPage, showPage, drawMenu } from './menu.js';
 import { serverMenu } from './server.js';
@@ -128,7 +128,7 @@ async function start() {
   try {
     const info = await api('GET', '/session');
     startKiosk(info, start);
-    me = info;
+    me = info; signedIn.readOnly = !!info.readOnly;
     if (info.signedIn) return refresh();
     login(info);
   } catch (e) {

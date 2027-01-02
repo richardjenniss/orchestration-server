@@ -55,6 +55,8 @@ type agentConn struct {
 	closed   bool
 	flow     string // the NetFlow settings that it was told, as JSON
 	flowBusy bool
+	ups      string // the UPSs that it reads, as JSON, see followUPS
+	upsBusy  bool
 	status   *proto.Status
 
 	counted atomic.Bool // the menu on its monitor counts down, and nothing was started yet
@@ -474,6 +476,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 					t.Key = ctRef(cl.ID, ct)
 				}
 				s.events.heard("Client", &t)
+			}
+		case proto.MsgUPS:
+			var l []proto.UPSReport
+			if json.Unmarshal(in.Data, &l) == nil && !reg.mustBoot {
+				s.upsReports(cl.ID, l)
 			}
 		case proto.MsgResult:
 			conn.mu.Lock()

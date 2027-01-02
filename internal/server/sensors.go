@@ -272,6 +272,12 @@ func (s *State) putSensor(x *Sensor) error {
 	if err := s.checkSensor(x); err != nil {
 		return err
 	}
+	s.tellAbout(AlertSensor)
+	for _, r := range x.Rules {
+		if r.Notice {
+			s.tellAbout(alertOfKind[x.Kind])
+		}
+	}
 	if x.ID != "" {
 		old := s.sensor(x.ID)
 		if old == nil {

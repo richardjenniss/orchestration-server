@@ -128,3 +128,69 @@ export function lineChart(title, { format, base = 10 }) {
     draw();
   } };
 }
+
+// niceStep is a round distance between the lines of an axis.
+function niceStep(v) {
+  if (v <= 0) return 1;
+  const unit = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 5, 10]) if (v <= m * unit * 1.0001) return m * unit;
+  return 10 * unit;
+}
+
+// timeChart shows one value over any length of time: a line for the average, a light band from the lowest to the
+// highest value, and gray areas for the times on battery. Points are {t, min, avg, max}. zero begins the axis at 0, full ends it at 100.
+export function timeChart(title, { format, zero, full }) {
+  const svg = s('svg', { role: 'img', 'aria-label': title }), tip = h('div', { class: 'tip', hidden: true }), box = h('div', { class: 'chart' }, svg, tip), note = h('span', { class: 'muted' });
+  const el = h('section', { class: 'panel' }, h('header', {}, h('h3', {}, title), h('span', { class: 'sp' }), note), box);
+  let data = [], from = 0, to = 1, bands = [], lines = [], hover = null;
+  function draw() {
+    const W = box.clientWidth - 20, H = 170, L = 76, R = 14, T = 8, B = 20;
+    if (W <= 0) return;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.replaceChildren();
+    tip.hidden = true;
+    if (!data.length) { svg.append(s('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle' }, 'Nothing was measured in this time.')); return; }
+    let lo = Math.min(...data.map(d => d.min), ...lines), hi = Math.max(...data.map(d => d.max), ...lines);
+    if (full) { lo = 0; hi = 100; } else if (zero) lo = Math.min(lo, 0);
+    const step = niceStep((hi - lo) / 4);
+    lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+    if (hi === lo) { lo -= step; hi += step; }
+    const x = t => L + (Math.min(Math.max(t, from), to) - from) / (to - from) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    for (const b of bands) if (b[1] > from && b[0] < to) svg.append(s('rect', { x: x(b[0]), y: T, width: Math.max(2, x(b[1]) - x(b[0])), height: H - T - B, fill: 'var(--muted)', 'fill-opacity': .22 }));
+    for (let v = lo; v <= hi + step / 2; v += step) {
+      svg.append(s('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'var(--line-soft)' }));
+      svg.append(s('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, format(Math.round(v * 1e6) / 1e6)));
+    }
+    const day = to - from > 36 * 3600e3, at = t => new Date(t).toLocaleString([], day ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit', ...(to - from < 600e3 ? { second: '2-digit' } : {}) });
+    const n = W < 520 ? 2 : 4;
+    for (let i = 0; i <= n; i++) { const t = from + (to - from) * i / n; svg.append(s('text', { x: x(t), y: H - 5, 'text-anchor': i === 0 ? 'start' : i === n ? 'end' : 'middle' }, at(t))); }
+    for (const v of lines) svg.append(s('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'var(--bad)', 'stroke-width': 1, 'stroke-dasharray': '5 4' }));
+    // Where nothing was measured for a while the line has a gap.
+    const steps = data.slice(1).map((d, i) => d.t - data[i].t).sort((a, b) => a - b), gap = Math.max(3 * (steps[steps.length >> 1] || 0), 601e3);
+    for (let i = 0; i < data.length;) {
+      let j = i + 1;
+      while (j < data.length && data[j].t - data[j - 1].t <= gap) j++;
+      const part = data.slice(i, j), p = (k, l) => l.map(d => `${x(d.t).toFixed(1)} ${y(d[k]).toFixed(1)}`);
+      svg.append(s('path', { d: `M${p('max', part).join('L')}L${p('min', part.slice().reverse()).join('L')}Z`, fill: 'var(--s1)', 'fill-opacity': .22 }));
+      const line = p('avg', part);
+      svg.append(s('path', { d: `M${line.join('L')}${part.length === 1 ? 'L' + line[0] : ''}`, fill: 'none', stroke: 'var(--s1)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      i = j;
+    }
+    if (hover === null) return;
+    const want = from + (hover - L) / (W - L - R) * (to - from), d = data.reduce((a, b) => Math.abs(b.t - want) < Math.abs(a.t - want) ? b : a);
+    svg.append(s('line', { x1: x(d.t), x2: x(d.t), y1: T, y2: H - B, stroke: 'var(--muted)' }), s('circle', { cx: x(d.t), cy: y(d.avg), r: 4, fill: 'var(--s1)', stroke: 'var(--panel)', 'stroke-width': 2 }));
+    tip.replaceChildren(h('div', { class: 'muted' }, new Date(d.t).toLocaleString()), h('div', {}, h('b', { class: 'num' }, format(d.avg))), d.max > d.min ? h('div', { class: 'num' }, `${format(d.min)} to ${format(d.max)}`) : '');
+    tip.hidden = false;
+    const left = x(d.t) + 22;
+    tip.style.top = '14px';
+    tip.style.left = (left + tip.offsetWidth > W ? x(d.t) - tip.offsetWidth - 2 : left) + 'px';
+  }
+  svg.addEventListener('pointermove', e => { hover = e.clientX - svg.getBoundingClientRect().left; draw(); });
+  svg.addEventListener('pointerleave', () => { hover = null; draw(); });
+  new ResizeObserver(draw).observe(box);
+  return { el, update(points, a, b, { battery = [], limits = [] } = {}) {
+    data = points; from = a; to = b; bands = battery; lines = limits;
+    note.textContent = data.length ? `Lowest ${format(Math.min(...data.map(d => d.min)))}, highest ${format(Math.max(...data.map(d => d.max)))}` : '';
+    draw();
+  } };
+}

@@ -30,6 +30,9 @@ type DocSection struct {
 	Head  []string    `json:"head,omitempty"`
 	Rows  [][]string  `json:"rows,omitempty"`
 	Empty string      `json:"empty,omitempty"` // in place of a table without rows
+
+	Chart      template.HTML `json:"-"` // an SVG that we drew ourselves
+	ChartTitle string        `json:"-"`
 }
 
 // Kinds of reports.
@@ -103,6 +106,13 @@ func (s *Server) report(kind string, client int) (*Document, error) {
 	}
 	if test, ok := strings.CutPrefix(kind, ReportNetTest); ok {
 		return s.netTestReport(test)
+	}
+	if id, ok := strings.CutPrefix(kind, incidentPrefix); ok {
+		x, err := s.incidents.get(id)
+		if err != nil {
+			return nil, err
+		}
+		return x.document(st), nil
 	}
 	switch kind {
 	case ReportHardware:

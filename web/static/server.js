@@ -27,6 +27,9 @@ import { taskHistory } from './tasks.js';
 import { directoryPage } from './directory.js';
 import { downloadBackup } from './saving.js';
 import { subnetsPanel } from './subnets.js';
+import { powerPage } from './ups.js';
+import { readingsPage } from './readings.js';
+import { timelinePage, incidentsPage } from './timeline.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
@@ -177,6 +180,10 @@ export const serverMenu = () => [
     { id: 'storage', name: 'Storage', ...storagePage },
     { id: 'usb', name: 'USB and printers', ...usbPage }] },
   { id: 'monitoring', name: 'Monitoring', kids: [
+    { id: 'timeline', name: 'Timeline', ...timelinePage },
+    { id: 'incidents', name: 'Incident reports', ...incidentsPage },
+    { id: 'power', name: 'Power', ...powerPage },
+    { id: 'values', name: 'Measured values', ...readingsPage },
     { id: 'sensors', name: 'Sensors', ...sensorsPage },
     { id: 'rooms', name: 'Rooms', ...roomsPage }] },
   { id: 'protection', name: 'Protection', kids: [

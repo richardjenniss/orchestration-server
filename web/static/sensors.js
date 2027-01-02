@@ -1,5 +1,5 @@
 // The pages "Sensors" and "Rooms": doors, motion, buttons and badges, what follows from them, and who is where.
-import { h, api, toast, sentence, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { me, h, api, toast, sentence, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { targetPicker } from './groups.js';
 
 const kinds = [['door', 'Door'], ['window', 'Window'], ['motion', 'Motion'], ['presence', 'Presence (also of somebody who sits still)'], ['button', 'Button'], ['badge', 'Reader for badges'], ['measure', 'Only measured values']];
@@ -80,7 +80,7 @@ export function editSensor(s, v, x, done) {
   const blank = () => ({ when: starts[kind.value][0][0], notice: true, pause: 1, days: [] });
   const drawRules = (list = rules.map(r => r.get ? r.get() : r)) => {
     rules = starts[kind.value].length ? list.map(r => { const e = ruleEditor(s, kind.value, starts[kind.value].some(w => w[0] === r.when) ? r : { ...r, when: starts[kind.value][0][0] }, () => { rules = rules.filter(y => y !== e); drawRules(); }); return e; }) : [];
-    rulesBox.replaceChildren(...rules.map(r => r.el), starts[kind.value].length ? add : h('p', { class: 'muted plain' }, 'Limits for measured values are on the page Measured values.'));
+    rulesBox.replaceChildren(...rules.map(r => r.el), starts[kind.value].length ? add : h('p', { class: 'muted plain' }, 'Limits for measured values are under ', h('a', { href: '#server/values' }, 'Measured values'), '.'));
     drawn = kind.value;
   };
   const rows = { baud: field('Speed (baud)', baud), on: field('Text for on', onText), off: field('Text for off', offText, 'Large and small letters don\'t matter.'), invert: field('State', invert, 'Tick this when open and closed, or motion and no motion, are mixed up.'), tap: field('Somebody with a badge', tap), newRoom: field('New room', roomNew) };
@@ -158,14 +158,14 @@ export const sensorsPage = {
           h('td', {}, h('strong', {}, x.name), h('div', { class: 'hint' }, [roomName(v, x.room), sourceText(s, x)].filter(Boolean).join('. '))), h('td', {}, kindName[x.kind]), h('td', {}, stateOf(x)),
           h('td', {}, (x.live.values || []).map(y => h('div', {}, `${y.what.replaceAll('_', ' ')}: ${y.value} ${y.unit}`)), x.live.battery != null ? h('div', { class: x.live.battery <= 15 ? 'fail' : 'hint' }, `Battery ${x.live.battery}%`) : x.live.low ? h('div', { class: 'fail' }, 'Battery low') : null),
           h('td', {}, x.rules.length ? x.rules.map(r => h('div', {}, ruleText(x.kind, r))) : h('span', { class: 'muted' }, 'Nothing')),
-          h('td', {}, h('div', { class: 'actions tight' }, button('Change', row(x.id, y => editSensor(last[0], last[1], y, p.load)), '', { 'data-k': 'sc-' + x.id }), button('Remove', row(x.id, async y => {
+          h('td', {}, me.readOnly ? null : h('div', { class: 'actions tight' }, button('Change', row(x.id, y => editSensor(last[0], last[1], y, p.load)), '', { 'data-k': 'sc-' + x.id }), button('Remove', row(x.id, async y => {
             if (!await confirmBox(`Remove ${y.name}`, y.usb ? 'The USB device is free for VMs again. Its entries in the timeline stay.' : 'The device itself is not changed, and can be added again. Its entries in the timeline stay.', 'Remove', true)) return;
             await try2(() => api('DELETE', '/sensors/' + y.id), 'Sensor removed'); p.load();
           }), 'danger', { 'data-k': 'sr-' + x.id })))))
           , 'There are no sensors yet.'),
-          button('Use a USB device', () => addUSB(last[0], last[1], p.load), '', { 'data-k': 's-usb' }), button('Enter an MQTT topic', () => editSensor(last[0], last[1], { kind: 'door', rules: [] }, p.load), '', { 'data-k': 's-topic' })),
+          ...me.readOnly ? [] : [button('Use a USB device', () => addUSB(last[0], last[1], p.load), '', { 'data-k': 's-usb' }), button('Enter an MQTT topic', () => editSensor(last[0], last[1], { kind: 'door', rules: [] }, p.load), '', { 'data-k': 's-topic' })]),
         v.broker || v.found.length ? panel('Found devices', table(['Device', 'Through', 'Reports', ''], v.found.map(d => h('tr', {}, h('td', {}, h('strong', {}, d.name), h('div', { class: 'hint' }, d.model)), h('td', {}, d.via), h('td', {}, d.what.join(', ')),
-          h('td', {}, button('Add', () => editSensor(last[0], last[1], { name: d.name.slice(0, 60), kind: d.kind, device: d.key, source: `${d.via}, ${d.name}`, room: last[1].rooms.find(r => r.name.toLowerCase() === (d.room || '').toLowerCase())?.id, rules: [] }, p.load), 'primary', { 'data-k': 'sa-' + d.key })))),
+          h('td', {}, me.readOnly ? null : button('Add', () => editSensor(last[0], last[1], { name: d.name.slice(0, 60), kind: d.kind, device: d.key, source: `${d.via}, ${d.name}`, room: last[1].rooms.find(r => r.name.toLowerCase() === (d.room || '').toLowerCase())?.id, rules: [] }, p.load), 'primary', { 'data-k': 'sa-' + d.key })))),
         'No new device. Those of Zigbee2MQTT, and those that announce themselves for Home Assistant (such as ESPHome, Shelly and Tasmota), show up here by themselves.')) : null);
     });
     return p.page;
@@ -214,7 +214,7 @@ export const roomsPage = {
   open(el, { swap }) {
     let last = null;
     // Who is where is for administrators. Others see only whether a room is occupied.
-    const both = async () => { const [v, w] = await Promise.all([api('GET', '/sensors'), api('GET', '/presence').catch(() => null)]); return { v, w }; };
+    const both = async () => { const [v, w] = await Promise.all([api('GET', '/sensors'), me.readOnly ? null : api('GET', '/presence')]); return { v, w }; };
     const p = poll(both, (s, x, error) => {
       if (!x) { swap(el, h('div', { class: 'note bad' }, h('span', {}, sentence(error)))); return; }
       last = x;
@@ -223,10 +223,10 @@ export const roomsPage = {
       swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'A room is occupied while a sensor notices somebody, or while somebody with a badge or tag is there.'),
         panel('Rooms', table(['Room', 'State', 'Who is there', 'Sensors', ''], v.rooms.map(r => h('tr', {}, h('td', {}, h('strong', {}, r.name)), h('td', {}, r.occupied ? h('strong', {}, 'Occupied') : 'Empty', r.since ? h('div', { class: 'hint' }, `Since ${when(r.since)}`) : null),
           h('td', {}, w ? w.here.filter(y => y.room === r.id).map(y => h('div', {}, by(y.member), h('span', { class: 'muted' }, `, since ${when(y.since)}`))) : r.people ? `${r.people} known` : ''), h('td', {}, v.sensors.filter(y => y.room === r.id).map(y => y.name).join(', ')),
-          h('td', {}, h('div', { class: 'actions tight' }, button('Change', room(r.id, y => editRoom(y, p.load)), '', { 'data-k': 'rc-' + r.id }), button('Remove', room(r.id, async y => {
+          h('td', {}, me.readOnly ? null : h('div', { class: 'actions tight' }, button('Change', room(r.id, y => editRoom(y, p.load)), '', { 'data-k': 'rc-' + r.id }), button('Remove', room(r.id, async y => {
             if (!await confirmBox(`Remove ${y.name}`, 'Its sensors stay, but belong to no room any more.', 'Remove', true)) return;
             await try2(() => api('DELETE', '/rooms/' + y.id), 'Room removed'); p.load();
-          }), 'danger', { 'data-k': 'rr-' + r.id }))))), 'There are no rooms yet.'), button('Add room', () => editRoom(null, p.load), '', { 'data-k': 'r-add' })),
+          }), 'danger', { 'data-k': 'rr-' + r.id }))))), 'There are no rooms yet.'), ...me.readOnly ? [] : [button('Add room', () => editRoom(null, p.load), '', { 'data-k': 'r-add' })]),
         w ? [panel('People', table(['Name', 'Where', 'Badges and tags', ''], w.people.map(m => { const at = w.here.find(y => y.member === m.id), n = (m.badgeSecrets || []).length, t = (m.tags || []).length; return h('tr', {}, h('td', {}, h('strong', {}, m.name)), h('td', {}, at ? roomName(v, at.room) : h('span', { class: 'muted' }, 'Not here')), h('td', {}, [n && `${n} badge${n > 1 ? 's' : ''}`, t && `${t} tag${t > 1 ? 's' : ''}`].filter(Boolean).join(', ') || 'None'),
             h('td', {}, h('div', { class: 'actions tight' }, button('Set room', who(m.id, y => movePerson(last.v, y, last.w.here.find(z => z.member === y.id), p.load)), '', { 'data-k': 'pm-' + m.id }), button('Change', who(m.id, y => editPerson(last.v, last.w, y, p.load)), '', { 'data-k': 'pc-' + m.id }), button('Remove', who(m.id, async y => {
               if (!await confirmBox(`Remove ${y.name}`, 'The badges are unknown from then on. Visits up to now keep the name until it is deleted by its age.', 'Remove', true)) return;

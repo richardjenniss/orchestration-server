@@ -651,6 +651,9 @@ var alarmTexts = map[string][2]string{ // one and several
 	AlertButton:   {"A button was pressed", "Buttons were pressed %d times"},
 	AlertBadge:    {"A badge was read", "%d badges were read"},
 	AlertSensor:   {"A sensor needs attention", "%d sensors need attention"},
+	AlertPower:    {"A power cut, or a UPS that needs attention", "%d messages about the power or a UPS"},
+	AlertClimate:  {"A temperature or another measured value is outside its limits", "%d measured values are outside their limits"},
+	AlertSmoke:    {"Smoke, gas or water was detected", "%d sensors detect smoke, gas or water"},
 }
 
 // summary describes the problems. Without names it has only the numbers of clients.

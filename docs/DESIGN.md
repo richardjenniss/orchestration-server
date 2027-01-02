@@ -780,7 +780,11 @@ until `alertOver` says that it is gone. What was reported is saved, so a restart
 can't be delivered is tried four more times within about three hours.
 
 The server runs in UTC. Schedules and emails use the time zone that was chosen in the web interface. With a way to the
-internet the clock follows `systemd-timesyncd`. Without one, the web interface compares it with the browser's and can set it.
+internet the clock follows `chrony`. Without one, the web interface compares it with the browser's and can set it.
+
+`clock.go` writes chrony's settings. It asks the usual servers, or those entered under **Time servers**, and answers every network of
+the clients. DHCP tells the clients about it (option 42), which Windows ignores. Without internet chrony gives out this server's own clock as
+stratum 10, because PCs that agree on a wrong time still make logs that can be compared. Our own Linux on a client doesn't use it.
 
 ### Text messages, Telegram, Teams and webhooks
 
@@ -841,6 +845,64 @@ motion. Somebody who leaves without the badge is gone after 12 hours. This is ke
 | `orchestration/rooms/<name>` | `occupied` or `empty`, and how many known people |
 | `orchestration/clients/<number>` | whether a PC is on, and its VM |
 | `homeassistant/binary_sensor/orchestration/...` | announces all of these to Home Assistant |
+
+## Power, measured values and the timeline
+
+These parts answer later why something went wrong. They are under **Monitoring** on the server.
+
+### The timeline
+
+`timeline.go` keeps what happened: power, limits, PCs that went off, this server's own starts, problems and notes. There is a file for each month in
+`timeline/`, with a line for each change, synced at once, because the power may be gone a moment later. The last line with an ID counts.
+
+- `s.timeline.add(Moment{...})` adds something. With a `Key` it lasts until `s.timeline.over(key, at, detail)`, and the same key is not added twice until then.
+- `Text` must not hold the name of a person. `Person` is for that: only administrators see it, and it is deleted when `Forget` comes.
+- Whatever `alert` reports is added by itself, except the kinds in `ownMoments` (`history.go`), whose code adds its own entries.
+- Tasks are not in these files. The page and the reports add them from the task list.
+- `timeline/alive.json` is written every 5 minutes, and every minute while a UPS is on battery. At the next start it shows how long the server was off
+  and whether it was shut down properly.
+- Entries stay until they fill a tenth of the drive, then the oldest months go first. Only notes can be deleted by hand.
+
+### Measured values
+
+Everything that is measured goes through `s.sensorReading` or `s.measured` in `readings.go`, and `s.readings.latest()` has the last values.
+Keys are `<source>:<id>/<value>`, for example `ups:<id>/...`, `probe:<id>/<OID>` and `sensor:<id>/temperature`.
+
+- Memory has a point every 10 seconds for an hour. The drive gets one every 5 minutes with mean, lowest and highest.
+  When something happens, `closeLook` also saves the fine ones, from 10 minutes before.
+- They are kept for 90 days, which can be changed, and never fill more than a tenth of the drive. When days are missing, `historyOf` asks Zabbix, if there is one.
+- `limits.go` reports a value that is outside its limits for some minutes. Smoke, gas and water need no limit.
+- `probes.go` asks any SNMP device for numbers every minute. **Look for sensors** reads the standard sensor table (ENTITY-SENSOR-MIB) and some
+  tables of makers, and any other OID can be entered.
+
+### UPSs
+
+`internal/ups` runs the drivers of Network UPS Tools as the user `nut` and talks to their sockets. The services of that package (`upsd`, `upsmon`) are
+masked. The same code runs in the agent, so a UPS can be plugged into a client by USB. A network card is asked by the server, with `snmp-ups`.
+
+- A UPS on battery is reported after 15 seconds, and one that says nothing after 2 minutes. The timeline has the exact time in any case.
+- An agent without a connection keeps the changes and delivers them later with their own time.
+- UPSs have a circuit. When several on different circuits lose power at the same time, an incident report says that this points to
+  the supply of the building.
+- CyberPower's network card starts the battery test with `test.battery.start`, others with `test.battery.start.quick`. `testCommand` picks one.
+
+### A long power cut
+
+`powercut.go` follows the plan of each UPS: minutes on battery, charge, or minutes that are left, whichever comes first. A nearly empty battery always counts.
+
+- Old values never shut anything down. A UPS that stops answering counts as on battery for up to 10 more minutes, for the minutes limit only.
+- A machine on two UPSs goes down only when both are at their limit.
+- Clients shut down side by side, each with its VMs first (3 minutes) and then the PC, which is turned off after 6 minutes. The client that reads the UPS and this server go last.
+- What was on is saved in the state (`PowerCut`) before anything shuts down, so it starts again after a restart of the server too: when the
+  mains is back and the battery has the charge of the plan. Clients start by Wake-on-LAN.
+- This server itself needs its BIOS setting to start when power returns. If the power comes back while it shuts down, it would stay off. A UPS that is plugged
+  into this server by USB can turn its output off and on again for that (`shutdown.return`). Network cards can't, because they use a delay of their own.
+
+### Incident reports
+
+`incidents.go` copies the timeline, the tasks, the values and the state of the clock for a stretch of time into `incidents/<id>.json`. That copy never changes, only the
+title and the explanation do. `summarize` writes the facts, and never claims a cause beyond what was measured. The report goes through `reports.go` to the
+printer, a PDF or GLPI, which gets it as a document linked to the PCs that were affected. Names of people are left out unless an administrator asks for them.
 
 ## Reports and the server's printer
 
@@ -1451,7 +1513,7 @@ still on after 3 minutes stops them, unless the administrator allowed to turn it
 ## The top bar and its lamps
 
 `web/static/topbar.js` draws the top bar as a drawer that slides away; the browser remembers it. While it is hidden, the handle
-shows the worst yellow or red lamp. `internal/server/lamps.go` works out the lamps for the internet, DNS, saving the settings and
+shows the worst yellow or red lamp. `internal/server/lamps.go` works out the lamps for the internet, DNS, saving the settings, the power and
 the storage. A check returns a `finding`, and `lampMemory` turns it into a color from what happened before: yellow for a fault
 that is new or was not long ago, red for one that lasts, or for something that has not worked once since the server started.
 Settings that can't be saved and a missing or failing drive are red at once, a network share only when the fault lasts. To add
@@ -1541,6 +1603,12 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - Smart loopback answers anyone who sends UDP to the client while it runs, unless the address of the tester is entered. Ports that the client itself uses are left alone.
 - A backup of a service is not encrypted. It holds everything the service knows, such as GLPI's data or the directory with
   hashed passwords.
+- Smoke, gas and water sensors only give more information. They don't replace approved smoke alarms, a fire alarm system or the alarm of an insurer.
+- The communities and passwords for the SNMP of UPSs and sensors are stored readable in the save area. A settings backup without a password leaves them out.
+  SNMP v1 and v2c send them, and all values, in the clear. Whoever can send false answers in that network could fake a power cut and so shut down the machines
+  of a plan. Use SNMP v3 where the card has it.
+- An incident report is a record, not a proof against this server's own administrator, who can change files on its drive.
+- The time that this server gives to its network is not signed.
 - Whoever is in the LDAP group `administrators` can do everything here, in GLPI and as root in the service containers.
 - Shared printers take jobs from everyone on the client network, without a password and without encryption, as network
   printers do. Borrowed USB devices are encrypted on their way, but their data passes through the server in the clear.

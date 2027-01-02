@@ -38,7 +38,7 @@ func addRoom(t *testing.T, s *Server, name string, hold int) string {
 	return r.ID
 }
 
-func (s *Server) moments(source string) (out []Moment) {
+func (s *Server) momentsOf(source string) (out []Moment) {
 	for _, m := range s.timeline.between(time.Now().Add(-48*time.Hour), time.Now().Add(time.Hour)) {
 		if strings.HasPrefix(m.Source, source) {
 			out = append(out, m)
@@ -124,10 +124,20 @@ func TestDoorRules(t *testing.T) {
 	s, _ := testServer(t)
 	room := addRoom(t, s, "Lab", 5)
 	id := addSensor(t, s, Sensor{Name: "Back door", Kind: KindDoor, Room: room, Topic: "a", On: "1", Off: "0", Rules: []SensorRule{{On: OnOn, Notice: true}, {On: OnStay, After: 10, Notice: true}}})
+	s.store.Update(func(st *State) error {
+		st.Mail = &MailSettings{Events: []string{AlertBackup}}
+		st.Told = nil
+		return nil
+	})
+	s.store.Update(func(st *State) error { return st.putSensor(st.sensor(id)) })
+	if l := s.store.Get().Mail.Events; !slices.Contains(l, AlertDoor) || slices.Contains(l, AlertMotion) {
+		t.Error("nobody hears of the notice:", l)
+	}
+	s.store.Update(func(st *State) error { st.Mail = nil; return nil })
 	now := time.Now()
 	open := func() []string { return s.store.Get().openAlerts(AlertDoor) }
 	s.sensorState(id, false, now.Add(-time.Hour))
-	if len(open()) != 0 || len(s.moments("sensor:")) != 0 {
+	if len(open()) != 0 || len(s.momentsOf("sensor:")) != 0 {
 		t.Error("a closed door is news")
 	}
 	s.sensorState(id, true, now.Add(-11*time.Minute))
@@ -140,7 +150,7 @@ func TestDoorRules(t *testing.T) {
 	if l := open(); len(l) != 2 {
 		t.Error("open for 11 minutes, but", l)
 	}
-	m := s.moments("sensor:" + id)
+	m := s.momentsOf("sensor:" + id)
 	if len(m) != 1 || !m[0].lasts() || m[0].Room != "Lab" || m[0].Kind != MomentDoor {
 		t.Errorf("%+v", m)
 	}
@@ -148,12 +158,12 @@ func TestDoorRules(t *testing.T) {
 	if l := open(); len(l) != 0 {
 		t.Error("still reported:", l)
 	}
-	if m = s.moments("sensor:" + id); m[0].End.IsZero() {
+	if m = s.momentsOf("sensor:" + id); m[0].End.IsZero() {
 		t.Error("the timeline has it open")
 	}
 }
 
-func TestPresence(t *testing.T) {
+func TestWhoIsThere(t *testing.T) {
 	s, _ := testServer(t)
 	lab, office := addRoom(t, s, "Lab", 5), addRoom(t, s, "Living room", 5)
 	a := addSensor(t, s, Sensor{Name: "Lab reader", Kind: KindBadge, Room: lab, Topic: "a", Rules: []SensorRule{{On: OnUnknown, Notice: true}}})
@@ -230,7 +240,7 @@ func TestPresence(t *testing.T) {
 	if where() != "" {
 		t.Error("the tag is gone, the person is not")
 	}
-	for _, m := range s.moments("") {
+	for _, m := range s.momentsOf("") {
 		if strings.Contains(m.Text+m.Detail, "Kim") {
 			t.Errorf("the name would stay forever: %+v", m)
 		}

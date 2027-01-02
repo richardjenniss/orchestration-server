@@ -993,6 +993,12 @@ func (s *Server) paperRoutes(mux *http.ServeMux) {
 		}
 	})
 	mux.HandleFunc("GET /api/reports/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.PathValue("kind"), incidentPrefix); ok && s.auth.account(r).ReadOnly {
+			if x, err := s.incidents.get(id); err == nil && x.Names {
+				httpError(w, http.StatusForbidden, errors.New("this report has the names of people, so only administrators can open it"))
+				return
+			}
+		}
 		client, _ := strconv.Atoi(r.URL.Query().Get("client"))
 		d := read(w, r.PathValue("kind"), client)
 		if d == nil {

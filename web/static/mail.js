@@ -1,5 +1,5 @@
 // The form for the mail server, and the clock. Who is told about what is in notify.js.
-import { h, api, toast, button, panel, list, field, text, number, select, check, form, confirmBox } from './ui.js';
+import { h, api, toast, button, panel, list, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 
 const ports = { starttls: 587, tls: 465, none: 25 };
 export const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -32,6 +32,15 @@ export function mailForm(s, refresh, dirty) {
   return f;
 }
 
+// timeServers chooses whom this server asks for the time. The machines here ask this server.
+function timeServers(s, refresh) {
+  const l = h('textarea', { rows: 3, spellcheck: 'false', placeholder: s.clock.usual }, s.clock.servers.join('\n'));
+  const d = modal('Time servers', form([h('p', { class: 'lead' }, `This server asks these for the time and gives it to the client network. DHCP tells the machines about it. Linux, printers, cameras and switches use that. Windows asks Microsoft instead, until ${s.serverIp} is entered as its time server.`),
+    field('Ask', l, 'One on each line. Empty for the usual ones on the internet. Without internet, enter a device that knows the time, such as a router with GPS, or set the clock by hand.')], async () => {
+    await api('PUT', '/clock', { zone: s.timeZone || browserZone(), time: 0, servers: l.value.split(/[\s,]+/).filter(Boolean) }); d.close(); toast('Saved'); refresh();
+  }, 'Save', [button('Cancel', () => d.close())]));
+}
+
 // clockPanel also belongs to the schedules, which follow this clock.
 export function clockPanel(s, refresh) {
   const mine = browserZone(), off = Math.round((new Date(s.host.time) - Date.now()) / 1000), wrong = Math.abs(off) > 90;
@@ -41,7 +50,8 @@ export function clockPanel(s, refresh) {
   };
   return panel('Clock of this server', h('div', { class: 'in' },
     wrong ? h('div', { class: 'note warn' }, h('span', {}, 'The server\'s clock differs from your computer\'s. Schedules would run at the wrong time.')) : null,
-    list([['Time', new Date(s.host.time).toLocaleString([], { timeZone: s.timeZone || 'UTC' })], ['Time zone', s.timeZone || 'UTC, none was chosen yet']])),
+    list([['Time', new Date(s.host.time).toLocaleString([], { timeZone: s.timeZone || 'UTC' })], ['Time zone', s.timeZone || 'UTC, none was chosen yet'], ['Set by', s.clock.unsure ? h('span', { class: 'fail' }, 'No time server answers now') : 'A time server']])),
   wrong ? button('Set the clock from this computer', () => set(true), 'primary') : null,
-  s.timeZone !== mine ? button(`Use ${mine}`, () => set(false), wrong ? '' : 'primary') : null);
+  s.timeZone !== mine ? button(`Use ${mine}`, () => set(false), wrong ? '' : 'primary') : null,
+  button('Time servers', () => timeServers(s, refresh)));
 }
