@@ -36,7 +36,6 @@ func TestBackupTests(t *testing.T) {
 	h := s.localOnly(s.api())
 	s.store.Update(func(st *State) error {
 		st.Storages[0].Use = UseBackups
-		st.GLPI = &GLPISettings{}
 		st.client(100).VM.AutoStart = false
 		st.Schedules = append(st.Schedules, &Schedule{ID: "t00000002", Name: "S", Kind: SchedSettings, Keep: 1, Storage: "s00000001", Password: "long password", When: When{Every: "day", At: "02:00"}})
 		st.BitLocker = []*BitLockerKey{{KeyIDs: []string{"aaaaaaaa-0000-0000-0000-000000000001"}, Key: "000011-000022-000033-000044-000055-000066-000077-000088", Client: 100}, {KeyIDs: []string{"aaaaaaaa-0000-0000-0000-000000000002"}, Key: "000121-000132-000143-000154-000165-000176-000187-000198", Client: 555}}
@@ -52,6 +51,7 @@ func TestBackupTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.store.Update(func(st *State) error { st.GLPI = &GLPISettings{}; return nil }) // failures make tickets
 	os.WriteFile(filepath.Join(dir, "orchestration-settings-00000002-20270101-000000.json"), b, 0o644)
 	os.WriteFile(filepath.Join(dir, "orchestration-settings-00000009-20270101-000000.json"), []byte("{}"), 0o644)
 
@@ -128,7 +128,7 @@ func TestBackupTests(t *testing.T) {
 	if l := s.momentsOf("backuptest:"); len(l) != 4 {
 		t.Errorf("%+v", l)
 	}
-	if err := checkBackup(st); err != nil {
+	if err := st.checkSchedules(); err != nil {
 		t.Error(err)
 	}
 

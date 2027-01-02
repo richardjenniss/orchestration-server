@@ -36,7 +36,7 @@ const (
 	testSample     = 400     // files that are read in full
 	testSampleSize = 64 << 20
 	testRoom       = 3 << 30 // what a system may write while it starts
-	testReads      = 8 << 20  // firmware that finds nothing reads much less
+	testReads      = 8 << 20 // firmware that finds nothing reads much less
 )
 
 // testTimes are shorter in tests.

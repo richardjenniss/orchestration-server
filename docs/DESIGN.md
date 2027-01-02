@@ -905,6 +905,35 @@ masked. The same code runs in the agent, so a UPS can be plugged into a client b
 title and the explanation do. `summarize` writes the facts, and never claims a cause beyond what was measured. The report goes through `reports.go` to the
 printer, a PDF or GLPI, which gets it as a document linked to the PCs that were affected. Names of people are left out unless an administrator asks for them.
 
+## Maintenance and the logbook
+
+GLPI has the ticket, this server has the numbers, because GLPI has no fields that can be drawn over time.
+
+- `maintenance.go`: `Equipment` and `Routine` are in the state. A routine has at most one open `RoutineJob`. Due dates are counted from the first one, so a late check doesn't move
+  the next ones. A routine that also goes by running hours counts from the day it was done. Running hours come from a reading that is marked as such, whichever routine has it.
+- `maintainlog.go`: the logbook is `maintenance/<year>.jsonl`, one line for each version of an entry, and the last one with an ID counts. Nothing is rewritten. Each entry has the names,
+  units and limits of its time, so changing a form never changes what was judged. Settings backups contain it, without the pictures.
+- `maintainwork.go`: what GLPI should learn is a queue in the state (`logTodo`) and is tried until it works. A ticket with a bad value stays open (`Routine.Left`) until a check is good.
+- The browser makes the ID of an entry and a key for each picture, so what the outbox sends twice counts once.
+- `fillin.js` is the form, `outbox.js` keeps entries in IndexedDB. There is no service worker: browsers refuse one for a page with a certificate that they don't know, which ours is by default. So the page
+  has to stay open where there is no network.
+- Battery values are compared with the first ones of the same battery since it was replaced. 80% and 60% are defaults, not a standard of this project. Thermal runaway is suspected
+  when a battery is 10 degrees warmer than the room and the float current is at least a quarter higher than the last time.
+- The label leads to `/m/<id>` at the server's DNS name, which the web interface turns into the page.
+
+## Tests of backups
+
+A schedule of the kind `test` (`internal/server/backuptest.go`) takes the newest backup for each drive on a storage and has one client test it (`internal/agent/backuptest.go`, `job.backuptest`).
+
+- The client restores with the standard command into a QCOW2 file that `qemu-nbd` shows as `/dev/nbd0`, in the folder `.orchestration-test-<client>` beside the backups or on a drive of its own.
+- All file systems are mounted through read-only loop devices, files are counted, and 400 chosen by chance are read. Only damage counts, not files that just Windows can open.
+- The VM is a `vmManager` outside of `vmSet`, so the server never sees it as a VM of the client. It has no network adapter, no sound and no place on the monitor, and its drive is SATA. That suits Windows and Linux from nearly any PC.
+- A system is up when it has read something, and then does little on its drive for 45 seconds, at least 90 seconds after its last restart. Proof is that it turns itself off (`guest-shutdown`) when the power button is pressed. More
+  than 5 restarts, or nothing read in 4 minutes, is a failure.
+- The TPM of the VM goes along when the backup has it. Otherwise Windows asks for the BitLocker key, which is typed as in any VM. The client gets only the keys of the PC that the drive was in.
+- A new failure makes one ticket. It makes no second one until a test has passed.
+- `ORCH_TEST_DISKS=<folder> go test -v -run RealBackupVM ./internal/agent` starts three disks in QEMU, see the test. Without systemd, put a `systemd-run` that only starts the command into the PATH.
+
 ## Reports and the server's printer
 
 `reports.go` collects what a report says as a `Document`, a title and sections with facts, a table or text. `report.html` lays it out.
@@ -1720,3 +1749,7 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - The number of a badge is all that a reader sees, and simple cards can be copied, so a badge shows who probably came and must not open anything important. The numbers
   are stored readable in the save area. A settings backup without a password leaves them out.
 - Whoever has an account at the MQTT broker for all topics can see which rooms are occupied, and can send false messages of sensors. Give each device its own account and topics.
+- Technicians reach only the maintenance pages and their reports, checked on the server for each request (`technicianRE`, `technicianWrites`). They can add entries and change their own, never delete one.
+- Names of people are in the logbook, in tickets that it writes to GLPI, and in settings backups. Nothing deletes them by itself. Entries that wait on a phone are stored readable in its browser.
+- During a test of a backup, a copy of the whole drive is in the place where it restores to. A drive with BitLocker stays encrypted there. After a crash of the client, that file stays until the next test. The system in the
+  VM runs programs of the backed up PC, but has no network.

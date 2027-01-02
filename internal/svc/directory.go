@@ -239,7 +239,9 @@ func (d *Directory) List() (people []*Person, groups []*Group, err error) {
 	return people, groups, nil
 }
 
-func fixedGroup(n string) bool { return n == Administrators || n == ReadOnly || n == Technicians || n == Users }
+func fixedGroup(n string) bool {
+	return n == Administrators || n == ReadOnly || n == Technicians || n == Users
+}
 
 func plain(err error) error {
 	switch {

@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -223,6 +226,32 @@ func TestMaintenance(t *testing.T) {
 	s.maintain(now)
 	if y := s.store.Get().routine(oil); y.Job != nil || y.LastHours == nil || *y.LastHours != 351 {
 		t.Errorf("%+v", y)
+	}
+
+	// A picture belongs to an entry, comes once, and the ticket gets a copy.
+	var jpg bytes.Buffer
+	jpeg.Encode(&jpg, image.NewGray(image.Rect(0, 0, 40, 30)), nil)
+	up := "/api/maintenance/entries/0000000000000001/pictures?what=Gauge&key="
+	for range 2 {
+		if w := do(t, h, "POST", up+"00000001", jpg.String(), tech...); w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+	}
+	if w := do(t, h, "POST", up+"00000002", jpg.String(), signedIn(s, account{User: "ann", Technician: true})...); w.Code == 200 {
+		t.Error("a picture for somebody else's entry")
+	}
+	if w := do(t, h, "POST", up+"00000003", "<svg>", tech...); w.Code != 400 {
+		t.Error("that is no picture", w.Code)
+	}
+	s.maintain(now)
+	docs := g.Rows("Document")
+	if pics := s.maint.log.get("0000000000000001").Pictures; len(pics) != 1 || pics[0].By != "Tom Fox" || len(docs) != 1 || len(s.store.Get().LogTodo) != 0 {
+		t.Errorf("%+v %v %+v", pics, docs, s.store.Get().LogTodo)
+	} else if w := do(t, h, "GET", "/api/maintenance/pictures/"+pics[0].File+"?small", "", eve...); w.Code != 200 || w.Body.Len() == 0 {
+		t.Error(w.Code, w.Body)
+	}
+	if w := do(t, h, "GET", "/api/maintenance/pictures/..%2f2027.jsonl", "", eve...); w.Code == 200 {
+		t.Error("another file was given out")
 	}
 
 	// Corrections keep what was there.
