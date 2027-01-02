@@ -62,7 +62,9 @@ type Service struct {
 	Host    string `json:"host"` // its name in our DNS domain
 	Address string `json:"address"`
 	MAC     string `json:"mac"`
-	VLAN    int    `json:"vlan,omitempty"`
+	// VLAN stays 0 as long as this server has no address in any VLAN: it has to
+	// reach its services, and they use its DNS.
+	VLAN int `json:"vlan,omitempty"`
 
 	Cores    int    `json:"cores"`
 	MemoryMB int    `json:"memoryMb"`

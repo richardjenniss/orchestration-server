@@ -193,13 +193,6 @@ func (s *Server) diskPlace(id string) error {
 	return nil
 }
 
-func cleanVLAN(n int) error {
-	if n < 0 || n > 4094 {
-		return errors.New("a VLAN is a number from 1 to 4094")
-	}
-	return nil
-}
-
 func (s *Server) serviceRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
 	bad := func(w http.ResponseWriter, err error) { httpError(w, http.StatusBadRequest, err) }
@@ -221,12 +214,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /api/services", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Kind, Host, Address, Storage  string
-			VLAN, Cores, MemoryMB, DiskGB int
-			Password                      string // of the program's local login. Empty: a random one
-			Archive                       *fileRef
-			Rights                        []groupRight
-			First                         *struct{ User, First, Last, Mail, Password string }
+			Kind, Host, Address, Storage string
+			Cores, MemoryMB, DiskGB      int
+			Password                     string // of the program's local login. Empty: a random one
+			Archive                      *fileRef
+			Rights                       []groupRight
+			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
 			return
@@ -236,9 +229,9 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			return
 		}
 		v := newService(in.Kind)
-		v.VLAN, v.Cores, v.MemoryMB, v.DiskGB, v.Storage, v.Archive = in.VLAN, cmp.Or(in.Cores, v.Cores), cmp.Or(in.MemoryMB, v.MemoryMB), cmp.Or(in.DiskGB, v.DiskGB), in.Storage, in.Archive
-		err := cleanVLAN(in.VLAN)
-		if err == nil && in.Password != "" {
+		v.Cores, v.MemoryMB, v.DiskGB, v.Storage, v.Archive = cmp.Or(in.Cores, v.Cores), cmp.Or(in.MemoryMB, v.MemoryMB), cmp.Or(in.DiskGB, v.DiskGB), in.Storage, in.Archive
+		var err error
+		if in.Password != "" {
 			err = svc.CheckPassword(in.Password)
 		}
 		if err == nil && len(in.Rights) > 0 && v.GLPI != nil {
@@ -292,9 +285,9 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/services/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v := find(w, r)
 		var in struct {
-			Host, Address         string
-			VLAN, Cores, MemoryMB int
-			Rights                []groupRight
+			Host, Address   string
+			Cores, MemoryMB int
+			Rights          []groupRight
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -308,7 +301,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				return errors.New("wait until the deployment is over")
 			}
 			in.Host = strings.ToLower(strings.TrimSpace(in.Host))
-			if err := errors.Join(cleanVLAN(in.VLAN), st.checkHost(v, in.Host), checkRights(in.Rights)); err != nil {
+			if err := errors.Join(st.checkHost(v, in.Host), checkRights(in.Rights)); err != nil {
 				return err
 			}
 			a, err := st.serviceAddress(v, in.Address)
@@ -318,7 +311,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			if v.OwnCert && in.Host != v.Host {
 				return errors.New("its own certificate is for the name it has now. Remove the certificate first")
 			}
-			v.Host, v.Address, v.VLAN, v.Cores, v.MemoryMB = in.Host, a, in.VLAN, in.Cores, in.MemoryMB
+			v.Host, v.Address, v.Cores, v.MemoryMB = in.Host, a, in.Cores, in.MemoryMB
 			if v.GLPI != nil {
 				v.GLPI.Rights = in.Rights
 			}
