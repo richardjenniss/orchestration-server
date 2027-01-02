@@ -222,7 +222,7 @@ func TestServiceSettles(t *testing.T) {
 	if !ok || in.Config.NICs[0].Adapter != s.store.Get().Settings.Interface || in.Source.Create != 40<<30 || !s.storage.held("s00000001") {
 		t.Fatalf("%v %+v", ok, in)
 	}
-	look() // brings everything into it
+	look()                      // brings everything into it
 	if n := h.ran(""); n != 7 { // net and GLPI's name, zone, access, cert, leave, app
 		t.Errorf("%d scripts ran", n)
 	}

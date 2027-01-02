@@ -853,6 +853,52 @@ and passes the keyboard and mouse on, as it does for the VM.
 
 Not possible: the client's real graphics chip in a container, because the client's image has no drivers for graphics chips.
 
+## Services of the server
+
+The server itself can run services in Linux containers: an LDAP server and GLPI. `internal/server/services_*.go` decide what has to be
+done, `internal/svc` has what runs in the containers, and `agent.Host` starts them with the same code that runs containers on clients.
+
+**A new kind of service** needs an entry in `serviceKinds` (`services_state.go`), its program step in `installProgram`
+(`services_deploy.go`), a script in `internal/svc/data`, and its text in `web/static/services.js`. The container, address, name,
+certificate, hardening, logins, notes, backups and updates are the same for all.
+
+**Deployment** (`services_deploy.go`). One task with a step for each part: network, Debian template, container, updates, program,
+hardening, file check, restart as a test, and a real sign-in at the end. GLPI also gets a test record through its API, which is removed
+again. A deployment that failed stays in the list with its reason, and **Try again** starts over with an empty disk.
+
+**What belongs into a container** is worked out from the settings, in parts (`wanted`): network, DNS names, sign-in, certificate, connection
+to LDAP, and the program's settings. `Service.Applied` holds a checksum of each part that was brought in. Every five seconds the
+server compares them (`lookAtServices`) and brings in what differs. So changes may happen in any order, also while a service is off: GLPI
+deployed before LDAP is connected once the LDAP server is there, and a restored container gets today's address and passwords.
+
+**Network.** With the first service, the adapter of the client network becomes a port of the bridge `br0` (`Settings.Bridge`), which takes
+over its MAC address and address. The network stops for a few seconds then. A service has a fixed address outside the range of the DHCP server and a name in
+BIND. There is no VLAN for a service: this server has no address in a VLAN, so it could not reach the service, nor the service its DNS.
+
+**Packages** come through a small proxy in the server (`svc.Proxy`), so the client network needs no router. It is open only for the
+container of a running deployment or update, and only to Debian's package servers. GLPI's own package is loaded by the server
+and compared with the checksum that GitHub gives, or uploaded.
+
+**Certificates.** The server is a certificate authority for its services (`svc/ca.go`). Certificates are renewed by themselves 60 days
+before they end. An own certificate takes the place of one for a service with a web page.
+
+**Hardening.** `data/harden.sh` applies the rules of the CIS benchmark for Debian 13, Level 1, as far as they make sense in a container.
+`svc.LeftOut` lists those left out with the reason, and the web interface shows that list. AIDE records the files at the end.
+
+**Sign-in.** People come from the LDAP directory (`svc/directory.go`), also on the console and over SSH in the container of a service: only the group
+`administrators` gets in, with `sudo`. Each container has two local logins that work without LDAP, one of its Linux and one of its program. They are
+in its **Notes**. The LDAP container has only local logins, because it must work when LDAP does not.
+
+Once LDAP is there and an administrator has signed in to it as a test, the web interface of this server asks for a name and password
+of the directory too (`signin.go`). `administrators` may do everything. `readonly` may look: `readOnlyRoute` lists what
+they can't even read, such as backups, keys and consoles. A session ends when its person is changed in the directory. **Local login** is
+the first administrator's password, and it is ticked when the directory doesn't answer. The text menu on the server's own
+screen always uses that one.
+
+**Backups** are in `services/` on a storage: a compressed copy of the disk, a description without passwords, and the template
+that the disk needs. The service is off meanwhile, for the same reason as other containers. A backup from elsewhere is refused
+when its disk refers to another file (`plainQcow2`), because it would be read as root.
+
 ## ISO files
 
 USB drives are mounted read-only and shared over NFS. Some file systems, exFAT among them, can't be shared
@@ -967,6 +1013,12 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - Containers share the kernel of the client. A flaw in it can let a container out. A **privileged** container can take over the client, so leave
   that off for anything you don't trust. Templates from elsewhere are programs of others: use sources that you trust.
 - Everybody who is signed in to the web interface is root in every container. The passwords of containers are saved as bcrypt hashes.
+- Services of the server share its kernel. Their containers are unprivileged, but a flaw in the kernel can let one out, and then it has
+  the server. The passwords, keys and notes of services are encrypted in the save area, but the key is there too. This protects
+  settings backups without a password, which don't contain them, not a stolen drive of the server.
+- A backup of a service is not encrypted. It holds everything the service knows, such as GLPI's data or the directory with
+  hashed passwords.
+- Whoever is in the LDAP group `administrators` can do everything here, in GLPI and as root in the service containers.
 - Shared printers take jobs from everyone on the client network, without a password and without encryption, as network
   printers do. Borrowed USB devices are encrypted on their way, but their data passes through the server in the clear.
 - A USB device that a VM or container gets from another client can attack that client and the VM just like one that is plugged in there.
