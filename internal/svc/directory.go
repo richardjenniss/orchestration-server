@@ -44,10 +44,11 @@ type Group struct {
 	Fixed   bool     `json:"fixed"` // this server needs it
 }
 
-// Groups that every directory has. The server's own sign-in uses the first two.
+// Groups that every directory has. The server's own sign-in uses the first three.
 const (
 	Administrators = "administrators"
 	ReadOnly       = "readonly"
+	Technicians    = "technicians"
 	Users          = "users"
 )
 
@@ -238,7 +239,9 @@ func (d *Directory) List() (people []*Person, groups []*Group, err error) {
 	return people, groups, nil
 }
 
-func fixedGroup(n string) bool { return n == Administrators || n == ReadOnly || n == Users }
+func fixedGroup(n string) bool {
+	return n == Administrators || n == ReadOnly || n == Technicians || n == Users
+}
 
 func plain(err error) error {
 	switch {

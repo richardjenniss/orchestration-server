@@ -139,8 +139,8 @@ function niceStep(v) {
 
 // timeChart shows one value over any length of time: a line for the average, a light band from the lowest to the
 // highest value, and gray areas for the times on battery. Points are {t, min, avg, max}. zero begins the axis at 0, or by itself when
-// it is left out, and full ends it at 100.
-export function timeChart(title, { format, zero, full }) {
+// it is left out, and full ends it at 100. join is for values that people enter now and then: a dot for each, and no gaps.
+export function timeChart(title, { format, zero, full, join }) {
   const svg = s('svg', { role: 'img', 'aria-label': title }), tip = h('div', { class: 'tip', hidden: true }), box = h('div', { class: 'chart' }, svg, tip), note = h('span', { class: 'muted' });
   const el = h('section', { class: 'panel' }, h('header', {}, h('h3', {}, title), h('span', { class: 'sp' }), note), box);
   let data = [], from = 0, to = 1, bands = [], lines = [], hover = null;
@@ -170,11 +170,12 @@ export function timeChart(title, { format, zero, full }) {
     const steps = data.slice(1).map((d, i) => d.t - data[i].t).sort((a, b) => a - b), gap = Math.max(3 * (steps[steps.length >> 1] || 0), 601e3);
     for (let i = 0; i < data.length;) {
       let j = i + 1;
-      while (j < data.length && data[j].t - data[j - 1].t <= gap) j++;
+      while (j < data.length && (join || data[j].t - data[j - 1].t <= gap)) j++;
       const part = data.slice(i, j), p = (k, l) => l.map(d => `${x(d.t).toFixed(1)} ${y(d[k]).toFixed(1)}`);
       svg.append(s('path', { d: `M${p('max', part).join('L')}L${p('min', part.slice().reverse()).join('L')}Z`, fill: 'var(--s1)', 'fill-opacity': .22 }));
       const line = p('avg', part);
       svg.append(s('path', { d: `M${line.join('L')}${part.length === 1 ? 'L' + line[0] : ''}`, fill: 'none', stroke: 'var(--s1)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      if (join) for (const d of part) svg.append(s('circle', { cx: x(d.t), cy: y(d.avg), r: 3, fill: 'var(--s1)' }));
       i = j;
     }
     if (hover === null) return;

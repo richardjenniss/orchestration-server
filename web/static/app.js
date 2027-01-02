@@ -10,6 +10,7 @@ import { drawer } from './drawers.js';
 import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
 import { picturePage } from './pictures.js';
+import { technician } from './technician.js';
 import { tasksPanel } from './tasks.js';
 import { topBar } from './topbar.js';
 import { savingWarning } from './saving.js';
@@ -130,6 +131,7 @@ async function start() {
     const info = await api('GET', '/session');
     startKiosk(info, start);
     me = info; signedIn.readOnly = !!info.readOnly;
+    if (info.signedIn && info.technician && !info.readOnly) return technician(app, info, async () => { await api('POST', '/logout').catch(() => {}); start(); }, start);
     if (info.signedIn) return refresh();
     login(info);
   } catch (e) {

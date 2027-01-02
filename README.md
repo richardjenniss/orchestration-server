@@ -537,8 +537,8 @@ free memory for LDAP and GLPI and 2 GB for the wiki, and the internet while it d
    own account, which becomes the first administrator.
 2. Do the same for GLPI. At the end, people sign in to GLPI with their accounts of the LDAP server, and the **GLPI** page of this server is filled in.
    GLPI starts empty. If you deployed GLPI first, it is connected when the LDAP server comes.
-3. Add people under **Settings**, **Users and groups**. The group **administrators** may do everything, **readonly** may look, and **users** and
-   **technicians** only matter for GLPI and the wiki. Which group gets which rights there is in the settings of each.
+3. Add people under **Settings**, **Users and groups**. The group **administrators** may do everything, **readonly** may look, and
+   **technicians** may only fill in maintenance forms. **users** only matter for GLPI and the wiki. Which group gets which rights there is in the settings of each.
 4. Deploy **MediaWiki** for notes, guides and an internal start page. **users** can read and write, **readonly** can read, and **administrators** manage it.
    Nobody reads it without signing in, unless you tick that in its settings. The main page links to GLPI and this server, and machines in GLPI link to their
    page in the wiki. **Make a readable copy** on its page gives you all pages in a ZIP file that opens without the wiki.
@@ -646,6 +646,43 @@ too. If a template is lost, press **Put back** beside it under **Server**, **LXC
 PCs are restarted only while nobody is signed in. Waking a client needs Wake-on-LAN in its BIOS setup. Choose your time
 zone at the bottom of the page first. Under **Notifications** the server can email you when a backup fails. **Run now** starts a
 schedule right away.
+
+### Testing backups
+
+A backup is only good if it can be restored. Under **Server**, **Schedules** press **New backup test**. Choose the storage with the backups, a client that
+runs the tests, and where it restores to: a drive in that client is much faster than the storage. The client needs about 3 GB of free memory.
+
+Each run takes the newest backups of a few drives, those first that were not tested for the longest time. The client restores a backup into a file, reads a sample of
+its files and starts a VM from it, without a network. The test is passed when the system starts and turns itself off when the VM's power button is pressed. Then the
+file is deleted. **Tested backups** on the same page shows each result with a picture of the VM's screen and how long restoring took.
+
+- Of drives without an operating system, disks of containers, services and root images, only the files are read. Settings backups are opened by the server as for a restore.
+- A drive with BitLocker needs its saved recovery key.
+- When a test fails, you get a notice under **A scheduled backup failed**, and GLPI gets a ticket if it is set up. Look at the picture first: a system that is set to ignore
+  its power button fails too.
+- A test can't tell whether your programs still work. Once or twice a year, restore one by hand and sign in. There is a ready-made routine for that under **Maintenance**.
+
+## Maintenance: forms, routines and batteries
+
+**Server**, **Maintenance** keeps what people read off and do: fuel level and oil pressure of a generator, filters, batteries. GLPI holds the job, and this server the numbers.
+
+1. Press **Add equipment** and give it a name, a kind and a room. For batteries, enter the strings with their number of batteries.
+2. Open it and press **Add routine**: take one from the library and change it, or build your own form. Each reading has a name, a unit and limits. Choose how often it is due, by date or by running
+   hours. With **ticket**, GLPI gets a ticket when it is due, with a link to the form.
+3. Press **Print labels** and stick the QR codes on. Scanning one with a phone opens the equipment and its forms, which show the last values.
+
+Saving a form solves its ticket. If a value is outside its limits, the ticket stays open and says so, and the next good check solves it. Entries are never deleted. A correction
+needs a reason and keeps the old value. Everything is on the timeline too, and a table can be downloaded or printed.
+
+**Technicians**: put people into the group **technicians** under **Settings**, **Users and groups**. They sign in with their own account and see only the
+maintenance pages. Their name is on each entry. Somebody who is in several groups has the rights of all of them, and administrators can fill in forms too.
+
+**Without a connection**: open the form before you go where there is no network, and leave the page open. What you save is kept on the phone and sent when the connection is back. The phone may
+be locked meanwhile, and even a closed page sends it once it is opened again with a connection. The page itself can't be opened without one.
+
+**Batteries**: enter conductance (siemens) or resistance (milliohms), voltage and temperature for each battery, or import the file of your tester (CSV). The first readings of a string are its reference.
+You are warned at 80% of it and told to replace at 60%, and both can be changed, as the limits of your batteries' maker come first. A warm battery together with a rising float current is a sign of
+thermal runaway and is reported at once. After **Batteries replaced**, a battery starts a new history. A UPS of this server can test its own battery each month with the routine for that.
 
 ## Sensors and who is in a room
 

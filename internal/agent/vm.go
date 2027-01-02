@@ -75,6 +75,7 @@ type vmManager struct {
 	session    session
 	asked      bool // the server wanted it to shut down
 	guestOff   bool // the system in it ended it
+	resets     int  // how often the system restarted
 	offAlone   bool // the same, still to be told to the server
 	typing     *typing
 	unlock     *proto.Unlock
@@ -191,7 +192,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		v.since = fi.ModTime()
 	}
 	v.unlock, v.armed = nil, time.Now().Add(unlockWindow)
-	v.asked, v.guestOff, v.offAlone = false, false, false
+	v.asked, v.guestOff, v.offAlone, v.resets = false, false, false, 0
 	v.width, v.height = 0, 0
 	v.st = proto.VMStatus{State: proto.VMRunning, Disks: []proto.DiskRate{}, Config: cfg}
 	v.mu.Unlock()

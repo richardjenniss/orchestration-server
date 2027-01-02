@@ -92,7 +92,11 @@ func (s *Server) runDriveJob(ctx context.Context, id int, j *driveJob, r driveRe
 	ct := j.rec.Container
 	// VMs can go on beside the disk of a VM or container.
 	if err := s.drivesBusy(id, j.drives); err != nil {
-		return fmt.Errorf("%w. A %s needs the drive to itself", err, j.rec.Kind)
+		what := j.rec.Kind
+		if what == proto.JobBackupTest {
+			what = "test of a backup"
+		}
+		return fmt.Errorf("%w. A %s needs the drive to itself", err, what)
 	}
 	back := func() {}
 	if id == hostID {

@@ -21,7 +21,7 @@ import (
 // and stops, and the problems that it reports. The page also shows the tasks.
 
 // ownMoments are kinds of alerts whose reporters write into the timeline themselves.
-var ownMoments = []string{AlertPower, AlertClimate, AlertSmoke, "door", "motion", "button", "badge", "sensor"}
+var ownMoments = []string{AlertPower, AlertClimate, AlertSmoke, "door", "motion", "button", "badge", "sensor", AlertMaintenance}
 
 // noteAlert is called for every new alert.
 func (s *Server) noteAlert(kind, key string, client int, subject string, since time.Time) {
