@@ -69,7 +69,8 @@ func (s *Server) ldapSignIn(r *http.Request, user, password string) (account, er
 	}
 	a, err := roleOf(d.SignIn(user, password))
 	if errors.Is(err, svc.ErrDown) {
-		return a, fmt.Errorf("%w. Tick \"Local login\" and use the password of this server", err)
+		// Without the details, as nobody is signed in yet.
+		return a, fmt.Errorf("%w. Tick \"Local login\" and use the password of this server", svc.ErrDown)
 	}
 	s.auth.result(err == nil)
 	if err != nil {

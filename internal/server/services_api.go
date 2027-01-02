@@ -253,6 +253,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				v.First = &firstPerson{Person: p}
 			}
 		}
+		if err == nil {
+			var a string
+			if a, err = s.store.Get().serviceAddress(v, in.Address); err == nil {
+				err = s.addressFree(r.Context(), a, v.MAC)
+			}
+		}
 		if err != nil {
 			bad(w, err)
 			return
@@ -291,6 +297,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
+		}
+		if a, err := s.store.Get().serviceAddress(v, in.Address); err == nil && a != v.Address {
+			if err := s.addressFree(r.Context(), a, v.MAC); err != nil {
+				bad(w, err)
+				return
+			}
 		}
 		if s.save(w, func(st *State) error {
 			v := st.service(v.ID)

@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -140,7 +141,15 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 	}
 	part := func(key string) error { return cmp.Or(ctx.Err(), s.applyPart(ctx, id, key)) }
 
-	if err := do(doNetwork, func(ctx context.Context, t *work) error { return s.bridgeNetwork(ctx) }); err != nil {
+	if err := do(doNetwork, func(ctx context.Context, t *work) error {
+		if err := s.bridgeNetwork(ctx); err != nil {
+			return err
+		}
+		if v := s.store.Get().service(id); v != nil {
+			return s.addressFree(ctx, v.Address, v.MAC)
+		}
+		return errNoService
+	}); err != nil {
 		return err
 	}
 	if err := do(doDebian, func(ctx context.Context, t *work) error { return s.serviceDebian(ctx, id, t) }); err != nil {
@@ -257,6 +266,30 @@ func (s *Server) bridgeNetwork(ctx context.Context) error {
 		return err == nil && s.applyError() == "", nil
 	})
 }
+
+// addressFree reports a device in the client network that has this address
+// already. Two with the same address disturb each other in ways that are hard to
+// find. The answer to ARP counts, as many devices don't answer a ping. mac is
+// that of the service itself.
+func (s *Server) addressFree(ctx context.Context, address, mac string) error {
+	if s.sys.Dev {
+		return nil
+	}
+	// Commands of a look around are not kept in the task.
+	quiet := s.sys.with(context.WithoutCancel(s.ctx))
+	quiet.run("ip", "neigh", "flush", "to", address)
+	quiet.run("ping", "-n", "-q", "-c", "2", "-W", "1", address)
+	out, err := quiet.run("ip", "-4", "neigh", "show", "to", address)
+	if err != nil {
+		return err
+	}
+	if m := neighborRE.FindStringSubmatch(out); m != nil && m[1] != mac {
+		return fmt.Errorf("another device in the network already has the address %s. Its MAC address is %s. Choose another address", address, m[1])
+	}
+	return ctx.Err()
+}
+
+var neighborRE = regexp.MustCompile(`lladdr ([0-9a-f:]{17})`)
 
 // serviceDebian finds the shared template, or downloads it.
 func (s *Server) serviceDebian(ctx context.Context, id string, t *work) error {

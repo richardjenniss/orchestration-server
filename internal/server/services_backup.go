@@ -193,6 +193,10 @@ func (s *Server) backupService(ctx context.Context, id, storage string, x *Sched
 		return "", err
 	}
 	cerr := command(ctx, "qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", "-c", "-o", "compression_type=zstd", "--", src, filepath.Join(dir, w.tmp))
+	// It has the hashed passwords and the data of the service.
+	if cerr == nil {
+		os.Chmod(filepath.Join(dir, w.tmp), 0o600)
+	}
 	if ran { // also when the copy failed or was stopped
 		if err := s.startService(context.WithoutCancel(ctx), id); err != nil {
 			cerr = errors.Join(cerr, fmt.Errorf("the service could not be started again: %w", err))
@@ -359,6 +363,9 @@ func (s *Server) restoreSteps(ctx context.Context, id string, in serviceRestore,
 	v := s.store.Get().service(id)
 	if v == nil {
 		return errNoService
+	}
+	if err := s.addressFree(ctx, v.Address, v.MAC); err != nil {
+		return err
 	}
 	if err := s.restoreTemplate(ctx, dir, v.Storage, c); err != nil {
 		return err

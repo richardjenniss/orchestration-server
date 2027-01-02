@@ -101,7 +101,7 @@ const warnings = (x, tools) => [
 function listPage(el, { swap }) {
   return (s, v, backups, refresh, now) => {
     const row = x => h('tr', { class: 'go', onclick: () => { location.hash = `server/services/${x.id}`; } }, h('td', {}, h('button', { type: 'button', class: 'lnk', 'data-k': x.id }, x.name)), h('td', {}, stateEl(x)),
-      h('td', {}, x.fqdn), h('td', { class: 'num' }, x.address), h('td', {}, x.version), h('td', { class: 'num' }, x.status?.state === 'running' ? bytes(x.status.memory) : ''));
+      h('td', {}, x.fqdn), h('td', {}, x.address), h('td', {}, x.version), h('td', { class: 'num' }, x.status?.state === 'running' ? bytes(x.status.memory) : ''));
     const left = Object.keys(about).filter(k => !v.services.some(x => x.kind === k));
     swap(el,
       v.problem ? h('div', { class: 'note bad' }, h('span', {}, sentence(v.problem))) : null,
@@ -117,7 +117,7 @@ function backupPanel(s, v, backups, x, refresh, now) {
   const l = backups.filter(b => !x || b.kind === x.kind);
   if (!x && !l.length) return null;
   const key = b => `${b.storage}/${b.file}`;
-  return panel('Backups', h('div', {}, table(['Made', 'Service', 'Version', 'Storage', '#Size', ''], l.map(b => h('tr', {}, h('td', { class: 'num' }, when(b.made)), h('td', {}, `${b.name} (${b.host})`), h('td', {}, b.version), h('td', {}, b.storageName), h('td', { class: 'num' }, bytes(b.size)),
+  return panel('Backups', h('div', {}, table(['Made', 'Service', 'Version', 'Storage', '#Size', ''], l.map(b => h('tr', {}, h('td', { style: 'white-space:nowrap' }, when(b.made)), h('td', {}, `${b.name} (${b.host})`), h('td', {}, b.version), h('td', {}, b.storageName), h('td', { class: 'num' }, bytes(b.size)),
     h('td', { class: 'num' }, button('Restore', () => restore(now().s, now().v, b, refresh), '', { 'data-k': 'res' + key(b) }), ' ', button('Delete', async () => {
       if (!await confirmBox('Delete this backup', `The backup of ${b.name} from ${when(b.made)} is deleted from ${b.storageName}.`, 'Delete', true)) return;
       try { await api('POST', '/service-backups/delete', { storage: b.storage, file: b.file }); toast('Backup deleted'); } catch (e) { toast(e.message, true); }
