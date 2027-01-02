@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -98,9 +99,13 @@ func (s *Server) busyWith(id int, vm bool) error {
 	return nil
 }
 
-// startJob sends a job to a client and remembers it.
-func (s *Server) startJob(id int, cmd, what string, data any, rec *JobRecord) error {
-	if err := s.command(id, what, cmd, data, 60*time.Second); err != nil {
+// startJob sends a job to a client and remembers it. Its task goes on until
+// trackJob has the outcome.
+func (s *Server) startJob(ctx context.Context, id int, cmd, what string, data any, rec *JobRecord) error {
+	ctx, t := s.events.begin(apart(ctx), id, what)
+	t.follow("job:" + rec.ID)
+	if err := s.send(ctx, id, cmd, data, 60*time.Second); err != nil {
+		t.end(err)
 		return err
 	}
 	rec.State, rec.At = proto.JobRunning, time.Now()
@@ -126,6 +131,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 		end := *r
 		if j != nil && j.ID == r.ID {
 			if j.Running() {
+				s.jobSteps(j)
 				if r.Storage != "" {
 					s.reopenShare(id, r.Storage, kind == proto.JobBackup) // after a restart of this server
 				}
@@ -156,6 +162,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 		if err != nil {
 			continue // the next status message tries again
 		}
+		s.jobSteps(&end.JobStatus)
 		s.logJob(id, &end)
 		if kind == proto.JobFirmware && end.State == proto.JobPassed {
 			s.checkAgain(id, true)
@@ -186,14 +193,42 @@ func (s *Server) logJob(id int, r *JobRecord) {
 	case proto.JobCopy:
 		what = r.File
 	}
-	switch r.State {
-	case proto.JobCanceled:
-		s.events.add(id, what+" canceled", nil)
-	case proto.JobFailed:
-		s.events.add(id, what, errors.New(r.Error))
-	default:
-		s.events.add(id, what+" finished", nil)
+	err := jobError(r.State, r.Error)
+	if !s.events.done("job:"+r.ID, err) {
+		s.events.add(s.ctx, id, what, err)
 	}
+}
+
+// jobError is how a job ended, for the task list.
+func jobError(state, text string) error {
+	switch state {
+	case proto.JobCanceled:
+		return errCanceledTask
+	case proto.JobFailed:
+		return errors.New(cmp.Or(text, "it failed"))
+	}
+	return nil
+}
+
+// jobSteps shows in the task list how far a job is.
+func (s *Server) jobSteps(j *proto.JobStatus) {
+	_, t, ok := s.events.of(s.ctx, "job:"+j.ID)
+	if !ok {
+		return
+	}
+	if len(j.Tests) == 0 {
+		t.stepTo(j.Step, j.Percent)
+		return
+	}
+	l := make([]TaskStep, len(j.Tests))
+	for i, x := range j.Tests {
+		l[i] = TaskStep{Name: x.Name, State: x.State, Note: x.Detail}
+		if x.State == proto.JobFailed {
+			l[i].Error, l[i].Note = x.Detail, ""
+		}
+	}
+	t.setSteps(l)
+	t.progress(j.Percent, j.Step)
 }
 
 // keepJob saves how far a job was when the connection ended. A client that
@@ -234,7 +269,7 @@ func (s *Server) handleTest(w http.ResponseWriter, r *http.Request) {
 	}
 	req := proto.StartTest{ID: randomHex(8), Tests: in.Tests, Thorough: in.Thorough}
 	rec := &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobTest}, Thorough: in.Thorough}
-	if err := s.startJob(id, proto.CmdTest, "Start hardware test", req, rec); err != nil {
+	if err := s.startJob(r.Context(), id, proto.CmdTest, "Hardware test", req, rec); err != nil {
 		httpError(w, http.StatusConflict, err)
 		return
 	}
@@ -264,10 +299,10 @@ func (s *Server) updateInventory(id int, inv *proto.Inventory) {
 		return
 	}
 	for _, x := range came {
-		s.events.add(id, "Plugged in: "+x, nil)
+		s.events.add(s.ctx, id, "Plugged in: "+x, nil)
 	}
 	for _, x := range went {
-		s.events.add(id, "Unplugged: "+x, nil)
+		s.events.add(s.ctx, id, "Unplugged: "+x, nil)
 	}
 }
 

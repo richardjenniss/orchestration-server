@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // The drives in the server itself: list them, partition and format them for
@@ -356,7 +358,7 @@ func fsLabel(name, fsType string) string {
 func (y *System) runFor(limit time.Duration, stdin, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := trace.Command(ctx, name, args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
@@ -369,7 +371,7 @@ func (y *System) runFor(limit time.Duration, stdin, name string, args ...string)
 }
 
 // formatServerDrive does what was asked and adds the result as a storage.
-func (s *Server) formatServerDrive(in *formatRequest) (id string, err error) {
+func (s *Server) formatServerDrive(ctx context.Context, in *formatRequest) (id string, err error) {
 	s.driveMu.Lock()
 	defer s.driveMu.Unlock()
 	st := s.store.Get()
@@ -428,7 +430,7 @@ func (s *Server) formatServerDrive(in *formatRequest) (id string, err error) {
 		}
 		// Windows goes by the type. Without it, the rest still works.
 		s.sys.runFor(time.Minute, "", "sfdisk", "--quiet", "--no-reread", "--part-type", dev, fmt.Sprint(part.Number), t)
-		s.sys.run("udevadm", "settle", "--timeout=20")
+		s.sys.with(ctx).run("udevadm", "settle", "--timeout=20")
 	}
 	dev = "/dev/" + part.Device
 	label := fsLabel(in.Name, in.FSType)
@@ -438,7 +440,7 @@ func (s *Server) formatServerDrive(in *formatRequest) (id string, err error) {
 		if err != nil {
 			return "", err
 		}
-		s.events.add(0, fmt.Sprintf("Made the thin storage %s on %s (%s)", p.Name, cmp.Or(in.Model, "a drive"), part.Device), nil)
+		s.events.add(ctx, 0, fmt.Sprintf("Made the thin storage %s on %s (%s)", p.Name, cmp.Or(in.Model, "a drive"), part.Device), nil)
 		return p.ID, nil
 	}
 	switch in.FSType {
@@ -453,17 +455,17 @@ func (s *Server) formatServerDrive(in *formatRequest) (id string, err error) {
 		return "", fmt.Errorf("the drive could not be formatted: %w", err)
 	}
 	s.sys.runFor(2*time.Minute, "", "blockdev", "--flushbufs", dev)
-	uuid, err := s.sys.run("blkid", "-p", "-o", "value", "-s", "UUID", dev)
+	uuid, err := s.sys.with(ctx).run("blkid", "-p", "-o", "value", "-s", "UUID", dev)
 	if err != nil {
 		return "", err
 	}
-	s.sys.run("udevadm", "trigger", "--action=change", dev)
-	s.sys.run("udevadm", "settle", "--timeout=20") // makes the link that the storage is found by
+	s.sys.with(ctx).run("udevadm", "trigger", "--action=change", dev)
+	s.sys.with(ctx).run("udevadm", "settle", "--timeout=20") // makes the link that the storage is found by
 	x.FSUUID = strings.TrimSpace(uuid)
 	if err := s.addStorage(&x); err != nil {
 		return "", err
 	}
-	s.events.add(0, fmt.Sprintf("Formatted %s (%s) as storage %s", in.Model, part.Device, x.Name), nil)
+	s.events.add(ctx, 0, fmt.Sprintf("Formatted %s (%s) as storage %s", in.Model, part.Device, x.Name), nil)
 	return x.ID, nil
 }
 
@@ -583,9 +585,9 @@ func (s *Server) driveRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		id, err := s.formatServerDrive(&in)
+		id, err := s.formatServerDrive(r.Context(), &in)
 		if err != nil {
-			s.events.add(0, "Format drive "+in.Device, err)
+			s.events.add(r.Context(), 0, "Format drive "+in.Device, err)
 			httpError(w, http.StatusConflict, err)
 			return
 		}
@@ -595,7 +597,7 @@ func (s *Server) driveRoutes(mux *http.ServeMux) {
 		id := r.PathValue("id")
 		err := s.checkDrive(id)
 		if x := s.store.Get().storage(id); x != nil {
-			s.events.add(0, "Check drive "+x.Name, err)
+			s.events.add(r.Context(), 0, "Check drive "+x.Name, err)
 		}
 		if err != nil {
 			httpError(w, http.StatusConflict, err)

@@ -117,7 +117,7 @@ func usbKind(port string) string {
 }
 
 // ownUSB gives a container these of the client's own devices, and takes the others back.
-func (a *Agent) ownUSB(in *proto.CTUSB) error {
+func (a *Agent) ownUSB(ctx context.Context, in *proto.CTUSB) error {
 	a.gate.Lock() // nobody else takes them meanwhile
 	defer a.gate.Unlock()
 	m := a.ct
@@ -330,7 +330,7 @@ func (m *ctManager) placeUSB(c *container) error {
 			return err
 		}
 		if c.in.Config.Privileged { // the others have no list of devices that they may open
-			if out, err := c.lxc("lxc-cgroup", "devices.allow", fmt.Sprintf("c %d:%d rwm", d.major, d.minor)).CombinedOutput(); err != nil {
+			if out, err := c.lxc(context.Background(), "lxc-cgroup", "devices.allow", fmt.Sprintf("c %d:%d rwm", d.major, d.minor)).CombinedOutput(); err != nil {
 				return fmt.Errorf("the container may not open the device: %s", strings.TrimSpace(string(out)))
 			}
 		}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // vmDisk is a disk of the VM that is ready for QEMU.
@@ -106,7 +107,7 @@ func (v *vmManager) mount(ctx context.Context, s *proto.DiskSource, write bool) 
 			}
 			return dir, run(ctx, "mount", "--bind", old, dir)
 		}
-		if err := checkFree(s.Device); err != nil {
+		if err := checkFree(ctx, s.Device); err != nil {
 			return "", err
 		}
 	}
@@ -120,7 +121,7 @@ func (v *vmManager) mount(ctx context.Context, s *proto.DiskSource, write bool) 
 		}
 		return dir, nil
 	}
-	nfsIdentity(v.identity)
+	nfsIdentity(ctx, v.identity)
 	mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	mount := proto.MountDisks
@@ -165,12 +166,12 @@ func mountedWritable(dir string) bool {
 // nfsIdentity gives this client a name of its own towards NFS servers. Without
 // it all clients have the same, as they run the same image, and a server would
 // drop the open files of one when the next connects.
-func nfsIdentity(id string) {
+func nfsIdentity(ctx context.Context, id string) {
 	if id == "" {
 		return
 	}
-	exec.Command("modprobe", "nfs").Run()
-	exec.Command("modprobe", "nfsv4").Run()
+	trace.Plain(ctx, "modprobe", "nfs").Run()
+	trace.Plain(ctx, "modprobe", "nfsv4").Run()
 	const f = "/sys/fs/nfs/net/nfs_client/identifier"
 	if readFile(f) != id {
 		if err := os.WriteFile(f, []byte(id), 0o644); err != nil {
@@ -185,7 +186,7 @@ func (v *vmManager) openDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskS
 		return x, nil
 	}
 	if d.Kind == proto.DiskDrive {
-		if err := checkFree(d.Path); err != nil {
+		if err := checkFree(ctx, d.Path); err != nil {
 			return nil, err
 		}
 		x.node = rawNode(d.Node(), hostDevice(d.Path))
@@ -427,7 +428,7 @@ func (v *vmManager) openSAN(ctx context.Context, id string, s *proto.SANDisk) (o
 
 // connectNVMe uses the kernel, as QEMU can't connect to NVMe over the network.
 func connectNVMe(ctx context.Context, s *proto.SANDisk) (string, error) {
-	if out, err := exec.Command("modprobe", "nvme-tcp").CombinedOutput(); err != nil {
+	if out, err := trace.Plain(ctx, "modprobe", "nvme-tcp").CombinedOutput(); err != nil {
 		return "", fmt.Errorf("could not load NVMe over TCP: %s", strings.TrimSpace(string(out)))
 	}
 	host, port, err := net.SplitHostPort(s.Hosts[0])
@@ -500,7 +501,8 @@ func fromNetwork(name string) bool {
 }
 
 // closeDisks undoes openDisks.
-func (v *vmManager) closeDisks() {
+func (v *vmManager) closeDisks(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
 	mine, _ := filepath.Glob(v.file("nvme-*"))
 	for _, f := range mine {
 		n := readFile(f)
@@ -514,9 +516,9 @@ func (v *vmManager) closeDisks() {
 		dir := filepath.Join(v.mountDir(), e.Name())
 		if isMounted(dir) {
 			// A server that is gone must not hold this up for long.
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			if exec.CommandContext(ctx, "umount", dir).Run() != nil {
-				exec.Command("umount", "-l", dir).Run()
+			ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			if trace.Command(ctx, "umount", dir).Run() != nil {
+				trace.Plain(ctx, "umount", "-l", dir).Run()
 			}
 			cancel()
 		}
@@ -562,7 +564,7 @@ type diskState struct {
 
 func (v *vmManager) diskStates(q *qmp) map[string]diskState {
 	out := map[string]diskState{}
-	b, err := q.call("query-block", nil)
+	b, err := q.call(context.Background(), "query-block", nil)
 	if err != nil {
 		return out
 	}
@@ -597,7 +599,7 @@ func (v *vmManager) resumeDisks() {
 	q, halted := v.q, v.diskDown
 	v.mu.Unlock()
 	if q != nil && halted {
-		q.call("cont", nil)
+		q.call(context.Background(), "cont", nil)
 	}
 }
 
@@ -626,21 +628,21 @@ func (v *vmManager) media(ctx context.Context, in *proto.ChangeMedia) error {
 		}
 	}
 	id := obj{"id": in.Disk.ID}
-	if _, err := q.call("blockdev-open-tray", obj{"id": in.Disk.ID, "force": true}); err != nil {
+	if _, err := q.call(ctx, "blockdev-open-tray", obj{"id": in.Disk.ID, "force": true}); err != nil {
 		return err
 	}
-	if _, err := q.call("blockdev-remove-medium", id); err != nil {
+	if _, err := q.call(ctx, "blockdev-remove-medium", id); err != nil {
 		return err
 	}
-	q.call("blockdev-del", obj{"node-name": in.Disk.Node()}) // fails when the drive was empty
+	q.call(ctx, "blockdev-del", obj{"node-name": in.Disk.Node()}) // fails when the drive was empty
 	label := ""
 	if next != nil {
-		if _, err = q.call("blockdev-add", next.node); err == nil {
-			_, err = q.call("blockdev-insert-medium", obj{"id": in.Disk.ID, "node-name": in.Disk.Node()})
+		if _, err = q.call(ctx, "blockdev-add", next.node); err == nil {
+			_, err = q.call(ctx, "blockdev-insert-medium", obj{"id": in.Disk.ID, "node-name": in.Disk.Node()})
 		}
 		label = in.Source.Label
 	}
-	q.call("blockdev-close-tray", id)
+	q.call(ctx, "blockdev-close-tray", id)
 	now := in.Disk
 	if err != nil {
 		now, label = proto.VMDisk{ID: in.Disk.ID, CDROM: true}, ""
@@ -673,7 +675,7 @@ func (v *vmManager) testDisk(ctx context.Context, s *proto.DiskSource) (*proto.D
 	if _, err := v.conn(); err == nil {
 		return nil, errors.New("the VM on this client is running. Test with another client, or shut the VM down first")
 	}
-	defer v.closeDisks()
+	defer v.closeDisks(ctx)
 	d, err := v.openDisk(ctx, proto.VMDisk{ID: "test", Kind: proto.DiskSAN}, s)
 	if err != nil {
 		return nil, err
@@ -683,7 +685,7 @@ func (v *vmManager) testDisk(ctx context.Context, s *proto.DiskSource) (*proto.D
 	args := append([]string{"info", "--output=json"}, objects...)
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "qemu-img", append(args, name)...)
+	cmd := trace.Command(ctx, "qemu-img", append(args, name)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

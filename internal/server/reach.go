@@ -435,7 +435,7 @@ func (s *Server) followOutage(key, name string, it reachItem, now time.Time) {
 			return
 		}
 		o.told = true
-		s.events.add(0, "Check "+name, errors.New(it.Text))
+		s.events.add(s.ctx, 0, "Check "+name, errors.New(it.Text))
 		s.alertSince(AlertInternet, key, o.since, name+" stopped working",
 			fmt.Sprintf("%s has not worked for your clients since %s.\n\n%s.\n\nSee Network in the web interface.", name, o.since.In(zone).Format("15:04"), it.Text))
 	case o == nil:
@@ -452,7 +452,7 @@ func (s *Server) followOutage(key, name string, it reachItem, now time.Time) {
 		}
 		delete(r.outages, key)
 		s.alertOver(AlertInternet, key)
-		s.events.add(0, name+" works again", nil)
+		s.events.add(s.ctx, 0, name+" works again", nil)
 		if s.store.Get().wantsMail(AlertInternet) {
 			const day = "2006-01-02 15:04"
 			s.email(name+" works again", fmt.Sprintf("%s works again for your clients.\n\nIt did not work from %s to %s, for %s.", name, o.since.In(zone).Format(day), now.In(zone).Format(day), lasted(now.Sub(o.since))))

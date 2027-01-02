@@ -14,7 +14,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -29,6 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
@@ -78,7 +78,7 @@ func openVolume(ctx context.Context, p proto.Partition, keys []string, write boo
 		return nil, errors.New("the partition is not there any more")
 	}
 	if !write {
-		b, err := exec.CommandContext(ctx, "losetup", "--read-only", "--find", "--show", "--", dev).Output()
+		b, err := trace.Command(ctx, "losetup", "--read-only", "--find", "--show", "--", dev).Output()
 		if dev = strings.TrimSpace(string(b)); err != nil || dev == "" {
 			return nil, errors.New("the partition can't be opened")
 		}

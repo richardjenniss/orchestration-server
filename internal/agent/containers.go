@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // Linux containers, run by LXC. The files of one are an overlay: the template,
@@ -138,8 +139,8 @@ func (c *container) file(n string) string { return filepath.Join(c.dir, n) }
 func (c *container) unit() string         { return ctUnit(c.in.ID) }
 func ctUnit(id string) string             { return "orch-ct-" + id }
 
-func (c *container) lxc(name string, args ...string) *exec.Cmd {
-	return exec.Command(name, append([]string{"-P", ctLXC, "-n", c.in.ID}, args...)...)
+func (c *container) lxc(ctx context.Context, name string, args ...string) *trace.Cmd {
+	return trace.Plain(ctx, name, append([]string{"-P", ctLXC, "-n", c.in.ID}, args...)...)
 }
 
 // pid is LXC's monitor of the container, which lives as long as that does.
@@ -174,7 +175,7 @@ func (m *ctManager) recover() {
 		}
 		c := m.newContainer(in)
 		if c.pid() == 0 {
-			c.cleanup()
+			c.cleanup(context.Background())
 			continue
 		}
 		c.state, c.since = proto.CTRunning, time.Now()
@@ -204,7 +205,7 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 	m.notify()
 	defer func() {
 		if err != nil {
-			c.cleanup()
+			c.cleanup(ctx)
 		}
 		m.mu.Lock()
 		if err != nil {
@@ -215,7 +216,7 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 		m.mu.Unlock()
 		m.notify()
 	}()
-	c.cleanup() // what a crash left
+	c.cleanup(ctx) // what a crash left
 	if err := os.MkdirAll(ctLXC, 0o711); err != nil {
 		return err
 	}
@@ -307,7 +308,7 @@ func (m *ctManager) open(ctx context.Context, c *container, write bool) (fresh b
 			return false, err
 		}
 	}
-	exec.Command("modprobe", "overlay").Run()
+	trace.Plain(ctx, "modprobe", "overlay").Run()
 	cfg := &c.in.Config
 	// The disk comes first: when the template is on the same share, that has to be writable.
 	if cfg.Disk.Kind == "" {
@@ -382,7 +383,7 @@ func (m *ctManager) openTemplate(ctx context.Context, c *container) error {
 }
 
 func (m *ctManager) openDisk(ctx context.Context, c *container, write bool) error {
-	if err := loadNBD(); err != nil {
+	if err := loadNBD(ctx); err != nil {
 		return err
 	}
 	src := *c.in.Source
@@ -464,7 +465,7 @@ func formatCT(ctx context.Context, dev string) error {
 // blankDisk tells an empty disk from one that this agent made for a container.
 // Any other is an error.
 func blankDisk(ctx context.Context, dev string) (bool, error) {
-	out, err := exec.CommandContext(ctx, "blkid", "-p", "-o", "export", "--", dev).Output()
+	out, err := trace.Command(ctx, "blkid", "-p", "-o", "export", "--", dev).Output()
 	var e *exec.ExitError
 	if err != nil && !(errors.As(err, &e) && e.ExitCode() == 2) {
 		return false, errors.New("the disk can't be read")
@@ -489,36 +490,37 @@ func blankDisk(ctx context.Context, dev string) (bool, error) {
 }
 
 // cleanup undoes open and start. It can be called at any time while nothing runs.
-func (c *container) cleanup() {
-	exec.Command("systemctl", "stop", c.unit()+".service").Run()
-	exec.Command("systemctl", "reset-failed", c.unit()+".service").Run()
+func (c *container) cleanup(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	trace.Plain(ctx, "systemctl", "stop", c.unit()+".service").Run()
+	trace.Plain(ctx, "systemctl", "reset-failed", c.unit()+".service").Run()
 	for _, d := range []string{"root", "shifted", "lower", "rw", "usb"} {
 		dir := c.file(d)
 		for i := 0; isMounted(dir); i++ {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			err := exec.CommandContext(ctx, "umount", dir).Run()
+			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			err := trace.Command(ctx, "umount", dir).Run()
 			cancel()
 			if err == nil {
 				continue
 			}
 			if i >= 10 {
-				exec.Command("umount", "-l", dir).Run()
+				trace.Plain(ctx, "umount", "-l", dir).Run()
 				break
 			}
 			time.Sleep(500 * time.Millisecond)
 		}
 	}
 	if dev := readFile(c.file("device")); dev != "" {
-		exec.Command("qemu-nbd", "--disconnect", dev).Run()
+		trace.Plain(ctx, "qemu-nbd", "--disconnect", dev).Run()
 		for i := 0; i < 50; i++ {
 			if _, err := os.Stat("/sys/class/block/" + filepath.Base(dev) + "/pid"); err != nil {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		exec.Command("systemctl", "stop", c.unit()+"-disk.service").Run()
+		trace.Plain(ctx, "systemctl", "stop", c.unit()+"-disk.service").Run()
 	}
-	c.disks.closeDisks()
+	c.disks.closeDisks(ctx)
 	for _, n := range []string{"session.json", "pid", "device", "config", "usb.json", "reboot", "hook"} {
 		os.Remove(c.file(n))
 	}
@@ -607,7 +609,7 @@ func (c *container) haltSignal() string {
 
 const ctStopTime = 60 // seconds to shut down properly
 
-func (m *ctManager) stop(id string, kill bool) error {
+func (m *ctManager) stop(ctx context.Context, id string, kill bool) error {
 	c := m.get(id)
 	if c == nil || c.pid() == 0 {
 		return errors.New("the container is not running")
@@ -626,7 +628,7 @@ func (m *ctManager) stop(id string, kill bool) error {
 	if kill {
 		args = []string{"-k"}
 	}
-	out, err := c.lxc("lxc-stop", args...).CombinedOutput()
+	out, err := c.lxc(ctx, "lxc-stop", args...).CombinedOutput()
 	for range 50 {
 		if c.pid() == 0 {
 			err = nil
@@ -641,16 +643,16 @@ func (m *ctManager) stop(id string, kill bool) error {
 		return fmt.Errorf("the container did not stop: %s", strings.TrimSpace(string(out)))
 	}
 	if !kill {
-		m.ended(c)
+		m.ended(ctx, c)
 		return nil
 	}
 	defer m.lock(id)()
-	m.ended(c)
+	m.ended(ctx, c)
 	return nil
 }
 
 // ended cleans up after a container. The caller holds its lock.
-func (m *ctManager) ended(c *container) {
+func (m *ctManager) ended(ctx context.Context, c *container) {
 	m.mu.Lock()
 	mine := m.list[c.in.ID] == c && c.state != proto.CTStopped
 	if mine {
@@ -662,7 +664,7 @@ func (m *ctManager) ended(c *container) {
 	}
 	m.arrange()
 	m.dropUSB(c)
-	c.cleanup()
+	c.cleanup(ctx)
 	m.mu.Lock()
 	c.state = proto.CTStopped
 	if c.err == "" {
@@ -701,7 +703,7 @@ func (m *ctManager) endedItself(c *container) {
 		c.err = err.Error()
 		m.mu.Unlock()
 	}
-	m.ended(c)
+	m.ended(context.Background(), c)
 }
 
 // stopAll shuts all containers down before the client restarts.
@@ -717,7 +719,7 @@ func (m *ctManager) stopAll() {
 	var wg sync.WaitGroup
 	for _, id := range ids {
 		wg.Go(func() {
-			if err := m.stop(id, false); err != nil {
+			if err := m.stop(context.Background(), id, false); err != nil {
 				log.Printf("container %s: %v", id, err)
 			}
 		})
@@ -729,7 +731,7 @@ func (m *ctManager) stopAll() {
 
 // look finds out where the container's processes are.
 func (c *container) look() (init int, cgroup string) {
-	out, _ := c.lxc("lxc-info", "-p", "-H").Output()
+	out, _ := c.lxc(context.Background(), "lxc-info", "-p", "-H").Output()
 	init, _ = strconv.Atoi(strings.TrimSpace(string(out)))
 	if init == 0 {
 		return 0, ""
@@ -779,7 +781,7 @@ func (m *ctManager) measure(c *container, all bool) {
 	if all || init == 0 || syscall.Kill(init, 0) != nil {
 		init, group = c.look() // a restart inside the container changes it
 		addr = ""
-		out, _ := c.lxc("lxc-info", "-i", "-H").Output()
+		out, _ := c.lxc(context.Background(), "lxc-info", "-i", "-H").Output()
 		for _, a := range strings.Fields(string(out)) {
 			if !strings.Contains(a, ":") {
 				addr = a

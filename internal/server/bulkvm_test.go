@@ -30,7 +30,7 @@ func TestBulkProfile(t *testing.T) {
 		pc := connectClient(t, s, url, false, false)
 		pc.vm(proto.VMStopped)
 		until(t, "no status", func() bool { return s.hub.get(100).vmState() == proto.VMStopped })
-		if _, err := s.startBulk(only(bulkRequest{Action: bulkBoot, Choice: "vm:p00000001", Every: every, StartVM: true, Restart: true})); err != nil {
+		if _, err := s.startBulk(t.Context(), only(bulkRequest{Action: bulkBoot, Choice: "vm:p00000001", Every: every, StartVM: true, Restart: true})); err != nil {
 			t.Fatal(err)
 		}
 		if n := pc.command(nil); n != proto.CmdReboot {
@@ -76,7 +76,7 @@ func TestBulkStartProfile(t *testing.T) {
 		t.Error(w.Body)
 	}
 	before := s.store.Get().client(100).Orchestration
-	s.startBulk(only(bulkRequest{Action: bulkVMStart, Choice: "vm:p00000001"}))
+	s.startBulk(t.Context(), only(bulkRequest{Action: bulkVMStart, Choice: "vm:p00000001"}))
 	if n := pc.command(nil); n != proto.CmdVMShutdown {
 		t.Fatal(n)
 	}
@@ -93,7 +93,7 @@ func TestBulkStartProfile(t *testing.T) {
 	}
 	pc.runs("p00000001")
 	until(t, "no status", func() bool { _, r := s.hub.get(100).vmID(); return r })
-	s.startBulk(only(bulkRequest{Action: bulkVMStart, Choice: "vm:p00000001"}))
+	s.startBulk(t.Context(), only(bulkRequest{Action: bulkVMStart, Choice: "vm:p00000001"}))
 	if it := item(t, s); it.Step != "It was running already" {
 		t.Errorf("%+v", it)
 	}

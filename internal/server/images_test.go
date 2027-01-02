@@ -61,7 +61,7 @@ func TestRootImage(t *testing.T) {
 	until(t, "no record", func() bool { return s.store.Get().client(100).copying() })
 	pc.state(proto.VMStopped, &proto.JobStatus{ID: job.ID, Kind: proto.JobCopy, State: proto.JobRunning})
 	until(t, "no status", func() bool { return s.hub.get(100).occupied() != nil })
-	if len(s.store.Get().client(100).Uses) != 1 || s.startVM(100) == nil {
+	if len(s.store.Get().client(100).Uses) != 1 || s.startVM(t.Context(), 100) == nil {
 		t.Error("the disks are not reserved while they are copied")
 	}
 	if s.deleteVersion(made.ID, 1) == nil {
@@ -98,7 +98,7 @@ func TestRootImage(t *testing.T) {
 		t.Helper()
 		var in proto.StartVM
 		done := make(chan error, 1)
-		go func() { done <- s.startVMByID(100, prof.ID) }()
+		go func() { done <- s.startVMByID(t.Context(), 100, prof.ID) }()
 		if n := pc.command(&in); n != proto.CmdVMStart {
 			t.Fatal(n)
 		}
@@ -157,7 +157,7 @@ func TestFullCopy(t *testing.T) {
 	start := func() proto.CopyDisk {
 		t.Helper()
 		done := make(chan error, 1)
-		go func() { done <- s.startVM(100) }()
+		go func() { done <- s.startVM(t.Context(), 100) }()
 		var job proto.CopyDisk
 		if n := pc.command(&job); n != proto.CmdDiskCopy {
 			t.Fatal(n)
@@ -171,7 +171,7 @@ func TestFullCopy(t *testing.T) {
 	if job.Read.File != "root-images/a.qcow2" || !job.Read.ReadOnly || job.To.Share.Share == job.Read.Share.Share {
 		t.Errorf("%+v", job)
 	}
-	if err := s.startVM(100); err != nil {
+	if err := s.startVM(t.Context(), 100); err != nil {
 		t.Error("the second click failed: ", err)
 	}
 	pc.state(proto.VMStopped, &proto.JobStatus{ID: job.ID, Kind: proto.JobCopy, State: proto.JobFailed, Error: "broken"})
@@ -271,7 +271,7 @@ func TestBackupOfCopy(t *testing.T) {
 	run := func(r driveRequest, got any) {
 		t.Helper()
 		done := make(chan error, 1)
-		go func() { done <- s.startDriveJob(100, r) }()
+		go func() { done <- s.startDriveJob(t.Context(), 100, r) }()
 		pc.command(got)
 		if err := <-done; err != nil {
 			t.Fatal(err)

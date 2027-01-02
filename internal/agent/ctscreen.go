@@ -187,7 +187,7 @@ func (m *ctManager) runText(ctx context.Context, c *container) {
 		}
 		tty.WriteString("\033c" + c.in.Name + "\r\n\r\n")
 		// With the usual key to leave it, Ctrl+A would not reach the container.
-		cmd := c.lxc("lxc-console", "-t", "0", "-e", "^]")
+		cmd := c.lxc(ctx, "lxc-console", "-t", "0", "-e", "^]")
 		cmd.Stdin, cmd.Stdout = tty, tty
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 		err = cmd.Start()

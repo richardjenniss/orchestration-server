@@ -442,12 +442,12 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 
 // ---- running it ----
 
-func (s *Server) startBulk(req bulkRequest) (string, error) {
+func (s *Server) startBulk(ctx context.Context, req bulkRequest) (string, error) {
 	st := s.store.Get()
 	if err := req.validate(st); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := context.WithCancel(values(s.ctx, ctx))
 	run := &bulkRun{ID: randomHex(8), What: req.title(st), At: time.Now(), Running: true, req: req, cancel: cancel}
 	for _, c := range st.targets(req.Targets) {
 		run.Items = append(run.Items, &bulkItem{Client: c.ID, Name: c.Name, State: proto.JobWaiting})
@@ -493,20 +493,24 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 		}
 	}
 	s.bulk.mu.Unlock()
-	s.events.add(0, fmt.Sprintf("Command for %d clients: %s", len(run.Items), run.What), nil)
+	ctx, task := s.events.begin(ctx, 0, fmt.Sprintf("Command for %s: %s", plural(len(run.Items), "client"), run.What))
+	task.stopWith(cancel)
+	each := apart(ctx) // what each client does is a task of its own
 
 	var wg sync.WaitGroup
 	n := 0
 	for _, it := range run.Items {
 		if it.State != proto.JobWaiting {
+			s.events.add(each, it.Client, run.What, jobError(it.State, it.Error))
 			continue
 		}
 		delay := time.Duration(n*req.Gap) * time.Second
 		n++
 		wg.Go(func() {
 			set := func(f func()) { s.bulk.mu.Lock(); f(); s.bulk.mu.Unlock() }
-			step := func(t string) { set(func() { it.Step = t }) }
 			err := sleep(ctx, delay)
+			ctx, one := s.events.begin(each, it.Client, run.What)
+			step := func(t string) { set(func() { it.Step = t }); one.progress(0, t) }
 			if err == nil {
 				set(func() { it.State = proto.JobRunning })
 				err = s.bulkOne(ctx, it.Client, &req, step)
@@ -521,10 +525,15 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 					it.State, it.Step, it.Error = proto.JobFailed, "", err.Error()
 				}
 			})
+			if err != nil && ctx.Err() != nil {
+				err = errCanceledTask
+			}
+			one.end(err)
 		})
 	}
 	go func() {
 		wg.Wait()
+		stopped := ctx.Err() != nil
 		cancel()
 		s.bulk.mu.Lock()
 		run.Running = false
@@ -539,7 +548,10 @@ func (s *Server) startBulk(req bulkRequest) (string, error) {
 		if failed > 0 {
 			err = fmt.Errorf("it failed on %d of %d clients. The Clients page says why", failed, len(run.Items))
 		}
-		s.events.add(0, "Command finished: "+run.What, err)
+		if stopped {
+			err = errCanceledTask
+		}
+		task.end(err)
 	}()
 	return run.ID, nil
 }
@@ -594,7 +606,7 @@ func (s *Server) vmDown(ctx context.Context, id int, force bool, step func(strin
 			continue
 		}
 		step("Shutting down the VM")
-		if err := s.vmCommand(id, x.VMID, "Shut down VM", proto.CmdVMShutdown); err != nil {
+		if err := s.vmCommand(ctx, id, x.VMID, "Shut down VM", proto.CmdVMShutdown); err != nil {
 			return err
 		}
 		asked = true
@@ -609,7 +621,7 @@ func (s *Server) vmDown(ctx context.Context, id int, force bool, step func(strin
 	}
 	step("Stopping the VM")
 	for _, x := range left() {
-		if err := s.vmCommand(id, x.VMID, "Stop VM", proto.CmdVMStop); err != nil {
+		if err := s.vmCommand(ctx, id, x.VMID, "Stop VM", proto.CmdVMStop); err != nil {
 			return err
 		}
 	}
@@ -676,7 +688,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 			return nil
 		}
 		step("Starting the VM")
-		if err := s.startVMByID(id, vm); err != nil {
+		if err := s.startVMByID(ctx, id, vm); err != nil {
 			return err
 		}
 		step("VM started")
@@ -695,7 +707,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 		}
 		if r.Action == bulkCTStop {
 			step("Stopping the container")
-			if err := s.stopContainer(id, ct, false); err != nil {
+			if err := s.stopContainer(ctx, id, ct, false); err != nil {
 				return err
 			}
 			step("Container stopped")
@@ -714,7 +726,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 			s.menuChanged(id)
 		}
 		step("Starting the container")
-		if err := s.startContainer(id, ct); err != nil {
+		if err := s.startContainer(ctx, id, ct); err != nil {
 			return err
 		}
 		step("Container started")
@@ -730,7 +742,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 		var err error
 		if r.Action == bulkVMStop {
 			for _, x := range a.running() {
-				err = errors.Join(err, s.vmCommand(id, x.VMID, "Stop VM", proto.CmdVMStop))
+				err = errors.Join(err, s.vmCommand(ctx, id, x.VMID, "Stop VM", proto.CmdVMStop))
 			}
 		} else {
 			err = s.vmDown(ctx, id, r.Force, step)
@@ -776,7 +788,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 	} else if r.Action == bulkWake || r.Wake {
 		st := s.store.Get()
 		err := wake(st.Settings, c.MACs)
-		s.events.add(id, "Turn on client (Wake-on-LAN sent)", err)
+		s.events.add(ctx, id, "Turn on client (Wake-on-LAN sent)", err)
 		if err != nil {
 			return err
 		}
@@ -827,7 +839,7 @@ func (s *Server) awaitVM(ctx context.Context, c *Client, vm *vmRef, step func(st
 func (s *Server) leave(ctx context.Context, id int, restart, force bool, step func(string)) error {
 	a := s.hub.get(id)
 	if a == nil {
-		return s.windowsPower(id, restart, false) // refuses while a job runs
+		return s.windowsPower(ctx, id, restart, false) // refuses while a job runs
 	}
 	if err := a.occupied(); err != nil {
 		return err
@@ -838,9 +850,9 @@ func (s *Server) leave(ctx context.Context, id int, restart, force bool, step fu
 		}
 	}
 	if restart {
-		return s.command(id, "Restart client", proto.CmdReboot, nil, 30*time.Second)
+		return s.command(ctx, id, "Restart client", proto.CmdReboot, nil, 30*time.Second)
 	}
-	return s.command(id, "Power off client", proto.CmdPowerOff, nil, 30*time.Second)
+	return s.command(ctx, id, "Power off client", proto.CmdPowerOff, nil, 30*time.Second)
 }
 
 // awaitStart waits until the client shows up again in one way or another.
@@ -915,8 +927,8 @@ func (s *Server) bulkRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, map[string]any{"what": in.title(st), "items": out})
 	})
-	start := func(w http.ResponseWriter, in bulkRequest) {
-		id, err := s.startBulk(in)
+	start := func(w http.ResponseWriter, r *http.Request, in bulkRequest) {
+		id, err := s.startBulk(r.Context(), in)
 		if err != nil {
 			httpError(w, http.StatusBadRequest, err)
 			return
@@ -926,7 +938,7 @@ func (s *Server) bulkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/bulk", func(w http.ResponseWriter, r *http.Request) {
 		var in bulkRequest
 		if readJSON(w, r, &in) {
-			start(w, in)
+			start(w, r, in)
 		}
 	})
 	find := func(w http.ResponseWriter, r *http.Request) *bulkRun {
@@ -953,7 +965,7 @@ func (s *Server) bulkRoutes(mux *http.ServeMux) {
 		}
 		s.bulk.mu.Unlock()
 		if run != nil {
-			start(w, in)
+			start(w, r, in)
 		}
 	})
 	mux.HandleFunc("DELETE /api/bulk/{id}", func(w http.ResponseWriter, r *http.Request) {

@@ -298,6 +298,7 @@ func (s *Server) startDue(now time.Time) {
 		if now.Before(x.Due) {
 			continue
 		}
+		ctx := by(s.ctx, "Schedule "+x.Name)
 		due, late := x.Due, now.Sub(x.Due)
 		if s.setDue(x.ID, now) != nil {
 			continue
@@ -306,13 +307,13 @@ func (s *Server) startDue(now time.Time) {
 			// Starting hours later would shut VMs down while people work.
 			if late < 40*24*time.Hour { // otherwise the clock was wrong
 				err := fmt.Errorf("the server was off at %s", due.In(st.zone()).Format("2006-01-02 15:04"))
-				s.events.add(0, "Schedule "+x.Name, err)
+				s.events.add(ctx, 0, "Schedule "+x.Name, err)
 				s.failRun(x, err)
 			}
 			continue
 		}
-		if _, err := s.newRun(x.ID, false); err != nil {
-			s.events.add(0, "Schedule "+x.Name, err)
+		if _, err := s.newRun(ctx, x.ID, false); err != nil {
+			s.events.add(ctx, 0, "Schedule "+x.Name, err)
 			s.failRun(x, err)
 		}
 	}
@@ -356,7 +357,7 @@ func (s *Server) failRun(x *Schedule, why error) {
 }
 
 // runOnce does something without a schedule. For findings there is one item for each.
-func (s *Server) runOnce(x *Schedule, findings []*FoundFile) (string, error) {
+func (s *Server) runOnce(ctx context.Context, x *Schedule, findings []*FoundFile) (string, error) {
 	r := &Run{ID: randomHex(8), Name: x.Name, Kind: x.Kind, Manual: true, State: proto.JobRunning, Started: time.Now(), Items: []*RunItem{}, Visits: map[int]*Visit{}, Plan: x}
 	err := s.store.Update(func(st *State) error {
 		for _, c := range st.targets(x.Targets) {
@@ -377,12 +378,12 @@ func (s *Server) runOnce(x *Schedule, findings []*FoundFile) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.events.add(0, r.Name+" requested", nil)
+	s.beginRun(ctx, r.ID, r.Name)
 	s.startRun(r.ID)
 	return r.ID, nil
 }
 
-func (s *Server) newRun(id string, manual bool) (string, error) {
+func (s *Server) newRun(ctx context.Context, id string, manual bool) (string, error) {
 	r := &Run{ID: randomHex(8), Schedule: id, Manual: manual, State: proto.JobRunning, Started: time.Now(), Items: []*RunItem{}, Visits: map[int]*Visit{}}
 	err := s.store.Update(func(st *State) error {
 		x := st.schedule(id)
@@ -414,12 +415,40 @@ func (s *Server) newRun(id string, manual bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.events.add(0, "Schedule "+r.Name+" started", nil)
+	s.beginRun(ctx, r.ID, "Schedule "+r.Name)
 	s.startRun(r.ID)
 	return r.ID, nil
 }
 
 // ---- a run ----
+
+func (s *Server) beginRun(ctx context.Context, id, what string) {
+	_, t := s.events.begin(ctx, 0, what)
+	t.follow("run:" + id)
+}
+
+// runStep notes in the task of a run how one of its items ended.
+func (s *Server) runStep(run string, i *RunItem) {
+	ctx, t, ok := s.events.of(s.ctx, "run:"+run)
+	if !ok {
+		return
+	}
+	what := i.Name
+	if i.Client != 0 {
+		what = strings.TrimSuffix(fmt.Sprintf("%d (%s), %s", i.Client, i.ClientName, i.Name), ", ")
+	}
+	s.events.add(ctx, i.Client, what, jobError(i.State, i.Error))
+	done, all := 0, 1
+	if r := s.store.Get().run(run); r != nil {
+		all = max(1, len(r.Items))
+		for _, x := range r.Items {
+			if !x.open() {
+				done++
+			}
+		}
+	}
+	t.progress(100*float64(done)/float64(all), "")
+}
 
 func (s *Server) startRun(id string) {
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -453,6 +482,8 @@ func (s *Server) updateRun(id string, f func(*Run)) {
 }
 
 func (s *Server) doRun(ctx context.Context, id string) {
+	task, _, _ := s.events.of(ctx, "run:"+id)
+	ctx = apart(task) // what it starts are tasks of their own
 	st := s.store.Get()
 	r := st.run(id)
 	if r == nil {
@@ -467,7 +498,7 @@ func (s *Server) doRun(ctx context.Context, id string) {
 		return
 	}
 	if x.Kind == SchedSettings {
-		s.doItem(r.ID, 0, func(i *RunItem) error { return s.backupSettings(x, i) })
+		s.doItem(r.ID, 0, func(i *RunItem) error { return s.backupSettings(ctx, x, i) })
 	} else if x.Kind == SchedImages {
 		for n := range r.Items {
 			if ctx.Err() != nil {
@@ -536,13 +567,9 @@ func (s *Server) doRun(ctx context.Context, id string) {
 	if end.Plan == nil {
 		name = "Schedule " + name
 	}
-	what := name + " finished"
-	if end.State == proto.JobFailed {
-		what, err = name, errors.New(end.Error)
-	} else if end.State == proto.JobCanceled {
-		what = name + " canceled"
+	if err = jobError(end.State, end.Error); !s.events.done("run:"+id, err) {
+		s.events.add(ctx, 0, name, err)
 	}
-	s.events.add(0, what, err)
 	s.reportRun(end)
 }
 
@@ -611,6 +638,7 @@ func (s *Server) doItem(run string, n int, f func(*RunItem) error) {
 		i.State = proto.JobPassed
 	}
 	s.updateRun(run, func(r *Run) { *r.Items[n] = i })
+	s.runStep(run, &i)
 }
 
 var errSkipItem = errors.New("skipped")
@@ -638,6 +666,7 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 		if s.ctx.Err() != nil {
 			return
 		}
+		var ended []RunItem
 		s.updateRun(run, func(r *Run) {
 			for _, i := range r.Items {
 				if i.Client == client && i.open() {
@@ -645,9 +674,13 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 					if errors.Is(err, errRunCanceled) {
 						i.State, i.Error = proto.JobCanceled, ""
 					}
+					ended = append(ended, *i)
 				}
 			}
 		})
+		for _, i := range ended {
+			s.runStep(run, &i)
+		}
 	}
 	err := s.wait(ctx, 24*time.Hour, errors.New("another scheduled job used the client all the time"), func() (bool, error) {
 		ok := s.visits.take(client, run)
@@ -665,10 +698,10 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 		if s.ctx.Err() != nil {
 			return
 		}
-		s.giveBack(client, &v, saveVisit)
+		s.giveBack(ctx, client, &v, saveVisit)
 		for _, i := range made { // the client needn't wait for this
-			if err := s.prune(x, &i); err != nil {
-				s.events.add(client, "Delete old backups", err)
+			if err := s.prune(ctx, x, &i); err != nil {
+				s.events.add(ctx, client, "Delete old backups", err)
 			}
 		}
 	}()
@@ -735,7 +768,7 @@ func (s *Server) visitClient(ctx context.Context, run string, client int, x *Sch
 				}
 				err := s.backupDrive(ctx, x, i, save)
 				if ct := ctOfDrive(i.Drive); ct != "" && s.ctx.Err() == nil && !v.Woke {
-					s.resumeContainer(client, ct, &v, saveVisit)
+					s.resumeContainer(ctx, client, ct, &v, saveVisit)
 				}
 				return err
 			})
@@ -809,7 +842,7 @@ func standardBackup(method, source, target string) (command, ext string) {
 
 func (s *Server) backupDrive(ctx context.Context, x *Schedule, i *RunItem, save func()) error {
 	if i.Job == "" {
-		if err := s.startDriveBackup(x, i); err != nil {
+		if err := s.startDriveBackup(ctx, x, i); err != nil {
 			return err
 		}
 		save()
@@ -822,7 +855,7 @@ func (s *Server) backupDrive(ctx context.Context, x *Schedule, i *RunItem, save 
 	return nil
 }
 
-func (s *Server) startDriveBackup(x *Schedule, i *RunItem) error {
+func (s *Server) startDriveBackup(ctx context.Context, x *Schedule, i *RunItem) error {
 	st := s.store.Get()
 	c := st.client(i.Client)
 	if c == nil {
@@ -873,7 +906,7 @@ func (s *Server) startDriveBackup(x *Schedule, i *RunItem) error {
 	if err != nil {
 		return err
 	}
-	if err := s.runDriveJob(i.Client, j, driveRequest{}); err != nil {
+	if err := s.runDriveJob(ctx, i.Client, j, driveRequest{}); err != nil {
 		return err
 	}
 	i.Job, i.File = j.rec.ID, file
@@ -929,7 +962,7 @@ func (s *Server) awaitJob(ctx context.Context, client int, kind, job string) (*J
 			}
 			if canceled.IsZero() {
 				canceled = time.Now()
-				s.command(client, "Cancel the scheduled job", proto.CmdJobCancel, nil, 30*time.Second)
+				s.command(ctx, client, "Cancel the scheduled job", proto.CmdJobCancel, nil, 30*time.Second)
 			} else if time.Since(canceled) > 2*time.Minute {
 				return nil, errRunCanceled
 			}
@@ -945,8 +978,8 @@ func (s *Server) awaitJob(ctx context.Context, client int, kind, job string) (*J
 
 // prune deletes the oldest backups of a drive that this schedule made. It runs
 // only after a new one was made and checked.
-func (s *Server) prune(x *Schedule, i *RunItem) error {
-	return s.pruneFiles(x, i.File, func(root string) ([]string, error) {
+func (s *Server) prune(ctx context.Context, x *Schedule, i *RunItem) error {
+	return s.pruneFiles(ctx, x, i.File, func(root string) ([]string, error) {
 		l, err := image.List(root)
 		var out []string
 		for _, f := range l { // the newest first
@@ -960,7 +993,7 @@ func (s *Server) prune(x *Schedule, i *RunItem) error {
 
 // pruneFiles deletes all but the first x.Keep files or folders that list
 // returns, the newest first. It never deletes the one that was just made.
-func (s *Server) pruneFiles(x *Schedule, made string, list func(root string) ([]string, error)) error {
+func (s *Server) pruneFiles(ctx context.Context, x *Schedule, made string, list func(root string) ([]string, error)) error {
 	st := s.store.Get().storage(x.Storage)
 	if st == nil {
 		return errors.New("the storage was removed")
@@ -1001,12 +1034,12 @@ func (s *Server) pruneFiles(x *Schedule, made string, list func(root string) ([]
 			continue
 		}
 		root.Remove(p + ".json")
-		s.events.add(0, "Old backup deleted: "+p, nil)
+		s.events.add(ctx, 0, "Old backup deleted: "+p, nil)
 	}
 	return err
 }
 
-func (s *Server) backupSettings(x *Schedule, i *RunItem) error {
+func (s *Server) backupSettings(ctx context.Context, x *Schedule, i *RunItem) error {
 	b, err := s.settingsBackup(x.Password)
 	if err != nil {
 		return err
@@ -1029,7 +1062,7 @@ func (s *Server) backupSettings(x *Schedule, i *RunItem) error {
 		return errors.New("the backup could not be read again")
 	}
 	i.File, i.Bytes = file, uint64(len(b))
-	return s.pruneFiles(x, file, func(root string) ([]string, error) {
+	return s.pruneFiles(ctx, x, file, func(root string) ([]string, error) {
 		l, err := os.ReadDir(root)
 		var out []string
 		for _, e := range slices.Backward(l) {
@@ -1103,7 +1136,7 @@ func (s *Server) scheduleRoutes(mux *http.ServeMux) {
 			st.Schedules = append(st.Schedules, &x)
 			return nil
 		}) {
-			s.events.add(0, "Schedule "+x.Name+" saved", nil)
+			s.events.add(r.Context(), 0, "Schedule "+x.Name+" saved", nil)
 			writeJSON(w, map[string]string{"id": x.ID})
 		}
 	}
@@ -1123,12 +1156,12 @@ func (s *Server) scheduleRoutes(mux *http.ServeMux) {
 			st.Schedules = slices.DeleteFunc(st.Schedules, func(o *Schedule) bool { return o == x })
 			return nil
 		}) {
-			s.events.add(0, "Schedule "+name+" deleted", nil)
+			s.events.add(r.Context(), 0, "Schedule "+name+" deleted", nil)
 			writeJSON(w, ok)
 		}
 	})
 	mux.HandleFunc("POST /api/schedules/{id}/run", func(w http.ResponseWriter, r *http.Request) {
-		id, err := s.newRun(r.PathValue("id"), true)
+		id, err := s.newRun(r.Context(), r.PathValue("id"), true)
 		if err != nil {
 			httpError(w, http.StatusConflict, err)
 			return

@@ -160,7 +160,7 @@ func TestWindowsJobs(t *testing.T) {
 	if n := p.command(&j); n != proto.CmdWinJob || len(j.Packages) != 2 || j.Packages[0].Name != "7zip.7zip" {
 		t.Fatalf("%s %+v", n, j)
 	}
-	if err := s.windowsPower(100, true, false); err == nil {
+	if err := s.windowsPower(t.Context(), 100, true, false); err == nil {
 		t.Error("restarted in the middle of a job")
 	}
 	p.status(proto.WinStatus{UptimeSec: 100, Job: &proto.WinJobStatus{ID: j.ID, Kind: j.Kind, State: "running", Step: "Installing 7-Zip"}})
@@ -207,7 +207,7 @@ func TestLostHandoverIsRepeated(t *testing.T) {
 	s, ts := testServer(t)
 	key := s.store.Get().WinKey
 	p := connectPC(t, s, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
-	s.queueWindows([]int{100}, "x", proto.WinJob{Kind: proto.WinCommand, Script: "x"})
+	s.queueWindows(t.Context(), []int{100}, "x", proto.WinJob{Kind: proto.WinCommand, Script: "x"})
 	id := s.store.Get().client(100).Windows.Jobs[0].Job.ID
 	// The server stopped after it noted the start, and before the PC heard of it.
 	s.updateWinJob(100, id, func(_ *WinPC, r *WinRecord) error {
