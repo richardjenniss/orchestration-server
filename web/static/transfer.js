@@ -127,7 +127,7 @@ async function run(c, at, name, place, items, replace) {
     for (const [i, x] of files.entries()) {
       if (canceled) break;
       const draw = n => {
-        const all = done + n, secs = (Date.now() - began) / 1000, left = secs > 3 && all ? (total - all) * secs / all : 0;
+        const all = done + n, secs = (Date.now() - began) / 1000, left = secs > 3 && all > total / 50 ? (total - all) * secs / all : 0;
         box.set(meter(x.path, files.length > 1 ? `${i + 1} of ${files.length}` : '', total ? all / total : 1), h('div', { class: 'muted' }, `${bytes(all)} of ${bytes(total)}${left > 5 ? `, about ${left < 90 ? `${Math.ceil(left)} s` : `${Math.round(left / 60)} min`} left` : n && n === x.file.size ? ', checking' : ''}`));
       };
       draw(0);

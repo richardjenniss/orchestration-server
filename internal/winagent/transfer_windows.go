@@ -1,18 +1,12 @@
 package winagent
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
-	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -164,19 +158,4 @@ func under(p files.Point) *files.Place {
 		return openFolder(shellWindows(), int64(top), windows.UTF16ToString(t[:]))
 	}
 	return nil
-}
-
-// shellWindows asks the Explorer for its windows. Each tab counts as one.
-func shellWindows() []shellWindow {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	const script = `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $l=@((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { try { @{HWND=[long]$_.HWND; Name=[string]$_.LocationName; Path=[string]$_.Document.Folder.Self.Path} } catch {} }); ConvertTo-Json -Compress -InputObject $l`
-	cmd := exec.CommandContext(ctx, filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-Command", script)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	out, err := cmd.Output()
-	var l []shellWindow
-	if err != nil || json.Unmarshal([]byte(strings.TrimPrefix(strings.TrimSpace(string(out)), "\ufeff")), &l) != nil {
-		return nil
-	}
-	return l
 }
