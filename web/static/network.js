@@ -2,6 +2,7 @@
 import { h, api, toast, sentence, button, list, table, field, number, select, form, modal, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { editDevice } from './glpi.js';
+import { pictureButton, takePictures } from './pictures.js';
 import { label, count } from './groups.js';
 import { reportButtons } from './paper.js';
 import { editSwitch, loginOf, unusedNote } from './switchports.js';
@@ -124,7 +125,7 @@ export const networkPage = {
       const tools = h('div', { class: 'actions' }, button('Remove from the map', async () => {
         if (!await confirmBox('Remove from the map', saved ? `${d0.name} is no longer asked. It stays in the list of network devices on the GLPI page.` : `${d0.name} is no longer shown, and the ports of its clients are not known any more. Add switch brings it back.`, 'Remove', true)) return;
         try { await put(id, { onMap: false }); dialog?.close(); } catch (e) { toast(e.message, true); }
-      }, 'danger'), h('span', { class: 'sp' }), saved ? button('Change access', () => { dialog?.close(); editDevice(saved, false, again); }) : null,
+      }, 'danger'), h('span', { class: 'sp' }), saved?.scanAt ? pictureButton(s, () => takePictures({ device: id }, () => { location.hash = 'server/glpi'; toast('Scan the device here and send it to GLPI first', true); })) : null, saved ? button('Change access', () => { dialog?.close(); editDevice(saved, false, again); }) : null,
         button(!login ? 'Allow changes' : saved ? 'Access for changes' : 'Change access', () => { dialog?.close(); editSwitch(login || { kind: isTik ? 'mikrotik' : 'snmp' }, login?.kind === 'unifi' ? null : saved, again); }), button('Close', () => dialog?.close(), 'primary'));
       show(d0.name, [h('form', { onsubmit: e => e.preventDefault() }, field('Port to the internet', uplink, 'The port that leads to your router or the internet. The map then shows that traffic on a line of its own.')), h('p', { class: 'muted' }, login ? 'This server may set VLANs on its ports, for VMs and containers with "Set up the switch".' : 'This server only reads. With "Allow changes" it can set the VLANs of VMs and containers on its ports.'), box, tools], { update() {
         const d = device(id);

@@ -26,6 +26,7 @@ type GLPI struct {
 	Unknown  string // an item type that this version doesn't have
 	Logins   int
 	File     []byte // the last one that was uploaded
+	Version  string // for getGlpiConfig
 }
 
 func fail(w http.ResponseWriter, code int, id, text string) {
@@ -38,6 +39,17 @@ func (g *GLPI) Rows(itemtype string) []Row {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return append([]Row{}, g.rows[itemtype]...)
+}
+
+// Put adds an entry of its own, as somebody does in GLPI itself.
+func (g *GLPI) Put(itemtype string, r Row) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rows == nil {
+		g.rows = map[string][]Row{}
+	}
+	r["id"] = len(g.rows[itemtype]) + 1
+	g.rows[itemtype] = append(g.rows[itemtype], r)
 }
 
 // Count is the number of all entries.
@@ -90,8 +102,21 @@ func (g *GLPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch p {
-	case "killSession", "changeActiveEntities":
+	case "changeActiveEntities":
+		var in struct {
+			Entity any `json:"entities_id"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in); in.Entity == "all" {
+			fail(w, 400, "ERROR_BAD_ARRAY", "GLPI takes this for the root entity alone")
+			return
+		}
 		w.Write([]byte("true"))
+		return
+	case "killSession":
+		w.Write([]byte("true"))
+		return
+	case "getGlpiConfig":
+		json.NewEncoder(w).Encode(Row{"cfg_glpi": Row{"version": g.Version}})
 		return
 	case "getMyEntities":
 		json.NewEncoder(w).Encode(Row{"myentities": []Row{{"id": 0, "name": "Root"}, {"id": 4, "name": "Branch"}}})
@@ -151,6 +176,8 @@ func (g *GLPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "DELETE":
 		g.rows[kind] = append(append([]Row{}, l[:at]...), l[at+1:]...)
 		w.Write([]byte("[]"))
+	case r.Header.Get("Accept") == "application/octet-stream":
+		w.Write(g.File)
 	default:
 		json.NewEncoder(w).Encode(l[at])
 	}
@@ -170,6 +197,11 @@ func (g *GLPI) add(w http.ResponseWriter, r *http.Request, kind string) {
 		json.Unmarshal([]byte(r.FormValue("uploadManifest")), &in)
 		if f, _, err := r.FormFile("filename[0]"); err == nil {
 			g.File, _ = io.ReadAll(f)
+			var x Row
+			if json.Unmarshal(in.Input, &x) == nil {
+				x["mime"] = http.DetectContentType(g.File)
+				in.Input, _ = json.Marshal(x)
+			}
 		}
 	} else {
 		json.NewDecoder(r.Body).Decode(&in)

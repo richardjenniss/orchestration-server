@@ -448,6 +448,8 @@ type labelItem struct {
 	Client int    `json:"client"` // 0 with a device, and for this server
 	Device string `json:"device,omitempty"`
 	Image  string `json:"image,omitempty"`
+	id     int    // in GLPI
+	page   string // in GLPI, with its port
 }
 
 // findAssets looks the machines and devices up in GLPI.
@@ -464,7 +466,7 @@ func (s *Server) findAssets(ctx context.Context, clients []int, devices []string
 				missing = append(missing, x)
 				return nil
 			}
-			x.Name, x.URL = m.Name, withoutPort(m.URL)
+			x.Name, x.URL, x.id, x.page = m.Name, withoutPort(m.URL), m.ID, m.URL
 			if strings.TrimSpace(x.Name) == "" {
 				x.Name = name
 			}

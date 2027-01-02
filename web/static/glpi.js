@@ -3,6 +3,7 @@ import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter
 import { runningVMs, runningVM } from './client.js';
 import { ctRunning } from './containers.js';
 import { labelButton, labelTick, portNote, printLabels } from './labels.js';
+import { pictureButton, pictureLinks, takePictures } from './pictures.js';
 
 const KEEP = '(unchanged)'; // stands for a saved application token
 const secret = (saved, attrs = {}) => h('input', { type: 'password', autocomplete: 'new-password', placeholder: saved ? 'Unchanged' : '', ...attrs });
@@ -330,11 +331,13 @@ export const glpiPage = {
             ...c.containers.map(x => guest(c, ctMachine(c, x), x.name, `client/${c.id}/containers/${x.id}/summary`, ctRunning(c).some(y => y.id === x.id)))]), 'No clients yet.'),
           h('label', { class: 'check', style: 'padding:0' }, all, h('span', {}, 'All')), label, send),
           panel('Network devices', table(['Address', 'Name', 'Model', 'Last scan', 'Last sent', ''], g.devices.map(x => h('tr', {}, h('td', { class: 'mono' }, x.address), h('td', {}, x.name), h('td', {}, x.model), h('td', {}, x.scanAt ? when(x.scanAt) : 'Never'), h('td', {}, x.sentAt ? when(x.sentAt) : 'Never'),
-            h('td', {}, h('div', { class: 'actions tight' }, button('Scan', () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick()), 'primary'), labelButton(s, () => printLabels({ devices: [x.id] }, () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick(true))), { disabled: !x.scanAt, title: x.scanAt ? null : 'Scan the device first', 'data-k': 'label-' + x.id }), button('Edit', () => editDevice(device(x.id), !!settings(), refresh)), button('Remove', async () => {
+            h('td', {}, h('div', { class: 'actions tight', style: 'flex-wrap:wrap' }, button('Scan', () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick()), 'primary'), labelButton(s, () => printLabels({ devices: [x.id] }, () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick(true))), { disabled: !x.scanAt, title: x.scanAt ? null : 'Scan the device first', 'data-k': 'label-' + x.id }),
+              pictureButton(s, () => takePictures({ device: x.id }, () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick())), { disabled: !x.scanAt, title: x.scanAt ? null : 'Scan the device first', 'data-k': 'picture-' + x.id }), button('Edit', () => editDevice(device(x.id), !!settings(), refresh)), button('Remove', async () => {
               if (!await confirmBox('Remove network device', `${x.name || x.address} is removed from this list. Nothing changes on the device or in GLPI.`, 'Remove', true)) return;
               try { await api('DELETE', '/net-devices/' + x.id); refresh(); } catch (e) { toast(e.message, true); }
             }, 'danger'))))), 'No network devices yet. Add a switch, router or access point that answers SNMP.'), button('Add network device', () => editDevice(null, !!settings(), refresh, null, tick()))),
-          panel('Patch panels', h('div', { class: 'in muted' }, 'Adds a template to GLPI, with a front and a rear socket for every port.'), button('Add patch panel template', () => addPanel(refresh), '', { disabled: !set })));
+          panel('Patch panels', h('div', { class: 'in muted' }, 'Adds a template to GLPI, with a front and a rear socket for every port.'), button('Add patch panel template', () => addPanel(refresh), '', { disabled: !set })),
+          panel('Pictures', h('div', { class: 'in muted' }, 'Take picture is on the page of each client, of this server and of each network device. Pictures go to the asset in GLPI, without the place where they were taken. This button also puts a link "Take picture" on all assets in GLPI, under Links. Whoever scans an asset label with a phone gets there.'), button('Add the link to GLPI', pictureLinks, '', { disabled: !set, 'data-k': 'picture-links' })));
       },
     };
   },

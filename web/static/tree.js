@@ -132,7 +132,7 @@ export function drawTree(s, at, page, pages, { go, redraw, latest, refresh }) {
   return [
     row('server', 'Server', 'server', { dot: s.applyError ? 'err' : 'run', state: s.applyError ? 'Needs attention' : 'Running', kids: services, href: 'server/summary' }),
     isOpen('server') ? services.map(p => partRow(p, 1)) : null,
-    Object.entries(pages).map(([k, x]) => row(k, x.name, k === 'screens' ? 'screens' : 'network', { href: k })),
+    Object.entries(pages).filter(([, x]) => !x.hidden).map(([k, x]) => row(k, x.name, k === 'screens' ? 'screens' : 'network', { href: k })),
     h('div', { class: 'head' }, 'Clients'),
     s.clients.length ? s.clients.map(c => { const kids = partsOn(c), p = partOf(c, ''); return [partRow(p, 0, kids), isOpen(p.key) ? kids.map(k => partRow(k, 1)) : null]; })
       : h('div', { class: 'empty' }, 'None yet. Start a machine from the network or an iPXE drive.'),
