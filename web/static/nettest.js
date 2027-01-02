@@ -206,8 +206,8 @@ function listPage(el, { swap, id, refresh }) {
     }
     for (const t of marked) if (!l.some(x => x.id === t)) marked.delete(t);
     const two = [...marked].map(t => l.find(x => x.id === t)), fit = two.length === 2 && two[0].spec.kind === two[1].spec.kind;
-    swap(past, panel('Earlier tests', table(['', 'Started', 'Test', 'Result', 'Note', ''], l.filter(t => t.state !== 'running').map(t => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', 'aria-label': 'Compare', 'data-t': t.id, ...marked.has(t.id) ? { checked: 'checked' } : {} })),
-      h('td', { style: 'white-space:nowrap' }, when(t.at)), h('td', {}, h('a', { href: `#client/${id}/network/tests/${t.id}` }, t.client === id ? title(t) : `${kinds[t.spec.kind][0]}, started on ${t.name}`), t.text ? h('div', { class: 'muted' }, t.text) : null), h('td', {}, mark(look(t))), h('td', {}, t.note || ''),
+    swap(past, panel('Earlier tests', table(['', 'Started', 'Test', 'Result', ''], l.filter(t => t.state !== 'running').map(t => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', 'aria-label': 'Compare', 'data-t': t.id, ...marked.has(t.id) ? { checked: 'checked' } : {} })),
+      h('td', { style: 'white-space:nowrap' }, when(t.at)), h('td', {}, h('a', { href: `#client/${id}/network/tests/${t.id}` }, t.client === id ? title(t) : `${kinds[t.spec.kind][0]}, started on ${t.name}`), t.text ? h('div', { class: 'muted' }, t.text) : null, t.note ? h('div', {}, t.note) : null), h('td', {}, mark(look(t))),
       h('td', { class: 'num' }, h('button', { type: 'button', class: 'btn danger', 'data-del': t.id, 'data-k': 'del' + t.id }, 'Delete')))), 'No network test was made with this client yet.'),
     h('button', { type: 'button', class: 'btn', 'data-k': 'compare', 'data-compare': fit ? '1' : '', disabled: !fit, title: fit ? null : 'Tick two tests of the same kind' }, 'Compare')));
     past.querySelectorAll('input[data-t]').forEach(x => { x.checked = marked.has(x.dataset.t); });
