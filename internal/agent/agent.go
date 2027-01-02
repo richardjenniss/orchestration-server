@@ -80,6 +80,7 @@ type Agent struct {
 	rdp    *rdpManager
 	net    *ownNet
 	watch  watch // of the server
+	sense  *Sensors
 
 	graphicsOnce sync.Once
 	graphicsDone chan struct{} // closed when the drivers are loaded
@@ -116,6 +117,7 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 		jobs: &jobManager{changed: vm.notify}, nets: &netTests{changed: vm.notify}, san: newSAN(runDir, vm.notify), rescan: make(chan struct{}, 1), graphicsDone: make(chan struct{}),
 		shares: newShares(filepath.Join(runDir, "share"), vm.notify), http: client}
 	a.flows = netflow.New(a.flowSource)
+	a.sense = NewSensors(vm.notify)
 	vm.monitorSize = func() string { a.awaitGraphics(); return monitorSize() }
 	vm.cardMoved = func() {
 		select { // the server learns whether the card still answers
@@ -362,6 +364,22 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		}
 	}()
 
+	go func() {
+		for {
+			e, done, err := a.sense.Next(ctx)
+			if err != nil {
+				return
+			}
+			b, _ := json.Marshal(e)
+			wctx, wc := context.WithTimeout(ctx, 15*time.Second)
+			err = wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgSensor, Data: b})
+			wc()
+			if done(err == nil); err != nil {
+				return
+			}
+		}
+	}()
+
 	sendTrace := func(t *proto.Trace) error {
 		b, _ := json.Marshal(t)
 		wctx, wc := context.WithTimeout(ctx, 15*time.Second)
@@ -522,10 +540,10 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 }
 
 // quietCmds are asked all the time, or carry what somebody types.
-var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true, proto.CmdNetFlow: true}
+var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true, proto.CmdNetFlow: true, proto.CmdSensors: true}
 
 func (a *Agent) status() proto.Status {
-	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Containers: a.ct.status(), Net: a.net.status()}
+	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Sensors: a.sense.Status(), Containers: a.ct.status(), Net: a.net.status()}
 	a.vms.fill(&st)
 	return st
 }
@@ -1006,6 +1024,12 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		a.flows.Set(in)
 		return nil
+	case proto.CmdSensors:
+		var in []proto.USBSensor
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.sense.Set(in)
 	case proto.CmdNetFlowTry:
 		var bad []string
 		for _, t := range a.flows.Try() {

@@ -112,6 +112,9 @@ func usbFree(dir string, macs, vmDisks []string) error {
 	if readFile(real+"/bDeviceClass") == "09" {
 		return errors.New("a USB hub can't be given to the VM. Choose the devices behind it")
 	}
+	if sensorAt(real) {
+		return errSensor
+	}
 	boot := map[string]bool{}
 	for _, d := range disks() {
 		boot[d.Name] = d.BootDrive

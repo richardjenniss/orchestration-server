@@ -111,7 +111,14 @@ func (l *localInput) scan() {
 		l.mu.Lock()
 		known := l.devs[p] != nil
 		l.mu.Unlock()
-		if known {
+		if sensor := sensorAt("/sys/class/input/" + filepath.Base(p)); sensor || known {
+			if sensor && known { // it has become one
+				l.mu.Lock()
+				if d := l.devs[p]; d != nil {
+					d.f.Close()
+				}
+				l.mu.Unlock()
+			}
 			continue
 		}
 		d := openInput(p)
