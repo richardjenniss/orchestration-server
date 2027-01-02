@@ -10,7 +10,7 @@ import { usbEditor, usbText } from './usb.js';
 import { vlanPicker, vlanNote, vlanText, silentNote } from './security.js';
 import { send } from './storage.js';
 import { sendClients, ctMachine } from './glpi.js';
-import RFB from './novnc/core/rfb.js';
+import { consolePane, openConsole } from './console.js';
 import { Terminal } from './xterm/xterm.mjs';
 import { FitAddon } from './xterm/addon-fit.mjs';
 
@@ -149,7 +149,7 @@ const hardwareOf = v => JSON.stringify({ ...v, nics: v.nics.map(n => [n.adapter,
 
 function card(s, c, x, refresh, latest) {
   const l = liveOf(c, x.id), on = active(l), run = l?.state === 'running', can = c.online && c.mode === 'hypervisor', key = k => ({ 'data-k': `${k}-${x.id}` });
-  const open = kind => button(kind === 'shell' ? 'Terminal' : 'Desktop', () => { location.hash = `client/${c.id}/containers/${x.id}/${kind}`; }, '', { disabled: kind === 'shell' ? !run : !l?.desktop, ...key(kind) });
+  const open = kind => button(kind === 'shell' ? 'Terminal' : 'Desktop', () => openConsole(c, `ct/${x.id}/${kind}`, `client/${c.id}/containers/${x.id}/${kind}`), '', { disabled: kind === 'shell' ? !run : !l?.desktop, ...key(kind) });
   const t = s.templates.list.find(y => y.id === x.config.template), now = f => () => { const y = latest().client.containers.find(z => z.id === x.id); if (y) f(latest().client, y); };
   const limit = (l?.config || x.config).memoryMb;
   const setup = l?.setup === 'running' ? h('div', { class: 'note' }, h('span', { role: 'status' }, sentence(l.setupStep || 'Installing the desktop and packages') + ' This can take several minutes.'))
@@ -231,42 +231,23 @@ export function terminal(url, box, ended) {
   ws.onopen = () => { fit.fit(); size(); t.focus(); };
   ws.onmessage = e => t.write(new Uint8Array(e.data));
   ws.onclose = () => { look.disconnect(); ended(); };
-  return { close() { ws.onclose = null; look.disconnect(); ws.close(); t.dispose(); }, focus: () => t.focus() };
-}
-
-function desktop(url, box, ended) {
-  const rfb = new RFB(box, url, { shared: true, wsProtocols: ['binary'] });
-  let quiet = false;
-  rfb.scaleViewport = true; rfb.background = '#1c1c1c';
-  rfb.addEventListener('connect', () => rfb.focus());
-  rfb.addEventListener('disconnect', () => { if (!quiet) ended(); });
-  return { close() { quiet = true; rfb.disconnect(); }, focus: () => rfb.focus() };
+  return { close() { ws.onclose = null; look.disconnect(); ws.close(); t.dispose(); }, focus: () => t.focus(), paste: x => t.paste(x) };
 }
 
 function consoleView(el, { id, refresh, swap, sub: [ct, kind] }) {
-  const msg = h('p', {}, 'Connecting...'), again = button('Connect again', () => { stopped = false; draw(); }), screen = h('div', { class: 'screen' }), box = h('div', { class: kind === 'shell' ? 'term' : '' });
-  const head = h('div', { class: 'conbar' }), full = button('Full screen', () => (document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen?.()));
   const info = h('span', { class: 'st' }), tools = h('span', { class: 'chips', style: 'margin:0' });
   const back = button('All containers', () => { location.hash = `client/${id}/containers`; });
-  head.append(back, info, h('span', { class: 'sp' }), kind === 'shell' ? h('span', { class: 'muted' }, 'You are root here. Copy with Ctrl+Insert, paste with Shift+Insert.') : '', tools, full);
-  const wrap = h('div', { class: 'conwrap' }, head, screen);
-  el.append(wrap);
-  let conn = null, stopped = false, client = null;
-  const show = (t, retry) => { msg.textContent = t; screen.replaceChildren(h('p', {}, msg, retry ? again : null)); };
-  function draw() {
-    const x = client?.containers.find(y => y.id === ct), l = x && liveOf(client, ct), run = l?.state === 'running';
-    swap(info, x ? [dot(l), h('strong', {}, x.name), h('span', { class: 'muted' }, l?.address || '')] : null);
-    swap(tools, x && !active(l) ? button('Start', () => start(client, x, refresh), 'primary', { 'data-k': 'start' }) : null,
-      x?.config.desktop ? button(kind === 'shell' ? 'Desktop' : 'Terminal', () => { location.hash = `client/${id}/containers/${ct}/${kind === 'shell' ? 'screen' : 'shell'}`; }, '', { 'data-k': 'other' }) : null);
-    if (conn) return;
-    if (!x) return show('That container does not exist any more.');
-    if (!run) { stopped = false; return show(!client.online ? 'The client is offline.' : active(l) ? 'The container is starting or stopping.' : 'The container is stopped. Start it first.'); }
-    if (kind !== 'shell' && !l.desktop) return show(l.setup === 'running' ? `${sentence(l.setupStep || 'The desktop is being installed')} This can take several minutes.` : l.setup === 'failed' ? 'The desktop could not be installed: ' + sentence(l.setupError) : 'The desktop is starting.');
-    if (stopped) return show(kind === 'shell' ? 'The terminal has ended. ' : 'The desktop is disconnected. ', true);
-    box.replaceChildren(); screen.replaceChildren(box);
-    conn = (kind === 'shell' ? terminal : desktop)(`wss://${location.host}/api/clients/${id}/containers/${ct}/${kind}`, box, () => { conn?.close?.(); conn = null; stopped = true; draw(); });
-  }
-  return { close() { conn?.close(); conn = null; }, update(_, c) { client = c; draw(); } };
+  const pane = consolePane(el, { id, refresh, swap, target: `ct/${ct}/${kind}`, page: `client/${id}/containers/${ct}/${kind}`, head: h('span', { class: 'chips', style: 'margin:0' }, back, info, tools) });
+  return {
+    close: pane.close,
+    update(s, c) {
+      const x = c.containers.find(y => y.id === ct), l = x && liveOf(c, ct);
+      swap(info, x ? [dot(l), h('strong', {}, x.name), h('span', { class: 'muted' }, l?.address || '')] : null);
+      swap(tools, x && !active(l) ? button('Start', () => start(c, x, refresh), 'primary', { 'data-k': 'start' }) : null,
+        x?.config.desktop ? button(kind === 'shell' ? 'Desktop' : 'Terminal', () => { location.hash = `client/${id}/containers/${ct}/${kind === 'shell' ? 'screen' : 'shell'}`; }, '', { 'data-k': 'other' }) : null);
+      pane.update(s, c);
+    },
+  };
 }
 
 export const containersTab = {
