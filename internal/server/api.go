@@ -392,6 +392,7 @@ type stateView struct {
 	VirtIO     VirtIOView       `json:"virtio"`
 	Domains    []domainServer   `json:"domains"`
 	Mail       *mailView        `json:"mail"`
+	Notify     notifyView       `json:"notify"`
 	TimeZone   string           `json:"timeZone"`
 	Schedules  []scheduleView   `json:"schedules"`
 	Runs       []*Run           `json:"runs"`
@@ -484,6 +485,7 @@ func (s *Server) view() stateView {
 	v.Paper = s.paperView(st)
 	v.Labels = s.labelView(st)
 	v.Reach = s.reachView(st.Settings)
+	v.Notify = s.notifyView(st)
 	v.VLANs = append([]VLANName{}, st.VLANs...)
 	v.Switches = s.switchesView(st)
 	s.applyMu.Lock()
@@ -735,6 +737,7 @@ func (s *Server) api() http.Handler {
 	s.shareRoutes(mux)
 	s.hostDriveRoutes(mux)
 	s.mailRoutes(mux)
+	s.notifyRoutes(mux)
 	s.scheduleRoutes(mux)
 	s.scanRoutes(mux)
 	s.healthRoutes(mux)
@@ -891,7 +894,13 @@ func (s *Server) api() http.Handler {
 		}
 		s.events.add(r.Context(), 0, "Server "+a, nil)
 		writeJSON(w, ok)
-		go func() { time.Sleep(500 * time.Millisecond); s.sys.run("systemctl", a) }()
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			if a == "poweroff" {
+				s.leaveGuards()
+			}
+			s.sys.run("systemctl", a)
+		}()
 	})
 	return mux
 }
@@ -1157,6 +1166,8 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		in.keepTPMs(st)
 		in.keepDesktopPasswords(st)
 		in.forgetServices(st)
+		in.forgetAlarms(st)
+		in.Notify.restore(st.Notify)
 		*st = *in
 		return nil
 	}) {
@@ -1232,6 +1243,9 @@ func checkBackup(s *State) error {
 		if err := s.Mail.validate(); err != nil {
 			return err
 		}
+	}
+	if err := s.checkNotify(); err != nil {
+		return err
 	}
 	if err := s.checkSchedules(); err != nil {
 		return err

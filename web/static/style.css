@@ -420,3 +420,5 @@ ol li { margin: 8px 0; }
 .parts .used { position: absolute; inset: auto auto 0 0; height: 12px; background: var(--s1); }
 .part span { position: absolute; inset: 9px 4px auto 8px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: clip; } .part.free span { color: var(--muted); }
 .partwin tr.sub > td:nth-child(2) { padding-left: 28px; }
+.howto { margin: 0 0 12px; padding-left: 22px; max-width: 65ch; } .howto li { margin: 2px 0; }
+td .failed { color: var(--bad); }

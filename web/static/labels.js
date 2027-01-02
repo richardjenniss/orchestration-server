@@ -12,6 +12,13 @@ export const labelButton = (s, run, attrs = {}, label = 'Print label') =>
 // isNew says that GLPI doesn't have it yet.
 export const labelTick = (s, isNew, want) => !s.labels.problem && (s.labels.printer || want) ? check('Print a label for it', want || s.labels.auto && isNew) : null;
 
+// portNote says what is missing when the address on the labels doesn't lead to GLPI, whose own address has a port.
+export const portNote = (lost, shown) => {
+  const path = new URL(shown).pathname.replace(/\/$/, ''), https = lost.startsWith('https:');
+  return [h('div', {}, `Labels leave out the port, so that they stay right when GLPI moves. But ${lost} does not lead to ${shown} yet. GLPI's web server has to send people on from port ${https ? 443 : 80}. With Apache, this line in the site of that port does it:`),
+    h('div', { class: 'mono' }, `Redirect temp ${path || '/'} ${shown.replace(/\/$/, '')}${path ? '' : '/'}`)];
+};
+
 // printLabels shows the labels and prints them. what has clients, by number with 0 for the server, and devices.
 // send is called with what GLPI doesn't have yet.
 export async function printLabels(what, send) {
@@ -29,6 +36,7 @@ export async function printLabels(what, send) {
   box.replaceChildren(...[
     missing.length ? h('div', { class: 'note' }, h('span', {}, missing.length === 1 ? `${missing[0].name} is not in GLPI yet, so there is no address for its label.` : `These are not in GLPI yet, so there is no address for their labels: ${missing.map(m => m.name).join(', ')}.`)) : null,
     labels.length && r.problem ? h('div', { class: 'note warn' }, h('span', {}, sentence(r.problem), drawn.length ? ' You can print anyway. The label waits until the printer is ready.' : '')) : null,
+    drawn.length && r.lost ? h('div', { class: 'note warn' }, h('span', {}, portNote(r.lost, r.shown))) : null,
     drawn.length ? form([
       h('div', { class: 'labels' }, drawn.map(l => h('figure', {}, h('img', { src: l.image, alt: `Label with the QR code of ${l.name} and its name` }), h('figcaption', { class: 'mono' }, l.url)))),
       h('p', { class: 'hint' }, `${plural(drawn.length, 'label')} on a tape of ${tape} mm.${tape < 18 ? ' On this tape, the QR code is small. A tape of 24 mm is easier to scan.' : ''}`),

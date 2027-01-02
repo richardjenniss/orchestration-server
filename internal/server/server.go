@@ -114,6 +114,7 @@ type Server struct {
 	trials     netTrials // new addresses that clients try, see clientnet.go
 	sw         switchMap
 	online     reachState
+	ntf        *notifyState
 
 	usb      *usbManager
 	usage    usageManager
@@ -188,6 +189,7 @@ func New(cfg Config) (*Server, error) {
 	s.initTasks()
 	s.labelling.turn, s.labelling.open = make(chan struct{}, 1), s.openLabelPrinter
 	s.initPaper()
+	s.initNotify()
 	return s, err
 }
 
@@ -339,6 +341,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.watchWaiting()
 	go s.watchLinux()
 	go s.watchStorages()
+	go s.watchAlarms()
 	s.holdClients()
 	go s.runSchedules()
 	go s.keepDefinitions()

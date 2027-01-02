@@ -16,6 +16,8 @@ chroot "$r" systemctl --quiet mask clamav-freshclam.service clamav-freshclam-onc
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-setup orchd orch-console orch-fallback.timer tftpd-hpa nfs-server
 chroot "$r" systemctl --quiet disable cups.service cups.socket cups.path 2>/dev/null || true
 ln -sf orchd "$r/usr/local/bin/drive-image" # what the partclone commands call, for the server's own drives
+# It runs only while text messages go through a modem.
+chroot "$r" systemctl --quiet disable ModemManager.service
 # For the browser on the server's own screen.
 chroot "$r" useradd --system --no-create-home --home-dir /run/orch-gui --shell /usr/sbin/nologin --groups video orchgui
 # The orchestration server runs its containers and connects them to the network.

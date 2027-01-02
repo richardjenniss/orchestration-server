@@ -2,7 +2,7 @@
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { runningVMs, runningVM } from './client.js';
 import { ctRunning } from './containers.js';
-import { labelButton, labelTick, printLabels } from './labels.js';
+import { labelButton, labelTick, portNote, printLabels } from './labels.js';
 
 const KEEP = '(unchanged)'; // stands for a saved application token
 const secret = (saved, attrs = {}) => h('input', { type: 'password', autocomplete: 'new-password', placeholder: saved ? 'Unchanged' : '', ...attrs });
@@ -28,7 +28,7 @@ function editSettings(g, refresh) {
   const ca = h('textarea', { class: 'mono', rows: 4, spellcheck: 'false', placeholder: '-----BEGIN CERTIFICATE-----' }, g.caCert);
   const entity = select(String(g.entity), [['-1', 'The first one of the account'], ...(g.entity >= 0 ? [[String(g.entity), g.entityName || 'Number ' + g.entity]] : [])]);
   const name = text(g.link, { placeholder: 'https://glpi.example.com' }), dns = check('Add this name to the DNS server of this server', !!g.linkDns);
-  const ownName = g.service ? null : [field('Name for people', name, 'The address with GLPI\'s name. Links, and the QR codes on asset labels, use it. Leave it empty if the address above has the name already.'),
+  const ownName = g.service ? null : [field('Name for people', name, 'The address with GLPI\'s name. Links, and the QR codes on asset labels, use it. Labels leave out a port. Leave it empty if the address above has the name already.'),
     field('', dns, 'For a name that no other DNS server knows. Everybody on the client network then finds GLPI by it. The address above has to be GLPI\'s IP address.')];
   const out = h('div', { role: 'status' });
   const body = () => ({ address: address.value.trim(), user: user.value.trim(), password: pass.value, appToken: token.value, caCert: ca.value, fingerprint, allowHttp, url, link: name.value.trim(), linkDns: dns.input.checked,
@@ -49,7 +49,7 @@ function editSettings(g, refresh) {
         entity.replaceChildren(h('option', { value: '-1' }, 'The first one of the account'), ...entities.map(e => h('option', { value: e.id }, e.name)));
         entity.value = was;
         if (entity.selectedIndex < 0) entity.value = '-1';
-        const notes = [r.unknown && `The name ${r.unknown} is not known to the DNS server. Tick the box to add it.`, r.other && `GLPI itself uses the address ${r.other}. In GLPI, under Setup > General, set "URL of the application" to ${r.shown}, so that the QR codes and emails of GLPI have the same one.`].filter(Boolean);
+        const notes = [r.unknown && `The name ${r.unknown} is not known to the DNS server. Tick the box to add it.`, r.other && `GLPI itself uses the address ${r.other}. In GLPI, under Setup > General, set "URL of the application" to ${r.shown}, so that the QR codes and emails of GLPI have the same one.`, r.lost && portNote(r.lost, r.shown)].filter(Boolean);
         say(notes.length ? 'warn' : '', [h('div', {}, `Connected. The GLPI account can use ${plural(entities.length, 'entity', 'entities')}.`), notes.map(n => h('div', {}, n))]);
         return true;
       }
@@ -80,7 +80,7 @@ function settingsPanel(g, latest, refresh) {
     b.disabled = true;
     try {
       const { hasPassword, hasAppToken, ...s } = latest(), r = await api('POST', '/glpi/test', { ...s, appToken: hasAppToken ? KEEP : '' });
-      if (r.problem) toast(r.text, true); else if (r.unknown) toast(`GLPI answers, but the name ${r.unknown} is not known to the DNS server`, true); else toast('GLPI answers and accepts the account');
+      if (r.problem) toast(r.text, true); else if (r.unknown) toast(`GLPI answers, but the name ${r.unknown} is not known to the DNS server`, true); else if (r.lost) toast(`GLPI answers, but the address on the labels, ${r.lost}, does not lead to it. Change shows what is missing`, true); else toast('GLPI answers and accepts the account');
     } catch (x) { toast(x.message, true); }
     b.disabled = false;
   }, '', { 'data-k': 'glpi-test' }), button('Change', () => editSettings(latest(), refresh)), button('Remove', async () => {
