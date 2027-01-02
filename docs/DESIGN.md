@@ -937,6 +937,20 @@ finds the asset in GLPI and puts labels on the list of `paper.go`, where they wa
 - For another GLPI, `LinkDNS` adds the name to BIND: a record in our own domain, or a zone for just that one name (`glpiRecord`).
 - To test the USB part, `dummy_hcd` with the configfs function `printer` and the numbers 04f9:2060 is such a printer for Linux. It has to answer `ESC i S` with 32 bytes.
 
+## Pictures of assets
+
+**Take picture** (`web/static/pictures.js`, `pictures.go`) attaches pictures from a phone to an asset in GLPI, as documents. This server keeps none of them.
+
+- The browser turns a picture upright and makes it smaller, so that it is sent quickly. The server then draws it once more (`internal/photo`), whatever the
+  browser did. Only the dots are taken over, so the GPS position and everything else in the file is gone. The result is a JPEG with at most 2560 dots on a side.
+- Each picture is a request of its own. When the connection breaks, those that were not sent stay on the page.
+- The document gets the entity of its asset, a name such as `reception-pc, front, 2027-01-02 15:42`, and the note as its comment.
+- `#picture/Computer/12` is the page for any asset that GLPI has, known to this server or not. The QR code beside the button and the links in GLPI lead there.
+- A label leads to GLPI, not to this server. So **Add the link to GLPI** puts "Take picture" under Links of the assets there (`PictureLinks`), except racks, which have no links in GLPI. GLPI 11 and later
+  write the number of the asset as `{{ ID }}`, older ones as `[ID]`.
+- To use pictures elsewhere, such as in a form: `pictureInput` takes and shows them, `sendPicture` sends one, and `readPicture` in the server returns the clean JPEG.
+- GLPI's API takes the word "all" for entity 0, which is the root alone. To see all entities, `activate` leaves the entity out.
+
 ## Networking on the client
 
 The boot adapter becomes a port of the bridge `br0`, which carries the client's own address and any virtual
@@ -1610,6 +1624,7 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 
 - Whoever is at the server can install, erase, change the password and shut down in its text menu, without a password.
 - An administrator can also start the installation on a local drive in the web interface, which asks for the password again.
+- Pictures of assets go to GLPI without the place where they were taken, but what they show is up to you: a nameplate has serial numbers, and a note on a monitor can be a password.
 - Diagnostics are for administrators only. The two scripts can be downloaded by anyone on the network. They hold nothing secret.
 - Everything rests on the client network being isolated. TFTP and the boot images are not encrypted, so
   anyone on that network could read a client's boot file, including its key, or run a rival DHCP server.

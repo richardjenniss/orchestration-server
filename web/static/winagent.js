@@ -1,5 +1,6 @@
 // PCs that run Windows with our agent: state, software, updates and commands.
 import { labelButton, printLabels } from './labels.js';
+import { pictureButton, takePictures } from './pictures.js';
 import { h, api, toast, sentence, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { bootNotes } from './boot.js';
@@ -451,7 +452,8 @@ export const winSummary = {
           h('div', { class: 'cols' }, panel(osOf(c), h('div', { class: 'in' }, st ? [meter('Processor', `${pct(st.cpuPercent)} of ${st.threads} threads`, st.cpuPercent / 100),
             meter('Memory', `${bytes(st.memUsed)} of ${bytes(st.memTotal)}, ${bytes(st.memTotal - st.memUsed)} available`, st.memUsed / st.memTotal)] : null,
           list([['State', windowsState(c)], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Address', w.ip], ['Signed in', usersOf(c).join(', ') || 'Nobody'], st && ['Running for', duration(st.uptimeSec)]])),
-            diagButton(s, c, 'system'), labelButton(s, () => printLabels({ clients: [c.id] }, () => toast('Start the QEMU hypervisor on this client once and press Send to GLPI there. Its hardware is read then', true)), { 'data-k': 'print-label' })),
+            diagButton(s, c, 'system'), labelButton(s, () => printLabels({ clients: [c.id] }, () => toast('Start the QEMU hypervisor on this client once and press Send to GLPI there. Its hardware is read then', true)), { 'data-k': 'print-label' }),
+            pictureButton(s, () => takePictures({ client: c.id }, () => toast('Start the QEMU hypervisor on this client once and press Send to GLPI there. Its hardware is read then', true)))),
           panel('Drives', h('div', { class: 'in' }, st?.drives.length ? st.drives.map(d => meter(d.label ? `${d.name} ${d.label}` : d.name, `${bytes(d.total - d.free)} of ${bytes(d.total)}, ${bytes(d.free)} free`, (d.total - d.free) / d.total)) : 'None'))));
         if (Date.now() - at > 4500) {
           at = Date.now();

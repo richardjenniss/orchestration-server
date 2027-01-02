@@ -474,17 +474,22 @@ func (c *Client) pickEntity(ctx context.Context, want int) error {
 	return c.activate(ctx, c.entity)
 }
 
-func (c *Client) activate(ctx context.Context, entity any) error {
-	b := F{"entities_id": entity}
-	if entity != "all" {
-		b["is_recursive"] = false
+// activate selects what is in view: one entity, or all of the account for allEntities.
+func (c *Client) activate(ctx context.Context, entity int) error {
+	b := F{"entities_id": entity, "is_recursive": false}
+	if entity == allEntities {
+		// GLPI means all when none is named. The word "all" from its documentation becomes
+		// the number 0 there, which is the root entity alone.
+		b = F{}
 	}
 	return c.call(ctx, "POST", "changeActiveEntities", b, nil, nil)
 }
 
+const allEntities = -1
+
 // everywhere runs f with all entities of the account in view.
 func (c *Client) everywhere(ctx context.Context, f func() error) error {
-	if err := c.activate(ctx, "all"); err != nil {
+	if err := c.activate(ctx, allEntities); err != nil {
 		return err
 	}
 	err := f()
