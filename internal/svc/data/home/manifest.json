@@ -1,0 +1,8 @@
+{
+  "domain": "orchestration_server",
+  "name": "Orchestration server",
+  "codeowners": [],
+  "documentation": "https://github.com/richardjenniss/orchestration-server",
+  "iot_class": "local_polling",
+  "version": "1.0.0"
+}
