@@ -524,6 +524,10 @@ func (c *container) cleanup() {
 		exec.Command("systemctl", "stop", c.unit()+"-disk.service").Run()
 	}
 	c.disks.closeDisks()
+	nets, _ := filepath.Glob(c.file("net*"))
+	for _, n := range nets {
+		os.Remove(n)
+	}
 	for _, n := range []string{"session.json", "pid", "device", "config", "usb.json", "reboot", "hook"} {
 		os.Remove(c.file(n))
 	}
@@ -587,6 +591,12 @@ func (c *container) config(ctx context.Context, bootMAC string) (string, error) 
 		if n.VLAN != 0 {
 			add(p+"veth.vlan.id", fmt.Sprint(n.VLAN))
 		}
+		// When the container restarts itself, LXC makes the adapter again in the
+		// VLAN above, which changeNet may have changed. This script has the current one.
+		if err := os.WriteFile(c.file(fmt.Sprintf("net%d", i)), []byte(vlan.Script(c.veth(i), n.VLAN)), 0o600); err != nil {
+			return "", err
+		}
+		add(p+"script.up", "/bin/sh "+c.file(fmt.Sprintf("net%d", i)))
 	}
 	if len(cfg.NICs) == 0 {
 		add("lxc.net.0.type", "empty")
@@ -724,7 +734,7 @@ func (m *ctManager) changeNet(ctx context.Context, id string, vlans map[string]i
 	m.mu.Unlock()
 	b, _ := json.Marshal(in)
 	errs = append(errs, os.WriteFile(c.file("session.json"), b, 0o600))
-	// LXC reads its file again when the container restarts itself.
+	// The scripts in it are used when the container restarts itself.
 	if conf, err := c.config(ctx, m.bootMAC); err != nil {
 		errs = append(errs, err)
 	} else {

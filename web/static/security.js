@@ -89,8 +89,8 @@ function editVLAN(v, refresh) {
 
 const where = (s, id) => s.clients.flatMap(c => [...c.vms, ...c.containers].filter(x => x.config.nics.some(n => n.vlan === id)).map(x => `${x.name} on ${c.name}`));
 
-export const vlanPanel = (s, refresh) => panel('VLANs', h('div', {}, h('div', { class: 'in muted' }, 'Names for the VLANs on your switches. Each network adapter of a VM or container can be put into one, on its hardware page. This server itself stays in the untagged network.'),
-  table(['Number', 'Name', 'Used by', ''], s.vlans.map(v => { const l = where(s, v.id); return h('tr', {}, h('td', { class: 'num' }, v.id), h('td', {}, v.name), h('td', { title: l.join('\n') }, l.length > 3 ? `${l.slice(0, 3).join(', ')} and ${l.length - 3} more` : l.join(', ') || h('span', { class: 'muted' }, 'Nothing yet')),
+export const vlanPanel = (s, refresh) => panel('VLANs', h('div', {}, h('div', { class: 'muted', style: 'padding:12px 16px 4px' }, 'Names for the VLANs on your switches. Each network adapter of a VM or container can be put into one, on its hardware page. This server itself stays in the untagged network.'),
+  table(['#Number', 'Name', 'Used by', ''], s.vlans.map(v => { const l = where(s, v.id); return h('tr', {}, h('td', { class: 'num' }, v.id), h('td', {}, v.name), h('td', { title: l.join('\n') }, l.length > 3 ? `${l.slice(0, 3).join(', ')} and ${l.length - 3} more` : l.join(', ') || h('span', { class: 'muted' }, 'Nothing yet')),
     h('td', {}, h('div', { class: 'actions tight' }, button('Edit', () => editVLAN(v, refresh), '', { 'data-k': 'vlan-' + v.id }), button('Delete', async () => {
       if (!await confirmBox(`Delete the name of VLAN ${v.id}`, 'Adapters that are in this VLAN stay in it.', 'Delete name')) return;
       try { await api('DELETE', '/vlans/' + v.id); } catch (e) { toast(e.message, true); }
