@@ -58,11 +58,14 @@ func (s *Software) list(id string) *PackageList {
 
 func (s *Software) packages(ids []string) []proto.WinPackage {
 	var out []proto.WinPackage
-	if s != nil {
-		for _, id := range ids {
-			if i := slices.IndexFunc(s.Packages, func(p proto.WinPackage) bool { return strings.EqualFold(p.ID, id) }); i >= 0 {
-				out = append(out, s.Packages[i])
-			}
+	if s == nil {
+		s = &Software{}
+	}
+	for _, id := range ids {
+		if strings.EqualFold(id, wazuhWindows) { // see splitWazuh
+			out = append(out, proto.WinPackage{ID: wazuhWindows, Name: wazuhName})
+		} else if i := slices.IndexFunc(s.Packages, func(p proto.WinPackage) bool { return strings.EqualFold(p.ID, id) }); i >= 0 {
+			out = append(out, s.Packages[i])
 		}
 	}
 	return out
@@ -87,7 +90,7 @@ func (s *Software) validate() error {
 	if len(s.Packages) > 500 || len(s.Lists) > 100 || len(s.Commands) > 100 {
 		return errors.New("there are too many entries")
 	}
-	seen := map[string]bool{}
+	seen := map[string]bool{wazuhWindows: true} // it comes with the Wazuh of this server, so lists can have it
 	for i := range s.Packages {
 		p := &s.Packages[i]
 		p.ID, p.Version = strings.TrimSpace(p.ID), strings.TrimSpace(p.Version)
@@ -286,6 +289,10 @@ func (r *winRequest) job(sw *Software) (string, proto.WinJob, error) {
 		}
 		return "Windows updates", j, nil
 	case proto.WinCommand:
+		if r.Builtin == wazuhRemove {
+			x := wazuhRecord(true, r.Linux)
+			return x.Name, x.Job, nil
+		}
 		if r.Builtin != "" {
 			b := builtin(r.Builtin)
 			if b == nil || r.Linux { // they are for Windows
@@ -392,7 +399,13 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 			name, j, err = in.linuxJob(st.LinuxSoftware)
 		}
 		if err == nil {
-			err = s.queueJobs(r.Context(), in.Clients, name, j, in.Linux)
+			var l []*WinRecord
+			l, err = st.splitWazuh([]*WinRecord{{Name: name, Job: j}}, in.Linux)
+			for _, x := range l {
+				if err == nil {
+					err = s.queueJobs(r.Context(), in.Clients, x.Name, x.Job, in.Linux)
+				}
+			}
 		}
 		if err != nil {
 			httpError(w, http.StatusBadRequest, err)

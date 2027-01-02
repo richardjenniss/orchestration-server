@@ -1,14 +1,18 @@
-// Services that run in containers on the server itself: the LDAP server, GLPI and MediaWiki.
+// Services that run in containers on the server itself: the LDAP server, GLPI, MediaWiki and Wazuh.
 import { h, api, toast, sentence, button, panel, table, list, meter, field, text, number, select, check, form, modal, confirmBox, bytes, duration, when } from './ui.js';
 import { pickFile } from './storage.js';
 import { taskWindow } from './tasks.js';
 import { terminal } from './containers.js';
+import { agentDialog, removeAgent } from './winagent.js';
 
 const about = {
   ldap: ['LDAP server', 'One place for all users, groups and passwords (OpenLDAP). Everybody then signs in to this server, to GLPI and to the other services with the same account.'],
   glpi: ['GLPI', 'The inventory and help desk (GLPI 12). The deployment turns on its REST API and fills in the GLPI page of this server, so that you can send your machines to it right away.'],
   wiki: ['MediaWiki', 'A wiki for notes, guides and everything that people here should be able to look up, with a visual editor (MediaWiki 1.43 from Debian). It starts with a main page that links to the services of this server, and with templates for guides, machines and meetings.'],
+  wazuh: ['Wazuh', 'Watches your machines for attacks, changed files, weak settings and known security holes (Wazuh 5). Once it runs, its agent is among the software for Windows and Linux, and already knows this Wazuh.'],
 };
+const system = kind => kind === 'wazuh' ? 'Ubuntu 24.04' : 'Debian 13';
+const passwordRule = kind => kind === 'wazuh' ? 'At least 14 characters, with small letters, capital letters, digits and a sign such as - or +.' : 'At least 14 characters.';
 const secret = (attrs = {}) => h('input', { type: 'password', autocomplete: 'new-password', ...attrs });
 const link = (url, label = url) => h('a', { href: url, target: '_blank', rel: 'noopener' }, label);
 const places = s => s.storages.filter(t => t.use !== 'backups');
@@ -31,15 +35,15 @@ const openBox = on => check('Everybody in the network can read, without signing 
 function rightsTable(kind, rights, profiles) {
   let l = rights.map(r => ({ ...r }));
   const el = h('div');
-  const draw = () => el.replaceChildren(table(['Group in LDAP', kind === 'glpi' ? 'Profile in GLPI' : 'May', ''], l.map((r, i) => h('tr', {}, h('td', {}, text(r.group, { 'aria-label': 'Group', required: true, oninput: e => { r.group = e.target.value.trim().toLowerCase(); } })),
-    h('td', {}, select(r.profile, profiles.map(p => [p, mayName[p] || p]), { 'aria-label': 'Profile', onchange: e => { r.profile = e.target.value; } })),
+  const draw = () => el.replaceChildren(table(['Group in LDAP', kind === 'wiki' ? 'May' : `Profile in ${about[kind][0]}`, ''], l.map((r, i) => h('tr', {}, h('td', {}, text(r.group, { 'aria-label': 'Group', required: true, oninput: e => { r.group = e.target.value.trim().toLowerCase(); } })),
+    h('td', {}, select(r.profile, profiles.map(p => [p, kind === 'wiki' ? mayName[p] : p]), { 'aria-label': 'Profile', onchange: e => { r.profile = e.target.value; } })),
     h('td', { class: 'num' }, button('Remove', () => { l.splice(i, 1); draw(); })))), 'Nobody from LDAP gets in.'), button('Add a group', () => { l.push({ group: '', profile: profiles[0] }); draw(); }));
   draw();
   return { el, get value() { return l; } };
 }
 
 function deploy(kind, s, v, refresh) {
-  const z = v.sizes[kind], ldap = kind === 'ldap', wiki = kind === 'wiki', app = about[kind][0], stores = places(s), domain = s.settings.domain;
+  const z = v.sizes[kind], ldap = kind === 'ldap', glpi = kind === 'glpi', wiki = kind === 'wiki', app = about[kind][0], stores = places(s), domain = s.settings.domain;
   const f = {
     host: text(v.hosts[kind], { required: true }), address: text(v.address, { required: true }), storage: select(stores.find(t => t.live.online)?.id, stores.map(t => [t.id, placeName(t)])),
     cores: number(z.cores, { min: 1, max: 64 }), memory: number(z.memoryMb, { min: 512, step: 256 }), disk: number(z.diskGb, { min: 5, max: 4000 }), password: secret({ placeholder: 'Made for you' }),
@@ -52,27 +56,29 @@ function deploy(kind, s, v, refresh) {
     archive = await pickFile(s.storages, { title: 'Choose the archive of GLPI', accept: ['.tgz', '.gz'] });
     from.textContent = archive ? archive.path : 'The newest version, from the internet';
   });
-  const rights = ldap ? null : rightsTable(kind, v.rights[kind], v.profiles[kind]), title = text('Intranet', { required: true, maxlength: 60 }), open = openBox(false);
+  const rights = ldap ? null : rightsTable(kind, v.rights[kind], v.profiles[kind]), title = text('Intranet', { required: true, maxlength: 60 }), open = openBox(false), others = check('Also watch the other services of this server', true);
   const rows = [
     v.freeMb && v.freeMb < z.memoryMb ? h('div', { class: 'note warn' }, h('span', {}, `This server has only ${bytes(v.freeMb * 1048576)} of free memory. ${about[kind][0]} should have ${bytes(z.memoryMb * 1048576)}.`)) : null,
     !ldap && !v.ldap && v.services.some(x => x.kind === 'ldap') ? h('div', { class: 'note' }, h('span', {}, `The LDAP server is not finished yet. ${app} is connected to it by itself once it is.`)) : !ldap && !v.ldap ? h('div', { class: 'note' }, h('span', {}, `There is no LDAP server yet. It is better to deploy it first, so that people sign in to ${app} with their own accounts. ${app} is also connected when you deploy it later.`),
       button('Deploy the LDAP server first', () => { d.close(); deploy('ldap', s, v, refresh); })) : null,
-    kind === 'glpi' && v.glpi ? h('div', { class: 'note warn' }, h('span', {}, 'The GLPI page of this server has the settings of another GLPI. They are replaced by those of the new one.')) : null,
+    glpi && v.glpi ? h('div', { class: 'note warn' }, h('span', {}, 'The GLPI page of this server has the settings of another GLPI. They are replaced by those of the new one.')) : null,
     h('h3', {}, 'Network'), field('Name', h('div', {}, f.host, shown)), field('Address', f.address, 'A free address in the client network, outside of the range that DHCP hands out.'),
     ldap ? [h('h3', {}, 'Your own account'), h('p', { class: 'hint' }, 'It becomes the first account in the LDAP server and is in the group Administrators. When it works, this server asks for it at the sign-in. The password you use now stays as the local login.'),
       field('User name', f.user), field('First name', f.first), field('Last name', f.last), field('Email', f.mail, 'Optional.'), field('Password', f.pw, 'At least 14 characters, with letters and digits or signs.'), field('Password again', f.pw2)] : null,
     wiki ? [h('h3', {}, 'Wiki'), field('Title', title, 'Shown at the top of every page. You can change it later.'), field('Reading', open)] : null,
-    h('h3', {}, 'Local login'), field(ldap ? 'Password of the LDAP administrator' : 'Password of the local administrator', f.password, ldap ? 'It can change everything in the directory. You only need it for other programs. Leave it empty for a random one. It is kept in the notes of this service.' : `For the user localadmin in ${app}, which also works while LDAP is down. Leave it empty for a random one. It is kept in the notes of this service.`),
-    rights ? [h('h3', {}, 'Rights'), h('p', { class: 'hint' }, !v.ldap ? 'Used as soon as there is an LDAP server.' : wiki ? 'What the members of each LDAP group may do in the wiki. Somebody in several groups gets the most of them. People in none of these groups can\'t sign in.' : 'What the members of each LDAP group may do in GLPI. For somebody in several groups, the lowest row counts at the sign-in, and the others can be chosen in GLPI.'), rights.el] : null,
+    h('h3', {}, 'Local login'), field(ldap ? 'Password of the LDAP administrator' : 'Password of the local administrator', f.password, ldap ? 'It can change everything in the directory. You only need it for other programs. Leave it empty for a random one. It is kept in the notes of this service.' : `For the user ${kind === 'wazuh' ? 'admin' : 'localadmin'} in ${app}, which also works while LDAP is down. ${kind === 'wazuh' ? passwordRule(kind) + ' ' : ''}Leave it empty for a random one. It is kept in the notes of this service.`),
+    rights ? [h('h3', {}, 'Rights'), h('p', { class: 'hint' }, !v.ldap ? 'Used as soon as there is an LDAP server.' : wiki ? 'What the members of each LDAP group may do in the wiki. Somebody in several groups gets the most of them. People in none of these groups can\'t sign in.' : kind === 'wazuh' ? 'What the members of each LDAP group may do in Wazuh. Somebody in several groups has the rights of all of them. People in none of these groups can\'t sign in.' : 'What the members of each LDAP group may do in GLPI. For somebody in several groups, the lowest row counts at the sign-in, and the others can be chosen in GLPI.'), rights.el] : null,
+    kind === 'wazuh' ? [h('h3', {}, 'Agents'), field('Services', others, 'They get the Wazuh agent by themselves, also those that you deploy later. PCs get it under Software, or with a package list.')] : null,
     h('h3', {}, 'Container'), field('Storage for its disk', f.storage, stores.length ? 'The disk grows with its contents. It must not be a FAT32 drive.' : h('span', {}, 'Add a storage under ', h('a', { href: '#server/storage', onclick: () => d.close() }, 'Storage'), ' first, such as a USB drive in this server.')),
-    field('Disk (GB)', f.disk), field('Memory (MB)', f.memory), field('Processor cores', f.cores), kind !== 'glpi' ? null : field('Version', h('div', {}, from, choose)),
-    h('p', { class: 'hint' }, 'This downloads Debian 13 and packages, so the server needs the internet. The address of this server moves to a bridge the first time, which can interrupt the network for a few seconds. The container follows the CIS Level 1 rules.'),
+    field('Disk (GB)', f.disk), field('Memory (MB)', f.memory), field('Processor cores', f.cores), glpi ? field('Version', h('div', {}, from, choose)) : null,
+    kind === 'wazuh' ? h('p', { class: 'hint' }, 'This size is for up to 25 machines and 90 days of events. Wazuh loads its rules and the list of known security holes from the internet, so it also needs the router under Network later on.') : null,
+    h('p', { class: 'hint' }, `This downloads ${system(kind)} and packages, so the server needs the internet. The address of this server moves to a bridge the first time, which can interrupt the network for a few seconds. The container follows the CIS Level 1 rules.`),
   ];
   const d = modal(`Deploy ${about[kind][0]}`, form(rows, async () => {
     if (ldap && f.pw.value !== f.pw2.value) throw new Error('the two passwords are different');
     if (!f.storage.value) throw new Error('add a storage first');
     const r = await api('POST', '/services', { kind, host: f.host.value, address: f.address.value, storage: f.storage.value, cores: Number(f.cores.value), memoryMb: Number(f.memory.value), diskGb: Number(f.disk.value), password: f.password.value,
-      archive: archive ? { storage: archive.storage, file: archive.path } : null, rights: rights?.value, wiki: wiki ? { title: title.value, open: open.input.checked } : null, first: ldap ? { user: f.user.value.trim().toLowerCase(), first: f.first.value, last: f.last.value, mail: f.mail.value, password: f.pw.value } : null });
+      archive: archive ? { storage: archive.storage, file: archive.path } : null, rights: rights?.value, wiki: wiki ? { title: title.value, open: open.input.checked } : null, services: others.input.checked, first: ldap ? { user: f.user.value.trim().toLowerCase(), first: f.first.value, last: f.last.value, mail: f.mail.value, password: f.pw.value } : null });
     d.close(); location.hash = `server/services/${r.id}`; refresh(); taskWindow(r.task, s, swapNow);
   }, 'Deploy', [button('Cancel', () => d.close())]));
   d.classList.add('wide');
@@ -158,7 +164,7 @@ function updateWindow(x, now, refresh) {
     archive = await pickFile(now().s.storages, { title: 'Choose the archive of GLPI', accept: ['.tgz', '.gz'] });
     from.textContent = archive ? archive.path : 'The newest version, if there is one';
   });
-  const d = modal(`Update ${x.name}`, form([h('p', { class: 'lead' }, `This installs the updates of Debian${x.kind === 'glpi' ? ' and a newer GLPI 12' : x.kind === 'wiki' ? ', which include MediaWiki' : ''}, and restarts the container once.`), x.kind === 'glpi' ? field('GLPI', h('div', {}, from, choose)) : null,
+  const d = modal(`Update ${x.name}`, form([h('p', { class: 'lead' }, `This installs the updates of ${system(x.kind)}${x.kind === 'glpi' ? ' and a newer GLPI 12' : x.kind === 'wiki' ? ', which include MediaWiki' : x.kind === 'wazuh' ? ' and a newer Wazuh 5' : ''}, and restarts the container once.${x.kind === 'wazuh' ? ' Machines with the agent from here then get the new one, too.' : ''}`), x.kind === 'glpi' ? field('GLPI', h('div', {}, from, choose)) : null,
     field('Back up first to', to, 'With a backup you can go back if something does not work afterwards.')], async () => {
     const r = await api('POST', `/services/${x.id}/update`, { storage: to.value, archive: archive ? { storage: archive.storage, file: archive.path } : null }); d.close(); taskWindow(r.task, now().s, swapNow); refresh();
   }, 'Update', [button('Cancel', () => d.close())]));
@@ -166,11 +172,11 @@ function updateWindow(x, now, refresh) {
 
 function editWindow(x, now, refresh) {
   const { s, v } = now(), host = text(x.host, { required: true }), address = text(x.address, { required: true }), cores = number(x.cores, { min: 1, max: 64 }), memory = number(x.memoryMb, { min: 512, step: 256 });
-  const rights = x.kind === 'ldap' ? null : rightsTable(x.kind, x.rights || [], v.profiles[x.kind]), wiki = x.wiki, title = text(wiki?.title || '', { required: true, maxlength: 60 }), open = openBox(!!wiki?.open);
-  const d = modal(`Settings of ${x.name}`, form([field('Name', host, `In the domain ${s.settings.domain}. DNS and the certificate follow.${x.kind === 'glpi' ? ' QR codes on labels hold the name, so they stop working when you change it.' : ''}`), field('Address', address),
+  const rights = x.kind === 'ldap' ? null : rightsTable(x.kind, x.rights || [], v.profiles[x.kind]), wiki = x.wiki, title = text(wiki?.title || '', { required: true, maxlength: 60 }), open = openBox(!!wiki?.open), others = check('Also watch the other services of this server', x.agents?.services);
+  const d = modal(`Settings of ${x.name}`, form([field('Name', host, `In the domain ${s.settings.domain}. DNS and the certificate follow.${x.kind === 'glpi' ? ' QR codes on labels hold the name, so they stop working when you change it.' : x.kind === 'wazuh' ? ' The agents look for this name, so they have to be installed again when you change it.' : ''}`), field('Address', address),
     wiki ? [field('Title', title), field('Reading', open)] : null,
-    field('Memory (MB)', memory), field('Processor cores', cores, 'Memory and cores are used from the next start on.'), rights ? field('Rights by LDAP group', rights.el) : null], async () => {
-    await api('PUT', `/services/${x.id}`, { host: host.value, address: address.value, cores: Number(cores.value), memoryMb: Number(memory.value), rights: rights?.value || [], wiki: wiki ? { title: title.value, open: open.input.checked } : null });
+    field('Memory (MB)', memory), field('Processor cores', cores, 'Memory and cores are used from the next start on.'), rights ? field('Rights by LDAP group', rights.el) : null, x.agents ? field('Agents', others) : null], async () => {
+    await api('PUT', `/services/${x.id}`, { host: host.value, address: address.value, cores: Number(cores.value), memoryMb: Number(memory.value), rights: rights?.value || [], wiki: wiki ? { title: title.value, open: open.input.checked } : null, services: x.agents ? others.input.checked : undefined });
     d.close(); toast('Settings saved'); refresh();
   }, 'Save', [button('Cancel', () => d.close())]));
   d.classList.add('wide');
@@ -194,7 +200,7 @@ function notesPanel(x, now, refresh) {
   });
   const change = (which, title, hint) => {
     const own = secret({ placeholder: 'Made for you' });
-    const d = modal(title, form([h('p', { class: 'lead' }, hint), field('New password', own, 'At least 14 characters. Leave it empty for a random one.')], async () => {
+    const d = modal(title, form([h('p', { class: 'lead' }, hint), field('New password', own, `${passwordRule(which === 'app' ? x.kind : '')} Leave it empty for a random one.`)], async () => {
       const r = await api('PUT', `/services/${x.id}/password`, { which, password: own.value }); d.close(); close(); taskWindow(r.task, now().s, swapNow); refresh();
     }, 'Change password', [button('Cancel', () => d.close())]));
   };
@@ -213,6 +219,17 @@ function notesPanel(x, now, refresh) {
   return { el, close, set(y) { const was = x.state; x = y; if (was !== y.state) draw(); } };
 }
 
+// agentsPanel lists the machines that Wazuh watches because of this server.
+function agentsPanel(s, x, now, refresh) {
+  const a = x.agents, run = x.status?.state === 'running', others = now().v.services.filter(y => y.kind !== 'wazuh' && y.state === 'ready');
+  return panel('Agents', h('div', {}, a.missing ? h('div', { class: 'note warn' }, h('span', {}, 'The installers of the agent are not here. Update Wazuh to load them again.')) : null,
+    table(['Machine', 'System', 'Agent', ''], [
+      ...a.on.map(m => h('tr', {}, h('td', {}, h('a', { href: `#client/${m.client}/system` }, `${m.client} (${m.name})`)), h('td', {}, m.system), h('td', {}, m.version), h('td', { class: 'num' }, button('Remove', () => removeAgent(now().s, m.client, refresh), '', { 'data-k': 'agent-' + m.client })))),
+      ...a.services ? others.map(y => h('tr', {}, h('td', {}, h('a', { href: `#server/services/${y.id}` }, y.name)), h('td', {}, 'Service of this server'), h('td', {}, 'By itself'), h('td', {}))) : []],
+    'No machine has the agent yet.'), h('p', { class: 'hint in' }, 'What Wazuh finds is on its own web page. Agents that you install by hand are only listed there.')),
+  button('Install on Windows', () => agentDialog(now().s, [], refresh, false), '', { disabled: !run || a.missing, 'data-k': 'agent-win' }), button('Install on Linux', () => agentDialog(now().s, [], refresh, true), '', { disabled: !run || a.missing, 'data-k': 'agent-lin' }));
+}
+
 // A copy of the wiki that people can read without it.
 const copyPanel = (x, run, busy, go) => panel('Readable copy', h('div', { class: 'in' }, h('p', { class: 'lead' }, 'All pages as plain web pages with their files, in one ZIP file. It opens in any browser, also when this server is down. It can\'t be put back into a wiki, a backup can.'),
   x.wiki.copied ? h('p', { style: 'margin:0' }, `The last one is from ${when(x.wiki.copied)}. `, run ? h('a', { href: `api/services/${x.id}/copy`, download: '' }, 'Download it') : 'Start the wiki to download it.') : null),
@@ -227,9 +244,10 @@ function detailPage(el, { swap, sub: [id] }, remove) {
     if (!x) return swap(top, h('p', {}, 'This service is not on this server any more. ', h('a', { href: '#server/services' }, 'All services')));
     if (!note) { note = notesPanel(x, now, refresh); notes.append(note.el); } else note.set(x);
     const run = x.status?.state === 'running', ready = x.state === 'ready', busy = !!x.busy, go = (path, body) => act(() => now().s, refresh, 'POST', `/services/${id}/${path}`, body), st = x.status;
+    const on = x.agents?.on || [], too = check(`Also remove the agent from the ${on.length === 1 ? 'computer that has' : `${on.length} computers that have`} it`, true);
     const del = async () => {
-      const text2 = x.kind === 'ldap' ? 'All users, groups and passwords in it are deleted. This server and the other services then only know their local logins.' : x.kind === 'wiki' ? 'All pages, their history and all files in it are deleted.' : 'All of its data is deleted, and the GLPI page of this server becomes empty.';
-      if (await confirmBox(`Delete ${x.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, text2), h('p', {}, 'Backups stay on their storage. This can\'t be undone.')), 'Delete service', true)) { await act(() => now().s, refresh, 'DELETE', `/services/${id}`)(); location.hash = 'server/services'; }
+      const text2 = x.kind === 'ldap' ? 'All users, groups and passwords in it are deleted. This server and the other services then only know their local logins.' : x.kind === 'wiki' ? 'All pages, their history and all files in it are deleted.' : x.kind === 'wazuh' ? 'All events and settings in it are deleted. Its agent is no longer offered as software, and the other services of this server lose it.' : 'All of its data is deleted, and the GLPI page of this server becomes empty.';
+      if (await confirmBox(`Delete ${x.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, text2), on.length ? h('div', {}, too, h('p', { class: 'hint' }, 'Without that, the agents stay and look for a Wazuh that is not there any more. Computers that are off are done when they start.')) : null, h('p', {}, 'Backups stay on their storage. This can\'t be undone.')), 'Delete service', true)) { await act(() => now().s, refresh, 'DELETE', `/services/${id}${on.length && too.input.checked ? '?agents=1' : ''}`)(); location.hash = 'server/services'; }
     };
     swap(top,
       h('p', {}, h('a', { href: '#server/services' }, 'All services')),
@@ -254,8 +272,8 @@ function detailPage(el, { swap, sub: [id] }, remove) {
       ready ? [x.url ? button(x.ownCert ? 'Replace the certificate' : 'Use my own certificate', () => certWindow(x, refresh), '', { disabled: busy, 'data-k': 'cert' }) : null,
         x.ownCert ? button('Use one of this server again', act(() => now().s, refresh, 'PUT', `/services/${id}/certificate`, {}), '', { disabled: busy, 'data-k': 'cert0' }) : null,
         button('Edit', () => editWindow(x, now, refresh), '', { disabled: busy, 'data-k': 'edit' })] : null));
-    swap(rest, x.wiki && ready ? copyPanel(x, run, busy, go) : null, backupPanel(s, v, backups, x, refresh, now),
-      panel('CIS Level 1 rules', h('div', {}, h('p', { class: 'in', style: 'margin:0' }, 'The container follows the CIS Benchmark for Debian 13, Level 1, except for these rules, which don\'t fit a container:'), table(['Rules', 'Why they are left out'], v.leftOut.map(l => h('tr', {}, h('td', {}, l.rules), h('td', {}, l.why)))))),
+    swap(rest, x.agents && ready ? agentsPanel(s, x, now, refresh) : null, x.wiki && ready ? copyPanel(x, run, busy, go) : null, backupPanel(s, v, backups, x, refresh, now),
+      panel('CIS Level 1 rules', h('div', {}, h('p', { class: 'in', style: 'margin:0' }, x.kind === 'wazuh' ? 'The container runs Ubuntu 24.04, because Wazuh supports no Debian. It follows the rules of the CIS Benchmark for Debian 13, Level 1, which are mostly the same for Ubuntu, except for these, which don\'t fit a container:' : 'The container follows the CIS Benchmark for Debian 13, Level 1, except for these rules, which don\'t fit a container:'), table(['Rules', 'Why they are left out'], v.leftOut.map(l => h('tr', {}, h('td', {}, l.rules), h('td', {}, l.why)))))),
       panel('Delete', h('div', { class: 'in' }, h('p', { style: 'margin:0' }, 'Deletes the container and all data in it.')), button('Delete service', del, 'danger', { disabled: busy, 'data-k': 'delete' })));
   };
   draw.close = () => note?.close();

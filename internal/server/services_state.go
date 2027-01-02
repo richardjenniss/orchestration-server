@@ -25,9 +25,10 @@ import (
 
 // Kinds of services.
 const (
-	svcLDAP = "ldap"
-	svcGLPI = "glpi"
-	svcWiki = "wiki"
+	svcLDAP  = "ldap"
+	svcGLPI  = "glpi"
+	svcWiki  = "wiki"
+	svcWazuh = "wazuh"
 )
 
 // serviceKind is what the common parts need to know about a kind.
@@ -41,6 +42,7 @@ type serviceKind struct {
 	DiskGB   int
 	HTTPS    bool // has a web page
 	LDAP     bool // uses the LDAP server for its own users
+	System   serviceSystem
 	// Profiles are what a group of the LDAP server can be given in the program,
 	// and Rights is where a new one starts.
 	Profiles []string
@@ -48,9 +50,11 @@ type serviceKind struct {
 }
 
 var serviceKinds = map[string]serviceKind{
-	svcLDAP: {Name: "LDAP server", Host: "ldap", Ports: "636", Keep: "slapd ldap-utils", Cores: 1, MemoryMB: 1024, DiskGB: 10},
-	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true, Profiles: glpiProfiles, Rights: glpiRights},
-	svcWiki: {Name: "MediaWiki", Host: "wiki", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, Profiles: wikiProfiles, Rights: wikiRights},
+	svcLDAP: {Name: "LDAP server", Host: "ldap", Ports: "636", Keep: "slapd ldap-utils", Cores: 1, MemoryMB: 1024, DiskGB: 10, System: debian},
+	svcGLPI: {Name: "GLPI", Host: "glpi", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 3072, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: glpiProfiles, Rights: glpiRights},
+	svcWiki: {Name: "MediaWiki", Host: "wiki", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: wikiProfiles, Rights: wikiRights},
+	// For up to 25 agents, as its guide says. It supports no Debian.
+	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
 
 // States of a service.
@@ -97,9 +101,10 @@ type Service struct {
 	// Bind is the password of its account in the LDAP server.
 	Bind []byte `json:"bindPassword,omitempty"`
 
-	LDAP *ldapService `json:"ldap,omitempty"`
-	GLPI *glpiService `json:"glpi,omitempty"`
-	Wiki *wikiService `json:"wiki,omitempty"`
+	LDAP  *ldapService  `json:"ldap,omitempty"`
+	GLPI  *glpiService  `json:"glpi,omitempty"`
+	Wiki  *wikiService  `json:"wiki,omitempty"`
+	Wazuh *wazuhService `json:"wazuh,omitempty"`
 
 	// For the deployment, until it is over.
 	First   *firstPerson `json:"first,omitempty"`
@@ -161,6 +166,8 @@ func (v *Service) rights() *[]groupRight {
 		return &v.GLPI.Rights
 	case v.Kind == svcWiki && v.Wiki != nil:
 		return &v.Wiki.Rights
+	case v.Kind == svcWazuh && v.Wazuh != nil:
+		return &v.Wazuh.Rights
 	}
 	return nil
 }
@@ -262,7 +269,7 @@ func (s *State) fillSecrets(v *Service) error {
 		*b = x
 		return err
 	}
-	err := errors.Join(need(&v.Linux.Password, newPassword), need(&v.App.Password, newPassword))
+	err := errors.Join(need(&v.Linux.Password, newPassword), need(&v.App.Password, func() string { return newAppPassword(v.Kind) }))
 	if v.Kind != svcLDAP {
 		err = errors.Join(err, need(&v.Bind, newPassword))
 	}
@@ -276,6 +283,15 @@ func (s *State) fillSecrets(v *Service) error {
 		v.Notes = nil
 	}
 	return err
+}
+
+// newAppPassword is one for the program of a service, which may have rules of its own.
+func newAppPassword(kind string) string {
+	for {
+		if p := newPassword(); checkAppPassword(kind, p) == nil {
+			return p
+		}
+	}
 }
 
 // newPassword is easy to read and to type: no l, I, 1, O and 0.
@@ -440,7 +456,7 @@ func (s *State) checkServices() error {
 		if _, err := parseV4("the address of a service", v.Address); err != nil {
 			return err
 		}
-		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.kind().LDAP && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil {
+		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || v.kind().LDAP && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil {
 			return bad
 		}
 		seen[v.ID], seen[v.Kind] = true, true
@@ -464,7 +480,7 @@ func (s *State) servicesFit() error {
 // path it is any file.
 func (s *State) serviceFile(storage, p string) string {
 	for _, v := range s.Services {
-		if v.Storage == storage && (p == "" || v.File == p) {
+		if v.Storage == storage && (p == "" || v.File == p || v.Wazuh != nil && slices.ContainsFunc(v.Wazuh.Agents, func(a wazuhPacked) bool { return a.File == p })) {
 			return v.name()
 		}
 	}

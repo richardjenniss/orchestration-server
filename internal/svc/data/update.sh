@@ -1,4 +1,4 @@
-# Updates of Debian. PROXY
+# Updates of the system. PROXY
 step "Loading the lists of packages"
 lists
 step "Installing updates"

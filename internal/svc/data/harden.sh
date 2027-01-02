@@ -7,6 +7,7 @@ step "Applying the CIS Level 1 rules"
 
 # 1.1.2 Mount options
 mkdir -p /etc/systemd/system/tmp.mount.d
+[ -e /usr/lib/systemd/system/tmp.mount ] || cp /usr/share/systemd/tmp.mount /etc/systemd/system/tmp.mount
 printf '[Mount]\nOptions=mode=1777,strictatime,nosuid,nodev,noexec,size=50%%%%\n' | put 0644 root:root /etc/systemd/system/tmp.mount.d/60-cis.conf
 systemctl unmask tmp.mount >/dev/null 2>&1 || :
 systemctl enable tmp.mount >/dev/null 2>&1 || ln -sf /usr/lib/systemd/system/tmp.mount /etc/systemd/system/local-fs.target.wants/tmp.mount 2>/dev/null || :
@@ -104,6 +105,12 @@ chown root:root /etc/cron.allow; chmod 0640 /etc/cron.allow
 
 # 5.1 SSH server
 sed -i '/^# BEGIN CIS$/,/^# END CIS$/d' /etc/ssh/sshd_config
+# Only what this version of OpenSSH knows.
+kex=
+for k in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com curve25519-sha256 curve25519-sha256@libssh.org ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 \
+  diffie-hellman-group-exchange-sha256 diffie-hellman-group16-sha512 diffie-hellman-group18-sha512; do
+  if ssh -Q kex | grep -qxF "$k"; then kex=${kex:+$kex,}$k; fi
+done
 {
   cat <<'EOF'
 # BEGIN CIS
@@ -111,7 +118,6 @@ sed -i '/^# BEGIN CIS$/,/^# END CIS$/d' /etc/ssh/sshd_config
 AllowGroups sshusers administrators
 Banner /etc/issue.net
 Ciphers chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
-KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
 MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512,hmac-sha2-256
 ClientAliveInterval 15
 ClientAliveCountMax 3
@@ -128,8 +134,8 @@ PermitEmptyPasswords no
 PermitRootLogin no
 PermitUserEnvironment no
 UsePAM yes
-# END CIS
 EOF
+  printf 'KexAlgorithms %s\n# END CIS\n' "$kex"
   cat /etc/ssh/sshd_config
 } | put 0600 root:root /etc/ssh/sshd_config
 mkdir -p /etc/ssh/sshd_config.d /run/sshd
@@ -138,6 +144,8 @@ find /etc/ssh/sshd_config.d -type f -exec chmod 0600 {} +
 ls /etc/ssh/ssh_host_*_key >/dev/null 2>&1 || ssh-keygen -A >/dev/null
 chmod 0600 /etc/ssh/ssh_host_*_key; chmod 0644 /etc/ssh/ssh_host_*_key.pub
 sshd -t || fail "the settings of the SSH server are not valid"
+# Ubuntu starts it for each connection.
+if [ -e /usr/lib/systemd/system/ssh.socket ]; then systemctl disable --now ssh.socket >/dev/null 2>&1 || :; fi
 systemctl enable ssh.service >/dev/null 2>&1; systemctl restart ssh.service
 
 # 5.2 Privilege escalation

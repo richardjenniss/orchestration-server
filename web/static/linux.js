@@ -1,6 +1,6 @@
 // Linux: installing it on a client, and the ISOs it is installed from.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, select, check, form, modal, confirmBox } from './ui.js';
-import { agentPanels, shellDialog, updatesDialog, packagesDialog, setupDialog, jobCell, usersOf } from './winagent.js';
+import { agentDialog, agentPanels, shellDialog, updatesDialog, packagesDialog, setupDialog, jobCell, usersOf } from './winagent.js';
 import { stagesPart, notesPart, stepButtons, finishing, confirmErase, driveName, installsPanel } from './deploy.js';
 import { uploadButton } from './storage.js';
 
@@ -216,7 +216,9 @@ export const linuxSoftwarePage = {
       update(s) {
         last = s;
         const sw = s.linux.software, none = { disabled: !s.clients.some(c => c.windows?.linux) };
-        swap(el, panel('Package lists', table(['Name', 'Packages', ''], sw.lists.map(l => h('tr', {}, h('td', {}, l.name), h('td', { class: 'mono' }, l.packages.join(' ')),
+        const a = s.wazuhAgent;
+        swap(el, a ? panel('Packages from this server', h('div', {}, table(['Name', 'Version', ''], [h('tr', {}, h('td', {}, a.name), h('td', {}, a.version), cells(button('Install', () => agentDialog(last, [], refresh, true), '', { ...none, 'data-k': 'wazuh' }), button('Show Wazuh', () => { location.hash = 'server/services'; })))]),
+          h('p', { class: 'hint in' }, 'For a package list or a profile, its name is ', h('span', { class: 'mono' }, a.linux), '. It then comes from here, too.'))) : null, panel('Package lists', table(['Name', 'Packages', ''], sw.lists.map(l => h('tr', {}, h('td', {}, l.name), h('td', { class: 'mono' }, l.packages.join(' ')),
           cells(button('Install', () => packagesDialog(last, [], refresh, l.id), '', none), button('Edit', () => editList(last, l, refresh)), button('Remove', () => remove('lists', l, 'PCs that have the packages keep them.'), 'danger')))),
         'No package lists yet. A list installs several packages with apt at once.'), button('New package list', () => editList(last, null, refresh), 'primary', { 'data-k': 'list' })),
         panel('Saved commands', table(['Name', 'Shell script', ''], sw.commands.map(c => h('tr', {}, h('td', {}, c.name), h('td', { class: 'mono' }, c.script.trim().split('\n')[0].slice(0, 90)),
