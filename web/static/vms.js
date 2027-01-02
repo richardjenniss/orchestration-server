@@ -169,11 +169,11 @@ export const profilesPage = {
   },
 };
 
-// profileNote stands in for the form of a VM that comes from a profile.
+// profileNote stands in for the form of a VM that comes from a profile or belongs to another client.
 export function profileNote(state, c, v, refresh, usb) {
   const disks = diskEditor(c, state, () => {}, refresh, { id: v.id, config: v.config, fixed: true });
-  const p = state().profiles.find(x => x.id === v.id);
-  return [h('div', { class: 'note' }, h('span', {}, 'This VM comes from a VM profile on the server, so its hardware is changed there, for all clients that have it.'), p ? button('Edit VM profile', () => editProfile(state, p, refresh), 'primary') : null),
+  const p = !v.home && state().profiles.find(x => x.id === v.id);
+  return [v.home ? null : h('div', { class: 'note' }, h('span', {}, 'This VM comes from a VM profile on the server, so its hardware is changed there, for all clients that have it.'), p ? button('Edit VM profile', () => editProfile(state, p, refresh), 'primary') : null),
     panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], ['Security', securityText(v.config)], v.config.gpu && ['Graphics card', gpuText(c, v.config.gpu)],
       ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac), n.vlan ? `, ${vlanText(state(), n.vlan)}` : '')) : 'None']].filter(Boolean)))), p ? ownScreen(c, `vms/${v.id}`, v.ownScreen, p.config.screen || '1280x1024', refresh) : null, disks.el, usb.el].filter(Boolean);
 }

@@ -29,7 +29,7 @@ export const vmBootPage = {
 
     function draw(s, c, v) {
       const usual = v.choice === c.orchestration, free = s.profiles.filter(p => !p.clients.includes(c.id)), names = Object.fromEntries([...c.vms.map(x => [x.choice, x.name]), ...free.map(p => ['vm:' + p.id, p.name])]);
-      const which = select(v.choice, [...c.vms.map(x => [x.choice, x.name + (x === v ? ' (this VM)' : x.profile ? ' (VM profile)' : '')]), ...free.map(p => ['vm:' + p.id, `${p.name} (VM profile, new on this client)`])], { 'aria-label': 'VM' });
+      const which = select(v.choice, [...c.vms.filter(x => x === v || !x.home && !x.away).map(x => [x.choice, x.name + (x === v ? ' (this VM)' : x.profile ? ' (VM profile)' : '')]), ...free.map(p => ['vm:' + p.id, `${p.name} (VM profile, new on this client)`])], { 'aria-label': 'VM' });
       const auto = check('Start it when this client starts', v.config.autoStart), about = h('div', { class: 'hint' }), install = h('div');
       const sync = () => {
         const x = c.vms.find(y => y.choice === which.value);

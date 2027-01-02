@@ -18,7 +18,7 @@ import (
 // A VM that is off can run on another client. It is a guest there: a ClientVM
 // with Home, whose settings follow the VM at home, see followGuests. The VM at
 // home can't start meanwhile. Drives that only its own client has are lent to the
-// other client over the network, see lends.go. In the end the VM returns, or it
+// other client over the network, see internal/agent/lend.go. In the end the VM returns, or it
 // is kept: then its local drives are copied and the VM at home goes away.
 
 // VMHome is the VM that a guest comes from.
@@ -230,7 +230,11 @@ func fitNotes(home *Client, cfg *proto.VMConfig, c *Client) []string {
 		l = append(l, fmt.Sprintf("It gets %d processors in place of %d", g.Cores, cfg.Cores))
 	}
 	if n := len(cfg.NICs) - len(g.NICs); n > 0 {
-		l = append(l, fmt.Sprintf("%d of its %d network adapters are missing, because this client has fewer", n, len(cfg.NICs)))
+		are := "are"
+		if n == 1 {
+			are = "is"
+		}
+		l = append(l, fmt.Sprintf("%d of its %d network adapters %s missing, because this client has fewer", n, len(cfg.NICs), are))
 	}
 	return l
 }

@@ -116,7 +116,7 @@ func TestStartOnAnotherClient(t *testing.T) {
 	var v awayView
 	json.Unmarshal(do(t, h, "GET", "/api/clients/100/vm-targets?vm=", "").Body.Bytes(), &v)
 	if v.Problem != "" || len(v.Local) != 2 || v.Online || len(v.Targets) != 1 || v.Targets[0].Problem != "" || !v.Targets[0].Online ||
-		!slices.Equal(v.Targets[0].Notes, []string{"It gets 2.5 GB of memory in place of 4 GB", "1 of its 2 network adapters are missing, because this client has fewer"}) {
+		!slices.Equal(v.Targets[0].Notes, []string{"It gets 2.5 GB of memory in place of 4 GB", "1 of its 2 network adapters is missing, because this client has fewer"}) {
 		t.Fatalf("%+v", v)
 	}
 
@@ -196,14 +196,14 @@ func TestStartOnAnotherClient(t *testing.T) {
 	if b := do(t, h, "GET", "/api/state", "").Body.String(); strings.Contains(b, lent[0].Key) {
 		t.Error("the key of a lent disk is in the web interface")
 	}
-	if b := do(t, h, "GET", "/api/state", "").Body.String(); !strings.Contains(b, "vm-100.qcow2 on A of client-100") && !strings.Contains(b, "of client-100") {
+	if b := do(t, h, "GET", "/api/state", "").Body.String(); !strings.Contains(b, "vm-100.qcow2 on A, 1.0 GB of client-100") {
 		t.Error("no name for a lent disk")
 	}
 	// Its own system must not start from a drive that is lent.
 	s.store.Update(func(st *State) error { return st.client(100).setNext(choiceDrive + "/dev/a") })
 	c := s.store.Get().client(100)
-	if b := do(t, s.webHandler(), "GET", "/start/"+c.Token+"/"+startEvery, "").Body.String(); b != "" && !strings.Contains(b, "orch.mode=hypervisor") {
-		t.Log(b)
+	if b := do(t, s.plainHandler(), "GET", "/start/"+c.Token+"/"+startEvery, "").Body.String(); !strings.Contains(b, "orch.mode=hypervisor") {
+		t.Error(b)
 	}
 
 	// The firmware and TPM go home with it.
