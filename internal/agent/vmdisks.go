@@ -32,6 +32,9 @@ type vmDisk struct {
 // goes on by itself when the disk is back, see resumeDisks.
 const diskTimeout = 30 // seconds
 
+// lendRetry is shorter, because it only begins once the connection has ended. See tcp_retries2 in sysctl.d.
+const lendRetry = 10
+
 func (v *vmManager) mountDir() string { return v.file("mnt") }
 
 // openDisks makes all disks of a VM ready. cleanup undoes it, also after a failure.
@@ -217,7 +220,7 @@ func (v *vmManager) openDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskS
 		x.args = []string{"-object", jsonArg(creds)}
 		x.node = obj{"driver": "raw", "node-name": d.Node(), "read-only": ro, "file": obj{"driver": "nbd", "export": lendExport, "read-only": ro,
 			"server":    obj{"type": "inet", "host": s.NBD.Host, "port": strconv.Itoa(s.NBD.Port)},
-			"tls-creds": creds["id"], "tls-hostname": proto.LendUser, "reconnect-delay": diskTimeout}}
+			"tls-creds": creds["id"], "tls-hostname": proto.LendUser, "reconnect-delay": lendRetry}}
 		if !ro {
 			file := x.node["file"].(obj)
 			x.node["discard"], file["discard"] = "unmap", "unmap"

@@ -638,6 +638,11 @@ func (s *Server) moveFailed(id int, vm string) {
 	}
 }
 
+// moving tells that disks are being copied to this client, also before and between the copies.
+func (c *Client) moving() bool {
+	return slices.ContainsFunc(c.MoreVMs, func(v *ClientVM) bool { return v.Move != nil })
+}
+
 // staleMoves ends those whose copy never started, such as after a power cut of this server.
 func (s *Server) staleMoves() {
 	for _, c := range s.store.Get().Clients {

@@ -1001,7 +1001,8 @@ A VM that is off can start on another client (`internal/server/away.go`, `awayap
   Without the key, nobody gets in. The server sends each client the whole list of what it lends (`lend.apply`) and repeats it after a restart.
 - **The client at home has to stay on** while it lends. It is turned on first when it is off, it can't be restarted from here, its jobs and other VMs don't get
   the disks, and a start of its own boots the hypervisor, so that the system on a lent drive never runs twice.
-- **When the network drops**, QEMU tries to connect again for 30 seconds. Then the VM pauses, and the agent lets it go on once the disk is back.
+- **When the network drops**, the connection ends after about 13 seconds (`tcp_retries2`), and QEMU tries again for 10 more. Then the VM pauses, before the system in it gives up
+  the drive. The agent lets it go on once the disk is back.
 - **Return** takes the firmware variables and TPM home and removes the guest.
 - **Keep** makes it a VM of the other client, and the VM at home goes away. Local disks are copied first, one after another (`moveNext`), to a file on a storage or a drive
   of that client. The old files and drives stay. If a copy fails, the VM is where it was before.

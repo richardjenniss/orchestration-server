@@ -265,6 +265,15 @@ func TestMoveToAnotherClient(t *testing.T) {
 			t.Fatalf("%s %+v", n, lent)
 		}
 		home.tells(s, 100, proto.Status{Lends: []string{lent[0].ID}})
+		// No copy runs yet, and the client says so. The disk stays lent all the same.
+		for i := range 3 {
+			var st proto.Status
+			st.Host.Load = float64(i + 1)
+			pc.tells(s, 101, st)
+		}
+		if l := s.store.Get().client(101).Uses; len(l) != 1 {
+			t.Fatalf("released before the copy: %+v", l)
+		}
 		if n := pc.asked(&struct{}{}, proto.DiskInfo{Bytes: 1 << 30}); n != proto.CmdDiskTest {
 			t.Fatal(n)
 		}

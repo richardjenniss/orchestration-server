@@ -197,7 +197,7 @@ func (s *Server) diskOwners(id int) func(owner string) bool {
 			return true // see ctReport
 		}
 		if owner == jobOwner {
-			return c != nil && (c.usesVMDisk() || c.copying())
+			return c != nil && (c.usesVMDisk() || c.copying() || c.moving())
 		}
 		return slices.ContainsFunc(l, func(x proto.VMStatus) bool {
 			if x.Config != nil && x.Config.UUID == owner {
