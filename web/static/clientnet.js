@@ -14,7 +14,7 @@ const host = a => (a || '').split('/')[0];
 const mono = x => h('span', { class: 'mono' }, x);
 
 // checksTable shows what a test found.
-export const checksTable = l => table(['', 'What', 'Result', '#Time'], l.map(x => h('tr', {}, h('td', {}, h('span', { class: 'dot ' + (x.ok ? 'run' : x.warn ? 'pause' : 'err'), title: x.ok ? 'Works' : x.warn ? 'Uncertain' : 'Doesn\'t work' })),
+export const checksTable = l => table(['', 'What', 'Result', '#Time'], l.map(x => h('tr', {}, h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (x.ok ? 'run' : x.warn ? 'pause' : 'err'), title: x.ok ? 'Works' : x.warn ? 'Uncertain' : 'Doesn\'t work' }))),
   h('td', {}, x.name), h('td', {}, x.text), h('td', { class: 'num' }, x.ok && x.ms ? `${x.ms.toFixed(1)} ms` : ''))), 'Nothing was tested.');
 
 // testButton runs a test and puts its result into box.
@@ -62,7 +62,7 @@ function choicePanel(c, net, s, refresh, saved) {
   const changes = () => mode.value !== (was ? 'static' : 'dhcp') || mode.value === 'static' && (addr.value.trim() !== was?.address || gw.value.trim() !== (was?.gateway || ''));
   const begin = field('When', when, way || 'The client tries the new address for a minute. If it can\'t reach this server with it, it goes back to the old one.');
   const sync = () => { kept.style.display = mode.value === 'dhcp' && !was ? '' : 'none'; fixed.forEach(x => { x.style.display = mode.value === 'static' ? '' : 'none'; }); begin.style.display = changes() ? '' : 'none'; };
-  const f = form([field('Address', mode), kept, fixed, begin], async () => {
+  const f = form([field('How', mode), kept, fixed, begin], async () => {
     if (changes()) {
       const r = await api('PUT', `/clients/${c.id}/network`, { static: mode.value === 'static' ? { address: addr.value.trim(), gateway: gw.value.trim() } : null, now: when.value === 'now' });
       toast(r.trying ? 'The client tries the new address now' : 'Saved. It begins at the next start');
