@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/rawnet"
 )
 
 func TestMain(m *testing.M) {
@@ -72,16 +73,17 @@ func limiter(s string) {
 	for i := range 2 {
 		in, _ := net.InterfaceByName(fmt.Sprint("p", i))
 		out, _ := net.InterfaceByName(fmt.Sprint("p", 1-i))
-		r, err := openRing(in.Index, 0, []unix.SockFilter{{Code: unix.BPF_RET | unix.BPF_K, K: 1 << 18}})
+		r, err := rawnet.Open(in.Index, 0, []unix.SockFilter{{Code: unix.BPF_RET | unix.BPF_K, K: 1 << 18}}, false)
 		if err != nil {
 			panic(err)
 		}
-		o, err := openSender(out.Index)
+		o, err := rawnet.NewSender(out.Index)
 		if err != nil {
 			panic(err)
 		}
 		room, last := 0.0, int64(0)
-		go r.run(&sync.Mutex{}, func() bool { return false }, func(b []byte, at int64, tag uint16) {
+		go r.Run(&sync.Mutex{}, func() bool { return false }, func(b []byte, x rawnet.Info) {
+			at, tag := x.At, x.Tag
 			if i == 0 && b[offHead+5] <= kindProbe && (vlan == 0 || int(tag&0xfff) == vlan) {
 				room = min(room+float64(at-last)*mb/8000, 20000)
 				last = at
@@ -94,7 +96,7 @@ func limiter(s string) {
 			if tag != 0 {
 				b = append(append(append([]byte{}, b[:12]...), 0x81, 0, byte(tag>>8), byte(tag)), b[12:]...)
 			}
-			o.one(b)
+			o.One(b)
 		})
 	}
 	select {}
@@ -276,16 +278,17 @@ func TestY1564(t *testing.T) {
 // says how many come back with everything in its place.
 func tester(far string) {
 	i, _ := net.InterfaceByName("e0")
-	r, err := openRing(i.Index, 0, udpFilter)
+	r, err := rawnet.Open(i.Index, 0, udpFilter, false)
 	if err != nil {
 		panic(err)
 	}
-	o, _ := openSender(i.Index)
+	o, _ := rawnet.NewSender(i.Index)
 	good, all := 0, 0
 	stop := atomic.Bool{}
 	done := make(chan bool)
 	go func() {
-		r.run(&sync.Mutex{}, stop.Load, func(b []byte, _ int64, tag uint16) {
+		r.Run(&sync.Mutex{}, stop.Load, func(b []byte, x rawnet.Info) {
+			tag := x.Tag
 			all++
 			u := b[ethLen+ipLen:]
 			if net.HardwareAddr(b[:6]).String() == i.HardwareAddr.String() && net.HardwareAddr(b[6:12]).String() == far && tag == 3<<13|5 &&
@@ -302,11 +305,11 @@ func tester(far string) {
 	f, _ := build(512, &a, &z, 8080, 8081)
 	dns, _ := build(512, &a, &z, 8080, 53)
 	for range 1000 {
-		o.one(f)
+		o.One(f)
 		time.Sleep(50 * time.Microsecond)
 	}
 	for range 10 {
-		o.one(dns)
+		o.One(dns)
 	}
 	time.Sleep(300 * time.Millisecond)
 	stop.Store(true)

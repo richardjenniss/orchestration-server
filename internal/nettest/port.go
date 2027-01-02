@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/rawnet"
 )
 
 // port is this end of a test.
@@ -32,10 +34,10 @@ type port struct {
 	drops uint64
 	run   *sending
 
-	rings  []*ring
+	rings  []*rawnet.Ring
 	counts []*counter
-	outs   []*sender // of the rings, for echoes
-	out    *sender   // for orders
+	outs   []*rawnet.Sender // of the rings, for echoes
+	out    *rawnet.Sender   // for orders
 	outMu  sync.Mutex
 	delays [16]delays
 
@@ -74,16 +76,16 @@ func openPort(nic string, key []byte, self addr) (*port, error) {
 		group = int(time.Now().UnixNano()/1000+int64(groups.Add(1)))&0x7fff | 1
 	}
 	fail := func(err error) (*port, error) { p.close(); return nil, err }
-	if p.out, err = openSender(p.index); err != nil {
+	if p.out, err = rawnet.NewSender(p.index); err != nil {
 		return fail(err)
 	}
 	for range n {
-		r, err := openRing(p.index, group, testFilter(p.key, 96))
+		r, err := rawnet.Open(p.index, group, testFilter(p.key, 96), false)
 		if err != nil {
 			return fail(err)
 		}
 		p.rings = append(p.rings, r)
-		o, err := openSender(p.index)
+		o, err := rawnet.NewSender(p.index)
 		if err != nil {
 			return fail(err)
 		}
@@ -97,7 +99,7 @@ func openPort(nic string, key []byte, self addr) (*port, error) {
 			defer p.wg.Done()
 			runtime.LockOSThread()
 			c := p.counts[i]
-			r.run(&c.mu, p.stop.Load, func(b []byte, at int64, tag uint16) { p.take(c, p.outs[i], b, at, tag) })
+			r.Run(&c.mu, p.stop.Load, func(b []byte, x rawnet.Info) { p.take(c, p.outs[i], b, x.At, x.Tag) })
 		}()
 	}
 	return p, nil
@@ -108,13 +110,13 @@ func (p *port) close() {
 	p.stop.Store(true)
 	p.wg.Wait()
 	for _, r := range p.rings {
-		r.close()
+		r.Close()
 	}
 	for _, s := range p.outs {
-		s.close()
+		s.Close()
 	}
 	if p.out != nil {
-		p.out.close()
+		p.out.Close()
 	}
 	if len(p.rings) > 0 {
 		p.guard(false)
@@ -131,7 +133,7 @@ func (p *port) guard(on bool) {
 	}
 }
 
-func (p *port) take(c *counter, out *sender, b []byte, at int64, tag uint16) {
+func (p *port) take(c *counter, out *rawnet.Sender, b []byte, at int64, tag uint16) {
 	if len(b) < offData {
 		return
 	}
@@ -150,7 +152,7 @@ func (p *port) take(c *counter, out *sender, b []byte, at int64, tag uint16) {
 			h.put(e)
 			t := stamp(now() - at)
 			e[14], e[15], e[16], e[17] = byte(t>>24), byte(t>>16), byte(t>>8), byte(t)
-			out.one(p.echo[n])
+			out.One(p.echo[n])
 		}
 	case kindEcho:
 		if len(b) >= offData+4 {
@@ -204,7 +206,7 @@ func (p *port) order(kind byte, seq uint32, body []byte) error {
 	copy(rest[sealLen+2:], body)
 	p.outMu.Lock()
 	defer p.outMu.Unlock()
-	return p.out.one(b)
+	return p.out.One(b)
 }
 
 // ---- what both ends can be told ----
@@ -224,7 +226,7 @@ func (p *port) prepare(flows []Flow) error {
 	}
 	p.mu.Unlock()
 	for i, r := range p.rings {
-		if err := setFilter(r.fd, testFilter(p.key, snap)); err != nil {
+		if err := r.Filter(testFilter(p.key, snap)); err != nil {
 			return err
 		}
 		p.counts[i].reset(flows)
@@ -237,7 +239,7 @@ func (p *port) prepare(flows []Flow) error {
 
 func (p *port) dropped() (n uint64) {
 	for _, r := range p.rings {
-		n += r.drops()
+		n += r.Drops()
 	}
 	return n
 }

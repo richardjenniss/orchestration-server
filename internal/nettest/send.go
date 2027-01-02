@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/richardjenniss/orchestration-server/internal/rawnet"
 )
 
 // Flow is what one service sends.
@@ -117,11 +119,11 @@ func (p *port) send(flows []Flow, d time.Duration) *sending {
 }
 
 func (p *port) worker(s *sending, from, to addr, service, w int, f Flow, start time.Time, d time.Duration) (r Sent, begin, end int64, err error) {
-	out, err := openSender(p.index)
+	out, err := rawnet.NewSender(p.index)
 	if err != nil {
 		return r, 0, 0, err
 	}
-	defer out.close()
+	defer out.Close()
 	const batch = 32
 	to.vlan, to.prio = f.VLAN, f.Prio
 	var frames [batch][]byte
@@ -129,7 +131,7 @@ func (p *port) worker(s *sending, from, to addr, service, w int, f Flow, start t
 	for i := range frames {
 		frames[i], at = build(f.Size, &from, &to, uint16(portFirst+w), uint16(portFirst+service))
 	}
-	out.load(frames[:])
+	out.Load(frames[:])
 	var bert *prbs
 	if f.Pattern > 0 {
 		bert = newPRBS(f.Pattern, f.pattern())
@@ -194,7 +196,7 @@ func (p *port) worker(s *sending, from, to addr, service, w int, f Flow, start t
 			}
 		}
 		for i := 0; i < int(k) && !s.stop.Load(); {
-			got, err := out.many(i, int(k))
+			got, err := out.Many(i, int(k))
 			if err != nil {
 				return r, begin, now(), err
 			}

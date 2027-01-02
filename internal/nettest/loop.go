@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/rawnet"
 )
 
 // Loop sends back what a tester sends: every UDP frame for this adapter, with its
@@ -43,8 +44,8 @@ func Loop(ctx context.Context, t *proto.StartNetTest, report func(step string, p
 		b := a.As4()
 		l.fromIP = b[:]
 	}
-	var rings []*ring
-	var outs []*sender
+	var rings []*rawnet.Ring
+	var outs []*rawnet.Sender
 	stop := make(chan struct{})
 	done := make(chan struct{}, 4)
 	defer func() {
@@ -53,10 +54,10 @@ func Loop(ctx context.Context, t *proto.StartNetTest, report func(step string, p
 			<-done
 		}
 		for _, x := range rings {
-			x.close()
+			x.Close()
 		}
 		for _, x := range outs {
-			x.close()
+			x.Close()
 		}
 	}()
 	n := max(1, min(4, runtime.NumCPU()))
@@ -65,26 +66,26 @@ func Loop(ctx context.Context, t *proto.StartNetTest, report func(step string, p
 		group = int(time.Now().UnixNano()/1000)&0x7fff | 1
 	}
 	for k := range n {
-		x, err := openRing(i.Index, group, udpFilter)
+		x, err := rawnet.Open(i.Index, group, udpFilter, false)
 		if err != nil {
 			return r, err
 		}
 		rings = append(rings, x)
-		o, err := openSender(i.Index)
+		o, err := rawnet.NewSender(i.Index)
 		if err != nil {
 			return r, err
 		}
 		outs = append(outs, o)
 		go func() {
 			runtime.LockOSThread()
-			x.run(noLock{}, func() bool {
+			x.Run(noLock{}, func() bool {
 				select {
 				case <-stop:
 					return true
 				default:
 					return false
 				}
-			}, func(b []byte, _ int64, tag uint16) { l.back(k, o, b, tag) })
+			}, func(b []byte, x rawnet.Info) { l.back(k, o, b, x.Tag) })
 			done <- struct{}{}
 		}()
 	}
@@ -121,7 +122,7 @@ func Loop(ctx context.Context, t *proto.StartNetTest, report func(step string, p
 		}
 		lost := uint64(0)
 		for _, x := range rings {
-			lost += x.drops()
+			lost += x.Drops()
 		}
 		c := counters(nic).minus(nics)
 		from := "nobody yet"
@@ -203,7 +204,7 @@ func joinPorts(l []uint16) string {
 	return strings.Join(s, ", ")
 }
 
-func (l *looper) back(ring int, out *sender, b []byte, tag uint16) {
+func (l *looper) back(ring int, out *rawnet.Sender, b []byte, tag uint16) {
 	h := int(b[ethLen]&0xf) * 4
 	if len(b) < ethLen+h+udpLen || [6]byte(b[:6]) != l.mac {
 		return
@@ -235,7 +236,7 @@ func (l *looper) back(ring int, out *sender, b []byte, tag uint16) {
 		n += 4
 	}
 	for try := 0; ; try++ {
-		err := out.one(b)
+		err := out.One(b)
 		if err == nil {
 			break
 		}
