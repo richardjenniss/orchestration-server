@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/vlan"
 )
 
 // A client has one or more VMs and runs one of them at a time, or several, see
@@ -34,6 +35,9 @@ type ClientVM struct {
 	Screen  string         `json:"screen,omitempty"`  // this client's own size in place of the profile's
 	Config  proto.VMConfig `json:"config"`
 	NVRAM   []byte         `json:"nvram,omitempty"`
+
+	SecureNVRAM []byte `json:"secureNvram,omitempty"` // see Client
+	TPM         []byte `json:"tpm,omitempty"`
 }
 
 // Profile is a VM that many clients can have. Its configuration is copied to
@@ -58,6 +62,8 @@ type vmRef struct {
 	Screen  string
 	Config  *proto.VMConfig
 	NVRAM   *[]byte
+
+	SecureNVRAM, TPM *[]byte
 }
 
 func (r vmRef) choice() string {
@@ -68,9 +74,9 @@ func (r vmRef) choice() string {
 }
 
 func (c *Client) vms() []vmRef {
-	l := []vmRef{{Name: cmp.Or(c.VMName, firstVMName), Config: &c.VM, NVRAM: &c.NVRAM}}
+	l := []vmRef{{Name: cmp.Or(c.VMName, firstVMName), Config: &c.VM, NVRAM: &c.NVRAM, SecureNVRAM: &c.SecureNVRAM, TPM: &c.TPM}}
 	for _, v := range c.MoreVMs {
-		l = append(l, vmRef{v.ID, v.Name, v.Profile, v.Screen, &v.Config, &v.NVRAM})
+		l = append(l, vmRef{v.ID, v.Name, v.Profile, v.Screen, &v.Config, &v.NVRAM, &v.SecureNVRAM, &v.TPM})
 	}
 	return l
 }
@@ -300,7 +306,7 @@ func (s *State) followProfiles(c *Client, keepDiscs bool) {
 			v.Name, v.Config = p.Name, c.derive(p, &v.Config, keepDiscs)
 			v.Config.Screen = cmp.Or(v.Screen, v.Config.Screen)
 			if v.Config.Firmware == "bios" {
-				v.NVRAM = nil
+				v.NVRAM, v.SecureNVRAM = nil, nil
 			}
 		}
 	}
@@ -334,6 +340,9 @@ func (s *State) putProfile(p *Profile) error {
 	if v.Screen = cmp.Or(v.Screen, s.profileScreen(p.ID)); !proto.ValidScreen(v.Screen) {
 		return errors.New("unknown screen size")
 	}
+	if err := s.checkSecurity(nil, v); err != nil {
+		return err
+	}
 	if v.Disks == nil {
 		v.Disks = []proto.VMDisk{}
 	}
@@ -361,6 +370,9 @@ func (s *State) putProfile(p *Profile) error {
 		}
 		if x.Model != "e1000e" && x.Model != "virtio" {
 			return errors.New("unknown network adapter model")
+		}
+		if err := vlan.Check(x.VLAN); err != nil {
+			return err
 		}
 		x.MAC = ""
 	}
@@ -434,7 +446,7 @@ type vmView struct {
 func (s *State) vmViews(c *Client) []vmView {
 	var out []vmView
 	for _, r := range c.vms() {
-		out = append(out, vmView{r.ID, r.Name, r.Profile, r.choice(), *r.Config, s.diskLabels(c, r.Config), len(*r.NVRAM) > 0, r.Screen})
+		out = append(out, vmView{r.ID, r.Name, r.Profile, r.choice(), *r.Config, s.diskLabels(c, r.Config), len(*r.vars(r.Config.SecureBoot)) > 0, r.Screen})
 	}
 	return out
 }
@@ -649,6 +661,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &p) {
 			return
 		}
+		before := s.store.Get()
 		p.ID = r.PathValue("id")
 		isNew := p.ID == ""
 		if isNew {
@@ -661,6 +674,7 @@ func (s *Server) profileRoutes(mux *http.ServeMux) {
 			return st.putProfile(&p)
 		}) {
 			s.events.add(0, "VM profile "+p.Name+" saved", nil)
+			s.changeVLANs(before)
 			s.menuChanged(0)
 			writeJSON(w, map[string]string{"id": p.ID})
 		}

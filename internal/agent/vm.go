@@ -20,11 +20,16 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
-const (
-	ovmfCode  = "/usr/share/OVMF/OVMF_CODE_4M.fd"
-	ovmfVars  = "/usr/share/OVMF/OVMF_VARS_4M.fd"
-	clockTick = 100
-)
+const clockTick = 100
+
+// firmware is the UEFI program for VMs, and its variables for a new VM. Those
+// with Secure Boot know Microsoft's keys.
+func firmware(secure bool) (code, vars string) {
+	if secure {
+		return "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
+	}
+	return "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"
+}
 
 // vmManager owns one virtual machine of the client. QEMU runs in its own
 // systemd unit, so it keeps running when the agent or the server restarts.
@@ -55,8 +60,12 @@ type vmManager struct {
 	diskDown  bool   // the VM is halted because a disk did not answer
 	nvram     []byte // last copy the server has
 	nvramNew  []byte // waiting to be sent
+	tpm       []byte // the same for its virtual TPM
+	tpmNew    []byte
+	secure    bool // nvram belongs to the firmware with Secure Boot
 	rates     map[string]*rate
-	inst      *installation // the running or last installation
+	nets      map[string]*netWatch // adapters in a VLAN, by MAC
+	inst      *installation        // the running or last installation
 
 	tty        string
 	input      *qmp // a second control connection, so that typing never waits for the first
@@ -86,7 +95,7 @@ type session struct {
 
 func newVMManager(dir, bootMAC, tty string) *vmManager {
 	return &vmManager{dir: dir, bootMAC: bootMAC, tty: tty, changed: make(chan struct{}, 1),
-		st: proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}, rates: map[string]*rate{}, borrowed: map[string]net.Conn{}}
+		st: proto.VMStatus{State: proto.VMStopped, Disks: []proto.DiskRate{}}, rates: map[string]*rate{}, nets: map[string]*netWatch{}, borrowed: map[string]net.Conn{}}
 }
 
 func (v *vmManager) file(n string) string { return filepath.Join(v.dir, n) }
@@ -129,6 +138,7 @@ func (v *vmManager) recover() {
 		return
 	}
 	v.nvram, _ = os.ReadFile(v.file("nvram.fd"))
+	v.secure = cfg.SecureBoot
 	v.loadInstall()
 	if b, err := os.ReadFile(v.file("session.json")); err == nil {
 		json.Unmarshal(b, &v.session)
@@ -164,7 +174,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 	}
 	q.call("qom-set", map[string]any{"path": "/machine/peripheral/balloon0", "property": "guest-stats-polling-interval", "value": 2})
 	v.mu.Lock()
-	v.q, v.cfg, v.rates, v.input = q, cfg, map[string]*rate{}, input
+	v.q, v.cfg, v.rates, v.nets, v.input = q, cfg, map[string]*rate{}, map[string]*netWatch{}, input
 	if fi, err := os.Stat(v.file("vm.json")); err == nil {
 		v.since = fi.ModTime()
 	}
@@ -181,7 +191,13 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		// it waits for a disk on the network, so that can take a while.
 		for v.pid() > 0 {
 			time.Sleep(time.Second)
-			if v.pid() > 0 && v.attach(cfg) == nil {
+			v.mu.Lock()
+			now := v.cfg // it can have changed while the VM ran
+			v.mu.Unlock()
+			if now == nil {
+				now = cfg
+			}
+			if v.pid() > 0 && v.attach(now) == nil {
 				return
 			}
 		}
@@ -201,6 +217,7 @@ func (v *vmManager) attach(cfg *proto.VMConfig) error {
 		if mine {
 			v.returnUSB()
 			v.saveNVRAM()
+			v.saveTPM()
 			v.cleanup()
 			v.endInstall()
 			v.rereadTables()
@@ -225,6 +242,7 @@ func (v *vmManager) pid() int {
 func (v *vmManager) cleanup() {
 	ctx := context.Background()
 	exec.Command("systemctl", "stop", v.unit()+".service").Run()
+	v.stopTPM()
 	v.cleanNet(ctx)
 	v.closeDisks()
 	for _, n := range []string{"vm.json", "vm.pid", "qmp.sock", "input.sock", "vnc.sock", "session.json", "screen.ppm", "tile.ppm"} {
@@ -338,7 +356,8 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 	}
 	if in.Config.Firmware == "uefi" {
 		nv := in.NVRAM
-		tmpl, err := os.ReadFile(ovmfVars)
+		_, vars := firmware(in.Config.SecureBoot)
+		tmpl, err := os.ReadFile(vars)
 		if err != nil {
 			return err
 		}
@@ -349,8 +368,12 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 			return err
 		}
 		v.mu.Lock()
-		v.nvram, v.nvramNew = nv, nil
+		v.nvram, v.nvramNew, v.secure = nv, nil, in.Config.SecureBoot
 		v.mu.Unlock()
+	}
+	tpm, err := v.startTPM(ctx, in)
+	if err != nil {
+		return err
 	}
 	args := qemuArgs(&in.Config, disks, v.dir, hasKVM(), v.tap)
 	ses := session{VMID: in.VMID, Console: in.Console, Unlock: in.Unlock, Labels: map[string]string{}}
@@ -360,6 +383,7 @@ func (v *vmManager) start(in *proto.StartVM) (err error) {
 		}
 		ses.Remote = ses.Remote || d.remote
 	}
+	args = append(args, tpm...)
 	args = append(args, v.screenArgs(in)...)
 	if in.Install == nil && !in.Console.NoSound {
 		var a []string
@@ -437,9 +461,13 @@ func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool, tap func(
 	if c.LocalTime {
 		clock = "localtime"
 	}
+	machine := "q35,accel=" + accel
+	if c.SecureBoot { // the firmware keeps its variables where the system in the VM can't write
+		machine += ",smm=on"
+	}
 	a := []string{
 		"-name", "orchestration-vm", "-uuid", c.UUID, "-nodefaults", "-no-user-config",
-		"-machine", "q35,accel=" + accel, "-cpu", cpu,
+		"-machine", machine, "-cpu", cpu,
 		"-smp", fmt.Sprintf("%d,sockets=1,cores=%d,threads=1", c.Cores, c.Cores),
 		"-m", fmt.Sprint(c.MemoryMB), "-rtc", "base=" + clock + ",driftfix=slew",
 		"-pidfile", f("vm.pid"), "-qmp", "unix:" + f("qmp.sock") + ",server=on,wait=off",
@@ -450,8 +478,12 @@ func qemuArgs(c *proto.VMConfig, disks []vmDisk, dir string, kvm bool, tap func(
 		"-boot", "menu=on,splash-time=2000",
 	}
 	if c.Firmware == "uefi" {
-		a = append(a, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+ovmfCode,
+		code, _ := firmware(c.SecureBoot)
+		a = append(a, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+code,
 			"-drive", "if=pflash,format=raw,unit=1,file="+f("nvram.fd"))
+		if c.SecureBoot {
+			a = append(a, "-global", "driver=cfi.pflash01,property=secure,value=on", "-global", "ICH9-LPC.disable_s3=1")
+		}
 	}
 	a = append(a, diskArgs(disks)...)
 	for i, n := range c.NICs {
@@ -496,6 +528,7 @@ func (s *vmSet) loop(ctx context.Context) {
 
 func (v *vmManager) look(i int) {
 	v.poll()
+	v.saveTPM()
 	if i%3 == 0 {
 		v.measure()
 	}
@@ -540,20 +573,27 @@ func (v *vmManager) saveNVRAM() {
 	}
 }
 
-// takeNVRAM returns UEFI variables for the server.
-func (v *vmManager) takeNVRAM() []byte {
+// takeStore returns what the server has to save for this VM, or nil.
+func (v *vmManager) takeStore() *proto.VMStore {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	b := v.nvramNew
-	v.nvramNew = nil
-	return b
+	if v.nvramNew == nil && v.tpmNew == nil {
+		return nil
+	}
+	x := &proto.VMStore{VM: v.vmID, SecureBoot: v.secure, NVRAM: v.nvramNew, TPM: v.tpmNew}
+	v.nvramNew, v.tpmNew = nil, nil
+	return x
 }
 
-func (v *vmManager) returnNVRAM() {
+// returnStore takes back what could not be sent.
+func (v *vmManager) returnStore(x *proto.VMStore) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.nvramNew == nil {
+	if v.nvramNew == nil && x.NVRAM != nil {
 		v.nvramNew = v.nvram
+	}
+	if v.tpmNew == nil && x.TPM != nil {
+		v.tpmNew = v.tpm
 	}
 }
 
@@ -655,8 +695,16 @@ func (v *vmManager) poll() {
 			st.Detail = "no space left for " + name
 		}
 	}
-	for i := range cfg.NICs {
+	for i, n := range cfg.NICs {
 		d := "/sys/class/net/" + v.tap(i) + "/statistics/"
+		if n.VLAN != 0 {
+			if v.nets[n.MAC] == nil {
+				v.nets[n.MAC] = &netWatch{}
+			}
+			if v.nets[n.MAC].silent(counter(d+"rx_packets"), counter(d+"tx_packets"), now) {
+				st.SilentVLANs = append(st.SilentVLANs, n.VLAN)
+			}
+		}
 		st.NetRxPS += v.rate(fmt.Sprintf("rx%d", i), counter(d+"tx_bytes"), now) // the VM receives what the tap sends
 		st.NetTxPS += v.rate(fmt.Sprintf("tx%d", i), counter(d+"rx_bytes"), now)
 	}

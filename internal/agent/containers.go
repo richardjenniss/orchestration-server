@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/vlan"
 )
 
 // Linux containers, run by LXC. The files of one are an overlay: the template,
@@ -62,6 +63,7 @@ type container struct {
 	desktop bool
 	last    proto.CTStatus
 	rates   [3]rate
+	nets    map[string]*netWatch // adapters in a VLAN, by MAC
 
 	usbMu    sync.Mutex // one change of the devices at a time. Taken before ctManager.mu
 	own      []proto.USBPort
@@ -131,7 +133,7 @@ func (m *ctManager) newContainer(in proto.StartCT) *container {
 	dir := filepath.Join(ctBase, in.ID)
 	d := newVMManager(dir, m.bootMAC, "")
 	d.identity, d.containers, d.monitorSize = m.vm.first.identity, true, m.vm.first.monitorSize
-	return &container{in: in, dir: dir, disks: d, state: proto.CTStarting, borrowed: map[string]*borrowedCT{}}
+	return &container{in: in, dir: dir, disks: d, state: proto.CTStarting, nets: map[string]*netWatch{}, borrowed: map[string]*borrowedCT{}}
 }
 
 func (c *container) file(n string) string { return filepath.Join(c.dir, n) }
@@ -247,6 +249,9 @@ func (m *ctManager) start(ctx context.Context, in proto.StartCT) (err error) {
 		return err
 	}
 	c.look()
+	if err := vlan.Sync(ctx); err != nil {
+		log.Print(err)
+	}
 	go m.prepare(c)
 	return nil
 }
@@ -569,6 +574,9 @@ func (c *container) config(ctx context.Context, bootMAC string) (string, error) 
 		if err != nil {
 			return "", err
 		}
+		if err := errors.Join(vlan.Check(n.VLAN), vlan.Filter(ctx, br)); err != nil {
+			return "", err
+		}
 		p := fmt.Sprintf("lxc.net.%d.", i)
 		add(p+"type", "veth")
 		add(p+"link", br)
@@ -576,6 +584,9 @@ func (c *container) config(ctx context.Context, bootMAC string) (string, error) 
 		add(p+"name", fmt.Sprintf("eth%d", i))
 		add(p+"hwaddr", n.MAC)
 		add(p+"veth.pair", c.veth(i))
+		if n.VLAN != 0 {
+			add(p+"veth.vlan.id", fmt.Sprint(n.VLAN))
+		}
 	}
 	if len(cfg.NICs) == 0 {
 		add("lxc.net.0.type", "empty")
@@ -669,8 +680,57 @@ func (m *ctManager) ended(c *container) {
 		delete(m.list, c.in.ID)
 	}
 	m.mu.Unlock()
+	if err := vlan.Sync(context.Background()); err != nil {
+		log.Print(err)
+	}
 	m.notify()
 	m.arrange()
+}
+
+// changeNet puts the adapters of a running container into other VLANs. Like a
+// VM, it sees the cable pulled for a moment.
+func (m *ctManager) changeNet(ctx context.Context, id string, vlans map[string]int) error {
+	c := m.get(id)
+	if c == nil || c.pid() == 0 {
+		return errors.New("the container is not running")
+	}
+	defer m.lock(id)()
+	m.mu.Lock()
+	in := c.in
+	m.mu.Unlock()
+	in.Config.NICs = slices.Clone(in.Config.NICs)
+	var errs []error
+	for i := range in.Config.NICs {
+		n := &in.Config.NICs[i]
+		to, ok := vlans[n.MAC]
+		if !ok || to == n.VLAN {
+			continue
+		}
+		err := run(ctx, "ip", "link", "set", c.veth(i), "down")
+		if err == nil {
+			time.Sleep(cableOut)
+			if err = vlan.Access(ctx, c.veth(i), to); err == nil {
+				n.VLAN = to
+			}
+			err = errors.Join(err, vlan.Sync(ctx), run(ctx, "ip", "link", "set", c.veth(i), "up"))
+		}
+		m.mu.Lock()
+		delete(c.nets, n.MAC)
+		m.mu.Unlock()
+		errs = append(errs, err)
+	}
+	m.mu.Lock()
+	c.in, c.addr = in, ""
+	m.mu.Unlock()
+	b, _ := json.Marshal(in)
+	errs = append(errs, os.WriteFile(c.file("session.json"), b, 0o600))
+	// LXC reads its file again when the container restarts itself.
+	if conf, err := c.config(ctx, m.bootMAC); err != nil {
+		errs = append(errs, err)
+	} else {
+		errs = append(errs, os.WriteFile(c.file("config"), []byte(conf), 0o600))
+	}
+	return errors.Join(errs...)
 }
 
 // endedItself is for a container that was shut down or restarted from the inside.
@@ -769,6 +829,11 @@ func (m *ctManager) loop(ctx context.Context) {
 			m.syncUSB(c)
 		}
 		m.arrange()
+		if i%5 == 0 { // also for the VMs
+			if err := vlan.Sync(ctx); err != nil {
+				log.Print(err)
+			}
+		}
 	}
 }
 
@@ -817,6 +882,17 @@ func (m *ctManager) measure(c *container, all bool) {
 	s := &c.last
 	s.RxPS, s.TxPS, s.Memory = c.rates[0].per(rx, now), c.rates[1].per(tx, now), mem
 	s.CPU = min(100, c.rates[2].per(usec, now)/1e6/float64(max(1, threads()))*100)
+	s.SilentVLANs = nil
+	for i, n := range c.in.Config.NICs {
+		if d := "/sys/class/net/" + c.veth(i) + "/statistics/"; n.VLAN != 0 {
+			if c.nets[n.MAC] == nil {
+				c.nets[n.MAC] = &netWatch{}
+			}
+			if c.nets[n.MAC].silent(counter(d+"rx_packets"), counter(d+"tx_packets"), now) {
+				s.SilentVLANs = append(s.SilentVLANs, n.VLAN)
+			}
+		}
+	}
 	s.DiskSize, s.DiskUsed = fs.Blocks*uint64(fs.Bsize), (fs.Blocks-fs.Bfree)*uint64(fs.Bsize)
 	if changed {
 		go m.notify()

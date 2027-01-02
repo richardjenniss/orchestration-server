@@ -219,6 +219,9 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 func installedVM(c *Client, d *Deploy) proto.VMConfig {
 	v := defaultVM(c)
 	v.UUID, v.Screen, v.AutoStart, v.LocalTime = c.VM.UUID, c.VM.Screen, true, true
+	if v.Firmware == "uefi" {
+		v.TPM, v.SecureBoot = proto.TPMVirtual, true
+	}
 	bus, model := "sata", "e1000e"
 	if d.VirtIO && d.Drivers > 0 {
 		bus, model = "virtio", "virtio"

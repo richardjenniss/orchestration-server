@@ -1,5 +1,5 @@
 // The Backup tab of a client: copy a drive, and write a copy back.
-import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, form, confirmBox } from './ui.js';
+import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, check, form, confirmBox } from './ui.js';
 import { jobOf, vmBusy, runningVMs, result, lost, cancelButton } from './client.js';
 import { ctRunning } from './containers.js';
 import { osOf, winOnly, usersOf } from './winagent.js';
@@ -30,7 +30,7 @@ function restoreCommand(b) {
 const quote = p => /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
 const hasWindows = d => d.partitions.some(p => p.fsType === 'ntfs' || p.fsType === 'BitLocker');
 // A disk of a VM or container that is a file or block storage stands in the lists like a drive.
-const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: d.container ? d.id : 'vm-' + d.id, model: d.label, vm: true, live: d.live, ct: d.container, sizeBytes: 0, partitions: [] }));
+const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: d.container ? d.id : 'vm-' + d.id, model: d.label, vm: true, live: d.live, tpm: d.tpm, ct: d.container, sizeBytes: 0, partitions: [] }));
 const sourceOf = d => d.vm ? '/dev/nbd0' : quote(d.path);
 const driveLabel = d => d.vm ? d.model : `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
 const targetLabel = t => t.name + (t.drive ? ' (plugged into the client)' : '');
@@ -140,12 +140,20 @@ function restoreForm(c, job, drives, refresh) {
   const from = select('', [['', 'Choose where the backup is'], ...c.backupTargets.filter(t => !win || !t.drive).map(t => [t.id, targetLabel(t) + (t.problem ? ', not available' : '')])]);
   const file = h('select', { disabled: true }), about = h('div'), drive = h('select'), driveHint = h('div', { class: 'hint' }), cmd = h('textarea', { class: 'mono', rows: 3, spellcheck: 'false' });
   let found = [], tmpl = '', ask = 0;
-  const rest = h('div', { hidden: true });
+  const rest = h('div', { hidden: true }), tpm = check('Give the VM the TPM from this backup too', true), tpmHint = h('div', { class: 'hint in-check' }), tpmRow = field('TPM', h('div', {}, tpm, tpmHint));
+  // Only a VM with a virtual TPM can take it, and only one VM can have the drive.
+  const hasTPM = d => !!d && (d.vm ? d.tpm : c.vms.filter(v => v.config.tpm === 'virtual' && v.config.disks.some(x => x.kind === 'drive' && x.path === d.path)).length === 1);
+  const showTPM = () => {
+    const can = hasTPM(pickedDrive());
+    tpmRow.style.display = picked()?.hasTpm && !pickedDrive()?.ct ? '' : 'none'; tpm.input.disabled = !can; tpm.input.checked = can;
+    tpmHint.textContent = can ? 'BitLocker in the VM needs it to start without its recovery key. It replaces the TPM that the VM has now.' : 'For this, a VM with a virtual TPM has to have the drive that you restore to.';
+  };
   const place = () => c.backupTargets.find(t => t.id === from.value), picked = () => file.value === '' ? undefined : found[Number(file.value)], pickedDrive = () => drives.find(d => d.path === drive.value);
   const paths = () => ({ source: quote(`${place().dir}/${picked().path}`), target: sourceOf(pickedDrive()) });
   const fill = () => {
     const d = pickedDrive(), b = picked();
     if (!b) return;
+    showTPM();
     if (d) { const p = paths(); cmd.value = tmpl.replaceAll('{source}', p.source).replaceAll('{target}', p.target); } else cmd.value = '';
     driveHint.textContent = !d ? 'No drive is large enough. The drive must be at least as large as the one that was backed up.'
       : 'Everything on this drive is erased.' + (b.driveBytes && !d.vm && d.sizeBytes > b.driveBytes ? ` ${bytes(d.sizeBytes - b.driveBytes)} at its end stay unused until you extend a partition.` : '') + (b.driveBytes ? '' : ' The size of the original drive is not known. This one must be at least as large.');
@@ -183,7 +191,7 @@ function restoreForm(c, job, drives, refresh) {
   file.replaceChildren(h('option', { value: '' }, ''));
   from.addEventListener('change', look); file.addEventListener('change', pick); drive.addEventListener('change', () => { fill(); if (!drive.value) driveHint.textContent = 'Everything on this drive is erased.'; });
   cmd.addEventListener('input', () => { if (!pickedDrive()) return; const p = paths(); tmpl = cmd.value.replaceAll(p.source, '{source}').replaceAll(p.target, '{target}'); });
-  rest.append(about, field('Restore to', h('div', {}, drive, driveHint)), field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
+  rest.append(about, field('Restore to', h('div', {}, drive, driveHint)), tpmRow, field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
   const whyBox = h('p', { class: 'muted' });
   const allow = () => {
     const d = pickedDrive(), why = d?.ct ? blockedCT(c, job, d) : blocked(c, job, d, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');
@@ -198,7 +206,7 @@ function restoreForm(c, job, drives, refresh) {
       d.vm ? h('p', {}, d.model, d.ct ? h('span', { class: 'muted' }, '. The container starts with it only if it uses the same template as before.') : '') : list([['Drive', d.name], ['Model', d.model || 'Unknown'], ['Size', bytes(d.sizeBytes)], ['Serial number', d.serial || 'None'], ['Now on it', d.partitions.length ? d.partitions.map(p => `${p.label ? `"${p.label}" ` : ''}${p.fsType || 'unknown'}, ${bytes(p.sizeBytes)}`).join('; ') : 'No partitions']]),
       h('p', {}, `Then ${b.path} is written to it.`),
       h('p', { class: 'muted' }, 'The copy has the same drive and partition identifiers as the original. Don\'t start a PC with both drives in it.'), win ? restartText(c, 'restore') : null), win ? 'Restart, erase and restore' : 'Erase and restore', true)) return;
-    await api('POST', `/clients/${c.id}/restore`, { from: from.value, file: b.path, method: b.method, drive: d.path, driveBytes: d.sizeBytes, driveModel: d.model, command: cmd.value });
+    await api('POST', `/clients/${c.id}/restore`, { from: from.value, file: b.path, method: b.method, drive: d.path, driveBytes: d.sizeBytes, driveModel: d.model, command: cmd.value, tpm: !!b.hasTpm && hasTPM(d) && tpm.input.checked });
     delete f.dataset.dirty; toast(win ? 'The PC restarts, then the restore starts' : 'Restore started'); refresh();
   }, win ? 'Restart and restore' : 'Restore', [button('Use the standard command', () => { if (picked()) { tmpl = restoreCommand(picked()); fill(); } })]);
   drive.addEventListener('change', allow); file.addEventListener('change', allow);

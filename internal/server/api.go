@@ -345,6 +345,7 @@ type stateView struct {
 	LVFS       lvfsView         `json:"lvfs"`
 	Virus      virusView        `json:"virus"`
 	Groups     []*Group         `json:"groups"`
+	VLANs      []VLANName       `json:"vlans"`
 
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
@@ -420,6 +421,7 @@ func (s *Server) view() stateView {
 	v.USB, v.USBNotes = s.usbViews(st)
 	v.Printers = s.printerViews(st)
 	v.Reach = s.reachView(st.Settings)
+	v.VLANs = append([]VLANName{}, st.VLANs...)
 	s.applyMu.Lock()
 	v.ApplyError = s.applyErr
 	if v.ApplyError == "" {
@@ -432,7 +434,7 @@ func (s *Server) view() stateView {
 		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
-			HasNVRAM: len(*shown.NVRAM) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
+			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
@@ -626,6 +628,7 @@ func (s *Server) api() http.Handler {
 	s.containerRoutes(mux)
 	s.printerRoutes(mux)
 	s.imageRoutes(mux)
+	s.vlanRoutes(mux)
 	s.poolRoutes(mux)
 	s.bulkRoutes(mux)
 	s.networkRoutes(mux)
@@ -805,6 +808,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var what []string
+	before := s.store.Get()
 	if !s.save(w, func(st *State) error {
 		c := st.client(id)
 		if c == nil {
@@ -864,7 +868,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if in.VM.Firmware == "bios" {
-				*r.NVRAM = nil
+				*r.NVRAM, *r.SecureNVRAM = nil, nil
 			}
 			*r.Config = *in.VM
 			what = append(what, "VM hardware changed")
@@ -875,6 +879,9 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, x := range what {
 		s.events.add(id, x, nil)
+	}
+	if in.VM != nil {
+		s.changeVLANs(before)
 	}
 	if in.DNS != nil && s.hub.get(id) != nil {
 		go s.command(id, "Apply DNS on the client", proto.CmdSetDNS, *in.DNS, 20*time.Second)
@@ -1004,6 +1011,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		}
 		in.forgetRuns()
 		in.keepBitLockerKeys(st)
+		in.keepTPMs(st)
 		in.keepDesktopPasswords(st)
 		*st = *in
 		return nil
@@ -1092,6 +1100,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkImages(); err != nil {
+		return err
+	}
+	if err := s.checkVLANs(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {

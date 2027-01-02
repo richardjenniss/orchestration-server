@@ -17,6 +17,7 @@ import { serverHealth } from './health.js';
 import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
 import { updatePanel, screenPanel } from './system.js';
+import { vlanPanel } from './security.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
@@ -54,12 +55,13 @@ const network = {
       swap(servers, !s.reach.servers.length ? 'None' : s.reach.servers.map(x => h('div', { class: 'reach' }, h('span', { class: 'mono' }, x.address), reachState(x))));
       swap(dns, reachState(s.reach.dns));
     };
-    const main = h('div'), more = h('div', { style: 'margin-top:16px' });
-    el.append(main, more);
+    const main = h('div'), more = h('div', { style: 'margin-top:16px' }), vlans = h('div');
+    el.append(main, more, vlans);
     return {
       update(s) {
         last = s;
         showReach(s);
+        swap(vlans, vlanPanel(s, refresh));
         const dom = JSON.stringify(s.domains);
         if (dom !== known) { known = dom; more.replaceChildren(domainsPanel(s, refresh)); }
         const key = JSON.stringify([s.settings, s.host.nics.map(n => [n.mac, n.carrier])]);

@@ -51,6 +51,8 @@ type ImageVersion struct {
 	LocalTime bool   `json:"localTime"`
 	Cores     int    `json:"cores"`
 	MemoryMB  int    `json:"memoryMb"`
+	TPM       string `json:"tpm,omitempty"`
+	Secure    bool   `json:"secureBoot,omitempty"`
 
 	// Until it is ready: which disk it is made from, and how.
 	Client  int    `json:"client,omitempty"`
@@ -567,6 +569,14 @@ func (s *Server) freshCopies(pick func(*DiskCopy) bool) (int, error) {
 		if err := s.deleteCopy(k.ID); err != nil {
 			return n, fmt.Errorf("the disk of %s could not be deleted: %w", k.Name, err)
 		}
+		if err := s.store.Update(func(st *State) error { // a new system gets a new TPM
+			if c := st.client(k.Client); c != nil && c.vm(k.VM) != nil {
+				*c.vm(k.VM).TPM = nil
+			}
+			return nil
+		}); err != nil {
+			return n, err
+		}
 		n++
 	}
 	return n, nil
@@ -668,7 +678,7 @@ func (s *Server) requestImage(in imageRequest) (string, error) {
 		return "", errors.New("another VM runs on this client. Shut it down first")
 	}
 	v := &ImageVersion{N: 1, At: time.Now(), State: imageWaits, Place: in.Place, From: ref.Name + " of " + c.Name, Firmware: ref.Config.Firmware, Bus: d.Bus,
-		LocalTime: ref.Config.LocalTime, Cores: ref.Config.Cores, MemoryMB: ref.Config.MemoryMB, Client: c.ID, VM: in.VM, Disk: in.Disk, Sysprep: in.Sysprep}
+		LocalTime: ref.Config.LocalTime, Cores: ref.Config.Cores, MemoryMB: ref.Config.MemoryMB, TPM: ref.Config.TPM, Secure: ref.Config.SecureBoot, Client: c.ID, VM: in.VM, Disk: in.Disk, Sysprep: in.Sysprep}
 	if in.Run {
 		if v.WinClient = s.agentIn(st, ref.Config); v.WinClient == 0 || !runs || !in.Sysprep {
 			return "", errors.New("the Windows agent in this VM is not connected. Run sysprep in the VM yourself")

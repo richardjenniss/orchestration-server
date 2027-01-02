@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/vlan"
 )
 
 // Linux containers of the clients. A client can run several at once, also
@@ -158,6 +159,11 @@ func checkCT(st *State, c *Client, v, old *proto.CTConfig, password string) erro
 	if len(v.NICs) > 8 {
 		return errors.New("at most eight network adapters are supported")
 	}
+	for _, n := range v.NICs {
+		if err := vlan.Check(n.VLAN); err != nil {
+			return err
+		}
+	}
 	if err := validateUSB(v.USB); err != nil {
 		return err
 	}
@@ -234,7 +240,7 @@ func (c *Client) ctNICs() []proto.VMNIC {
 	var l []proto.VMNIC
 	for _, x := range c.Containers {
 		for _, n := range x.Config.NICs {
-			l = append(l, proto.VMNIC{Adapter: n.Adapter, MAC: n.MAC})
+			l = append(l, proto.VMNIC{Adapter: n.Adapter, MAC: n.MAC, VLAN: n.VLAN})
 		}
 	}
 	return l
@@ -624,6 +630,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		if !found || !readJSON(w, r, &in) {
 			return
 		}
+		before := s.store.Get()
 		ct := r.PathValue("ct")
 		if s.save(w, func(st *State) error {
 			c := st.client(id)
@@ -659,6 +666,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 			return nil
 		}) {
 			s.events.add(id, "Container "+in.Name+" saved", nil)
+			s.changeVLANs(before)
 			s.menuChanged(id)
 			writeJSON(w, map[string]string{"id": ct})
 		}
@@ -754,6 +762,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
+		before := s.store.Get()
 		p := CTProfile{ID: r.PathValue("id"), Name: in.Name, Config: in.Config}
 		isNew := p.ID == ""
 		if isNew {
@@ -766,6 +775,7 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 			return st.putCTProfile(&p, in.Password)
 		}) {
 			s.events.add(0, "Container profile "+p.Name+" saved", nil)
+			s.changeVLANs(before)
 			s.menuChanged(0)
 			writeJSON(w, map[string]string{"id": p.ID})
 		}

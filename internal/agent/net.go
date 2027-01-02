@@ -2,15 +2,20 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/vlan"
 )
 
 // bootBridge joins the adapter the client booted from and any virtual
@@ -99,13 +104,84 @@ func bridgeFor(ctx context.Context, adapter, bootMAC string) (string, error) {
 	return br, nil
 }
 
-func addTap(ctx context.Context, t, bridge string) error {
+func addTap(ctx context.Context, t, bridge string, id int) error {
 	run(ctx, "ip", "link", "del", t)
 	if err := run(ctx, "ip", "tuntap", "add", "dev", t, "mode", "tap"); err != nil {
 		return err
 	}
 	os.WriteFile("/proc/sys/net/ipv6/conf/"+t+"/disable_ipv6", []byte("1"), 0o644)
-	return run(ctx, "ip", "link", "set", t, "master", bridge, "up")
+	if err := run(ctx, "ip", "link", "set", t, "master", bridge); err != nil {
+		return err
+	}
+	if err := vlan.Access(ctx, t, id); err != nil {
+		return err
+	}
+	return run(ctx, "ip", "link", "set", t, "up")
+}
+
+// changeNet puts the adapters of the running VM into other VLANs. The VM sees
+// the cable pulled for a moment, so that it asks for an address again.
+func (v *vmManager) changeNet(ctx context.Context, vlans map[string]int) error {
+	v.op.Lock()
+	defer v.op.Unlock()
+	q, err := v.conn()
+	if err != nil {
+		return err
+	}
+	v.mu.Lock()
+	cfg := *v.cfg // a new copy, see media
+	v.mu.Unlock()
+	cfg.NICs = slices.Clone(cfg.NICs)
+	var errs []error
+	for i := range cfg.NICs {
+		n := &cfg.NICs[i]
+		id, ok := vlans[n.MAC]
+		if !ok || id == n.VLAN {
+			continue
+		}
+		link := func(up bool) error {
+			_, err := q.call("set_link", obj{"name": fmt.Sprintf("net%d", i), "up": up})
+			return err
+		}
+		err := link(false)
+		if err == nil {
+			time.Sleep(cableOut)
+			if err = vlan.Access(ctx, v.tap(i), id); err == nil {
+				n.VLAN = id
+			}
+			err = errors.Join(err, vlan.Sync(ctx), link(true))
+		}
+		v.mu.Lock()
+		delete(v.nets, n.MAC)
+		v.mu.Unlock()
+		errs = append(errs, err)
+	}
+	v.mu.Lock()
+	v.cfg = &cfg
+	v.mu.Unlock()
+	b, _ := json.Marshal(&cfg)
+	os.WriteFile(v.file("vm.json"), b, 0o600)
+	v.poll()
+	return errors.Join(errs...)
+}
+
+// cableOut is long enough for Windows and Linux to notice it.
+const cableOut = 2 * time.Second
+
+// netWatch finds out whether anything ever comes back in a VLAN.
+type netWatch struct {
+	since    time.Time
+	out, in  uint64 // packets at that time
+	answered bool
+}
+
+// silent takes the packets that an adapter in a VLAN sent and got so far.
+func (w *netWatch) silent(out, in uint64, now time.Time) bool {
+	if w.since.IsZero() {
+		w.since, w.out, w.in = now, out, in
+	}
+	w.answered = w.answered || in != w.in
+	return !w.answered && out >= w.out+5 && now.Sub(w.since) >= 30*time.Second
 }
 
 // connectNet makes the tap devices of the VM's network adapters.
@@ -117,11 +193,14 @@ func (v *vmManager) connectNet(ctx context.Context, nics []proto.VMNIC) error {
 		if err != nil {
 			return err
 		}
-		if err := addTap(ctx, v.tap(i), br); err != nil {
+		if err := vlan.Filter(ctx, br); err != nil {
+			return err
+		}
+		if err := addTap(ctx, v.tap(i), br, n.VLAN); err != nil {
 			return err
 		}
 	}
-	return nil
+	return vlan.Sync(ctx)
 }
 
 // cleanNet removes the VM's tap devices, and the bridges that nobody uses any more.
@@ -139,6 +218,9 @@ func (v *vmManager) cleanNet(ctx context.Context) {
 		if strings.HasPrefix(e.Name(), "vb") && !bridgeUsed(e.Name()) {
 			run(ctx, "ip", "link", "del", e.Name())
 		}
+	}
+	if err := vlan.Sync(ctx); err != nil {
+		log.Print(err)
 	}
 }
 

@@ -1029,6 +1029,7 @@ type vmDiskView struct {
 	Live  bool   `json:"live"`                // its VM can go on during a backup
 	Made  bool   `json:"made"`                // false for a file that the first start of the VM makes
 	CT    string `json:"container,omitempty"` // the container that it belongs to
+	TPM   bool   `json:"tpm,omitempty"`       // its VM has a virtual TPM
 }
 
 // vmDiskViews lists the disks of all VMs and containers of a client. Those of VMs that run
@@ -1040,7 +1041,7 @@ func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 		for _, d := range copyable(s.vmNow(c, vm)) {
 			path := vmDiskPath(vm, d.ID)
 			if _, name, err := s.vmDisk(st, c, path); err == nil {
-				out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name, a.runs(vm) != nil, c.hasDisk(&d), ""})
+				out = append(out, vmDiskView{path, strings.ReplaceAll(path[len(vmDiskPrefix):], "/", "-"), name, a.runs(vm) != nil, c.hasDisk(&d), "", c.tpmVM(path) != nil})
 			}
 		}
 	}
@@ -1057,7 +1058,7 @@ func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 	}
 	for _, x := range c.Containers {
 		if _, name, err := s.vmDisk(st, c, choiceCT+x.ID); err == nil {
-			out = append(out, vmDiskView{choiceCT + x.ID, x.fileName(), name, false, c.hasDisk(&x.Config.Disk), x.ID})
+			out = append(out, vmDiskView{choiceCT + x.ID, x.fileName(), name, false, c.hasDisk(&x.Config.Disk), x.ID, false})
 		}
 	}
 	return out
