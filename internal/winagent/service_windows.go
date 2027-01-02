@@ -79,6 +79,8 @@ func Main() {
 		}
 	case screenArg: // started by the service, see screen_windows.go
 		err = showScreen()
+	case filesArg: // the same, see transfer_windows.go
+		err = serveFiles()
 	case "version":
 		fmt.Println(Version)
 	default:

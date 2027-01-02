@@ -83,17 +83,25 @@ func (s *Server) screenKind(st *State, id int) string {
 	return ""
 }
 
+// ownScreen stands for the client's own screen in place of a VM's ID. A PC that
+// runs its own system counts as well, if its group allows pictures.
+const ownScreen = "own"
+
 // takeScreen takes the picture of one VM, or with nil what a client shows now.
 func (s *Server) takeScreen(ctx context.Context, id int, vm *string, width int) (*proto.ScreenPicture, error) {
 	k := vmKey{id, "-"}
 	if vm != nil {
 		k.vm = *vm
 	}
+	own := vm != nil && *vm == ownScreen
 	x := s.shots.get(k)
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	kind := s.screenKind(s.store.Get(), id)
-	if kind == "" || vm != nil && s.hub.get(id).runs(*vm) == nil {
+	if own && s.hub.get(id) != nil {
+		kind = screenVM // the client answers, whatever it shows
+	}
+	if kind == "" || vm != nil && !own && s.hub.get(id).runs(*vm) == nil {
 		x.pic, x.width = proto.ScreenPicture{}, 0
 		return nil, errors.New("this client has no picture of its screen")
 	}
@@ -109,7 +117,11 @@ func (s *Server) takeScreen(ctx context.Context, id int, vm *string, width int) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	b, err := conn.ask(ctx, proto.CmdScreen, proto.ScreenRequest{VM: vm, Width: width})
+	req := proto.ScreenRequest{VM: vm, Width: width}
+	if own {
+		req.VM, req.Own = nil, true
+	}
+	b, err := conn.ask(ctx, proto.CmdScreen, req)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +157,11 @@ func (s *Server) screenRoutes(mux *http.ServeMux) {
 		var vm *string
 		if q := r.URL.Query(); q.Has("vm") {
 			vm = new(q.Get("vm"))
+		} else if q.Has("console") { // the same as the console window
+			vm = new(ownScreen)
+			if c := s.store.Get().client(id); c != nil && s.hub.get(id).runs(c.usualVM().ID) != nil {
+				vm = new(c.usualVM().ID)
+			}
 		}
 		p, err := s.takeScreen(s.ctx, id, vm, width)
 		if err != nil {

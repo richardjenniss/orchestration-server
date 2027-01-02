@@ -31,7 +31,7 @@ export function send(url, file, progress) {
 // to the uploaded files as [{ storage, path, size }].
 //   storage, folder: preselected. accept: ['.iso', '.msu'], or nothing for any file
 //   one: a single file
-export function uploadDialog(storages, { storage, folder = '', accept, one, title = 'Upload files' } = {}) {
+export function uploadDialog(storages, { storage, folder = '', accept, one, title = 'Upload files', given } = {}) {
   return new Promise(resolve => {
     const out = [], places = usable(storages);
     let job = null, stopped = false, busy = false;
@@ -43,8 +43,8 @@ export function uploadDialog(storages, { storage, folder = '', accept, one, titl
     const meter = h('div', { class: 'meter', hidden: true, style: 'margin-top:14px' }, h('div', { class: 'l' }, what, num), h('div', { class: 't' }, bar));
     const warn = e => e.preventDefault();
     const cancel = button('Cancel', () => { stopped = true; if (job) job.abort(); else d.close(); });
-    const f = form([field(one ? 'File' : 'Files', file, accept ? `Files of type ${accept.join(', ')}` : null), field('Storage', place), field('Folder', dir, 'Optional. A new folder is made when it does not exist.'), meter], async () => {
-      const files = [...file.files], target = dir.value.trim().replaceAll('\\', '/').replace(/^\/+|\/+$/g, '');
+    const f = form([given ? field('Files', h('div', { style: 'padding-top:6px' }, given.length > 3 ? `${given.length} files` : given.map(x => x.name).join(', '))) : field(one ? 'File' : 'Files', file, accept ? `Files of type ${accept.join(', ')}` : null), field('Storage', place), field('Folder', dir, 'Optional. A new folder is made when it does not exist.'), meter], async () => {
+      const files = given || [...file.files], target = dir.value.trim().replaceAll('\\', '/').replace(/^\/+|\/+$/g, '');
       const wrong = files.find(x => !fits(x.name, accept));
       if (wrong) throw new Error(`"${wrong.name}" is not a file of type ${accept.join(', ')}`);
       stopped = false; busy = true;
