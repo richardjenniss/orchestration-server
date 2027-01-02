@@ -76,6 +76,7 @@ const (
 	doTryFlow   = "Test the sign-in and the collector"
 	doTryWiki   = "Test the sign-in and write a test page"
 	doTryMQTT   = "Send a test message"
+	doTryNode   = "Test the sign-in to Node-RED"
 )
 
 func partStep(key string) string {
@@ -106,7 +107,7 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 			steps = append(steps, partStep("app"))
 		}
 		steps = append(steps, doSeal, doRestart)
-		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh, svcMQTT: doTryMQTT}[v.Kind])
+		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh, svcMQTT: doTryMQTT, svcNodeRED: doTryNode}[v.Kind])
 		t.plan(steps...)
 		err := s.deploySteps(ctx, id)
 		if err != nil {
@@ -188,8 +189,8 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		defer os.Remove(archive.Name())
 		defer archive.Close()
 	}
-	if v.Kind == svcFlow {
-		f, err := s.flowArchive()
+	if v.Kind == svcFlow || v.Kind == svcNodeRED {
+		f, err := s.builtIn(v.Kind)
 		if err != nil {
 			return err
 		}
@@ -269,6 +270,8 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		return do(doTryFlow, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcMQTT:
 		return do(doTryMQTT, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
+	case svcNodeRED:
+		return do(doTryNode, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcWiki:
 		return do(doTryWiki, func(ctx context.Context, t *work) error { return s.tryWiki(ctx, id) })
 	}
@@ -543,6 +546,8 @@ func (s *Server) installProgram(ctx context.Context, st *State, v *Service, arch
 			}
 		}
 		return s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": at, "PROXY": s.proxyURL(st)}, "glpi")
+	case svcNodeRED:
+		return s.installNode(ctx, st, v, archive)
 	case svcMQTT:
 		return s.inService(ctx, v, svc.Vars{"PROXY": s.proxyURL(st)}, "mqtt")
 	case svcWazuh:
@@ -627,6 +632,9 @@ func (s *Server) ping(ctx context.Context, id string) error {
 	}
 	if v.Kind == svcMQTT {
 		return s.pingMQTT(ctx, st, v)
+	}
+	if v.Kind == svcNodeRED {
+		return s.pingNode(ctx, st, v)
 	}
 	l, err := st.glpiLogin(v)
 	if err != nil {
@@ -794,9 +802,9 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 				return err
 			}
 		}
-		if v.Kind == svcFlow { // its version is the one that came with this server
+		if v.Kind == svcFlow || v.Kind == svcNodeRED { // its version is the one that came with this server
 			if err := do(doProgram, func(ctx context.Context, t *work) error {
-				archive, err := s.flowArchive()
+				archive, err := s.builtIn(v.Kind)
 				if err != nil {
 					return err
 				}

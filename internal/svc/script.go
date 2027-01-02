@@ -90,5 +90,10 @@ func WikiFiles() Vars {
 	return v
 }
 
+// NodeREDFiles are the settings of Node-RED and a program that talks with it.
+func NodeREDFiles() Vars {
+	return Vars{"SETTINGS": file("nodered/settings.js"), "TALK": file("nodered/talk.js")}
+}
+
 // GLPISetup is the program that sets up GLPI from the inside.
 func GLPISetup() string { return file("glpi-setup.php") }

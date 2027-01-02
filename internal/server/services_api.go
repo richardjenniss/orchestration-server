@@ -49,6 +49,7 @@ type serviceView struct {
 	Wiki     *wikiService `json:"wiki,omitempty"`
 	Flow     *flowView    `json:"netflow,omitempty"`
 	MQTT     *mqttView    `json:"mqtt,omitempty"`
+	Node     *nodeService `json:"nodered,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -160,7 +161,7 @@ func (s *Server) servicesView() servicesView {
 		if v.Wazuh != nil {
 			x.Agents = st.wazuhView(v)
 		}
-		x.Wiki = v.Wiki
+		x.Wiki, x.Node = v.Wiki, v.Node
 		if v.Flow != nil {
 			x.Flow = st.flowView(v)
 		}
@@ -199,6 +200,8 @@ func newService(kind string) *Service {
 		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	case svcFlow:
 		v.Flow = &flowService{Days: 30, GB: 20, Rights: slices.Clone(k.Rights)}
+	case svcNodeRED:
+		v.Node = &nodeService{Rights: slices.Clone(k.Rights)}
 	case svcMQTT:
 		v.MQTT = &mqttService{Plain: true, Devices: []mqttDevice{}}
 	}
@@ -294,6 +297,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Wiki                         *wikiService
 			NetFlow                      *flowService
 			MQTT                         *struct{ Plain bool }
+			NodeRED                      *struct{ Open bool }
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -325,6 +329,9 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		}
 		if in.MQTT != nil && v.MQTT != nil {
 			v.MQTT.Plain = in.MQTT.Plain
+		}
+		if in.NodeRED != nil && v.Node != nil {
+			v.Node.Open = in.NodeRED.Open
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -387,6 +394,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Wiki            *wikiService
 			NetFlow         *flowService
 			MQTT            *struct{ Plain bool }
+			NodeRED         *struct{ Open bool }
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -439,6 +447,9 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				q := *v.MQTT
 				q.Plain = in.MQTT.Plain
 				v.MQTT = &q
+			}
+			if v.Node != nil && in.NodeRED != nil {
+				v.Node.Open = in.NodeRED.Open
 			}
 			if err := v.checkSize(); err != nil {
 				return err
