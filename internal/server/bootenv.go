@@ -37,7 +37,8 @@ func newSlot() string { return "system-" + randomHex(4) }
 // "args" to what its kernel wants on the command line.
 var systemFiles = []string{"vmlinuz", "initrd.img", "filesystem.squashfs", "args.cfg", "version"}
 
-// clientFiles are in the folder "client" of a version.
+// clientFiles are in the folder "client" of a version. Add none: the version
+// before an update copies them, and doesn't know new ones.
 var clientFiles = []string{"vmlinuz", "initrd.img", "filesystem.squashfs"}
 
 // bootArg returns a parameter of the kernel's command line.

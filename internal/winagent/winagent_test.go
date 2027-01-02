@@ -104,6 +104,7 @@ type fake struct {
 	apps    map[string]bool
 	power   []string
 	version int
+	env     []string
 	do      func(ctx context.Context, line func(string), name string, args []string) int
 }
 
@@ -111,7 +112,8 @@ func (f *fake) hello() proto.WinHello { return proto.WinHello{} }
 func (f *fake) status() proto.WinStatus {
 	return proto.WinStatus{Users: f.users}
 }
-func (f *fake) run(ctx context.Context, _ []string, line func(string), name string, args ...string) (int, error) {
+func (f *fake) run(ctx context.Context, env []string, line func(string), name string, args ...string) (int, error) {
+	f.env = env
 	return f.do(ctx, line, name, args), nil
 }
 func (f *fake) runLine(ctx context.Context, line func(string), name, args string) (int, error) {

@@ -40,13 +40,14 @@ const (
 	AlertMotion = "motion"
 	AlertButton = "button"
 	AlertBadge  = "badge"
+	AlertServer = "server" // a Windows Server differs from its template
 	AlertSensor = "sensor" // a sensor is silent, or its battery is nearly empty
 
 	AlertMaintenance = "maintenance" // maintenance is late, or something is wrong there
 	AlertLogs        = "logs"        // a device sends no log messages any more
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertZabbix, AlertDoor, AlertMotion, AlertButton, AlertBadge, AlertSensor, AlertMaintenance, AlertLogs}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertZabbix, AlertDoor, AlertMotion, AlertButton, AlertBadge, AlertSensor, AlertServer, AlertMaintenance, AlertLogs}
 
 // How the connection to the mail server is protected.
 const (

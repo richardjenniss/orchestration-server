@@ -19,6 +19,7 @@ import (
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/winagent"
+	"github.com/richardjenniss/orchestration-server/internal/wintemplate"
 )
 
 // WinPC is what the server knows about the Windows on a client that has our
@@ -35,6 +36,8 @@ type WinPC struct {
 	VM       string       `json:"vm,omitempty"`       // UUID of the client's VM that it ran in last
 	Features []string     `json:"features,omitempty"` // that a server had last
 	Setup    *ServerSetup `json:"setup,omitempty"`    // what a server still gets
+	From     *TemplateUse `json:"from,omitempty"`     // the template that a server was set up from
+	Reading  *WinReading  `json:"reading,omitempty"`  // the settings of a server, as it told them last
 	Wazuh    string       `json:"wazuh,omitempty"`    // version of the Wazuh agent that this server installed
 	Jobs     []*WinRecord `json:"jobs"`               // oldest first
 }
@@ -717,10 +720,11 @@ type WinRecord struct {
 	Finished time.Time          `json:"finished"`
 	Deploy   string             `json:"deploy,omitempty"` // part of this installation
 	// AfterStart lets the job wait for a start of Windows after Created.
-	AfterStart bool `json:"afterStart,omitempty"`
-	Linux      bool `json:"linux,omitempty"` // for a client with two systems: the one it was made for
-	Round      int  `json:"round,omitempty"`
-	Last       bool `json:"last,omitempty"` // nothing follows it: its installation was canceled
+	AfterStart bool     `json:"afterStart,omitempty"`
+	Linux      bool     `json:"linux,omitempty"` // for a client with two systems: the one it was made for
+	Round      int      `json:"round,omitempty"`
+	Read       *ReadFor `json:"read,omitempty"` // what the settings of a server are read for
+	Last       bool     `json:"last,omitempty"` // nothing follows it: its installation was canceled
 }
 
 const (
@@ -853,6 +857,8 @@ func (s *Server) pumpWindows(id int) {
 		err = s.serverScript(id, &job)
 	} else if strings.HasPrefix(job.Builtin, wazuhJob) {
 		err = s.wazuhScript(ctx, c, &job, task)
+	} else if job.Builtin == readBuiltin {
+		job.Script = wintemplate.ReadScript(s.store.Get().Settings.IP())
 	} else if job.Builtin != "" {
 		if job.Script = builtinScript(job.Builtin, job.CheckOnly); job.Script == "" {
 			err = errors.New("this server does not have this command any more")
@@ -959,6 +965,9 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 			return nil
 		})
 		s.changed()
+	}
+	if r.Job.Builtin == readBuiltin && j.State == proto.JobPassed {
+		s.serverRead(id, r)
 	}
 	if r.Job.Builtin == virtioJob {
 		go s.virtioPrepared(id, j.State == proto.JobPassed)
@@ -1093,6 +1102,8 @@ type winView struct {
 	Setup    bool             `json:"setup"`    // and still gets its roles
 	Features []string         `json:"features"` // that it had last
 	Status   *proto.WinStatus `json:"status"`   // without the job
+	From     *TemplateUse     `json:"from"`     // the template that it was set up from
+	ReadAt   time.Time        `json:"readAt"`   // when its settings were read
 	Wazuh    string           `json:"wazuh"`    // version of its Wazuh agent
 	Jobs     []winJobView     `json:"jobs"`     // newest first
 }
@@ -1117,7 +1128,10 @@ func (s *Server) winView(c *Client) *winView {
 		return nil // prepared for an installation, but never connected
 	}
 	conn := s.win.get(c.ID)
-	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, VMID: c.windowsVM().ID, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, Wazuh: p.Wazuh, Jobs: []winJobView{}}
+	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, VMID: c.windowsVM().ID, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, From: p.From, Wazuh: p.Wazuh, Jobs: []winJobView{}}
+	if p.Reading != nil {
+		v.ReadAt = p.Reading.At
+	}
 	if conn != nil {
 		if st := conn.last(); st != nil {
 			x := *st

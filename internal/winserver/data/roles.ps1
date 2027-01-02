@@ -1,35 +1,3 @@
-$o = $C.options
-$domain = (Get-CimInstance Win32_ComputerSystem).PartOfDomain
-if (IsDC) {
-  # A new domain controller needs a while after its first start.
-  $up = $false
-  foreach ($i in 1..120) {
-    try { if ("$((Get-ADRootDSE -Server localhost).isSynchronized)" -eq 'TRUE') { Get-ADDomain -Server localhost | Out-Null; $up = $true; break } } catch { }
-    Start-Sleep 10
-  }
-  if (-not $up) { Report 'failed' 'Active Directory' 'It did not start within 20 minutes' }
-}
-# For the steps that need an administrator of the domain.
-$boss = $null
-if ($o.ad) {
-  if ($o.ad.mode -eq 'forest') { if ($Secrets.admin) { $boss = Login "$($o.ad.netbios)\Administrator" 'admin' } }
-  elseif ($o.ad.user) { $boss = Login $o.ad.user 'join' }
-}
-# AsBoss runs a command with a real sign-in of the administrator, because
-# the system account of this server has no rights in the domain.
-function AsBoss($text) {
-  if (-not $boss) { Invoke-Expression $text; return }
-  $id = 'orch-' + [Guid]::NewGuid().ToString('N'); $out = "$env:SystemRoot\Temp\$id.txt"
-  $code = "`$ErrorActionPreference = 'Stop'; try { $text; 'ok' | Set-Content '$out' } catch { `$_.Exception.Message | Set-Content '$out' }"
-  $a = New-ScheduledTaskAction -Execute powershell.exe -Argument ('-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
-  Register-ScheduledTask -TaskName $id -Action $a -User $boss.UserName -Password $boss.GetNetworkCredential().Password -RunLevel Highest | Out-Null
-  try {
-    Start-ScheduledTask $id
-    foreach ($i in 1..120) { Start-Sleep 2; if ((Test-Path $out) -and (Get-ScheduledTask $id).State -ne 'Running') { break } }
-    $r = if (Test-Path $out) { (Get-Content $out -Raw).Trim() } else { 'the command did not finish' }
-    if ($r -ne 'ok') { throw $r }
-  } finally { Unregister-ScheduledTask $id -Confirm:$false; Remove-Item $out -Force -ErrorAction SilentlyContinue }
-}
 function AllowRight($right, $sid) {
   $f = "$env:SystemRoot\Temp\orch-rights.inf"
   secedit.exe /export /areas USER_RIGHTS /cfg $f | Out-Null
@@ -101,28 +69,9 @@ if ($o.nps) {
 }
 
 if ($o.dhcp) {
-  $d = $o.dhcp; $nic = $null
-  Step 'Adapter for DHCP' {
-    $mac = $C.adapter.ToUpper().Replace(':', '-')
-    $script:nic = Get-NetAdapter | Where-Object MacAddress -eq $mac | Select-Object -First 1
-    if (-not $nic) { throw "The adapter $($C.adapter) was not found" }
-    if ($nic.InterfaceIndex -eq (MainInterface)) { $script:nic = $null; throw 'This adapter is on the network of the orchestration server, which has its own DHCP' }
-    $ip, $len = $d.address -split '/'
-    if (-not (Get-NetIPAddress -IPAddress $ip -ErrorAction SilentlyContinue)) {
-      Set-NetIPInterface -InterfaceIndex $nic.InterfaceIndex -AddressFamily IPv4 -Dhcp Disabled
-      Get-NetIPAddress -InterfaceIndex $nic.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false
-      New-NetIPAddress -InterfaceIndex $nic.InterfaceIndex -IPAddress $ip -PrefixLength $len | Out-Null
-      Start-Sleep 5
-    }
-    "$($nic.Name): $($d.address)"
-  }
+  $d = $o.dhcp
+  DHCPAdapter $C.adapter $d.address
   if ($nic) {
-    Step 'DHCP only on that adapter' {
-      foreach ($b in Get-DhcpServerv4Binding) { Set-DhcpServerv4Binding -InterfaceAlias $b.InterfaceAlias -BindingState ($b.InterfaceAlias -eq $nic.Name) }
-      $on = @(Get-DhcpServerv4Binding | Where-Object BindingState)
-      if ($on.Count -ne 1 -or $on[0].InterfaceAlias -ne $nic.Name) { Stop-Service DHCPServer; Set-Service DHCPServer -StartupType Disabled; throw 'The adapters could not be set, so the DHCP service is off' }
-      $nic.Name
-    }
     Step "DHCP range $($d.name)" {
       $id = $C.dhcpNetwork
       if (-not (Get-DhcpServerv4Scope -ScopeId $id -ErrorAction SilentlyContinue)) {
@@ -135,13 +84,7 @@ if ($o.dhcp) {
       if ($p.Count -gt 2) { Set-DhcpServerv4OptionValue @p }
       "$($d.start) to $($d.end)"
     }
-    Step 'DHCP groups' { netsh.exe dhcp add securitygroups | Out-Null; Restart-Service DHCPServer; 'Created' }
-    if ($domain) { Step 'DHCP allowed by the domain' {
-      $fqdn = "$env:COMPUTERNAME.$((Get-CimInstance Win32_ComputerSystem).Domain)"
-      AsBoss "if (-not (Get-DhcpServerInDC | Where-Object DnsName -eq '$fqdn')) { Add-DhcpServerInDC -DnsName '$fqdn' -IPAddress $(($d.address -split '/')[0]) }"
-      $fqdn
-    } }
-    Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\ServerManager\Roles\12' ConfigurationState 2 -ErrorAction SilentlyContinue
+    AllowDHCP (($d.address -split '/')[0])
   }
 }
 
@@ -184,9 +127,7 @@ if ($o.iis -and $o.iis.name) {
       New-Website -Name $w.name -PhysicalPath $w.path -Port $w.port -HostHeader $w.host -ApplicationPool $w.name | Out-Null
     }
     Start-Website $w.name
-    if ($w.port -notin 80, 443 -and -not (Get-NetFirewallRule -Name "orch-web-$($w.port)" -ErrorAction SilentlyContinue)) {
-      New-NetFirewallRule -Name "orch-web-$($w.port)" -DisplayName "Website $($w.name)" -Direction Inbound -Protocol TCP -LocalPort $w.port -Action Allow | Out-Null
-    }
+    OpenWebPort $w.port $w.name
     "$($w.path), port $($w.port)"
   }
 }
@@ -240,10 +181,7 @@ if ($o.wsus) {
 
 if ($o.rds) {
   Step 'Remote Desktop' {
-    $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
-    Set-ItemProperty $k fDenyTSConnections 0 -Type DWord
-    Set-ItemProperty "$k\WinStations\RDP-Tcp" UserAuthentication 1 -Type DWord
-    Enable-NetFirewallRule -Group '@FirewallAPI.dll,-28752'
+    RemoteDesktopOn
     'On, with sign-in before the connection (NLA)'
   }
   Step 'Remote Desktop licenses' {

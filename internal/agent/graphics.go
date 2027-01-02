@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // ---- monitors ----
@@ -122,7 +123,7 @@ const graphicsDir = "/var/lib/orch-graphics"
 // the chip. NVIDIA's firmware is too large, so those keep the simple picture.
 var graphicsPacks = map[string]string{"0x8086": "intel", "0x1002": "amd"}
 
-type displayChip struct{ vendor, modalias string }
+type displayChip struct{ addr, vendor, modalias string }
 
 func displayChips() []displayChip {
 	var out []displayChip
@@ -133,7 +134,7 @@ func displayChips() []displayChip {
 			if pciDriver(pciRoot, filepath.Base(d)) == vfio {
 				continue // kept for a VM
 			}
-			out = append(out, displayChip{readFile(d + "/vendor"), readFile(d + "/modalias")})
+			out = append(out, displayChip{filepath.Base(d), readFile(d + "/vendor"), readFile(d + "/modalias")})
 		}
 	}
 	return out
@@ -153,7 +154,7 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 		go func() {
 			defer close(a.graphicsDone)
 			defer guard("graphics")
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			marker := filepath.Join(a.runDir, "graphics")
 			if b, err := os.ReadFile(marker); err == nil || len(a.vms.running()) > 0 { // the agent restarted
@@ -170,12 +171,12 @@ func (a *Agent) prepareGraphics(simple bool, cards []proto.GPURef) {
 			}
 			for _, c := range displayChips() {
 				pack := graphicsPacks[c.vendor]
-				if pack == "" || exec.Command("modprobe", "-n", "-q", "-b", c.modalias).Run() == nil {
+				if out, _ := exec.Command("modprobe", "-R", c.modalias).Output(); pack == "" || hasDriver(string(out)) {
 					continue
 				}
 				if err := a.installGraphics(ctx, pack); err != nil {
 					log.Printf("graphics driver (%s): %v", pack, err)
-					driverError.Store(err.Error())
+					driverFailed(err.Error())
 				}
 			}
 			graphics(ctx, false)
@@ -215,6 +216,32 @@ func graphicsProblem() string {
 	return why + fmt.Sprintf(" So the client keeps the picture that its BIOS set up, %d x %d, and can't find out the size of its monitor.", l[0].Width, l[0].Height)
 }
 
+// hasDriver is whether one of the modules for a chip can set up monitors. The old
+// framebuffer drivers, such as radeonfb, can't, and Debian doesn't load them.
+func hasDriver(modules string) bool {
+	return slices.ContainsFunc(strings.Fields(modules), func(m string) bool { return !strings.HasSuffix(m, "fb") })
+}
+
+// driverFailed keeps the first reason, which the others follow from.
+func driverFailed(why string) {
+	if e, _ := driverError.Load().(string); e == "" && why != "" {
+		driverError.Store(why)
+	}
+}
+
+// kernelReason picks what a driver said last about a chip that it gave up.
+func kernelReason(log, addr string) string {
+	var l []string
+	for s := range strings.Lines(log) {
+		if _, text, ok := strings.Cut(s, addr+": "); ok {
+			if text = strings.TrimSpace(text); !slices.Contains(l, text) {
+				l = append(l, text)
+			}
+		}
+	}
+	return strings.Join(l[max(0, len(l)-3):], ", ")
+}
+
 // awaitGraphics returns when the size of the monitor is known.
 func (a *Agent) awaitGraphics() {
 	select {
@@ -239,7 +266,11 @@ func (a *Agent) installGraphics(ctx context.Context, pack string) error {
 	if err := linkTree(dir, "/usr"); err != nil {
 		return err
 	}
-	return run(ctx, "depmod", "-a")
+	// Not with run, whose time is too short for a slow PC.
+	if out, err := trace.Command(ctx, "depmod", "-a").CombinedOutput(); err != nil {
+		return fmt.Errorf("depmod: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func linkTree(from, to string) error {
@@ -272,7 +303,8 @@ func (a *Agent) download(ctx context.Context, path, file string) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("the server answered %s", res.Status)
+		why, _ := io.ReadAll(io.LimitReader(res.Body, 200))
+		return fmt.Errorf("the server answered %s: %s", res.Status, strings.TrimSpace(string(why)))
 	}
 	f, err := os.Create(file)
 	if err != nil {

@@ -33,6 +33,7 @@ type Context struct {
 	Features    []string `json:"features"`
 	DHCPNetwork string   `json:"dhcpNetwork"`
 	DHCPMask    string   `json:"dhcpMask"`
+	DHCPAddress string   `json:"dhcpAddress"` // of this server there, for the ranges of a template
 }
 
 // Steps of setting a server up. The server restarts in between when it has to.
@@ -40,6 +41,7 @@ const (
 	StepFeatures = "features"
 	StepDomain   = "domain"
 	StepRoles    = "roles"
+	StepTemplate = "template" // the settings of another server, see the package wintemplate
 )
 
 // Script is one step in PowerShell. The passwords are not in it. They come in
@@ -56,8 +58,11 @@ func Script(step string, c Context) (string, error) {
 		}
 		c.DHCPNetwork, c.DHCPMask = p.Masked().Addr().String(), net.IP(net.CIDRMask(p.Bits(), 32)).String()
 	}
+	shared := ""
 	switch step {
-	case StepFeatures, StepDomain, StepRoles:
+	case StepFeatures, StepDomain:
+	case StepRoles, StepTemplate:
+		shared = data("shared.ps1") + "\n"
 	default:
 		return "", fmt.Errorf("there is no step %q", step)
 	}
@@ -66,5 +71,5 @@ func Script(step string, c Context) (string, error) {
 		return "", err
 	}
 	// JSON has no line breaks here, so the text can't end early.
-	return "$C = ConvertFrom-Json @'\n" + string(b) + "\n'@\n" + strings.TrimSpace(data("common.ps1")) + "\n\n" + data(step+".ps1"), nil
+	return "$C = ConvertFrom-Json @'\n" + string(b) + "\n'@\n" + strings.TrimSpace(data("common.ps1")) + "\n\n" + shared + data(step+".ps1"), nil
 }

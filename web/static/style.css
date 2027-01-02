@@ -364,7 +364,7 @@ dialog.leases { width: min(1180px, calc(100vw - 32px)); } .leases .scroll { marg
 .leases td.mono, .leases td:nth-child(5), .leases td:nth-child(6) { white-space: nowrap; } .leases th, .leases td { padding: 6px 10px; } .leases .hint { color: var(--muted); font-size: 13px; } .leases .hint.fail { color: var(--bad); white-space: normal; }
 .sort { border: 0; background: none; padding: 0; color: inherit; cursor: pointer; text-align: left; } .sort:hover { text-decoration: underline; }
 .login .check { margin-top: 12px; } .login .check input { width: auto; } .login .row + .row { margin-top: 10px; } .login #user { margin-bottom: 10px; }
-.top .me { opacity: .85; }
+.top .me, .top .ver { opacity: .85; } .top .ver { font-size: 13px; white-space: nowrap; } .handle .ver { font-size: 11px; line-height: 1; }
 .picks { display: flex; flex-wrap: wrap; gap: 4px 18px; max-height: 220px; overflow: auto; }
 .login label.check[hidden] { display: none; }
 .btn.attention { border-color: var(--warn); background: var(--warn-bg); }
@@ -435,6 +435,7 @@ td .failed { color: var(--bad); }
 .tl .at { color: var(--muted); white-space: nowrap; } .tl .ic { color: var(--muted); padding-top: 2px; } .tl .what { overflow-wrap: anywhere; } .tl .more { font-size: 13px; } .tl .act { display: flex; gap: 6px; } .tl .act .btn { padding: 1px 9px; font-size: 13px; }
 .tl.bad .ic { color: var(--bad); } .tl.bad .what > div:first-child { font-weight: 600; } .tl.warn .ic { color: var(--warn); } .tl.good .ic { color: var(--good); } .tl .tag { margin-left: 8px; padding: 0 7px; border: 1px solid var(--warn); border-radius: 9px; color: var(--warn); font-size: 12px; }
 @media (max-width: 600px) { .tl { grid-template-columns: 84px 18px minmax(0, 1fr); gap: 6px; padding: 7px 10px; } .tl .act { grid-column: 3; } .tl .act:empty { display: none; } }
+.tplitem .in-check { margin-left: 23px; } .tplpart { border-top: 1px solid var(--line-soft); padding: 6px 0; margin: 0; } .tplitem { padding: 5px 0; overflow-wrap: anywhere; } .tplitem .facts { font-size: 12px; } .tplitem .caution { color: var(--warn); font-size: 12px; } td.long { overflow-wrap: anywhere; max-width: 260px; }
 
 /* pictures */
 .picinput { margin: 12px 0; } .btn.big { padding: 12px 20px; font-size: 16px; } .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; } .pics:empty { display: none; }
