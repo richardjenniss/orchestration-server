@@ -1,4 +1,5 @@
 // A graphics card of the client for a VM. Experimental.
+import { isHost } from './machines.js';
 import { h, panel, field, select, check, confirmBox } from './ui.js';
 
 const ANY = 'any';
@@ -10,6 +11,7 @@ export function gpuText(c, g) {
 
 // gpuFields is the panel with the setting. fw is the select with the firmware, c the client or nothing for a profile.
 export function gpuFields(v, fw, c, mark) {
+  if (isHost(c)) return { el: null, get: () => undefined };
   const cards = c?.inventory?.cards || [], now = v.gpu, gone = now?.id && !cards.some(x => x.id === now.id && (!now.kind || x.kind === now.kind));
   const at = now ? (gone ? 'gone' : now.id || ANY) : '';
   const pick = select(at, [['', 'None'], ...(!c || at === ANY ? [[ANY, 'The first card of each client that a VM can have']] : []), ...(gone ? [['gone', `Missing: ${now.name || now.id}`]] : []), ...cards.map(x => [x.id, x.name + (x.problem ? ' (not possible)' : '')])], { 'aria-label': 'Graphics card' });

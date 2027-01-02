@@ -1,5 +1,6 @@
 // Root images: the page on the server, making one from a VM, and the wizard
 // that gives many clients a copy of one.
+import { machineOf, machinesOf, machineLink } from './machines.js';
 import { h, api, toast, sentence, bytes, when, button, panel, table, field, text, number, select, check, form, modal, confirmBox, meter } from './ui.js';
 import { runningVM } from './client.js';
 import { targetPicker, label, count } from './groups.js';
@@ -116,7 +117,7 @@ const states = { waiting: 'Waits until the VM has shut down', copying: 'Copying'
 const stateOf = x => h('span', { class: 'st' }, h('span', { class: 'dot ' + dots[x.state] }), states[x.state]);
 
 function progress(s, x) {
-  const job = s.clients.map(c => c.copy).find(j => j?.id && j.id === x.job);
+  const job = machinesOf(s).map(c => c.copy).find(j => j?.id && j.id === x.job);
   return job && x.state === 'copying' ? meter(job.step || 'Copying', `${Math.floor(job.percent)}%${job.left ? `, ${Math.ceil(job.left / 60)} min left` : ''}`, job.percent / 100) : null;
 }
 
@@ -144,7 +145,7 @@ export const imagesPage = {
     return {
       update(s) {
         last = s;
-        const vmName = k => s.clients.find(c => c.id === k.client)?.vms.find(v => v.id === k.vm)?.name || s.profiles.find(p => p.id === k.vm)?.name || 'a VM that was deleted';
+        const vmName = k => machineOf(s, k.client)?.vms.find(v => v.id === k.vm)?.name || s.profiles.find(p => p.id === k.vm)?.name || 'a VM that was deleted';
         const images = s.images.flatMap(x => [...x.versions].reverse().map((v, i) => h('tr', {},
           h('td', {}, i ? null : [h('strong', {}, x.name), ' ', button('Rename', rename(x), 'link')], h('div', { class: 'muted' }, `Version ${v.n}, ${when(v.at)}`)),
           h('td', {}, v.system || (v.state === 'ready' && !v.sysprep ? 'Not Windows' : ''), h('div', { class: 'muted' }, `From ${v.from}`)),
@@ -154,9 +155,9 @@ export const imagesPage = {
           h('td', {}, h('div', { class: 'actions tight' }, v.state === 'ready' && v === newest(x) ? button('Deploy to clients', () => deployWizard(last, x, refresh), 'primary', { 'data-k': 'dep-' + x.id }) : null, v.state === 'ready' ? button('Put back', putBack(x, v), '', { 'data-k': `back-${x.id}-${v.n}`, title: 'Restore it from a backup when its disk was lost' }) : null,
             v.state === 'copying' ? button('Cancel', call('POST', `/clients/${v.client}/action`, { action: 'cancel' })) : button(v.state === 'waiting' ? 'Cancel' : 'Delete', v.state === 'ready' ? ask('Delete the root image', `Version ${v.n} of ${x.name} is deleted. This can't be undone.`, 'Delete', call('DELETE', `/images/${x.id}/${v.n}`)) : call('DELETE', `/images/${x.id}/${v.n}`), 'danger'))))));
         const copies = s.copies.map(k => {
-          const c = s.clients.find(y => y.id === k.client), x = s.images.find(y => y.id === k.image), top = x && newest(x), runs = !!c && !!runningVM(c, k.vm);
+          const c = machineOf(s, k.client), x = s.images.find(y => y.id === k.image), top = x && newest(x), runs = !!c && !!runningVM(c, k.vm);
           const gone = !c || !c.vms.some(v => v.id === k.vm);
-          return h('tr', {}, h('td', {}, c ? h('a', { href: `#client/${c.id}` }, label(c)) : `${k.name} (deleted)`, h('div', { class: 'muted' }, vmName(k))),
+          return h('tr', {}, h('td', {}, c ? h('a', { href: machineLink(c) }, label(c)) : `${k.name} (deleted)`, h('div', { class: 'muted' }, vmName(k))),
             h('td', {}, x ? x.name : 'Deleted', h('div', { class: 'muted' }, `Version ${k.version}${top && top.n > k.version ? `, version ${top.n} is newer` : ''}`)),
             h('td', {}, placeName(s, k.place), h('div', { class: 'muted' }, k.linked ? 'Only the differences' : 'Full copy')), h('td', {}, stateOf(k), progress(s, k)), h('td', { class: 'muted' }, when(k.at)),
             h('td', {}, h('div', { class: 'actions tight' }, button(gone ? 'Delete' : 'Start fresh', ask(gone ? 'Delete the disk' : 'Start fresh', gone ? 'The disk of this VM is deleted with everything on it.' : `Everything that was changed or saved on this disk of ${k.name} is lost. At its next start, the VM gets a new copy of the newest version.`, gone ? 'Delete' : 'Start fresh', call('POST', '/copies/delete', { ids: [k.id] })), 'danger', { disabled: !!runs, title: runs ? 'Shut down the VM first' : null }))));

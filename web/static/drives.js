@@ -2,6 +2,7 @@
 // and BitLocker. The server itself is a client here too, with the number -1, see internal/server/hostdrives.go.
 import { h, api, toast, sentence, bytes, duration, when, button, panel, table, meter, field, text, select, check, form, modal, confirmBox } from './ui.js';
 import { jobOf, runsOn, hasDrive, runningVM, nameOfVM, testPanel, cancelButton, lost, result } from './client.js';
+import { isHost, kindOf, nameIn } from './machines.js';
 import { driveType, partitionText } from './machine.js';
 import { usageOf, usageCell, openPartitions } from './partitions.js';
 import { winOnly } from './winagent.js';
@@ -10,8 +11,7 @@ import { bitLockerButton, keysMissing, missingNote } from './bitlocker.js';
 import { makeImage } from './images.js';
 import { edit as editSchedule } from './schedule.js';
 
-export const isHost = c => c.id === -1;
-const nameOf = c => isHost(c) ? 'this server' : c.name;
+const nameOf = nameIn;
 const shareFS = ['ntfs', 'vfat', 'exfat', 'ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'BitLocker'];
 const viaName = { iscsi: 'iSCSI', nvme: 'NVMe over TCP', nbd: 'NBD' };
 const copy = t => navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast('The browser did not allow copying', true));
@@ -260,13 +260,13 @@ export function vmDrivesPanel(s, c, v, latest, refresh, part = 'backup') {
   const files = vmDrives(c).filter(d => v.ct ? d.ct === v.id : !d.ct && d.vmId === v.id), real = v.ct ? [] : (c.inventory?.disks || []).filter(d => hasDrive(v, d)), on = !v.ct && !!runningVM(c, v.id), job = jobOf(c);
   if (!files.length && !real.length) return null;
   const act = (path, f) => () => { const [s2, c2] = latest(), d = [...vmDrives(c2), ...(c2.inventory?.disks || [])].find(y => y.path === path); if (d) f(s2, c2, d, refresh); };
-  const off = !c.online ? 'The client is offline' : job ? 'A test, scan, backup or restore is running' : '';
+  const off = !c.online ? `The ${kindOf(c)} is offline` : job ? 'A test, scan, backup or restore is running' : '';
   const jobs = [c.backup, c.restore].filter(j => j?.state === 'running' && (j.vmDisk || j.container)).map(j => jobPanel(c, j, refresh));
   const buttons = (...l) => h('td', {}, h('div', { class: 'actions tight', style: 'flex-wrap:wrap' }, l));
-  const whole = h('a', { href: `#client/${c.id}/hardware` }, 'Scan, test or share');
+  const whole = h('a', { href: isHost(c) ? '#server/hardware' : `#client/${c.id}/hardware` }, 'Scan, test or share');
   if (part === 'images') return panel('Drives and root images', table(['Drive', 'Root image', ''], [
     ...files.map(d => { const x = rootImage(s, c, v, d.path, on, latest, refresh); return h('tr', {}, h('td', {}, d.model), h('td', {}, x.about || h('span', { class: 'muted' }, 'None')), buttons(x.act)); }),
-    ...real.map(d => h('tr', {}, h('td', {}, driveLabel(d)), h('td', { class: 'muted' }, 'A whole drive of the client'), buttons(whole)))], ''));
+    ...real.map(d => h('tr', {}, h('td', {}, driveLabel(d)), h('td', { class: 'muted' }, `A whole drive of the ${kindOf(c)}`), buttons(whole)))], ''));
   const row = (d, name, backup, restore, more) => h('tr', {}, h('td', {}, name), h('td', {}, c.backups?.[d.path] ? `${when(c.backups[d.path].at)} on ${c.backups[d.path].target}` : h('span', { class: 'muted' }, 'None')),
     h('td', {}, h('div', { class: 'actions tight', style: 'flex-wrap:wrap' }, button('Back up', act(d.path, openBackup), '', { disabled: !!backup, title: backup ? sentence(backup) : null, 'data-k': 'vb-' + d.path }), button('Restore', act(d.path, openRestore), '', { disabled: !!restore, title: restore ? sentence(restore) : null, 'data-k': 'vr-' + d.path }), more),
       backup || restore ? h('div', { class: 'hint' }, `Greyed out: ${backup || restore}`) : null));

@@ -33,9 +33,10 @@ export async function clientPower(c, restart, refresh) {
 }
 
 export async function serverPower(s, restart) {
-  const what = restart ? 'Restart' : 'Shut down', on = s.services.filter(x => x.status?.state === 'running').map(x => x.name);
-  const text = h('div', {}, on.length ? h('p', { style: 'margin-top:0' }, `${and(on)} on this server ${on.length > 1 ? 'are' : 'is'} not available until it is back.`) : null,
-    h('p', on.length ? {} : { style: 'margin-top:0' }, 'Virtual machines on the clients keep running, but you can\'t manage them until the server is back. A VM that uses an ISO from this server\'s USB drive waits for it.'));
+  const what = restart ? 'Restart' : 'Shut down', on = s.services.filter(x => x.status?.state === 'running').map(x => x.name), own = s.host.own, vms = runningVMs(own).map(v => nameOfVM(own, v.vmId || ''));
+  const text = h('div', {}, vms.length ? h('p', { style: 'margin-top:0' }, `${vms.length > 1 ? 'These VMs run' : 'This VM runs'} on the server itself: ${and(vms)}. ${vms.length > 1 ? 'They are' : 'It is'} shut down properly first, and stopped after 3 minutes.${restart ? ' Those that are set to start with the server start again.' : ''}`) : null,
+    on.length ? h('p', vms.length ? {} : { style: 'margin-top:0' }, `${and(on)} on this server ${on.length > 1 ? 'are' : 'is'} not available until it is back.`) : null,
+    h('p', on.length + vms.length ? {} : { style: 'margin-top:0' }, 'Virtual machines on the clients keep running, but you can\'t manage them until the server is back. A VM that uses an ISO from this server\'s USB drive waits for it.'));
   if (!await confirmBox(`${what} the server`, text, `${what} server`, true)) return;
   try { await api('POST', '/server/' + (restart ? 'reboot' : 'poweroff')); toast(`${what} requested`); } catch (e) { toast(e.message, true); }
 }

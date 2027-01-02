@@ -3,6 +3,7 @@
 import { h, api, toast, bytes, sentence, button, panel, field, select, check, form, modal, confirmBox } from './ui.js';
 import { runningVM, runningVMs, jobOf } from './client.js';
 import { localParts } from './disks.js';
+import { isHost } from './machines.js';
 
 const clientOf = (s, id) => s.clients.find(x => x.id === id);
 // Where the VM is now: on the page of its own client this is another client.
@@ -93,6 +94,7 @@ function why(s, c, v) {
 
 // awayControls are the entries of the More menu. i is from controls in tree.js.
 export function awayControls(s, c, v, i, refresh) {
+  if (isHost(c)) return [];
   if (v.home || v.away) {
     const no = why(s, c, v), keep = v.home ? 'Keep it here' : `Keep it on ${v.away.name}`;
     return [v.away ? i('go-there', `Show it on ${v.away.name}`, () => { location.hash = `client/${v.away.client}/vm/${v.away.vm}/summary`; }, true) : null, i('return', 'Return to its own client', () => bringBack(s, c, v, refresh), !no, no), i('keep', keep, () => keepHere(s, c, v, refresh), !no, no)].filter(Boolean);

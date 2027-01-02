@@ -1,4 +1,5 @@
 // Windows: the wizard for answer files, and the installation on a client.
+import { isHost, pcOf, kindOf } from './machines.js';
 import { h, api, toast, sentence, when, button, panel, list, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 
 import { agentPanels, isUpdate, hasDeploy } from './winagent.js';
@@ -410,10 +411,10 @@ export function deployState(c) {
 
 const helpFor = (c, d) => ({
   waiting: c.online ? 'The client gets ready.' : 'Turn the client on, or restart it. The installation then starts by itself.',
-  installing: d.paused ? 'Setup waits before it erases the drive.' : 'This usually takes 5 to 20 minutes. Keep the client turned on.',
+  installing: d.paused ? 'Setup waits before it erases the drive.' : `This usually takes 5 to 20 minutes. Keep the ${kindOf(c)} turned on.`,
   starting: d.vm ? 'The VM restarts a few times. Open the console to watch it. When its setup is done, it goes on with the roles, updates and software you chose.' : 'The client restarts a few times and shows its progress on its own screen. When its setup is done, it goes on with the updates and software you chose.',
   finishing: 'Windows can be used already. It restarts by itself when updates need it. You can cancel a step under Jobs, or all of them here.',
-  ready: d.vm ? `Windows runs in ${d.vm.name}, which starts with the PC. Open its console to use it.` : 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose something else in its boot menu.',
+  ready: d.vm ? `Windows runs in ${d.vm.name}, which starts with the ${pcOf(c)}. Open its console to use it.` : 'Windows runs on the client itself, so this server shows no console for it. The client starts Windows each time until you choose something else in its boot menu.',
   failed: '"Install again" uses the same answers. You can change them below first.', canceled: '"Install again" uses the same answers. You can change them below first.',
 }[d.stage]);
 
@@ -422,7 +423,7 @@ export function windowsProgress(c, refresh, again) {
   if (!d || d.linux) return null;
   return panel('Installation', h('div', { class: 'in' }, stagesPart(c), finishing(c), h('p', {}, helpFor(c, d)), notesPart(d),
     list([['Windows', d.edition], ['Answer file', d.name], ['Drive', d.diskName], d.drivers && ['Added drivers', String(d.drivers)], ['Requested', when(d.started)], ['Last change', when(d.changed)]]),
-    stepButtons(c, refresh, again, d.stage === 'installing' ? button('Open console', () => { location.hash = `client/${c.id}/screen`; }, '', { 'data-k': 'console' }) : null)));
+    stepButtons(c, refresh, again, d.stage === 'installing' ? button('Open console', () => { location.hash = d.vm ? `client/${c.id}/vm/${d.vm.id || 'first'}/console` : `client/${c.id}/screen`; }, '', { 'data-k': 'console' }) : null)));
 }
 
 // windowsKeys changes when the form below has to be drawn again.

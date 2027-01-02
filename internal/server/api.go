@@ -273,6 +273,7 @@ type clientView struct {
 	HasNVRAM      bool             `json:"hasNvram"`
 	VMID          string           `json:"vmId"` // of VM, empty also without one
 	VMs           []vmView         `json:"vms"`
+	VMProblem     string           `json:"vmProblem,omitempty"` // why the server can't run VMs
 	Several       bool             `json:"several"`     // VMs may run at the same time
 	LocalVM       *string          `json:"localVm"`     // the one for its own monitor
 	Picked        *string          `json:"picked"`      // the one that somebody chose there

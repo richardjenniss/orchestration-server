@@ -1,4 +1,5 @@
 // PCs that run Windows with our agent: state, software, updates and commands.
+import { isHost, machinesOf } from './machines.js';
 import { labelButton, printLabels } from './labels.js';
 import { pictureButton, takePictures } from './pictures.js';
 import { h, api, toast, sentence, bytes, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
@@ -13,8 +14,8 @@ import { diagButton } from './diag.js';
 // A system with our agent runs on the PC itself or in one of its VMs. inVM gives the client as it is for the system of a VM:
 // windows is that of the VM, and inVM the VM. So what follows works for both.
 export const inVM = (c, v) => ({ ...c, windows: v.windows, inVM: v });
-export const systemsOf = s => s.clients.flatMap(c => [c, ...c.vms.map(v => inVM(c, v))]).filter(x => x.windows);
-export const systemName = x => x.inVM ? `${x.inVM.name} on ${x.id} (${x.name})` : `${x.id} (${x.name})`;
+export const systemsOf = s => machinesOf(s).flatMap(c => [c, ...c.vms.map(v => inVM(c, v))]).filter(x => x.windows);
+export const systemName = x => x.inVM ? isHost(x) ? `${x.inVM.name} on this server` : `${x.inVM.name} on ${x.id} (${x.name})` : `${x.id} (${x.name})`;
 // ofVM goes behind an address of the API that is about one system.
 export const ofVM = x => x.inVM ? '?vm=' + x.inVM.id : '';
 // deployed is the system that the last installation made, and hasDeploy tells whether that is this one.

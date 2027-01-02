@@ -1,4 +1,5 @@
 // USB devices that VMs and containers on other clients use, and shared printers.
+import { isHost, kindOf, machineOf, machinesOf } from './machines.js';
 import { h, api, toast, sentence, bytes, when, button, panel, field, text, select, form, modal, table, confirmBox } from './ui.js';
 import { runningVM } from './client.js';
 import { openShare, shareRows, shareHeads } from './drives.js';
@@ -41,11 +42,11 @@ export function usbEditor(c, state, mark, vm) {
   let list = structuredClone(vm.config.usb || []);
   const what = vm.ct ? 'container' : 'VM', owner = vm.ct ? 'ct:' + vm.id : vm.id;
   const live = !!c && !vm.fixed && (!vm.ct || !!vm.id), saved = JSON.stringify(list), box = h('div', { class: 'disks' });
-  const on = () => { const x = state().clients.find(y => y.id === c?.id); if (vm.ct) return !!x?.online && x.status?.containers?.find(y => y.id === vm.id)?.state === 'running'; return !!x && !!runningVM(x, vm.id); };
+  const on = () => { const x = c && machineOf(state(), c.id); if (vm.ct) return !!x?.online && x.status?.containers?.find(y => y.id === vm.id)?.state === 'running'; return !!x && !!runningVM(x, vm.id); };
   let shown = '';
   const draw = () => {
     const s = state();
-    if (live) list = structuredClone(usersOf(s.clients.find(y => y.id === c.id)).find(v => v.owner === owner)?.config.usb || []);
+    if (live) list = structuredClone(usersOf(machineOf(s, c.id)).find(v => v.owner === owner)?.config.usb || []);
     const dirty = !live && JSON.stringify(list) !== saved;
     const next = h('div', {}, list.length ? list.map((d, i) => h('div', { class: 'disk' },
       h('div', { class: 'what' }, h('div', {}, line(s, d)), h('div', { class: 'muted' }, !c ? 'For one client at a time' : dirty ? 'Used after you save' : usbText(s, c, owner, d, on(), what))),
@@ -56,10 +57,10 @@ export function usbEditor(c, state, mark, vm) {
   };
   draw();
   const add = async () => {
-    if (live) { connectUSB({ state, targets: targetsOf(state().clients.find(y => y.id === c.id)).filter(t => t.user === owner), refresh: () => { draw(); } }); return; }
+    if (live) { connectUSB({ state, targets: targetsOf(machineOf(state(), c.id)).filter(t => t.user === owner), refresh: () => { draw(); } }); return; }
     const d = await pickUSB(state(), list, what); if (d) { list.push(d); mark(); draw(); } };
   return {
-    el: panel('USB devices', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, c ? `They can be plugged into this client, another client or the server.${live ? ` Changes work at once, also while the ${what} runs, and don't have to be saved.` : ''}` : `They can be plugged into any client or the server. The first client that runs this ${what} gets the device, the others wait for it.`), box, vm.fixed ? null : button('Connect shared USB', add))),
+    el: panel('USB devices', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, c ? `They can be plugged into ${isHost(c) ? 'this server or any client' : 'this client, another client or the server'}.${live ? ` Changes work at once, also while the ${what} runs, and don't have to be saved.` : ''}` : `They can be plugged into any client or the server. The first client that runs this ${what} gets the device, the others wait for it.`), box, vm.fixed ? null : button('Connect shared USB', add))),
     add, draw, get: () => list,
   };
 }
@@ -76,11 +77,11 @@ export function usedBy(s, d) {
   if (d.sensor) return h('a', { href: '#server/sensors' }, `The sensor ${d.sensor}`);
   const link = (c, v) => h('a', { href: `#client/${c.id}/${v.ct ? `containers/${v.id}` : `vm/${v.id || 'first'}/hardware`}` }, `${c.name}, ${v.name}`);
   if (!d.client) {
-    const l = s.clients.flatMap(c => usersOf(c).filter(v => v.config.usb?.some(x => same(x, d))).map(v => h('div', {}, link(c, v), ' (not connected now)')));
+    const l = machinesOf(s).flatMap(c => usersOf(c).filter(v => v.config.usb?.some(x => same(x, d))).map(v => h('div', {}, link(c, v), ' (not connected now)')));
     return l.length ? l : h('span', { class: 'muted' }, 'Nothing');
   }
   if (d.user === OWN) return [h('a', { href: d.client === -1 ? '#server/hardware' : `#client/${d.client}/hardware` }, nameOf(s, d.client)), d.up ? null : ' (connecting)'];
-  const c = s.clients.find(x => x.id === d.client), v = usersOf(c).find(x => x.owner === (d.user || ''));
+  const c = machineOf(s, d.client), v = usersOf(c).find(x => x.owner === (d.user || ''));
   return [v ? link(c, v) : `${nameOf(s, d.client)}${d.vm ? `, ${d.vm}` : ''}`, d.up ? null : ' (connecting)'];
 }
 
@@ -97,7 +98,7 @@ export function machineUSB(from, inv, state, refresh, why) {
         : [button('Share', dev(x.id, y => shareDevice(state(), y, refresh)), '', { ...key('uu'), title: 'Use it on another machine' }), sensable(d) && !isPrinter(d) ? button('Use as a sensor', dev(x.id, y => senseUSB(state(), y, refresh)), '', { ...key('un'), title: 'A reader for cards, a button or a serial device' }) : null, isPrinter(d) ? button('Share this printer', dev(x.id, y => sharePrinter(state(), y, null, refresh)), '', { ...key('up'), title: 'Everybody on the client network can print on it' }) : null])));
   }), 'No USB devices found.'), why ? h('p', { class: 'muted', style: 'padding:0 14px' }, why) : null,
     me?.usb?.length ? h('div', { class: 'in' }, h('h3', { style: 'margin:0 0 6px' }, 'Drives of other machines'), h('div', { class: 'disks' }, me.usb.map((d, i) => h('div', { class: 'disk' }, h('div', { class: 'what' }, h('div', {}, line(s, d)), h('div', { class: 'muted' }, ownText(s, me, d))), button('Disconnect', async () => { if (await takeAway(state(), d, t)) refresh(); }, 'danger', { 'data-k': 'own-' + i }))))) : null),
-  button('Connect shared USB', () => connectUSB({ state, refresh, targets: from === 0 ? [{ ...t, name: 'The server' }] : targetsOf(state().clients.find(c => c.id === from)) }), '', { 'data-k': 'uc', disabled: !!why, title: why || 'Use a USB device of another machine here' }));
+  button('Connect shared USB', () => connectUSB({ state, refresh, targets: targetsOf(from === 0 ? state().host.own : machineOf(state(), from)) }), '', { 'data-k': 'uc', disabled: !!why, title: why || 'Use a USB device of another machine here' }));
 }
 
 // ownText says how a drive is doing that a machine has from another one.
@@ -129,15 +130,15 @@ function shareDevice(s, d, refresh) {
 function useIn(s, d, refresh) {
   const had = v => v.config.usb?.some(x => same(x, d)) ? ' (has it already)' : '';
   // The client that has the device comes first. A client without inventory can't have a VM yet.
-  const l = s.clients.filter(c => c.inventory).sort((a, b) => (b.id === d.from) - (a.id === d.from)).flatMap(c => [...c.vms.filter(v => !v.profile).map(v => [`${c.id}|${v.id}`, `${c.name}: ${v.name}${had(v)}`]), ...c.containers.filter(x => !x.profile).map(x => [`${c.id}|ct:${x.id}`, `${c.name}: container ${x.name}${had(x)}`])]);
+  const at = d.from || -1, l = machinesOf(s).filter(c => c.inventory).sort((a, b) => (b.id === at) - (a.id === at)).flatMap(c => [...c.vms.filter(v => !v.profile).map(v => [`${c.id}|${v.id}`, `${c.name}: ${v.name}${had(v)}`]), ...c.containers.filter(x => !x.profile).map(x => [`${c.id}|ct:${x.id}`, `${c.name}: container ${x.name}${had(x)}`])]);
   const vm = select('', l, { class: 'wide' });
   const m = modal(`Share ${d.name}`, l.length ? form([h('p', { class: 'lead' }, 'It gets this device whenever both are there, until you remove it from its settings. For a profile, add it there.'), field('VM or container', vm)], async () => {
-    const [id, owner] = vm.value.split('|'), now = (await api('GET', '/state')).clients.find(c => c.id === Number(id)), v = usersOf(now).find(x => x.owner === owner);
+    const [id, owner] = vm.value.split('|'), now = machineOf(await api('GET', '/state'), Number(id)), v = usersOf(now).find(x => x.owner === owner);
     if (!v) throw new Error('that VM or container does not exist any more');
     const usb = v.config.usb || [];
     if (!usb.some(x => same(x, d))) await saveUSB(now, v, [...usb, ref(d)]);
     m.close(); toast(`USB device added to ${v.name}`); refresh();
-  }, 'Add device', [button('Cancel', () => m.close())]) : [h('p', {}, 'There is no client with a VM or container yet.'), h('div', { class: 'actions' }, button('Close', () => m.close()))]);
+  }, 'Add device', [button('Cancel', () => m.close())]) : [h('p', {}, 'There is no VM or container yet.'), h('div', { class: 'actions' }, button('Close', () => m.close()))]);
 }
 
 async function takeOff(s, d, refresh) {
@@ -211,12 +212,12 @@ export const usbPage = {
               isPrinter(d) ? button('Share this printer', dev(d, x => sharePrinter(last, x, null, refresh)), 'primary', { 'data-k': `up-${d.from}-${d.port}` }) : null])))), 'No USB devices are plugged in.'),
             button('Refresh', async () => { await api('POST', '/server/refresh').catch(() => {}); refresh(); }, '', { 'data-k': 'usb-refresh' })),
           off.length ? h('p', { class: 'muted' }, `Not listed, because they are off or run their own system: ${off.map(c => c.name).join(', ')}.`) : null,
-          s.usbNotes.length ? panel('Waiting for a device', table(['Who', 'Device', 'Reason'], s.usbNotes.map(n => h('tr', {}, h('td', {}, n.vm === OWN ? nameOf(s, n.client) : `${nameOf(s, n.client)}, ${usersOf(s.clients.find(c => c.id === n.client)).find(v => v.owner === n.vm)?.name || 'VM'}`), h('td', {}, line(s, n.ref)), h('td', { class: n.bad ? 'fail' : '' }, sentence(n.text)))), '')) : null,
+          s.usbNotes.length ? panel('Waiting for a device', table(['Who', 'Device', 'Reason'], s.usbNotes.map(n => h('tr', {}, h('td', {}, n.vm === OWN ? nameOf(s, n.client) : `${nameOf(s, n.client)}, ${usersOf(machineOf(s, n.client)).find(v => v.owner === n.vm)?.name || 'VM'}`), h('td', {}, line(s, n.ref)), h('td', { class: n.bad ? 'fail' : '' }, sentence(n.text)))), '')) : null,
           panel('Shared printers', table(['Printer', 'Address', 'Plugged into', 'Last document', ''], s.printers.map(p => h('tr', {},
             h('td', {}, h('strong', {}, p.name), p.problem ? h('div', { class: 'fail' }, sentence(p.problem)) : null), h('td', { class: 'mono', style: 'white-space:nowrap' }, `${p.address}:${p.tcp}`), h('td', {}, nameOf(s, p.device.from)), h('td', {}, lastJob(p.last)),
             h('td', {}, h('div', { class: 'actions tight' }, button('How to print', prn(p, howTo), 'primary', { 'data-k': 'ph-' + p.id }), button('Change', prn(p, x => sharePrinter(last, null, x, refresh)), '', { 'data-k': 'pc-' + p.id }), button('Stop sharing', prn(p, x => unshare(x, refresh)), 'danger', { 'data-k': 'ps-' + p.id })))))
             , 'No printer is shared. Plug one in, and press Share this printer above.')),
-          panel('Shared drives', table(['Machine', ...shareHeads], [s.host.own, ...s.clients].flatMap(c => shareRows(s, c, x => [last, x.id === -1 ? last.host.own : last.clients.find(y => y.id === x.id)], refresh, true)), 'No drive is shared. Press Share beside a drive, on the Hardware page of the server or of a client.')));
+          panel('Shared drives', table(['Machine', ...shareHeads], machinesOf(s).flatMap(c => shareRows(s, c, x => [last, machineOf(last, x.id)], refresh, true)), 'No drive is shared. Press Share beside a drive, on the Hardware page of the server or of a client.')));
       },
     };
   },

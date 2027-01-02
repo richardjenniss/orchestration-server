@@ -1,5 +1,6 @@
 // The console: the screen of a VM, of a container or of the client itself, in a
 // page or in a window of its own, with its buttons in a drawer.
+import { isHost, kindOf, pcOf } from './machines.js';
 import { h, api, toast, sentence, button, meter, field, select, check, form, modal } from './ui.js';
 import { vmOf, nameOfVM, runningVM, runningVMs, vmActions } from './client.js';
 import { isStorage } from './boot.js';
@@ -64,7 +65,7 @@ export function consoleSettings(c, refresh) {
     const sound = check('Play the VM\'s sound on the client', !c.console.noSound);
     const layout = select(c.console.layout || 'us', kb.layouts.map(l => [l.id, l.name]));
     const d = modal('Console settings', form([
-      field('At the client', h('div', {}, sound, h('div', { class: 'hint in-check' }, 'A change to the sound takes effect at the VM\'s next start.'))),
+      isHost(c) ? null : field('At the client', h('div', {}, sound, h('div', { class: 'hint in-check' }, 'A change to the sound takes effect at the VM\'s next start.'))),
       field('Keyboard layout', layout, 'The layout set inside the VM. For pasted text and the on-screen keyboard.')], async () => {
       await api('PUT', `/clients/${c.id}/console`, { noSound: !sound.input.checked, layout: layout.value });
       d.close(); toast('Console settings saved'); refresh();
@@ -100,7 +101,7 @@ export function resolve(s, c, target) {
     const first = c.several ? null : runningVMs(c)[0];
     const away = c.vms.find(x => x.id === vm)?.away;
     if (away) return no(`${name} is on ${away.name} now.`);
-    return no(!c.online ? 'The client is offline.' : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : !vmOf(c) ? 'Waiting for the client.' : first ? `${name} is stopped. ${nameOfVM(c, first.vmId || '')} runs now, and this client runs one VM at a time.` : `${name} is stopped.`, !!vmOf(c) && { vm });
+    return no(!c.online ? `The ${kindOf(c)} is offline.` : isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM.' : c.mode !== 'hypervisor' ? 'This client is not running the QEMU hypervisor.' : !vmOf(c) ? 'Waiting for the client.' : first ? `${name} is stopped. ${nameOfVM(c, first.vmId || '')} runs now, and this client runs one VM at a time.` : `${name} is stopped.`, !!vmOf(c) && !c.vmProblem && { vm });
   }
   if (winOnly(c)) return c.screen === 'agent' ? { kind: 'pc', key: 'pc', name: osOf(c), files: 'pc' }
     : { ...no(c.windows.linux ? `${osOf(c)} runs directly on this PC. Pictures of its screen are not available.` : `${osOf(c)} runs directly on this PC. Pictures of its screen are off. They can be turned on for a group of clients.`), files: 'pc' };
@@ -230,7 +231,7 @@ export function consolePane(el, { id, target, refresh, swap, windowed, head, pag
   const startable = () => {
     const { vm } = now.stopped, a = vm === undefined ? null : vmActions(c, vm, refresh), setup = setupRuns(c);
     start.disabled = !!a && (setup || !a.can.start);
-    start.title = !start.disabled ? '' : setup ? 'An installation is running on this client' : a.why || 'A test, scan, backup or restore is running';
+    start.title = !start.disabled ? '' : setup ? `An installation is running on this ${kindOf(c)}` : a.why || 'A test, scan, backup or restore is running';
     return start;
   };
   const again = button('Connect again', () => { stopped = false; update(s, c); });

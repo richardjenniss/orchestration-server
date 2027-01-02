@@ -9,6 +9,7 @@ import { drawer } from './drawers.js';
 import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
 import { picturePage } from './pictures.js';
+import { isHost, machineOf, hostAddress } from './machines.js';
 import { technician } from './technician.js';
 import { tasksPanel } from './tasks.js';
 import { topBar } from './topbar.js';
@@ -76,9 +77,11 @@ const goHere = id => { const r = route(); go(r.kind === 'client' ? `client/${r.i
 const latest = () => state;
 
 function drawFrame() {
-  const r = route(), client = r.kind === 'client' ? state.clients.find(c => c.id === r.id) : null;
+  const r = route(), client = r.kind === 'client' ? machineOf(state, r.id) : null;
   if (r.kind === 'client' && !client) { go('server/clients'); return; }
   const whole = pages[r.kind], address = client ? clientAddress(client, r.page) : r.page;
+  // The server itself has the pages of its VMs in common with a client, and all others are its own.
+  if (isHost(client) && !address.startsWith('vm/')) { location.replace('#' + hostAddress(address)); return; }
   // part is the VM, container, service or client that the page is about, and has the buttons above it. Pages like Screens have none.
   const part = client ? partOf(client, address) : r.kind === 'server' ? address.startsWith('services/') && servicePart(state, address.split('/')[1]) || serverPart(state) : null;
   const menu = whole ? [] : client ? clientMenu(state, part) : part?.x ? servicePages(part.x) : serverMenu(state), menuKind = part ? part.kind : r.kind;

@@ -1,11 +1,11 @@
 // The window "Connect shared USB": the USB devices of all machines, and who uses them. It is the same in the console and
 // on the Hardware pages of VMs, containers, clients and the server.
+import { isHost, machineOf as machine } from './machines.js';
 import { h, api, toast, sentence, button, table, select, check, field, modal, confirmBox } from './ui.js';
 import { runningVM } from './client.js';
 import { same, ref, nameOf, usedBy, usersOf } from './usb.js';
 
 export const OWN = 'own'; // the machine's own Linux, as the server calls it
-const machine = (s, id) => id === -1 ? s.host.own : s.clients.find(c => c.id === id);
 const listOf = (s, t) => t.user === OWN ? machine(s, t.client)?.usb || [] : usersOf(machine(s, t.client)).find(v => v.owner === t.user)?.config.usb || [];
 const isDrive = d => /Storage/.test(d.class);
 const same2 = (t, d) => d.client === t.client && (d.user || '') === t.user;
@@ -17,7 +17,7 @@ const runs = (s, t) => {
 };
 
 // targetsOf lists who on a client can have a device. What doesn't come from a profile can keep it.
-export const targetsOf = c => [{ client: c.id, user: OWN, name: 'The client\'s own Linux, only for drives' },
+export const targetsOf = c => [{ client: c.id, user: OWN, name: isHost(c) ? 'The server itself, only for drives' : 'The client\'s own Linux, only for drives' },
   ...usersOf(c).map(v => ({ client: c.id, user: v.owner, name: v.ct ? `Container ${v.name}` : v.name === 'VM' ? 'VM' : `VM ${v.name}`, profile: v.profile }))];
 
 // whyNot says why a device can't go to somebody.
@@ -49,7 +49,7 @@ export function connectUSB({ state, targets, now, refresh }) {
     busy = { d, at: Date.now() };
     try {
       await api('POST', '/usb/connect', { device: ref(d), client: x.client, user: x.user, keep: x.user === OWN || keep.input.checked, take: !!take });
-      if (!on) toast(x.user === OWN ? 'It connects as soon as the client is back' : 'It connects at the next start');
+      if (!on) toast(x.user === OWN ? 'It connects as soon as that machine is back' : 'It connects at the next start');
     } catch (e) { busy = null; toast(e.message, true); }
   });
   function draw() {

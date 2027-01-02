@@ -530,7 +530,11 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 			return nil, err
 		}
 	}
-	xml, err := unattend.Render(&a.Options, unattend.Target{ClientName: c.Name, Marker: c.Deploy.ID,
+	name := c.Name
+	if c.ID == hostID && c.Deploy.VM != nil { // the server's own name is taken
+		name = strings.ReplaceAll(c.Deploy.VM.Name, " ", "-")
+	}
+	xml, err := unattend.Render(&a.Options, unattend.Target{ClientName: name, Marker: c.Deploy.ID,
 		ReportURL: "http://" + st.Settings.IP() + "/windows/" + c.Deploy.Token + "/ready", Agent: string(agent),
 		Drivers: a.Options.VirtIO || len(a.Options.Drivers) > 0, Pause: a.Options.Pause})
 	if err != nil {

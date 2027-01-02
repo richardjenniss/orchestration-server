@@ -19,6 +19,7 @@ import { virusPage } from './virus.js';
 import { serverHealth } from './health.js';
 import { clientsPage } from './clients.js';
 import { hostSummary, hostHardware } from './host.js';
+import { hypervisorPage, newVMPage } from './hypervisor.js';
 import { updatePanel, screenPanel } from './system.js';
 import { lampsPage } from './topbar.js';
 import { vlanPanel } from './security.js';
@@ -159,6 +160,9 @@ const admin = {
 
 // ---- the menu ----
 
+// The server has these pages in common with a client.
+const asClient = page => ({ open(el, ctx) { const p = page.open(el, { ...ctx, id: -1 }); return { ...p, update: s => p.update(s, s.host.own) }; } });
+
 // serverMenu lists the pages of the server. See menu.js for what an entry can have.
 export const serverMenu = () => [
   { id: 'summary', name: 'Summary', ...hostSummary },
@@ -177,6 +181,7 @@ export const serverMenu = () => [
       { id: 'containers', name: 'LXC containers', ...containersPage }] },
     { id: 'services', name: 'Server services', ...servicesPage }] },
   { id: 'vms', name: 'VMs and terminals', kids: [
+    { id: 'own-vms', name: 'VMs on this server', ...asClient(hypervisorPage), kids: [{ id: 'own-vms/new', name: 'Deploy new VM', ...asClient(newVMPage) }] },
     { id: 'profiles', name: 'VM profiles', ...profilesPage },
     { id: 'desktops', name: 'Remote terminals', ...desktopsPage }] },
   { id: 'devices', name: 'Storage and devices', kids: [

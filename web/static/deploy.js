@@ -1,5 +1,6 @@
 // What installations of Windows and Linux have in common: how far they are,
 // canceling them, and the question before a drive is erased.
+import { isHost, kindOf, pcOf, nameIn, machineOf, machinesOf } from './machines.js';
 import { h, api, toast, sentence, bytes, button, panel, table, field, select, check, form, modal, confirmBox } from './ui.js';
 import { deployed } from './winagent.js';
 import { newVMForm } from './hypervisor.js';
@@ -26,7 +27,7 @@ const stepName = d => stepsOf(d).find(x => x[0] === d.stage)?.[1] || '';
 function loss(c) {
   const d = c.deploy, os = systemOf(d);
   if (d.stage === 'waiting') return `Nothing was erased yet. ${d.vm ? 'The VM' : 'The client'} keeps what is on its drive.`;
-  if (d.paused) return 'Setup waits and has not erased the drive yet. The client keeps what is on it.';
+  if (d.paused) return 'Setup waits and has not erased the drive yet. It keeps what is on it.';
   if (d.stage === 'installing') return `The drive ${d.diskName} was erased already. ${os} Setup stops, and the drive has no system until you install one.`;
   if (d.stage === 'finishing') return `The step that runs now is finished, and the others are left out. ${os} stays on the drive and can be used.`;
   return `The drive ${d.diskName} was erased, and ${os} on it is not ready yet. ` + (d.vm ? `${d.vm.name} is stopped.`
@@ -52,7 +53,7 @@ async function cancelAll(l, refresh) {
 }
 
 function cancelOne(c, refresh) {
-  const m = modal('Cancel the installation', [h('div', {}, h('p', { style: 'margin-top:0' }, `${c.deploy.edition || c.deploy.name} on ${c.name}.`), h('p', {}, loss(c)), c.deploy.stage === 'installing' && !c.online && !c.deploy.linux ? h('p', {}, 'The client is not connected now. It is stopped as soon as it connects.') : null),
+  const m = modal('Cancel the installation', [h('div', {}, h('p', { style: 'margin-top:0' }, `${c.deploy.edition || c.deploy.name} on ${nameIn(c)}.`), h('p', {}, loss(c)), c.deploy.stage === 'installing' && !c.online && !c.deploy.linux ? h('p', {}, 'The client is not connected now. It is stopped as soon as it connects.') : null),
   h('div', { class: 'actions' }, button('Keep installing', () => m.close()), button('Cancel installation', () => { m.close(); cancelAll([c], refresh); }, 'danger'))], { question: true });
 }
 
@@ -68,7 +69,7 @@ function cancelSeveral(l, refresh) {
 
 // stagesPart is how far it is, or how it ended.
 export function stagesPart(c) {
-  const d = c.deploy, l = stepsOf(d);
+  const d = c.deploy, l = stepsOf(d).filter(x => !isHost(c) || x[0] !== 'waiting');
   if (d.stage === 'failed') return h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The installation did not finish: ' + sentence(d.error)));
   if (d.stage === 'canceled') return h('div', { class: 'note', role: 'status' }, h('span', {}, canceledText(c)));
   const at = l.findIndex(s => s[0] === d.stage);
@@ -93,12 +94,12 @@ export function finishing(c) {
 
 // installsPanel lists the installations of all clients that are under way.
 export function installsPanel(s, linux, refresh) {
-  const l = s.clients.filter(c => underWay(c) && !!c.deploy.linux === linux);
+  const l = machinesOf(s).filter(c => underWay(c) && !!c.deploy.linux === linux);
   if (!l.length) return null;
   return panel('Installations under way', table(['Client', 'System', 'Step', 'Drive', ''], l.map(c => h('tr', {},
     h('td', {}, h('a', { href: '#' + deployPage(c) }, `${c.id} (${c.name})`)), h('td', {}, c.deploy.edition || c.deploy.name),
     h('td', {}, stepName(c.deploy) + (linux && c.deploy.stage === 'installing' ? `, ${c.deploy.linux.percent || 0}%` : c.deploy.paused ? ', paused' : '')), h('td', {}, c.deploy.diskName),
-    h('td', {}, h('div', { class: 'actions tight', style: 'justify-content:flex-end' }, button('Cancel', () => cancelOne(c, refresh), 'danger', { 'data-k': 'cancel-' + c.id, 'aria-label': `Cancel the installation on ${c.name}` }))))), ''),
+    h('td', {}, h('div', { class: 'actions tight', style: 'justify-content:flex-end' }, button('Cancel', () => cancelOne(c, refresh), 'danger', { 'data-k': 'cancel-' + c.id, 'aria-label': `Cancel the installation on ${nameIn(c)}` }))))), ''),
   l.length > 1 ? button('Cancel several', () => cancelSeveral(l, refresh), '', { 'data-k': 'cancel-more' }) : null);
 }
 
@@ -154,7 +155,7 @@ export function placement(s, c, refresh, { v, again, keep, os, least, usb = true
   function make() {
     making = true;
     const f = newVMForm(() => state, client, refresh, { os, deploy: async id => {
-      state = await api('GET', '/state'); client = state.clients.find(x => x.id === c.id) || client;
+      state = await api('GET', '/state'); client = machineOf(state, c.id) || client;
       fill(id || 'first'); fillDisks(); close(); sync();
       outer.querySelector('form').dispatchEvent(new Event('input', { bubbles: true })); // it has answers that are not saved
       toast('The VM is there. Go on with the installation'); refresh();
@@ -181,7 +182,7 @@ export function placement(s, c, refresh, { v, again, keep, os, least, usb = true
       const x = vm();
       if (!x) throw new Error('choose a VM, or make a new one');
       return confirmBox(`Erase the drive and install ${os}`, h('div', {}, h('p', {}, `${system} will be installed in the VM ${x.name} of ${c.name}. Everything on this drive of the VM will be erased:`), h('ul', {}, h('li', {}, h('b', {}, target.selectedOptions[0].textContent))),
-        h('p', {}, c.online ? `The installation starts at once. When it is done, ${x.name} starts from this drive, now and every time the PC starts.` : 'The client is offline. The installation starts the next time it starts.')), 'Erase and install', true);
+        h('p', {}, c.online ? `The installation starts at once. When it is done, ${x.name} starts from this drive, now and every time the ${pcOf(c)} starts.` : 'The client is offline. The installation starts the next time it starts.')), 'Erase and install', true);
     },
   };
 }

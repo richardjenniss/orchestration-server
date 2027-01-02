@@ -103,7 +103,7 @@ func (s *Server) takeScreen(ctx context.Context, id int, vm *string, width int) 
 	}
 	if kind == "" || vm != nil && !own && s.hub.get(id).runs(*vm) == nil {
 		x.pic, x.width = proto.ScreenPicture{}, 0
-		return nil, errors.New("this client has no picture of its screen")
+		return nil, errors.New("there is no picture of this screen")
 	}
 	if time.Since(x.at) < screenFresh && x.width >= width {
 		return &x.pic, nil

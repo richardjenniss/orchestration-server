@@ -2,7 +2,7 @@
 // that every page can use it.
 import { h, api, toast, button, field, text, select, check, form, modal, confirmBox } from './ui.js';
 
-export const label = c => `${c.id} (${c.name})`;
+export const label = c => c.id === -1 ? 'This server' : `${c.id} (${c.name})`;
 export const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 export const groupsOf = (s, c) => s.groups.filter(g => g.clients.includes(c.id));
 

@@ -29,7 +29,7 @@ const columns = [
 export const taskHistory = (client, guest) => ({
   open(el) {
     let state = null, older = [], more = null, first = null, busy = false, gone = false;
-    const q = before => `/tasks?${new URLSearchParams({ client, ...(guest ? { guest } : {}), ...(before ? { before } : {}) })}`;
+    const q = before => `/tasks?${new URLSearchParams({ client: Math.max(0, client), ...(guest ? { guest } : {}), ...(before ? { before } : {}) })}`;
     const draw = () => {
       if (!first || !state) return;
       const ids = new Set(first.tasks.map(t => t.id)), l = [...first.tasks, ...older.filter(t => !ids.has(t.id))], name = guest?.startsWith('vm:') ? 'VM' : guest?.startsWith('ct:') ? 'container' : guest ? 'service' : '';
@@ -40,7 +40,7 @@ export const taskHistory = (client, guest) => ({
       more ?? first.more ? button('Load older tasks', async () => {
         try { const d = await api('GET', q(l.filter(t => t.state !== 'running').at(-1)?.id)); older = [...l, ...d.tasks]; more = d.more; draw(); } catch (e) { toast(e.message, true); }
       }, '', { 'data-k': 'older' }) : null,
-      guest ? h('p', { class: 'muted' }, `Tasks from before version 1.14 don't say which ${name} they were for. They are in the history of ${client ? 'the PC' : 'the server'}.`) : null);
+      guest ? h('p', { class: 'muted' }, `Tasks from before version 1.14 don't say which ${name} they were for. They are in the history of ${client > 0 ? 'the PC' : 'the server'}.`) : null);
     };
     return {
       async update(s) {

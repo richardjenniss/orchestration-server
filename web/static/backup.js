@@ -96,7 +96,7 @@ export function saveForm(c, job, drives, refresh, done) {
     cmd.value = (tmpls[m] || methods[m].save).replaceAll('{source}', p.source).replaceAll('{target}', p.target);
     methodHint.textContent = methods[m].hint;
     note.replaceChildren(m === 'qemu-img' && !d.ct ? hyperV(file.value || 'file.vhdx') : '');
-    hint.replaceChildren(...[!t ? h('span', {}, 'Add a share under ', h('a', { href: '#server/storage' }, 'Storage'), ', or plug a drive into the client.') : null,
+    hint.replaceChildren(...[!t ? h('span', {}, 'Add a share under ', h('a', { href: '#server/storage' }, 'Storage'), ', or plug in a drive.') : null,
       t?.problem ? sentence('Not available: ' + t.problem) : t?.free ? `${bytes(t.free)} free. ` : t?.drive ? `${bytes(t.size)} in total. ` : null,
       t && !t.problem && !d.vm ? `The drive to back up has ${bytes(d.sizeBytes)}.` : null, t?.fsType === 'vfat' ? ' FAT32 can\'t hold files over 4 GB.' : null].filter(Boolean));
   };
@@ -126,7 +126,7 @@ export function saveForm(c, job, drives, refresh, done) {
     f.querySelector('button[type=submit]').disabled = !!why || !!job;
   };
   const f = form([restartNote(c, 'backup'), field('Drive to back up', h('div', { class: 'plain' }, driveLabel(drives[0]))), field('Method', h('div', {}, method, methodHint)), field('Write to', h('div', {}, target, hint)), field('Name', file),
-    field('Command', cmd, 'Runs as root on the client. Change it if you want other options.'), note, whyBox], async () => {
+    field('Command', cmd, 'Runs as root on the machine that has the drive. Change it if you want other options.'), note, whyBox], async () => {
     if (win && !await confirmBox(`Restart ${c.name} for the backup`, restartText(c, 'backup'), 'Restart and back up')) return;
     await api('POST', `/clients/${c.id}/backup`, { drive: drive.value, target: target.value, file: file.value.trim(), method: method.value, command: cmd.value });
     done(); toast(win ? 'The PC restarts, then the backup starts' : 'Backup started'); refresh();
@@ -197,7 +197,7 @@ export function restoreForm(c, job, drives, refresh, done) {
   file.replaceChildren(h('option', { value: '' }, ''));
   from.addEventListener('change', look); file.addEventListener('change', pick); drive.addEventListener('change', () => { fill(); if (!drive.value) driveHint.textContent = 'Everything on this drive is erased.'; });
   cmd.addEventListener('input', () => { if (!pickedDrive()) return; const p = paths(); tmpl = cmd.value.replaceAll(p.source, '{source}').replaceAll(p.target, '{target}'); });
-  rest.append(about, field('Restore to', h('div', {}, h('div', { class: 'plain' }, driveLabel(drives[0])), driveHint)), tpmRow, field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
+  rest.append(about, field('Restore to', h('div', {}, h('div', { class: 'plain' }, driveLabel(drives[0])), driveHint)), tpmRow, field('Command', cmd, 'Runs as root on the machine that has the drive. The standard one fits the backup.'));
   const whyBox = h('p', { class: 'muted' });
   const allow = () => {
     const d = pickedDrive(), why = d?.ct ? blockedCT(c, job, d) : blocked(c, job, d, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');

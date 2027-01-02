@@ -466,7 +466,7 @@ func (s *Server) hostClientView(st *State) clientView {
 		h = newHost()
 	}
 	v := clientView{ID: hostID, Name: "This server", Test: h.Test, Backup: h.Backup, Restore: h.Restore, Scan: h.Scan, BackupPlan: h.BackupPlan, InventoryAt: h.InventoryAt,
-		Inventory: h.Inventory, BackupTargets: s.backupTargets(st, h), BitLockerKeys: st.bitLockerKeys(h), VMDisks: s.vmDiskViews(st, h), VMs: s.vmViews(st, h), Several: true, Console: h.Console, StorageKey: h.StorageKey, BootMAC: h.BootMAC, DiskNames: map[string]string{}, Uses: shownUses(h.Uses), Deploy: s.shownDeploy(hostID, h.Deploy), Copy: h.Copy, Containers: []ctView{}, IP: st.Settings.IP(), USB: h.USB, Shares: h.shareViews(), Backups: h.Backups}
+		Inventory: h.Inventory, BackupTargets: s.backupTargets(st, h), BitLockerKeys: st.bitLockerKeys(h), VMDisks: s.vmDiskViews(st, h), VMs: s.vmViews(st, h), Several: true, Console: h.Console, StorageKey: h.StorageKey, BootMAC: h.BootMAC, DiskNames: map[string]string{}, Uses: shownUses(h.Uses), Deploy: s.shownDeploy(hostID, h.Deploy), Copy: h.Copy, Containers: []ctView{}, Desktops: []DesktopRef{}, VMProblem: errText(s.hostVMProblem(st)), IP: st.Settings.IP(), USB: h.USB, Shares: h.shareViews(), Backups: h.Backups}
 	if a := s.hub.get(hostID); a != nil {
 		v.Online, v.Mode = true, a.mode
 		a.mu.Lock()

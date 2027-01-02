@@ -1,4 +1,5 @@
 // The form for the hardware of a VM, the VMs of a client, and the VM profiles that many clients share.
+import { isHost, kindOf, machineOf, machinesOf } from './machines.js';
 import { h, api, toast, bytes, button, panel, list, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { runningVM } from './client.js';
 import { diskEditor, diskText } from './disks.js';
@@ -37,7 +38,7 @@ export function screenPicker(value, c, profile) {
   const sync = () => {
     slide.el.style.display = mode.value === 'fixed' ? '' : 'none';
     const at = mode.value === 'profile' ? profile : mode.value, m = c?.inventory?.monitors?.[0], set = c?.own?.size;
-    now.textContent = at !== 'auto' && at !== 'full' ? '' : !c ? 'Each client uses the size of its own monitor. Without one, it is the size of the last monitor, or 1280 x 1024.'
+    now.textContent = at !== 'auto' && at !== 'full' ? '' : isHost(c) ? 'On the server that is 1280 x 1024, because its VMs have no monitor.' : !c ? 'Each client uses the size of its own monitor. Without one, it is the size of the last monitor, or 1280 x 1024.'
       : `On this client that is ${nice(automatic(at, set || c.lastMonitor))}. ${set ? `The size of its monitor is set by hand to ${nice(set)}, under Boot menu.` : m ? `Its monitor: ${monitorName(m)}, ${m.width} x ${m.height}.` : c.lastMonitor ? 'No monitor is connected now, so the last one counts.' : 'The size of its monitor is not known yet.'}`;
   };
   mode.addEventListener('change', sync); sync();
@@ -47,7 +48,7 @@ export function screenPicker(value, c, profile) {
 // ownScreen lets one client differ from the screen size of a profile. at is the address of its VM or container.
 export function ownScreen(c, at, own, profile, refresh) {
   const size = screenPicker(own, c, profile);
-  return panel('Screen on this client', h('div', { class: 'in' }, form([field('Screen size', size.el, 'Only this client uses what you choose here. It counts from the next start.')], async () => {
+  return panel(`Screen on this ${kindOf(c)}`, h('div', { class: 'in' }, form([field('Screen size', size.el, `Only this ${kindOf(c)} uses what you choose here. It counts from the next start.`)], async () => {
     await api('PUT', `/clients/${c.id}/${at}/screen`, { screen: size.value }); toast('Screen size saved'); refresh();
   })));
 }
@@ -74,7 +75,7 @@ export function vmFields(v, o) {
     els: [
       panel('System', h('div', { class: 'in' }, field('Processor cores', cores, o.coresHint), field('Memory (MB)', mem, o.memoryHint), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', local))),
       panel('Security', h('div', { class: 'in' }, sec.els)),
-      panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. With several monitors, the largest one counts. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
+      panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, isHost(o.client) ? 'For the console, which scales the picture to fit. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.' : 'For the console and the client\'s own monitor. Both scale the picture to fit. With several monitors, the largest one counts. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
       gpu.el, o.disks.el, o.identity, o.usb.el,
       panel('Network adapters', h('div', { class: 'in' }, nics, vlans.el, button('Add network adapter', () => { nicRow({ adapter: o.adapters[0][0], model: 'e1000e', mac: '' }); o.mark(); }), h('div', { class: 'hint' }, 'A new VLAN is used at once, also while the VM runs. Other changes count from its next start.')))],
     get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: v.autoStart, localTime: local.input.checked, ...sec.get(), gpu: gpu.get(), screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: rows().map(r => r.read()) }),
@@ -88,8 +89,8 @@ const hasFiles = v => v.disks.some(d => (d.kind === 'file' || d.kind === 'clone'
 
 export async function deleteVM(c, v, refresh, done) {
   const box = diskBox(hasFiles(v.config));
-  if (!await confirmBox(v.profile ? `Take ${v.name} off this client` : `Delete the VM ${v.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, v.profile ? 'The VM profile itself and the other clients that have it stay as they are.' : 'Its hardware settings are deleted. Whole drives of the client are not touched.'), box), v.profile ? 'Take off' : 'Delete VM', true)) return;
-  try { await api('DELETE', `/clients/${c.id}/vms/${v.id}${box?.input.checked ? '?disks=1' : ''}`); toast(v.profile ? 'Taken off this client' : 'VM deleted'); done(''); } catch (e) { toast(e.message, true); }
+  if (!await confirmBox(v.profile ? `Take ${v.name} off this ${kindOf(c)}` : `Delete the VM ${v.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, v.profile ? 'The VM profile itself and the others that have it stay as they are.' : 'Its hardware settings are deleted. Whole drives are not touched.'), box), v.profile ? 'Take off' : 'Delete VM', true)) return;
+  try { await api('DELETE', `/clients/${c.id}/vms/${v.id}${box?.input.checked ? '?disks=1' : ''}`); toast(v.profile ? `Taken off this ${kindOf(c)}` : 'VM deleted'); done(''); } catch (e) { toast(e.message, true); }
   refresh();
 }
 
@@ -131,8 +132,8 @@ export function editProfile(state, p, refresh, lead) {
 
 function assign(s, p, refresh) {
   const pick = targetPicker(s, { groups: [], clients: p.clients }, c => !!c.inventory), box = diskBox(hasFiles(p.config)), box2 = h('div');
-  const d = modal(`Clients with ${p.name}`, form([h('p', { class: 'lead' }, 'The VM appears in the boot menu of each chosen client. Choose in the Options of the VM, or for many clients at once on the Clients page, which of them start it.'), pick.el, box2], async () => {
-    const ids = pick.clients.map(c => c.id), gone = p.clients.filter(id => !ids.includes(id));
+  const d = modal(`Clients with ${p.name}`, form([h('p', { class: 'lead' }, p.clients.includes(-1) ? 'This server has the VM too. Take it off there on its own page, under VMs on this server. ' : '', 'The VM appears in the boot menu of each chosen client. Choose in the Options of the VM, or for many clients at once on the Clients page, which of them start it.'), pick.el, box2], async () => {
+    const ids = [...pick.clients.map(c => c.id), ...p.clients.filter(id => id === -1)], gone = p.clients.filter(id => !ids.includes(id));
     if (gone.length && !await confirmBox('Take the VM off clients', h('div', {}, h('p', { style: 'margin-top:0' }, `${count(gone.length, 'client')} ${gone.length === 1 ? 'loses' : 'lose'} this VM: ${gone.map(id => s.clients.find(c => c.id === id)?.name || id).join(', ')}.`), box), 'Take off', true)) return;
     await api('PUT', `/profiles/${p.id}/clients`, { clients: ids, disks: !!box?.input.checked });
     d.close(); toast('Clients saved'); refresh();
@@ -154,13 +155,13 @@ export const profilesPage = {
         last = s;
         // The page is drawn again only when it looks different, so a button asks for the latest profile.
         const now = ({ id, run }) => () => { const x = last.profiles.find(y => y.id === id); if (x) run(x); };
-        const running = p => s.clients.filter(c => runningVM(c, p.id)).length;
+        const running = p => machinesOf(s).filter(c => runningVM(c, p.id)).length;
         swap(el, h('p', { class: 'muted', style: 'margin-top:0' }, 'A VM profile is a VM that many clients can have. Each client gets its own copy of the settings, and with {id} in a disk\'s name also a disk of its own. A change here reaches all of them at the VM\'s next start.'),
           panel('VM profiles', table(['Name', 'Hardware', 'Drives', 'Clients', ''], s.profiles.map(p => h('tr', {},
             h('td', {}, h('strong', {}, p.name)),
             h('td', {}, `${count(p.config.cores, 'core')}, ${bytes(p.config.memoryMb * 2 ** 20)}, ${p.config.firmware.toUpperCase()}`),
             h('td', {}, p.config.disks.filter(d => d.kind).map(d => h('div', {}, diskText(s, null, d))), p.shared.length ? h('div', { class: 'fail' }, `All clients share ${p.shared.join(', ')}`) : null),
-            h('td', { title: p.clients.map(id => label(s.clients.find(c => c.id === id) || { id, name: '' })).join('\n') }, p.clients.length ? `${p.clients.length}${running(p) ? `, ${running(p)} running` : ''}` : h('span', { class: 'muted' }, 'None')),
+            h('td', { title: p.clients.map(id => label(machineOf(s, id) || { id, name: '' })).join('\n') }, p.clients.length ? `${p.clients.length}${running(p) ? `, ${running(p)} running` : ''}` : h('span', { class: 'muted' }, 'None')),
             h('td', {}, h('div', { class: 'actions tight' }, button('Clients', now({ id: p.id, run: x => assign(last, x, refresh) }), p.clients.length ? '' : 'primary', { 'data-k': 'pc-' + p.id }), button('Edit', now({ id: p.id, run: x => editProfile(() => last, x, refresh) }), '', { 'data-k': 'pe-' + p.id }),
               button('Copy', now({ id: p.id, run: x => editProfile(() => last, { name: x.name + ' copy', config: x.config }, refresh) })), button('Delete', now({ id: p.id, run: x => removeProfile(x, refresh) }), 'danger'))))), 'No VM profiles yet.'),
           button('Add VM profile', () => editProfile(() => last, null, refresh), 'primary')));

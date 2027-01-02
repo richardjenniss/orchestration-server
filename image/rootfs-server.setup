@@ -25,3 +25,5 @@ chroot "$r" useradd --system --no-create-home --home-dir /run/orch-gui --shell /
 # The orchestration server runs its containers and connects them to the network.
 chroot "$r" systemctl --quiet mask lxc.service lxc-net.service lxc-monitord.service
 chroot "$r" systemctl --quiet enable lxcfs
+# The server runs VMs too, with the same firmware as on clients.
+"$(dirname "$0")/vm-firmware.sh" "$r"

@@ -1,5 +1,6 @@
 // The window with nothing but one console, see openConsole in console.js. Its
 // address says which: console.html#101/main
+import { machineOf, nameIn } from './machines.js';
 import { h, api, button } from './ui.js';
 import { consolePane } from './console.js';
 
@@ -33,12 +34,12 @@ function fitWindow(w, ht) {
 async function refresh() {
   clearTimeout(timer);
   try {
-    const s = await api('GET', '/state'), c = s.clients.find(x => x.id === Number(id));
+    const s = await api('GET', '/state'), c = machineOf(s, Number(id));
     if (!c) say('This client does not exist any more.');
     else {
       if (!pane) { app.replaceChildren(); pane = consolePane(app, { id: c.id, target, refresh, swap, windowed: true, onSize: fitWindow }); }
       const now = pane.update(s, c);
-      document.title = now.name === c.name || now.kind === 'own' ? now.name : `${now.name} on ${c.name}`;
+      document.title = now.name === c.name || now.kind === 'own' ? now.name : `${now.name} on ${nameIn(c)}`;
     }
   } catch (e) {
     if (e.status === 401) { say('You are signed out. Sign in on the main page, then ', button('try again', refresh)); return; }

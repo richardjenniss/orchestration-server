@@ -1,5 +1,6 @@
 // The Hypervisor page of a client, and the pages of each VM: summary, console, hardware, boot menu, options and backup.
-import { h, api, toast, bytes, speed, pct, duration, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
+import { isHost, kindOf, pcOf, nameIn, nicsFor, newVMLink, machineOf } from './machines.js';
+import { h, api, toast, sentence, bytes, speed, pct, duration, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { chart } from './chart.js';
 import { vmDrivesPanel } from './drives.js';
 import { vmOf, runningVM, runningVMs, startVM, notes, lastHour, nameOfVM } from './client.js';
@@ -24,9 +25,9 @@ export const vmAddress = v => 'vm/' + (v.id || 'first');
 // A remote terminal takes the place of the VM.
 export const localVM = c => c.terminal ? undefined : c.vms.find(v => v.local);
 
-const goTo = (c, to) => { location.hash = `client/${c.id}/${to}`; };
+const goTo = (c, to) => { location.hash = to === 'new-vm' ? newVMLink(c) : `client/${c.id}/${to}`; };
 const hardwareText = v => `${count(v.cores, 'core')}, ${bytes(v.memoryMb * 2 ** 20)}, ${v.firmware.toUpperCase()}`;
-const vmState = (c, v) => { const r = runningVM(c, v.id); return r ? { running: 'Running', paused: 'Paused' }[r.state] : v.away ? placeText(v) : v.moves ? 'Being copied here' : vmOf(c) ? 'Stopped' : c.online ? 'Not available now' : 'Client is offline'; };
+const vmState = (c, v) => { const r = runningVM(c, v.id); return r ? { running: 'Running', paused: 'Paused' }[r.state] : v.away ? placeText(v) : v.moves ? 'Being copied here' : vmOf(c) ? 'Stopped' : c.online || isHost(c) ? 'Not available now' : 'Client is offline'; };
 const stateCell = (c, v) => h('span', { class: 'st' }, h('span', { class: 'dot ' + ({ running: 'run', paused: 'pause' }[runningVM(c, v.id)?.state] || '') }), vmState(c, v));
 const attempt = async (f, refresh) => { try { await f(); } catch (e) { toast(e.message, true); } refresh(); };
 
@@ -43,17 +44,17 @@ export async function displayLocally(c, v, on, refresh) {
 export async function startWithPC(c, v, on, refresh) {
   const now = c.vms.find(x => x.config.autoStart && x !== v);
   if (on && now && !c.several && !await confirmBox(`Start ${v.name} with the PC`, `${now.name} starts with the PC now. This client runs one VM at a time, so ${v.name} then starts in its place. To start both, turn on several VMs at the same time on the Hypervisor page.`, `Start ${v.name}`)) return;
-  await vmOptions(c, v, { autoStart: on }, on ? `${v.name} starts with the PC` : `${v.name} waits until somebody starts it`, refresh);
+  await vmOptions(c, v, { autoStart: on }, on ? `${v.name} starts with the ${pcOf(c)}` : `${v.name} waits until somebody starts it`, refresh);
 }
 // bootsNote says when Start with the PC has no effect now.
-const bootsNote = c => c.orchestration === 'qemu-hypervisor' ? null : `It counts when the PC boots the QEMU hypervisor. At every start it boots ${c.boot.name} now.`;
+const bootsNote = c => isHost(c) || c.orchestration === 'qemu-hypervisor' ? null : `It counts when the PC boots the QEMU hypervisor. At every start it boots ${c.boot.name} now.`;
 
 const setSeveral = (c, on, done, refresh) => attempt(async () => { await api('PUT', `/clients/${c.id}/several`, { on }); toast(done); }, refresh);
 
 // memoryUse compares the memory of the VMs that start together with what the client has.
 function memoryUse(c) {
   const mine = c.vms.filter(v => v.config.autoStart || runningVM(c, v.id)), want = mine.reduce((n, v) => n + v.config.memoryMb, 0);
-  return want > c.maxMemoryMb ? h('div', { class: 'note warn' }, h('span', {}, `${mine.map(v => v.name).join(' and ')} want ${bytes(want * MB)} together, and this client has ${bytes(c.maxMemoryMb * MB)} for VMs. Those that don't fit are not started by themselves. Give them less memory on their Hardware pages.`)) : null;
+  return want > c.maxMemoryMb ? h('div', { class: 'note warn' }, h('span', {}, `${mine.map(v => v.name).join(' and ')} want ${bytes(want * MB)} together, and this ${kindOf(c)} has ${bytes(c.maxMemoryMb * MB)} for VMs. Those that don't fit are not started by themselves. Give them less memory on their Hardware pages.`)) : null;
 }
 
 // ---- all VMs of the client ----
@@ -65,7 +66,7 @@ export const hypervisorPage = {
     const withVM = (id, f) => e => { const v = client.vms.find(x => x.id === id); if (v) f(v, e); };
     const addProfile = id => () => attempt(async () => {
       const p = state.profiles.find(x => x.id === id);
-      await api('PUT', `/profiles/${id}/clients`, { clients: [...p.clients, client.id], disks: false }); toast(`${p.name} added to this client`);
+      await api('PUT', `/profiles/${id}/clients`, { clients: [...p.clients, client.id], disks: false }); toast(`${p.name} added to this ${kindOf(client)}`);
     }, refresh);
     return {
       update(s, c) {
@@ -75,55 +76,71 @@ export const hypervisorPage = {
         const free = s.profiles.filter(p => !p.clients.includes(c.id));
         // A tick that changes only when the server has saved it.
         const tick = (v, k, on, label, f, off) => h('input', { type: 'checkbox', checked: on, 'data-on': on ? 1 : null, disabled: off, 'aria-label': label, 'data-k': `${k}-${v.id}`, onchange: withVM(v.id, (x, e) => { const to = e.target.checked; e.target.checked = !to; f(client, x, to, refresh); }) });
-        swap(el, notes(c, refresh),
-          panel('Virtual machines', table(['Name', 'State', 'Hardware', 'Drives', 'Display locally', 'Start with the PC', ''], c.vms.map(v => h('tr', {},
+        const host = isHost(c);
+        swap(el, notes(c, refresh), host && c.vmProblem && !c.vms.length ? h('div', { class: 'note' }, h('span', {}, `This server can't run VMs now: ${sentence(c.vmProblem)}`)) : null,
+          panel('Virtual machines', table(['Name', 'State', 'Hardware', 'Drives', ...(host ? [] : ['Display locally']), `Start with the ${pcOf(c)}`, ''], c.vms.map(v => h('tr', {},
             h('td', {}, h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), h('div', { class: 'muted' }, [v.profile ? 'From a VM profile' : '', v.home ? placeText(v) : ''].filter(Boolean).join(', '))),
             h('td', {}, stateCell(c, v)), h('td', {}, hardwareText(v.config)), h('td', {}, v.config.disks.filter(d => d.kind).map(d => h('div', {}, v.diskNames[d.id] || diskText(s, c, d)))),
-            h('td', {}, tick(v, 'local', v === localVM(c), `Display ${v.name} locally`, displayLocally, !!v.away)), h('td', {}, tick(v, 'auto', v.config.autoStart, `Start ${v.name} with the PC`, startWithPC, !!v.home || !!v.away)),
+            host ? null : h('td', {}, tick(v, 'local', v === localVM(c), `Display ${v.name} locally`, displayLocally, !!v.away)), h('td', {}, tick(v, 'auto', v.config.autoStart, `Start ${v.name} with the ${pcOf(c)}`, startWithPC, !!v.home || !!v.away)),
             h('td', {}, h('div', { class: 'actions tight' }, button('Console', () => goTo(client, `${vmAddress(v)}/console`), '', { 'data-k': 'con-' + v.id }), button('Options', () => goTo(client, `${vmAddress(v)}/settings`), '', { 'data-k': 'set-' + v.id }),
-              !v.home && !v.away ? button(v.profile ? 'Take off this client' : 'Delete', withVM(v.id, x => deleteVM(client, x, refresh, () => {})), 'danger', { 'data-k': 'del-' + v.id }) : null)))), 'This client has no VM yet.'),
-          button('Deploy new VM', () => goTo(client, 'new-vm'), 'primary', { 'data-k': 'new-vm' })),
+              !v.home && !v.away ? button(v.profile ? `Take off this ${kindOf(c)}` : 'Delete', withVM(v.id, x => deleteVM(client, x, refresh, () => {})), 'danger', { 'data-k': 'del-' + v.id }) : null)))), `This ${kindOf(c)} has no VM yet.`),
+          button('Deploy new VM', () => goTo(client, 'new-vm'), 'primary', { 'data-k': 'new-vm', disabled: !!c.vmProblem, title: c.vmProblem && sentence(c.vmProblem) })),
+          host ? [h('p', { class: 'muted' }, 'They run on the server itself, and go on while its web interface restarts. Their screens are in the console of this web interface, not on the server\'s own monitor. A restart of the server shuts them down first.'), reservePanel(s, refresh), memoryUse(c)] : [
           h('p', { class: 'muted' }, [c.terminal ? `The PC\'s own monitor shows the remote terminal ${c.desktops.find(x => x.id === c.terminal)?.name || ''}, and the VMs run in the background.` : 'One VM can be displayed on the PC\'s own monitor, with the keyboard and mouse there. Without one, the monitor shows our status screen. It can show a remote terminal too.', c.vms.some(v => v.config.autoStart) ? bootsNote(c) : ''].filter(Boolean).join(' ')),
           panel('At the same time', h('div', { class: 'in' }, several, h('div', { class: 'hint in-check' }, c.several ? 'Each running VM needs its own memory, and a drive of the client belongs to one running VM. VMs that run already are not stopped when you turn this off.' : 'Off: this client runs one VM at a time, so only one can start with the PC.'))),
-          c.several ? memoryUse(c) : null,
-          panel('VM profiles for this client', table(['Name', 'Hardware', ''], s.profiles.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, hardwareText(p.config)),
-            h('td', { class: 'num' }, free.includes(p) ? button('Add to this client', addProfile(p.id), '', { 'data-k': 'padd-' + p.id }) : 'On this client'))), 'There are no VM profiles yet. They are VMs that many clients can have.'), button('Manage', () => { location.hash = 'server/profiles'; }, '', { 'data-k': 'profiles' })),
-          panel('Containers', h('div', { class: 'in' }, c.containers.length ? `${count(c.containers.length, 'container')}, ${ctRunning(c).length ? `running: ${ctNames(c)}` : 'none of them is running'}.` : 'This client has no Linux containers yet.'), button('Show', () => goTo(client, 'containers'), '', { 'data-k': 'cts' })));
+          c.several ? memoryUse(c) : null],
+          panel(`VM profiles for this ${kindOf(c)}`, table(['Name', 'Hardware', ''], s.profiles.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, hardwareText(p.config)),
+            h('td', { class: 'num' }, free.includes(p) ? button(`Add to this ${kindOf(c)}`, addProfile(p.id), '', { 'data-k': 'padd-' + p.id, disabled: !!c.vmProblem }) : `On this ${kindOf(c)}`))), 'There are no VM profiles yet. They are VMs that many clients can have.'), button('Manage', () => { location.hash = 'server/profiles'; }, '', { 'data-k': 'profiles' })),
+          host ? null : panel('Containers', h('div', { class: 'in' }, c.containers.length ? `${count(c.containers.length, 'container')}, ${ctRunning(c).length ? `running: ${ctNames(c)}` : 'none of them is running'}.` : 'This client has no Linux containers yet.'), button('Show', () => goTo(client, 'containers'), '', { 'data-k': 'cts' })));
       },
     };
   },
 };
 
+// reservePanel shows who has the memory of the server, and sets how much VMs leave for the server itself.
+function reservePanel(s, refresh) {
+  const m = s.host.vms, total = Math.round(s.host.memTotal / MB), own = runningVMs(s.host.own).reduce((n, v) => n + (v.config?.memoryMb || 0), 0), size = n => bytes(n * MB);
+  return panel('Memory', h('div', { class: 'in' }, list([['This server has', size(total)], ['Kept for the server itself', `${size(m.ownMb)}${m.keepMb ? ', set by hand' : ''}`], ['Kept for its services', m.servicesMb ? size(m.servicesMb) : 'None yet'], ['For its VMs', `${size(m.roomMb)}, ${size(own)} in use by VMs that run`]]),
+    h('p', { class: 'hint', style: 'margin:8px 0 0' }, 'A VM that does not fit into its part is not started. So the server, DHCP, DNS and the services always have enough.')),
+  button('Change', () => {
+    const auto = check('Automatic', !m.keepMb), mb = number(m.ownMb, { min: 1024, max: total, step: 256 }), sync = () => { mb.disabled = auto.input.checked; };
+    auto.input.addEventListener('change', sync); sync();
+    const d = modal('Memory for the server itself', form([field('Amount', auto, 'An eighth of the memory, at least 2 GB and at most 4 GB.'), field('Memory (MB)', mb, 'For the web interface, boot files, storages and backups. What its services get comes on top.')], async () => {
+      await api('PUT', '/server/reserve', { keepMb: auto.input.checked ? 0 : Number(mb.value) }); d.close(); toast('Memory for the server saved'); refresh();
+    }, 'Save', [button('Cancel', () => d.close())]));
+  }, '', { 'data-k': 'reserve' }));
+}
+
 // ---- a new VM ----
 
 const GB = 2 ** 30, MB = 2 ** 20;
-const sources = [['iso', 'An ISO file, to install a system'], ['image', 'A root image: the VM gets its own copy of it'], ['profile', 'A VM profile'], ['copy', 'A copy of a VM on this client, with the same drives'], ['none', 'Nothing yet: only the hardware']];
+const sources = [['iso', 'An ISO file, to install a system'], ['image', 'A root image: the VM gets its own copy of it'], ['profile', 'A VM profile'], ['copy', 'A copy of a VM that is here already, with the same drives'], ['none', 'Nothing yet: only the hardware']];
 
 // newVMForm asks for the hardware of a VM and for what to install on it. state returns the latest state.
 // With deploy, an installation of os asks for a VM with an empty drive, and deploy gets its ID.
 export function newVMForm(state, c, refresh, { deploy, os } = {}) {
   const s = state(), inv = c.inventory, images = readyImages(s), free = s.profiles.filter(p => !p.clients.includes(c.id));
-  const stores = s.storages.filter(t => t.live.online && t.use !== 'backups'), parts = localParts(inv), drives = inv.disks.filter(d => !d.bootDrive);
+  const stores = s.storages.filter(t => t.live.online && t.use !== 'backups'), parts = isHost(c) ? [] : localParts(inv), drives = inv.disks.filter(d => !d.bootDrive);
   const newFile = v => stores.some(t => t.id === v) ? { kind: 'file', storage: v } : parts.some(p => p[0] === v) ? { kind: 'local', path: v } : null;
   const possible = deploy ? [['drive', '']] : sources.filter(([k]) => ({ image: images.length, profile: free.length, copy: c.vms.length }[k] ?? true));
   const name = text('', { required: true, maxlength: 40, placeholder: os || 'Linux' }), from = select('iso', possible);
   const cores = number(Math.min(4, inv.threads || 1), { min: 1, max: inv.threads || 1 }), mem = number(Math.min(4096, c.goodMemoryMb), { min: 128, max: c.maxMemoryMb });
   const fw = select('uefi', [['uefi', 'UEFI'], ['bios', 'BIOS']]), clock = check('Clock in local time (for Windows)', os === 'Windows'), size = screenPicker('auto', c), sec = securityFields(os === 'Windows' ? { tpm: 'virtual', secureBoot: true } : {}, fw, c);
-  const nic = select(c.bootMac, [['', 'None'], ...inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`])]);
+  const nic = select(c.bootMac, [['', 'None'], ...nicsFor(s, c)]);
   const vlan = vlanPicker(s, 0, '', () => nic.value, () => vlans.draw()), vlans = vlanNote(() => [{ vlan }]);
   nic.addEventListener('change', vlan.sync);
 
   let disc = null;
   const have = h('span', { class: 'muted' }, 'None chosen');
   const iso = h('div', { class: 'line' }, have, button('Choose ISO', async () => { const d = await discDialog(state(), c, 'Choose an ISO file'); if (d) { disc = d; have.textContent = d.file; have.className = ''; if (wantsTPM(d.file) && fw.value === 'uefi') sec.set({ tpm: 'virtual', secureBoot: true }, 'Turned on, because this looks like a Windows that needs it.'); }  }));
-  const place = select(stores[0]?.id || parts[0]?.[0] || '', [...stores.map(t => [t.id, `New disk on ${t.name}, ${bytes(t.live.free)} free`]), ...parts.map(([p, n]) => [p, `New disk on this client: ${n}`]), ...drives.map(d => [d.path, `Whole drive of this client: ${d.name}, ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]), ...(deploy ? [] : [['', 'No drive']])]);
+  const place = select(stores[0]?.id || parts[0]?.[0] || '', [...stores.map(t => [t.id, `New disk on ${t.name}, ${bytes(t.live.free)} free`]), ...parts.map(([p, n]) => [p, `New disk on this client: ${n}`]), ...drives.map(d => [d.path, `Whole drive of this ${kindOf(c)}: ${d.name}, ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]), ...(deploy ? [] : [['', 'No drive']])]);
   const gb = number(64, { min: 1, max: 65536 }), sizeRow = field('Size in GB', gb, 'The file starts small and grows as it fills.');
   const clone = cloneFields(s), prof = select(free[0]?.id, free.map(p => [p.id, p.name])), same = check('Keep it like the profile: changes to the profile count here too', true);
-  const old = select(c.vms[0]?.id, c.vms.map(v => [v.id, v.name])), save = check('Also save it as a VM profile, for other clients', false), start = check('Start it now', true), shows = check('Display locally', !localVM(c) && !c.terminal);
+  const old = select(c.vms[0]?.id, c.vms.map(v => [v.id, v.name])), save = check('Also save it as a VM profile, for other clients', false), start = check('Start it now', true), shows = check('Display locally', !isHost(c) && !localVM(c) && !c.terminal);
   const drive = [field('Drive', place), sizeRow];
   const rows = { iso: [field('ISO file', iso), deploy ? null : drive], drive: deploy ? drive : [], image: clone.els, profile: [field('VM profile', prof), field('Hardware', same)], copy: [field('VM', old, 'Both use the same drives, so only one of them can run at a time.')], none: [] };
   const groups = Object.fromEntries(Object.entries(rows).map(([k, l]) => [k, h('div', {}, l)]));
-  const hardware = h('div', {}, field('Processor cores', cores, `This client has ${inv.threads} threads.`), field('Memory (MB)', mem, `Up to ${c.goodMemoryMb} MB for all VMs that run at the same time. The rest is for the client's own Linux.`), field('Firmware', fw, 'Newer systems use UEFI.'), ...sec.els, field('Options', clock), field('Screen size', size.el), field('Network adapter', h('div', { class: 'line' }, nic, vlan.els)), vlans.el);
+  const hardware = h('div', {}, field('Processor cores', cores, `This ${kindOf(c)} has ${inv.threads} threads.`), field('Memory (MB)', mem, `Up to ${c.goodMemoryMb} MB for all VMs that run at the same time. The rest is for ${isHost(c) ? 'the server and its services' : 'the client\'s own Linux'}.`), field('Firmware', fw, 'Newer systems use UEFI.'), ...sec.els, field('Options', clock), field('Screen size', size.el), field('Network adapter', h('div', { class: 'line' }, nic, vlan.els), isHost(c) ? 'The shared one is in the client network. Another adapter belongs to the VM alone.' : null), vlans.el);
   const note = h('p', { class: 'muted', style: 'margin-top:0' }), startNote = h('div', { class: 'hint in-check' });
 
   const chosenProfile = () => state().profiles.find(p => p.id === prof.value);
@@ -139,11 +156,11 @@ export function newVMForm(state, c, refresh, { deploy, os } = {}) {
     if (follows()) name.value = chosenProfile()?.name || '';
     sizeRow.style.display = newFile(place.value) ? '' : 'none';
     save.parentElement.style.display = k === 'copy' || follows() ? 'none' : '';
-    const now = state().clients.find(x => x.id === c.id) || c, other = !now.several && runningVMs(now)[0], can = vmOf(now) && !other && k !== 'none' && k !== 'copy';
+    const now = machineOf(state(), c.id) || c, other = !now.several && runningVMs(now)[0], can = vmOf(now) && !now.vmProblem && !other && k !== 'none' && k !== 'copy';
     start.parentElement.style.display = deploy || k === 'none' || k === 'copy' ? 'none' : '';
     start.input.disabled = !can;
     if (!can) start.input.checked = false;
-    startNote.textContent = can || deploy ? '' : other ? `${nameOfVM(now, other.vmId || '')} runs now. Turn on several VMs at the same time on the Hypervisor page to run both.` : 'The client has to run the QEMU hypervisor for that.';
+    startNote.textContent = can || deploy ? '' : other ? `${nameOfVM(now, other.vmId || '')} runs now. Turn on several VMs at the same time on the Hypervisor page to run both.` : c.vmProblem ? sentence(c.vmProblem) : 'The client has to run the QEMU hypervisor for that.';
   };
   from.addEventListener('change', () => { if (from.value === 'image') fill(clone.version()); if (from.value === 'profile') fill(chosenProfile().config); start.input.checked = true; sync(); });
   clone.image.addEventListener('change', () => fill(clone.version()));
@@ -162,13 +179,13 @@ export function newVMForm(state, c, refresh, { deploy, os } = {}) {
     }
     if (k === 'image') disks.push({ ...clone.get(), bus: clone.version().bus || 'sata' });
     if (k === 'profile') disks.push(...structuredClone(p.disks).map(({ id, ...d }) => d));
-    return { cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, localTime: clock.input.checked, ...sec.get(), screen: size.value, disks, usb: k === 'profile' ? p.usb : undefined, gpu: k === 'profile' && fw.value === 'uefi' ? p.gpu : undefined,
+    return { cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, localTime: clock.input.checked, ...sec.get(), screen: size.value, disks, usb: k === 'profile' ? p.usb : undefined, gpu: k === 'profile' && !isHost(c) && fw.value === 'uefi' ? p.gpu : undefined,
       nics: nic.value ? [{ adapter: nic.value, model: k === 'profile' && p.nics[0]?.model || 'e1000e', vlan: vlan.value, switch: vlan.follow }] : [] };
   };
   const f = form([
     panel(deploy ? 'VM' : 'What to deploy', h('div', { class: 'in' }, field('Name', name), deploy ? null : field('Start with', from), Object.values(groups))),
     panel('Hardware', h('div', { class: 'in' }, note, hardware)),
-    panel('Afterwards', h('div', { class: 'in' }, field('Options', h('div', {}, h('div', {}, start, startNote), deploy || localVM(c) || c.terminal ? null : h('div', {}, shows, h('div', { class: 'hint in-check' }, 'On the PC\'s own monitor, with the keyboard and mouse there. No VM is displayed there yet.')), h('div', {}, save)))))], async () => {
+    panel('Afterwards', h('div', { class: 'in' }, field('Options', h('div', {}, h('div', {}, start, startNote), deploy || isHost(c) || localVM(c) || c.terminal ? null : h('div', {}, shows, h('div', { class: 'hint in-check' }, 'On the PC\'s own monitor, with the keyboard and mouse there. No VM is displayed there yet.')), h('div', {}, save)))))], async () => {
     const k = from.value, wants = start.input.checked && k !== 'none' && k !== 'copy';
     let id, after = async () => {};
     const give = async p => { await api('PUT', `/profiles/${p.id}/clients`, { clients: [...p.clients, c.id], disks: false }); return p.id; };
@@ -180,7 +197,7 @@ export function newVMForm(state, c, refresh, { deploy, os } = {}) {
       after = await switchPreview(state(), [], { client: c.id, kind: 'vm', id: '', new: true, nics: x.nics });
       if (!after) return;
       if (save.input.checked) {
-        if (x.disks.some(d => d.kind === 'drive' || d.kind === 'local')) throw new Error('a VM profile can\'t use the drives of one client. Choose a disk and an ISO file on a storage, or don\'t save it as a profile');
+        if (x.disks.some(d => d.kind === 'drive' || d.kind === 'local')) throw new Error('a VM profile can\'t use the drives of one machine. Choose a disk and an ISO file on a storage, or don\'t save it as a profile');
         x.nics = x.nics.map(n => ({ ...n, adapter: n.adapter === c.bootMac ? 'boot' : 'other' }));
         const made = await api('POST', '/profiles', { name: name.value, config: x });
         try { id = await give({ id: made.id, clients: [] }); } catch (e) { await api('DELETE', `/profiles/${made.id}`).catch(() => {}); throw e; }
@@ -204,10 +221,10 @@ export const newVMPage = {
     return {
       update(s, c) {
         state = s;
-        const key = JSON.stringify([c.vms.map(v => [v.id, v.name]), !!c.inventory, c.several, !!vmOf(c), runningVMs(c).map(v => v.vmId), s.profiles.map(p => [p.id, p.name, p.clients]), readyImages(s).map(x => x.name), s.storages.map(t => [t.id, t.live.online])]);
+        const key = JSON.stringify([c.vmProblem, c.vms.map(v => [v.id, v.name]), !!c.inventory, c.several, !!vmOf(c), runningVMs(c).map(v => v.vmId), s.profiles.map(p => [p.id, p.name, p.clients]), readyImages(s).map(x => x.name), s.storages.map(t => [t.id, t.live.online])]);
         if (key === shown || (shown && el.querySelector('form')?.dataset.dirty)) return;
         shown = key;
-        if (!c.inventory) { el.replaceChildren(h('div', { class: 'note' }, 'VMs become available after the client\'s first start.')); return; }
+        if (!c.inventory || c.vmProblem) { el.replaceChildren(h('div', { class: 'note' }, h('span', {}, c.vmProblem ? `This server can't run VMs now: ${sentence(c.vmProblem)}` : 'VMs become available after the client\'s first start.'))); return; }
         const f = newVMForm(() => state, c, refresh);
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
         f.addEventListener('click', () => { f.dataset.dirty = 1; });
@@ -254,10 +271,10 @@ export const vmSummary = vmPage({
         swap(top, h('div', { class: 'cols' }, panel(v.name, h('div', { class: 'in' }, vm ? [
           meter('Processor', `${pct(vm.cpuPercent)} of ${count(cfg.cores, 'core')}`, vm.cpuPercent / 100),
           vm.guestInfo ? meter('Memory', `${bytes(vm.guestTotal - vm.guestAvail)} of ${bytes(vm.guestTotal)}, ${bytes(vm.guestAvail)} available`, 1 - vm.guestAvail / vm.guestTotal)
-            : meter('Memory held on the client', `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
+            : meter(`Memory held on the ${kindOf(c)}`, `${bytes(Math.min(vm.memHost, vm.memTotal))} of ${bytes(vm.memTotal)}`, vm.memHost / vm.memTotal)] : null,
         list([['State', vmState(c, v)], vm && ['Running for', duration(vm.uptimeSec)], ['Hardware', hardwareText(cfg)], ['Security', securityText(cfg)], cfg.gpu && ['Graphics card', gpuText(c, cfg.gpu)], cfg.nics.some(n => n.vlan) && ['VLAN', cfg.nics.map(n => vlanText(s, n.vlan) || 'None').join('; ')], switchText(s, c, 'vm', v.id) && ['Switch', switchText(s, c, 'vm', v.id)], ['Boots from', first ? v.diskNames[first.id] : 'Nothing, it has no disk'],
           vm?.guestInfo && ['Swap in the VM', `${bytes(vm.swapIn)} read, ${bytes(vm.swapOut)} written`], vm && ['Network', `${speed(vm.netRxPs)} received, ${speed(vm.netTxPs)} sent`],
-          vm?.width && ['Screen size', `${vm.width} x ${vm.height}`], ['Displayed locally', v === localVM(c) ? `Yes${vm && vm.screen && vm.screen !== 'vm' ? `. ${monitor[vm.screen] || ''}` : ''}` : 'No'], ['Starts with the PC', v.config.autoStart ? 'Yes' : 'No'], vm && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
+          vm?.width && ['Screen size', `${vm.width} x ${vm.height}`], !isHost(c) && ['Displayed locally', v === localVM(c) ? `Yes${vm && vm.screen && vm.screen !== 'vm' ? `. ${monitor[vm.screen] || ''}` : ''}` : 'No'], [`Starts with the ${pcOf(c)}`, v.config.autoStart ? 'Yes' : 'No'], vm && !isHost(c) && ['Sound', vm.sound ? `Plays on ${vm.sound}` : 'None']])),
           button('Send to GLPI', () => sendClients([vmMachine(c, v)], s, refresh), '', { disabled: !c.online, 'data-k': 'vm-glpi' }))),
         vm?.disks.length ? panel('Drives', table(['Drive', 'Type', '#Size', '#Reading', '#Writing', '#Read in total', '#Written in total'], vm.disks.map(d => h('tr', {},
           h('td', {}, names[d.name] || d.name || 'Empty', d.id === cfg.disks.find(x => x.kind)?.id ? h('span', { class: 'muted' }, ' (starts first)') : null), h('td', {}, diskKind(cfg.disks.find(x => x.id === d.id) || d)),
@@ -290,12 +307,12 @@ export const vmSettings = vmPage({
         }
         const now = localVM(c), starts = c.vms.find(x => x.config.autoStart && x !== v);
         const tick = (k, label, on, f, off, hint) => h('div', {}, check(label, on, { 'data-k': k, 'data-on': on ? 1 : null, disabled: off, onchange: e => { const to = e.target.checked; e.target.checked = !to; f(client, vm, to, refresh); } }), hint ? h('div', { class: 'hint in-check' }, hint) : null);
-        swap(rest, panel('On this PC', h('div', { class: 'in' },
-          tick('local', 'Display locally', v === now, displayLocally, !!v.away, v === now ? 'This VM is displayed on the PC\'s own monitor, and has the keyboard, mouse and sound there. Ctrl+Alt+F12 switches to our status screen and back.' : now ? `${now.name} is displayed on the PC's own monitor now. Only one VM can be.` : c.terminal ? `The remote terminal ${c.desktops.find(x => x.id === c.terminal)?.name || ''} is displayed on the PC's own monitor now.` : 'No VM is displayed on the PC\'s own monitor now. It shows our status screen.'),
-          tick('auto', 'Start with the PC', v.config.autoStart, startWithPC, !!v.home || !!v.away, v.home ? 'A VM from another client is started by hand.' : [!v.config.autoStart && starts && !c.several ? `${starts.name} starts with the PC now, and this client runs one VM at a time.` : 'This VM starts by itself whenever the PC starts the hypervisor.', bootsNote(c)].filter(Boolean).join(' ')))),
-        panel('Console', h('div', { class: 'in' }, 'The keyboard layout, and the sound on the PC. They count for every VM of this client.'), button('Console settings', () => consoleSettings(client, refresh), '', { 'data-k': 'con-set' })),
-        v.home || v.away ? null : panel(v.profile ? 'Take off this client' : 'Delete this VM', h('div', { class: 'in' }, v.profile ? 'The VM profile itself and other clients that have it stay as they are.' : 'Shut it down first. Whole drives of the client are not touched.'),
-          button(v.profile ? 'Take off this client' : 'Delete VM', () => deleteVM(client, vm, refresh, () => goTo(client, 'hypervisor')), 'danger', { 'data-k': 'del' })));
+        swap(rest, panel(`On this ${pcOf(c)}`, h('div', { class: 'in' },
+          isHost(c) ? null : tick('local', 'Display locally', v === now, displayLocally, !!v.away, v === now ? 'This VM is displayed on the PC\'s own monitor, and has the keyboard, mouse and sound there. Ctrl+Alt+F12 switches to our status screen and back.' : now ? `${now.name} is displayed on the PC's own monitor now. Only one VM can be.` : c.terminal ? `The remote terminal ${c.desktops.find(x => x.id === c.terminal)?.name || ''} is displayed on the PC's own monitor now.` : 'No VM is displayed on the PC\'s own monitor now. It shows our status screen.'),
+          tick('auto', `Start with the ${pcOf(c)}`, v.config.autoStart, startWithPC, !!v.home || !!v.away, v.home ? 'A VM from another client is started by hand.' : [!v.config.autoStart && starts && !c.several ? `${starts.name} starts with the PC now, and this client runs one VM at a time.` : isHost(c) ? 'This VM starts by itself whenever the server starts.' : 'This VM starts by itself whenever the PC starts the hypervisor.', bootsNote(c)].filter(Boolean).join(' ')))),
+        panel('Console', h('div', { class: 'in' }, isHost(c) ? 'The keyboard layout. It counts for every VM of this server.' : 'The keyboard layout, and the sound on the PC. They count for every VM of this client.'), button('Console settings', () => consoleSettings(client, refresh), '', { 'data-k': 'con-set' })),
+        v.home || v.away ? null : panel(v.profile ? `Take off this ${kindOf(c)}` : 'Delete this VM', h('div', { class: 'in' }, v.profile ? 'The VM profile itself and other clients that have it stay as they are.' : 'Shut it down first. Whole drives are not touched.'),
+          button(v.profile ? `Take off this ${kindOf(c)}` : 'Delete VM', () => deleteVM(client, vm, refresh, () => goTo(client, 'hypervisor')), 'danger', { 'data-k': 'del' })));
       },
     };
   },
@@ -323,7 +340,7 @@ export const vmHardware = vmPage({
     const dirty = () => el.querySelector('form')?.dataset.dirty;
     const saveProfile = () => {
       const v = client.vms.find(x => x.id === vmId), { profile, left } = profileFrom(client, v);
-      editProfile(() => state, profile, refresh, 'Many clients can have a VM profile. Put {id} into the name of a disk file, so that each of them gets a disk of its own.' + (left ? ' The drives of this client were left out, because other clients don\'t have them.' : '') + (dirty() ? ' What you changed on this page and have not saved yet is not in it.' : ''));
+      editProfile(() => state, profile, refresh, 'Many clients can have a VM profile. Put {id} into the name of a disk file, so that each of them gets a disk of its own.' + (left ? ` The drives of this ${kindOf(client)} were left out, because others don\'t have them.` : '') + (dirty() ? ' What you changed on this page and have not saved yet is not in it.' : ''));
     };
     return {
       update(s, c, v) {
@@ -343,8 +360,8 @@ export const vmHardware = vmPage({
         const disks = diskEditor(c, () => state, mark, refresh, { id: v.id, config: v.config, usb });
         const f = vmFields(v.config, {
           client: c, state: () => state, disks, usb, mark, inUse, mac: true, identity: storageIdentity(c, refresh), maxCores: inv.threads, maxMemory: c.maxMemoryMb,
-          coresHint: `This client has ${inv.threads} threads.`, memoryHint: `Up to ${c.goodMemoryMb} MB. The rest is for the client's own Linux, which runs from memory. More than ${c.maxMemoryMb} MB is not possible.`,
-          adapters: inv.nics.map(x => [x.mac, x.boot || x.mac === c.bootMac ? `${x.name}: shared with the hypervisor (client network)` : `${x.name}: ${x.model || x.mac}`]),
+          coresHint: `This ${kindOf(c)} has ${inv.threads} threads.`, memoryHint: `Up to ${c.goodMemoryMb} MB. The rest is for ${isHost(c) ? 'the server and its services' : 'the client\'s own Linux, which runs from memory'}. More than ${c.maxMemoryMb} MB is not possible.`,
+          adapters: nicsFor(s, c),
         });
         const frm = form(f.els, async () => {
           const added = disks.added();

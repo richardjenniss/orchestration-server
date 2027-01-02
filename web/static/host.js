@@ -1,6 +1,8 @@
 // The server's own machine: the Summary and Hardware pages.
+import { machinesOf } from './machines.js';
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter } from './ui.js';
 import { runningVMs } from './client.js';
+import { guestsPanel } from './guests.js';
 import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
 import { bitLockerPanel } from './bitlocker.js';
 import { machineUSB } from './usb.js';
@@ -52,11 +54,12 @@ export const hostSummary = {
       toggle.textContent = asTable ? 'Show as graphs' : 'Show as table'; fillTable();
     });
     el.append(top, h('div', { class: 'actions', style: 'margin:0 0 10px;justify-content:space-between' }, h('h2', {}, 'Last hour'), toggle), grid, tab);
-    let at = 0, closed = false;
+    let at = 0, closed = false, latest = null;
     return {
       close() { closed = true; },
       update(s) {
-        const x = s.host, now = x.status, d = x.drive, run = s.clients.reduce((n, c) => n + runningVMs(c).filter(v => v.state === 'running').length, 0);
+        latest = s;
+        const x = s.host, now = x.status, d = x.drive, run = machinesOf(s).reduce((n, c) => n + runningVMs(c).filter(v => v.state === 'running').length, 0);
         const nics = Object.fromEntries((x.inventory?.nics || []).map(n => [n.mac, n]));
         swap(top, notes(s), h('div', { class: 'cols' },
           panel('Server', h('div', { class: 'in' },
@@ -70,7 +73,8 @@ export const hostSummary = {
             list([['Drive', d ? d.disc ? 'Disc' : `${d.model || 'Unknown model'} (${d.name})` : 'Unknown'], d && !d.disc && ['Connected by', (d.kind || 'unknown').toUpperCase()], d && ['Size', bytes(d.size)], d && ['Traffic', `${speed(d.readPs)} read, ${speed(d.writePs)} written`],
               ['Settings', x.noSave ? 'Not saved' : 'Saved on this server']]))),
           panel('Overview', h('div', { class: 'in' }, list([['Web interface', 'https://' + s.serverIp], ['Clients', `${s.clients.length} known, ${s.clients.filter(c => c.online || c.windows?.online).length} connected`], ['Virtual machines', `${run} running`],
-            ...(x.services || []).map(v => { const [dot, text] = serviceState[v.state] || ['', v.state]; return [v.name, h('span', { class: 'st' }, h('span', { class: 'dot ' + dot }), text)]; }), ...reachRows(s.reach)])))),
+            ...(x.services || []).map(v => { const [dot, text] = serviceState[v.state] || ['', v.state]; return [v.name, h('span', { class: 'st' }, h('span', { class: 'dot ' + dot }), text)]; }), ...reachRows(s.reach)]))),
+          guestsPanel(x.own, () => latest.host.own, refresh)),
         panel('Network adapters', table(['Adapter', 'Model', 'Used for', 'Cable', '#Speed', '#Receiving', '#Sending'], now.nics.map(n => h('tr', {}, h('td', {}, n.name, h('div', { class: 'mono muted' }, n.mac)), h('td', {}, nics[n.mac]?.model || 'Unknown'),
           h('td', {}, role(s, n.mac) || h('span', { class: 'muted' }, 'Nothing')), h('td', {}, n.up ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.up ? speedText(x.nics.find(y => y.mac === n.mac)?.speedMb) : ''), h('td', { class: 'num' }, speed(n.rxPs)), h('td', { class: 'num' }, speed(n.txPs)))), 'None')),
         s.storages.length ? panel('Storage', h('div', { class: 'in' }, s.storages.map(t => t.live.online && t.live.total ? space(t.name, t.live.total, t.live.free) : meter(t.name, 'Not available', 0))), button('Manage', () => { location.hash = 'server/storage'; }, '', { 'data-k': 'host-storage' })) : null);

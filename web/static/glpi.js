@@ -1,4 +1,5 @@
 // Everything about GLPI: the settings, sending clients and network devices, and patch panel templates.
+import { machinesOf, isHost, kindOf, nameIn } from './machines.js';
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { runningVMs, runningVM } from './client.js';
 import { ctRunning } from './containers.js';
@@ -93,7 +94,7 @@ function settingsPanel(g, latest, refresh) {
 // ---- preview of clients ----
 
 // A VM or container is sent like a client. query tells it apart from its client.
-export const vmMachine = (c, v) => ({ key: `${c.id}/vm/${v.id}`, api: '/clients/' + c.id, query: '?vm=' + encodeURIComponent(v.id), title: `${v.name} on ${c.name}`, guest: 'VM', kind: 'Virtual machine' });
+export const vmMachine = (c, v) => ({ key: `${c.id}/vm/${v.id}`, api: '/clients/' + c.id, query: '?vm=' + encodeURIComponent(v.id), title: `${v.name} on ${nameIn(c)}`, guest: 'VM', kind: 'Virtual machine' });
 export const ctMachine = (c, x) => ({ key: `${c.id}/ct/${x.id}`, api: '/clients/' + c.id, query: '?ct=' + encodeURIComponent(x.id), title: `${x.name} on ${c.name}`, guest: 'container', kind: 'Linux container' });
 const titleOf = c => c.title || `${c.id} (${c.name})`, apiOf = (c, what) => `${c.api || '/clients/' + c.id}/${what}${c.query || ''}`;
 const details = (title, body) => h('details', {}, h('summary', {}, title), body);
@@ -312,7 +313,7 @@ export const glpiPage = {
         const g = s.glpi, set = !!g.settings;
         now = s;
         // A client comes before its VMs and containers, so that GLPI can connect them.
-        const machines = x => x.clients.filter(c => c.online).flatMap(c => [{ ...c, key: String(c.id) }, ...c.vms.map(v => vmMachine(c, v)), ...c.containers.map(y => ctMachine(c, y))]);
+        const machines = x => machinesOf(x).filter(c => c.online).flatMap(c => [...(isHost(c) ? [] : [{ ...c, key: String(c.id) }]), ...c.vms.map(v => vmMachine(c, v)), ...c.containers.map(y => ctMachine(c, y))]);
         const online = machines(s), chosen = () => machines(now).filter(x => picked.has(x.key));
         for (const k of [...picked]) if (!online.some(x => x.key === k)) picked.delete(k);
         const send = button('Preview and send', () => { sendClients(chosen(), now, refresh); picked.clear(); redraw(); }, 'primary', { disabled: !set || !picked.size, 'data-k': 'glpi-send' });
@@ -322,10 +323,10 @@ export const glpiPage = {
         const row = (c, key, label, name, machine, serial, state) => h('tr', {},
           h('td', { style: 'width:1%' }, h('input', { type: 'checkbox', 'data-c': key, 'aria-label': `Choose ${label}`, checked: picked.has(key), disabled: !c.online, onchange: e => { e.target.checked ? picked.add(key) : picked.delete(key); redraw(); } })),
           h('td', {}, name), h('td', {}, machine), h('td', { class: 'mono' }, serial), h('td', {}, state));
-        const guest = (c, m, name, to, on) => row(c, m.key, m.title, h('a', { href: '#' + to, style: 'padding-left:22px' }, name), m.kind, '', !c.online ? 'Client offline' : on ? 'Running' : 'Stopped');
+        const guest = (c, m, name, to, on) => row(c, m.key, m.title, h('a', { href: '#' + to, style: 'padding-left:22px' }, name), m.kind, '', !c.online ? 'Offline' : on ? 'Running' : 'Stopped');
         swap(el, settingsPanel(g.settings, settings, refresh), tasksPanel(g.tasks),
-          panel('Clients, VMs and containers', table(['', 'Name', 'Machine', 'Serial number', 'State'], s.clients.flatMap(c => [
-            row(c, String(c.id), c.name, `${c.id} (${c.name})`, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : '', c.inventory?.serial || '',
+          panel('Clients, VMs and containers', table(['', 'Name', 'Machine', 'Serial number', 'State'], machinesOf(s).flatMap(c => [
+            isHost(c) ? c.vms.length ? h('tr', {}, h('td', {}), h('td', { colspan: 4, class: 'muted' }, 'This server. It is sent from its own Summary page')) : null : row(c, String(c.id), c.name, `${c.id} (${c.name})`, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : '', c.inventory?.serial || '',
               !c.online ? 'Offline' : c.mode === 'storage' ? 'iSCSI storage, only the hardware can be read' : runningVMs(c).length ? 'VM running, only the hardware can be read' : 'Ready'),
             ...c.vms.map(v => guest(c, vmMachine(c, v), v.name, `client/${c.id}/vm/${v.id || 'first'}/summary`, runningVM(c, v.id))),
             ...c.containers.map(x => guest(c, ctMachine(c, x), x.name, `client/${c.id}/containers/${x.id}/summary`, ctRunning(c).some(y => y.id === x.id)))]), 'No clients yet.'),

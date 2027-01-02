@@ -1,4 +1,5 @@
 // Linux: installing it on a client, and the ISOs it is installed from.
+import { pcOf, kindOf } from './machines.js';
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, select, check, form, modal, confirmBox } from './ui.js';
 import { agentDialog, agentPanels, shellDialog, updatesDialog, packagesDialog, setupDialog, jobCell, usersOf, systemsOf, systemPage, systemName, deployed, hasDeploy } from './winagent.js';
 import { stagesPart, notesPart, stepButtons, finishing, placement, installsPanel } from './deploy.js';
@@ -11,10 +12,10 @@ const key = i => JSON.stringify([i.storage, i.path]);
 
 const helpFor = (c, d) => ({
   waiting: d.vm ? c.online ? 'The client gets ready.' : 'Turn the client on, or restart it. The installation then starts by itself.' : c.online || c.windows?.online ? 'The client restarts now and then loads the installer from this server.' : 'Turn the client on, or restart it. The installation then starts by itself.',
-  installing: 'This usually takes 10 to 30 minutes. Keep the client turned on, and press nothing on it.',
+  installing: `This usually takes 10 to 30 minutes. Keep the ${kindOf(c)} turned on, and press nothing in the installer.`,
   starting: d.vm ? 'The VM starts Linux from its drive. This page shows that it is ready when its agent has connected.' : d.linux.agent ? 'The client restarts into Linux. This page shows that it is ready when its agent has connected.' : 'The client restarts into Linux.',
   finishing: 'Linux can be used already. It restarts by itself when updates need it.',
-  ready: d.vm ? `Linux runs in the VM ${d.vm.name}, which starts with the PC. Open the console, or sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || deployed(c)?.ip || d.linux.hostname}.` : `Linux runs on the client itself and starts each time, until you choose something else in the boot menu. Sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || c.windows?.ip || c.name}. Before it starts a changed boot entry, the boot loader asks for the user "root" and the boot loader password.`,
+  ready: d.vm ? `Linux runs in the VM ${d.vm.name}, which starts with the ${pcOf(c)}. Open the console, or sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || deployed(c)?.ip || d.linux.hostname}.` : `Linux runs on the client itself and starts each time, until you choose something else in the boot menu. Sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || c.windows?.ip || c.name}. Before it starts a changed boot entry, the boot loader asks for the user "root" and the boot loader password.`,
   failed: againText(d), canceled: againText(d),
 }[d.stage]);
 const againText = d => d.linux.profile ? '"Install again" uses the same answers. You can change them below first.' : '"Install again" uses the same answers. Enter the passwords below first, because they are not kept.';
@@ -28,7 +29,7 @@ export function linuxProgress(c, refresh, again) {
     h('p', {}, helpFor(c, d)), notesPart(d),
     d.stage === 'failed' && l.log ? h('details', {}, h('summary', {}, 'Last lines of the installer'), h('pre', { class: 'out' }, l.log)) : null,
     list([['System', d.name], ['Computer name', l.hostname], ['Administrator', l.user], ['Address', l.address || 'By DHCP'], ['Drive', d.diskName], ['Requested', when(d.started)], ['Last change', when(d.changed)]]),
-    stepButtons(c, refresh, again, d.vm && d.stage === 'installing' ? button('Open console', () => { location.hash = `client/${c.id}/screen`; }, '', { 'data-k': 'console' }) : null)));
+    stepButtons(c, refresh, again, d.vm && d.stage === 'installing' ? button('Open console', () => { location.hash = `client/${c.id}/vm/${d.vm.id || 'first'}/console`; }, '', { 'data-k': 'console' }) : null)));
 }
 
 const files = s => s.storages.filter(t => t.live.online && t.use !== 'backups');

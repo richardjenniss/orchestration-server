@@ -1,14 +1,16 @@
 // Saved connections to block storage, on the Storage page.
+import { machineOf, machinesOf, nameIn } from './machines.js';
 import { h, api, toast, bytes, button, panel, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { vmOf, runningVMs } from './client.js';
+import { label as machineLabel } from './groups.js';
 
 const names = { iscsi: 'iSCSI', nvme: 'NVMe over TCP', ceph: 'Ceph RBD' };
 const help = '{id}, {client}, {name}, {mac}, {uuid} and {serial} stand for a client\'s own values. {id} is the best choice: every client has one and it never changes.';
 
-const same = (s, l) => l.map(id => s.clients.find(c => c.id === id)?.name || id).join(', ');
+const same = (s, l) => l.map(id => { const c = machineOf(s, id); return c ? nameIn(c) : id; }).join(', ');
 const previewTable = (s, l, tools) => table(['Client', 'Disk', 'Name of the client (initiator)', ...(tools ? [''] : [])], l.map(p => {
-  const c = s.clients.find(x => x.id === p.client);
-  return h('tr', {}, h('td', {}, c ? `${c.id} (${c.name})` : p.client, p.exception ? h('div', { class: 'muted' }, 'Exception') : null),
+  const c = machineOf(s, p.client);
+  return h('tr', {}, h('td', {}, c ? machineLabel(c) : p.client, p.exception ? h('div', { class: 'muted' }, 'Exception') : null),
     h('td', {}, p.error ? h('span', { class: 'fail' }, p.error) : h('span', { class: 'mono' }, p.place), p.same.length ? h('div', { class: 'fail' }, `The same disk as ${same(s, p.same)}. Only one of them can use it at a time.`) : null),
     h('td', { class: 'mono' }, p.initiator), tools ? h('td', {}, h('div', { class: 'actions tight' }, tools(c, p))) : null);
 }), 'No clients yet.');
@@ -38,7 +40,7 @@ function editConnection(s, x, refresh) {
 
   const exBox = h('div');
   const exRow = (id, e) => {
-    const k = kind.value, who = select(String(id || ''), s.clients.map(c => [String(c.id), `${c.id} (${c.name})`])), t = text(k === 'ceph' ? e.image : e.target, { class: 'mono', placeholder: k === 'ceph' ? 'Image' : 'Target' });
+    const k = kind.value, who = select(String(id || ''), machinesOf(s).map(c => [String(c.id), machineLabel(c)])), t = text(k === 'ceph' ? e.image : e.target, { class: 'mono', placeholder: k === 'ceph' ? 'Image' : 'Target' });
     const l = number(e.lun ?? '', { min: 0, placeholder: k === 'nvme' ? 'Namespace' : 'LUN', style: 'max-width:110px' }), i = text(e.initiator, { class: 'mono', placeholder: 'Name of the client' }), u = text(e.user, { placeholder: 'User' }), p = pw(false);
     p.placeholder = 'Password';
     const row = h('div', { class: 'line' }, who, t, k === 'ceph' ? null : [l, i], k === 'nvme' ? null : u, p, button('Remove', () => row.remove(), 'danger'));
@@ -53,7 +55,7 @@ function editConnection(s, x, refresh) {
     try { shown.replaceChildren(previewTable(s, await api('POST', '/connections/preview', body()))); } catch (e) { shown.replaceChildren(h('p', { class: 'err' }, e.message)); }
   });
   const d = modal(isNew ? 'Add connection' : 'Edit connection', form([field('Name', name), field('Type', kind), field('Address', hosts, 'Name or IPv4 address, with :port if it is not the usual one.'), ...Object.values(rows),
-    field('Clients that differ', h('div', {}, exBox, button('Add exception', () => { if (s.clients.length) exRow('', {}); else toast('There are no clients yet', true); }), h('div', { class: 'hint' }, 'What you leave empty is the same as above.'))), shown], async () => {
+    field('Clients that differ', h('div', {}, exBox, button('Add exception', () => { exRow('', {}); }), h('div', { class: 'hint' }, 'What you leave empty is the same as above.'))), shown], async () => {
     await api(isNew ? 'POST' : 'PUT', '/connections' + (isNew ? '' : '/' + x.id), body());
     d.close(); toast('Connection saved'); refresh();
   }, 'Save', [preview, button('Cancel', () => d.close())]));

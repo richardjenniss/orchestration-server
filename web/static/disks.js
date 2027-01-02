@@ -1,4 +1,5 @@
 // The drives of a client's VM: the list on the VM's Hardware page and its dialogs.
+import { isHost, kindOf } from './machines.js';
 import { h, api, toast, sentence, bytes, button, panel, field, text, number, select, form, modal, table, confirmBox } from './ui.js';
 import { runningVM } from './client.js';
 import { pickFile, uploadButton } from './storage.js';
@@ -24,7 +25,7 @@ export function diskText(s, c, d) {
   if (d.kind === 'clone') return `Copy of ${s.images.find(x => x.id === d.image)?.name || 'a missing root image'}`;
   return s.connections.find(x => x.id === d.connection)?.name || 'Missing connection';
 }
-const kinds = { drive: 'Whole drive of this client', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN', clone: 'Copy of a root image', lent: 'Drive of another client' };
+const kinds = { drive: 'Whole drive of this machine', file: 'File on a storage', local: 'File on this client', san: 'NAS or SAN', clone: 'Copy of a root image', lent: 'Drive of another client' };
 export const diskKind = d => d.cdrom ? 'CD/DVD' : kinds[d.kind];
 
 // pickLocal lets the administrator choose a file on one of the client's own drives.
@@ -64,7 +65,7 @@ export function discDialog(s, c, title) {
     const d = modal(title, [h('div', { class: 'line' }, iso, isos.length ? button('Insert', () => { const [storage, file] = JSON.parse(iso.value); take({ kind: 'file', storage, file }); }, 'primary') : null),
       h('div', { class: 'actions' }, button('Look in folders', async () => { const f = await pickFile(s.storages, { title: 'Choose an ISO file', accept: ['.iso'] }); take(f && { kind: 'file', storage: f.storage, file: f.path }); }),
         uploadButton('Upload an ISO', s.storages, { accept: ['.iso'], one: true, done: f => take({ kind: 'file', storage: f.storage, file: f.path }) }),
-        c?.online ? button('On this client', async () => take(await pickLocal(c, ['.iso'], 'Choose an ISO file on this client').then(f => f && { kind: 'local', ...f }))) : null,
+        c?.online && !isHost(c) ? button('On this client', async () => take(await pickLocal(c, ['.iso'], 'Choose an ISO file on this client').then(f => f && { kind: 'local', ...f }))) : null,
         button('Cancel', () => d.close()))]);
     d.addEventListener('close', () => resolve(out));
   });
@@ -76,9 +77,9 @@ export function discDialog(s, c, title) {
 export function addDrive(s, c, used, fileName, ct) {
   return new Promise(resolve => {
     let out = null;
-    const inv = c?.inventory, parts = localParts(inv), places = s.storages.filter(t => t.live.online && t.use !== 'backups');
+    const inv = c?.inventory, parts = isHost(c) ? [] : localParts(inv), places = s.storages.filter(t => t.live.online && t.use !== 'backups');
     const drives = (inv?.disks || []).filter(d => !d.bootDrive && !used.some(x => x.kind === 'drive' && x.path === d.path));
-    const opts = [!ct && drives.length && ['drive', kinds.drive], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection'], !ct && readyImages(s).length && ['clone', kinds.clone]].filter(Boolean);
+    const opts = [!ct && drives.length && ['drive', `Whole drive of this ${kindOf(c)}`], places.length && ['file', 'File on a storage of the server or a NAS share'], parts.length && ['local', 'File on a drive of this client'], s.connections.length && ['san', 'NAS or SAN, through a saved connection'], !ct && readyImages(s).length && ['clone', kinds.clone]].filter(Boolean);
     const where = select(opts.find(o => o[0] === 'file')?.[0] || opts[0]?.[0], opts);
     const drive = select('', drives.map(d => [d.path, `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`]));
     const place = select('', places.map(t => [t.id, `${t.name} (${bytes(t.live.free)} free)`])), part = select('', parts);
@@ -124,7 +125,7 @@ export function addDrive(s, c, used, fileName, ct) {
         out = { ...base, ...at, file: p, format: format.value, ...(later ? { bytes: b } : {}) };
       }
       d.close();
-    }, ct ? 'Use this disk' : 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, (c ? 'This client has no drive that can be used, and no' : 'No') + ' storage or connection is set up. Add one on the server, under Storage and devices.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
+    }, ct ? 'Use this disk' : 'Add drive', [button('Cancel', () => d.close())]) : [h('p', {}, (c ? `This ${kindOf(c)} has no drive that can be used, and no` : 'No') + ' storage or connection is set up. Add one on the server, under Storage and devices.'), h('div', { class: 'actions' }, button('Close', () => d.close()))]);
     d.addEventListener('close', () => resolve(out));
   });
 }
@@ -182,7 +183,7 @@ export function storageIdentity(c, refresh) {
       d.close(); toast('Storage ID saved'); refresh();
     }, 'Save', [button('Cancel', () => d.close())]));
   };
-  return h('p', { class: 'muted' }, 'Storage ID of this client, which {id} stands for: ', h('span', { class: 'mono' }, c.storageKey), ' ', button('Change', edit, 'link'));
+  return h('p', { class: 'muted' }, `Storage ID of this ${kindOf(c)}, which {id} stands for: `, h('span', { class: 'mono' }, c.storageKey), ' ', button('Change', edit, 'link'));
 }
 
 // reserved tells about disks that stay reserved for a client that is gone.

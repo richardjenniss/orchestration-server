@@ -1,4 +1,5 @@
 // The Boot menu of a VM: start it with the PC, or install a system on its drive.
+import { isHost, pcOf, kindOf } from './machines.js';
 import { h, api, toast, button, panel, list, form, confirmBox } from './ui.js';
 import { vmOf, runningVM, runningVMs, startVM, notes, nameOfVM } from './client.js';
 import { deployLine } from './deploy.js';
@@ -25,10 +26,10 @@ export const vmBootPage = {
     el.append(top, box);
 
     function draw(c, v) {
-      const install = h('div'), every = c.orchestration === 'qemu-hypervisor' && v.config.autoStart, now = c.vms.find(x => x.config.autoStart && x !== v), ready = !!vmOf(c);
-      const when = group('When', radio('when', 'every', 'Every start of this PC', [c.orchestration === 'qemu-hypervisor' ? '' : `The PC boots ${c.boot.name} now, and then the hypervisor instead.`, now && !c.several ? `This VM then starts in place of ${now.name}.` : ''].filter(Boolean).join(' '), true), radio('when', 'next', 'Next start of this PC only', 'After that, it starts as usual again.'));
+      const host = isHost(c), install = h('div'), every = c.orchestration === 'qemu-hypervisor' && v.config.autoStart, now = c.vms.find(x => x.config.autoStart && x !== v), ready = !!vmOf(c);
+      const when = group('When', radio('when', 'every', 'Every start of this PC', [host || c.orchestration === 'qemu-hypervisor' ? '' : `The PC boots ${c.boot.name} now, and then the hypervisor instead.`, now && !c.several ? `This VM then starts in place of ${now.name}.` : ''].filter(Boolean).join(' '), true), radio('when', 'next', 'Next start of this PC only', 'After that, it starts as usual again.'));
       let go = false;
-      const f = form([group('What to boot', radio('boot', 'vm', `${v.name}, as it is`, `With what is on its drives.${every ? ' It starts with the PC already.' : ''}`, true)),
+      const f = form([host ? null : group('What to boot', radio('boot', 'vm', `${v.name}, as it is`, `With what is on its drives.${every ? ' It starts with the PC already.' : ''}`, true)),
         group('Deployments', radio('boot', 'windows', 'Windows', `Installs Windows 10, 11 or Server on a drive of ${v.name}.`), radio('boot', 'linux', 'Linux', `Installs Debian 13 CIS Level 1 on a drive of ${v.name}.`)), when], async () => {
         const once = f.elements.when.value === 'next', start = go;
         go = false;
@@ -41,9 +42,9 @@ export const vmBootPage = {
       const pick = () => {
         const what = f.elements.boot.value, own = what === 'vm';
         for (const x of [when, f.lastElementChild]) x.hidden = !own;
-        if (own) { install.replaceChildren(); return; }
+        if (own || !what) { install.replaceChildren(); return; }
         const done = () => { delete f.dataset.dirty; shown = ''; refresh(); }, on = runningVMs(client)[0];
-        const lead = [h('p', { class: 'lead' }, `The installation starts at once. When it is done, ${v.name} starts from this drive, now and every time the PC starts.`),
+        const lead = [h('p', { class: 'lead' }, `The installation starts at once. When it is done, ${v.name} starts from this drive, now and every time the ${pcOf(c)} starts.`),
           on ? h('div', { class: 'note warn' }, h('span', {}, `${nameOfVM(c, on.vmId || '')} runs now. Shut it down before you install.`)) : null];
         install.replaceChildren(what === 'windows' ? windowsInstall(state, client, done, { keep, v: vm, lead }) : linuxInstall(state, client, state.linux.systems[0], done, { v: vm, lead }));
       };
@@ -51,7 +52,8 @@ export const vmBootPage = {
       f.addEventListener('change', e => { if (e.target.name === 'boot') pick(); });
       // again fills in the form of the last installation and sends it.
       again = () => { f.elements.boot.value = client.deploy.linux ? 'linux' : 'windows'; pick(); install.querySelector('form')?.requestSubmit(); };
-      box.replaceChildren(panel('Boot menu', h('div', { class: 'in' }, f)), install);
+      if (host) pick();
+      box.replaceChildren(panel(host ? 'Install a system' : 'Boot menu', h('div', { class: 'in' }, f)), install);
     }
 
     return {
@@ -59,8 +61,8 @@ export const vmBootPage = {
         state = s; client = c; vm = v;
         const b = c.boot, d = c.deploy, mine = d?.vm?.id === v.id, first = v.config.disks.find(x => x.kind), busy = ['waiting', 'installing'].includes(d?.stage);
         swap(top, mine && busy ? null : notes(c, refresh), mine && d.stage !== 'ready' ? (d.linux ? linuxProgress : windowsProgress)(c, refresh, () => again?.()) : null,
-          panel('Now', h('div', { class: 'in' }, list([deployLine(c) && !mine && ['Deployment', deployLine(c)], ['Starts with the PC', v.config.autoStart ? c.orchestration === 'qemu-hypervisor' ? 'Yes' : `Yes, when the PC boots the hypervisor. It boots ${b.name} now` : 'No'],
-            ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
+          panel('Now', h('div', { class: 'in' }, list([deployLine(c) && !mine && ['Deployment', deployLine(c)], [`Starts with the ${pcOf(c)}`, v.config.autoStart ? isHost(c) || c.orchestration === 'qemu-hypervisor' ? 'Yes' : `Yes, when the PC boots the hypervisor. It boots ${b.name} now` : 'No'],
+            !isHost(c) && ['Next start only', b.hasNext ? h('span', {}, b.next, ' ', button('Remove', async () => {
               try { await api('DELETE', `/clients/${c.id}/boot/next`); } catch (e) { toast(e.message, true); }
               refresh();
             }, '', { 'data-k': 'unset' })) : 'Not set'],
@@ -69,7 +71,7 @@ export const vmBootPage = {
         if (key === shown || (shown && !busy && box.querySelector('[data-dirty]'))) return;
         shown = key;
         if (!c.inventory) return box.replaceChildren(h('div', { class: 'note' }, 'The boot menu becomes available after the client\'s first start.'));
-        if (busy) { again = null; return box.replaceChildren(mine ? '' : h('div', { class: 'note' }, 'An installation is under way on this client, so the boot choice can\'t be changed now.')); }
+        if (busy) { again = null; return box.replaceChildren(mine ? '' : h('div', { class: 'note' }, `An installation is under way on this ${kindOf(c)}. Wait until it is done, or cancel it there.`)); }
         draw(c, v);
       },
     };
