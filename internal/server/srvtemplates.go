@@ -317,8 +317,10 @@ func (in *templateInput) plan(st *State, c *Client, o *winserver.Options, domain
 		use.Drives[d] = to
 	}
 	// What the scripts for the roles can do is left to them.
-	o.Tools = true // the rest is set with them
-	for _, f := range t.Needs(saved.keep) {
+	// The tools for managing roles are features of the template like others.
+	// Only what makes a domain controller asks for them.
+	o.Tools = o.Tools || o.Controller()
+	for _, f := range winserver.Lowest(t.Needs(saved.keep)) {
 		if winserver.Known(f) && !slices.Contains(o.Features, f) && (f != "AD-Domain-Services" || o.Controller()) {
 			o.Features = append(o.Features, f)
 		}

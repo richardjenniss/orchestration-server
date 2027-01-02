@@ -120,7 +120,7 @@ else {
       $r = 'It was there already'
       if (-not (Get-LocalGroup -Name $n -ErrorAction SilentlyContinue)) { New-LocalGroup -Name $n -Description (Short $i.data.description) | Out-Null; $r = 'Created' }
       foreach ($m in $i.data.members) {
-        try { Add-LocalGroupMember -Group $n -Member (Sid $m); $r = 'Members added' }
+        try { Add-LocalGroupMember -Group $n -Member (Sid $m).Value; $r = 'Members added' }
         catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists*') { $script:lacks += $_.Exception.Message } }
       }
       $r + (Lacks)
@@ -145,7 +145,8 @@ foreach ($i in Items 'share') { Step "Share $($i.name)" {
       catch { $script:lacks += $_.Exception.Message }
     }
     # Nobody could manage a folder without this.
-    if (-not $d.inherit) { foreach ($a in 'S-1-5-18', 'S-1-5-32-544') { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((Sid $a), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))) } }
+    $managed = @($d.rights | Where-Object { -not $_.deny -and $_.account -in 'S-1-5-18', 'S-1-5-32-544' -and "$($_.rights)" -like '*FullControl*' })
+    if (-not $d.inherit -and -not $managed) { foreach ($a in 'S-1-5-18', 'S-1-5-32-544') { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((Sid $a), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))) } }
     Set-Acl -LiteralPath $d.path $acl
     $note = 'Created, without files'
   }
@@ -277,7 +278,7 @@ foreach ($i in Items 'site') { Step "Website $($i.name)" {
   }
   foreach ($p in @($d.pool) + @($d.apps | ForEach-Object pool) | Where-Object { $_ } | Select-Object -Unique) { if (-not (Test-Path "IIS:\AppPools\$p")) { New-WebAppPool $p | Out-Null } }
   if (-not (Test-Path $at)) {
-    $id = 1 + [int](@(Get-ChildItem IIS:\Sites | ForEach-Object id) | Measure-Object -Maximum).Maximum
+    $id = 1 + [int64](@(Get-ChildItem IIS:\Sites | ForEach-Object id) | Measure-Object -Maximum).Maximum
     New-Item $at -id $id -physicalPath $d.path -bindings @($d.bindings | ForEach-Object { @{ protocol = $_.protocol; bindingInformation = $_.info; sslFlags = $_.ssl } }) | Out-Null
     $r = 'Created, without files'
   } else {
