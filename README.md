@@ -224,6 +224,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | LDAP, GLPI and a wiki on the server | Deploys an LDAP server, GLPI and MediaWiki on this server, each with an address, a name in the DNS, a certificate and the CIS Level 1 rules. People then sign in to all of them, and to this web interface, with one account. |
 | Wazuh on the server | Deploys Wazuh 5 the same way. Its agent is then among the software for Windows and Linux, and joins it by itself. |
 | Server | Usage of the last hour, services, all hardware, and sending the server itself to GLPI. |
+| Memory | A new VM gets about half of the client's memory. A VM that leaves too little for the client itself gets a warning with a button that corrects it. |
+| Diagnostics | Text about the server, clients, Windows and Linux machines, to copy or save when something doesn't work. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
 
 A paused VM's memory is not saved to disk. See
@@ -521,6 +523,19 @@ The server can move from its USB drive to a drive inside the machine. Choose **I
 menu or in the menu on the server's screen, and confirm the drive. **Everything on it is erased.** It needs at least
 18 GB, and the rest can become storage for ISO files and backups. The settings move along. Take the USB drive out
 afterwards and keep it: the same menu entry can **repair** the installed server later, and its settings and storage stay.
+
+When the server started from something that can't be written to, such as a disc or a remote console's virtual drive, its
+settings are gone after a restart. A red warning on every page then says why, with **Download backup** and **Install on a
+local drive**. In the web interface the installation asks for your password again.
+
+## Diagnostics
+
+**Diagnostics** on the Summary of the server and of each client, and on the page of its Windows or Linux, collects text that helps to find a
+fault: versions, hardware, memory by program, drives, network, VM settings, errors and the last tasks. Tick the machines, press
+**Collect**, look through the text, then copy it or save it as a file. There is a short version for a chat, and names and
+addresses can be left out. Passwords, keys and serial numbers are always left out.
+
+For a Windows or Linux machine without our agent, the same window has one command to run on that machine.
 
 ## The server's own screen
 

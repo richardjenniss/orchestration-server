@@ -265,6 +265,7 @@ type clientView struct {
 	DNS           proto.DNS        `json:"dns"`
 	VM            proto.VMConfig   `json:"vm"`
 	MaxMemoryMB   int              `json:"maxMemoryMb"`
+	GoodMemoryMB  int              `json:"goodMemoryMb"` // the most that leaves enough for the client itself
 	HasNVRAM      bool             `json:"hasNvram"`
 	// VM is the one that runs, or else the usual one. All of them are in VMs.
 	VMID          string         `json:"vmId"`
@@ -499,7 +500,7 @@ func (s *Server) view() stateView {
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
-			cv.MaxMemoryMB = maxVMMemory(c.Inventory)
+			cv.MaxMemoryMB, cv.GoodMemoryMB = maxVMMemory(c.Inventory), goodVMMemory(c.Inventory)
 		}
 		if a := s.hub.get(c.ID); a != nil {
 			cv.Online, cv.Mode, cv.Kernel = true, a.mode, a.kernel

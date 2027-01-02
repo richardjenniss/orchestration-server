@@ -7,6 +7,7 @@ import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
 import { tasksPanel } from './tasks.js';
 import { topBar } from './topbar.js';
+import { savingWarning } from './saving.js';
 
 // Pages over all clients, without a menu of their own.
 const pages = { screens: screensPage, 'network-map': networkPage };
@@ -48,7 +49,7 @@ function login(info) {
 
 function buildShell(info) {
   const s = {
-    tree: h('nav', { class: 'tree', 'aria-label': 'Clients' }), bar: h('div', { class: 'bar' }),
+    tree: h('nav', { class: 'tree', 'aria-label': 'Clients' }), warning: h('div', { class: 'across' }), bar: h('div', { class: 'bar' }),
     tabs: h('nav', { class: 'tabs', 'aria-label': 'Pages' }), view: h('div', { class: 'view' }), tasks: tasksPanel(swap),
   };
   const showMenu = on => { s.tabs.classList.toggle('show', on); s.where.setAttribute('aria-expanded', String(on)); };
@@ -58,7 +59,7 @@ function buildShell(info) {
     (info.user || '') + (info.readOnly ? ' (read only)' : ''));
   s.root = h('div', { class: 'shell' },
     s.top.node,
-    s.tree, h('main', { class: 'main' }, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.tasks.node);
+    s.tree, h('main', { class: 'main' }, s.warning, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.tasks.node);
   app.replaceChildren(s.root);
   return s;
 }
@@ -98,6 +99,7 @@ function drawFrame() {
   shell.where.textContent = [...page.up, entry].map(n => n.name).join(', ');
   swap(shell.bar, client ? clientBar(client, refresh, entry.vm) : whole ? h('h2', {}, whole.name) : h('h2', {}, 'Server ' + state.serverIp));
   swap(shell.tabs, drawMenu(r.kind, menu, page, goHere, drawFrame));
+  swap(shell.warning, savingWarning(state, me, refresh));
   shell.tasks.update(state);
   shell.top.update(state);
 

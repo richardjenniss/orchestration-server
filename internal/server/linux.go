@@ -594,6 +594,7 @@ func mountISO(iso, dir string) error {
 func (s *Server) linuxRoutes(mux *http.ServeMux) {
 	s.linuxProfileRoutes(mux)
 	s.linuxPCRoutes(mux)
+	s.diagRoutes(mux)
 	mux.HandleFunc("POST /api/clients/{id}/linux", s.handleLinux)
 	s.linuxISORoutes(mux)
 }

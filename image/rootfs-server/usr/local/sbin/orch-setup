@@ -2,12 +2,14 @@
 # Finds or makes the save area and mounts it. An installed server has a
 # partition for it. Otherwise the system is a read-only ISO, so the save area is
 # in the unused space behind it on the boot drive. It starts at a fixed place,
-# which a newer ISO written to the same drive leaves alone. /run/orch-save says where the settings are kept.
+# which a newer ISO written to the same drive leaves alone. /run/orch-save says where the settings are kept,
+# and /run/orch-save-why the reason when they can't be.
 set -u
 DATA=/var/lib/orchestration
 OFFSET=2048 MIN=64 MAX=1024 # MB
 medium=/run/live/medium
 sys=$(findmnt -n -o SOURCE $medium)
+why=
 
 ready() { # device: check and mount it
   local rc=0
@@ -26,9 +28,15 @@ installed() { # the server is installed on a local drive
 
 behind() { # the ISO was written to the drive byte by byte
   [ "$(findmnt -n -o FSTYPE $medium)" = iso9660 ] || return 1
-  local disk p end=0 size dev
+  local disk p end=0 size dev type
   disk=$(lsblk -n -d -o PKNAME "$sys"); disk=${disk:-$(basename "$sys")}
-  [ "$(lsblk -n -d -o TYPE "/dev/$disk")" = disk ] && [ "$(cat "/sys/class/block/$disk/ro")" = 0 ] || return 1
+  type=$(lsblk -n -d -o TYPE "/dev/$disk")
+  case "$type" in
+    disk) ;;
+    rom) why="it is a CD/DVD, real or from a remote console such as a KVM"; return 1 ;;
+    *) why="$disk is not a whole drive but of the type ${type:-unknown}, as some boot menus make it"; return 1 ;;
+  esac
+  [ "$(cat "/sys/class/block/$disk/ro")" = 0 ] || { why="the drive $disk is write-protected"; return 1; }
   size=$(( $(cat "/sys/class/block/$disk/size") / 2048 - OFFSET ))
   for p in "/sys/class/block/$disk/$disk"*/; do # someone may have made more partitions
     [ -e "$p/start" ] || continue
@@ -38,23 +46,23 @@ behind() { # the ISO was written to the drive byte by byte
       [ "$p" -ge "$size" ] || size=$p
     fi
   done
-  [ "$size" -ge $MIN ] || return 1
+  [ "$size" -ge $MIN ] || { why="the drive $disk has no room for the settings. It needs 4 GB or more"; return 1; }
   [ "$size" -le $MAX ] || size=$MAX
-  dev=$(losetup --find --show --offset ${OFFSET}M --sizelimit "${size}M" "/dev/$disk") || return 1
+  dev=$(losetup --find --show --offset ${OFFSET}M --sizelimit "${size}M" "/dev/$disk") || { why="the drive $disk can't be opened for writing"; return 1; }
   if [ "$(blkid -p -o value -s LABEL "$dev")" != ORCH-DATA ]; then
     echo "making a new save area of $size MB on /dev/$disk"
-    mkfs.ext4 -q -F -L ORCH-DATA -m 1 "$dev" || return 1
+    mkfs.ext4 -q -F -L ORCH-DATA -m 1 "$dev" || { why="writing to the drive $disk failed"; return 1; }
   fi
-  ready "$dev"
+  ready "$dev" || { why="the save area on the drive $disk is damaged or can't be written to"; return 1; }
 }
 
 beside() { # the files of the ISO were copied to a normal drive
   case "$(findmnt -n -o FSTYPE $medium)" in vfat|exfat|ntfs*|fuseblk) ;; *) return 1 ;; esac
   local f=$medium/orch-data.img
-  mount -o remount,rw $medium || return 1
+  mount -o remount,rw $medium || { why="its file system can only be read"; return 1; }
   if [ ! -f $f ]; then
     rm -f $f.new
-    dd if=/dev/zero of=$f.new bs=1M count=256 conv=fsync status=none && mkfs.ext4 -q -F -L ORCH-DATA -m 1 $f.new && mv $f.new $f || { rm -f $f.new; return 1; }
+    dd if=/dev/zero of=$f.new bs=1M count=256 conv=fsync status=none && mkfs.ext4 -q -F -L ORCH-DATA -m 1 $f.new && mv $f.new $f || { rm -f $f.new; why="it has no room for the settings, or writing to it failed"; return 1; }
     sync -f $medium
   fi
   ready "$(losetup --find --show $f)"
@@ -68,6 +76,9 @@ save=none
 if installed; then save=installed; elif behind; then save=drive; elif beside; then save=file; elif elsewhere; then save=other; fi
 echo $save > /run/orch-save
 echo "save area: $save"
+if [ $save = none ]; then
+  echo "${why:-the system was started from the file system $(findmnt -n -o FSTYPE $medium)}" | tee /run/orch-save-why
+fi
 
 mkdir -p $DATA
 chmod 755 $DATA
