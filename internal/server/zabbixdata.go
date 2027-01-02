@@ -64,7 +64,7 @@ type zabbixHub struct {
 }
 
 // zabbixGroups are the host groups in Zabbix by the kind of source.
-var zabbixGroups = map[string]string{"server": "Orchestration/Server", "client": "Orchestration/Clients", "net": "Orchestration/Network devices", "ups": "Orchestration/Power", "sensor": "Orchestration/Sensors"}
+var zabbixGroups = map[string]string{"server": "Orchestration/Server", "client": "Orchestration/Clients", "net": "Orchestration/Network devices", "ups": "Orchestration/Power", "sensor": "Orchestration/Sensors", "probe": "Orchestration/SNMP values"}
 
 func zabbixGroup(source string) string {
 	kind, _, _ := strings.Cut(source, ":")
