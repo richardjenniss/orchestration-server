@@ -33,7 +33,7 @@ function again(title, lead, f) {
 // ---- deploy ----
 
 // What the rights mean, where the program has no profiles that people know.
-const mayNames = { wiki: { Reader: 'Read', Editor: 'Read and write', Administrator: 'Manage' }, netflow: { Viewer: 'See all traffic' }, nodered: { Viewer: 'See the flows', Editor: 'Change the flows' }, home: { 'Read only': 'Look only', User: 'Look and switch', Administrator: 'Manage' } };
+const mayNames = { wiki: { Reader: 'Read', Editor: 'Read and write', Administrator: 'Manage' }, netflow: { Viewer: 'See all traffic' }, nodered: { Viewer: 'See the flows', Editor: 'Change the flows' }, home: { 'Read only': 'Look only', User: 'Use', Administrator: 'Manage' } };
 const mayName = (kind, p) => mayNames[kind]?.[p] || p;
 const openBox = on => check('Everybody in the network can read, without signing in', on);
 const plainBox = on => check(`Also allow devices that can't do TLS, on port 1883`, on);

@@ -189,7 +189,7 @@ func homeImages(ctx context.Context, release string) ([]*homeImage, error) {
 			l = append(l, x)
 		} else if ctx.Err() != nil {
 			return nil, ctx.Err()
-		} else if errs == nil {
+		} else if errs == nil || errors.Is(errs, errNotThere) {
 			errs = err
 		}
 	}
