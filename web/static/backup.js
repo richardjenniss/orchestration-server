@@ -1,6 +1,6 @@
-// The Backup tab of a client: copy a drive, and write a copy back.
+// Windows to copy a drive, and to write a copy back. drives.js opens them from the Hardware pages.
 import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, check, form, confirmBox } from './ui.js';
-import { jobOf, vmBusy, runningVMs, result, lost, cancelButton } from './client.js';
+import { jobOf, runsOn, result, lost, cancelButton } from './client.js';
 import { ctRunning } from './containers.js';
 import { osOf, winOnly, usersOf } from './winagent.js';
 
@@ -30,10 +30,10 @@ function restoreCommand(b) {
 const quote = p => /^[A-Za-z0-9_@%+=:,./-]+$/.test(p) ? p : `'${p.replaceAll("'", "'\\''")}'`;
 const hasWindows = d => d.partitions.some(p => p.fsType === 'ntfs' || p.fsType === 'BitLocker');
 // A disk of a VM or container that is a file or block storage stands in the lists like a drive.
-const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: d.container ? d.id : 'vm-' + d.id, model: d.label, vm: true, live: d.live, tpm: d.tpm, ct: d.container, sizeBytes: 0, partitions: [] }));
+export const vmDrives = c => (c.vmDisks || []).map(d => ({ path: d.path, name: d.container ? d.id : 'vm-' + d.id, model: d.label, vm: true, vmId: d.vm, live: d.live, tpm: d.tpm, ct: d.container, sizeBytes: 0, partitions: [] }));
 const sourceOf = d => d.vm ? '/dev/nbd0' : quote(d.path);
-const driveLabel = d => d.vm ? d.model : `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
-const targetLabel = t => t.name + (t.drive ? ' (plugged into the client)' : '');
+export const driveLabel = d => d.vm ? d.model : `${d.name}: ${d.model || 'drive'}, ${bytes(d.sizeBytes)}`;
+const targetLabel = t => t.name + (t.drive ? ' (a drive in this machine)' : '');
 const base = p => p.split('/').pop();
 
 // hyperV is what an administrator has to know to use a VHDX file.
@@ -47,7 +47,7 @@ function hyperV(file, boot) {
     h('div', { style: 'margin-top:8px' }, h('strong', {}, 'Hyper-V virtual machine: '), generation(boot) ? generation(boot) + '.' : 'Generation 2 if the drive starts with UEFI, Generation 1 if it starts with BIOS.')));
 }
 
-function jobPanel(c, j, refresh) {
+export function jobPanel(c, j, refresh) {
   const isBackup = j.kind === 'backup', run = j.state === 'running', what = isBackup ? 'backup' : 'restore';
   if (j.state === 'waiting') {
     return panel(isBackup ? 'Backup waits for the restart' : 'Restore waits for the restart', h('div', { class: 'in' },
@@ -79,10 +79,10 @@ function restartText(c, what) {
 
 // The disk of a container only needs that container to be stopped.
 const blockedCT = (c, job, d) => !c.online ? 'The client is offline.' : job ? '' : ctRunning(c).some(x => x.id === d.ct) ? 'Stop this container first, and start it again afterwards.' : '';
-// A VM disk needs only its own VM to be off, a drive of the client all of them.
-const blocked = (c, job, d, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : (d?.vm ? d.live : vmBusy(c)) ? `Shut ${!d?.vm && runningVMs(c).length > 1 ? 'the VMs' : 'the VM'} down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
+// Only what uses the drive has to be off.
+const blocked = (c, job, d, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : (d?.vm ? d.live : d && runsOn(c, d)) ? `Shut the VM down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
 
-function saveForm(c, job, drives, refresh) {
+export function saveForm(c, job, drives, refresh, done) {
   const plan = c.backupPlan || {}, now = new Date(), two = n => String(n).padStart(2, '0');
   const tmpls = { ...(plan.command ? { 'qemu-img': plan.command } : {}), ...plan.commands };
   const drive = select(plan.drive, drives.map(d => [d.path, driveLabel(d)]));
@@ -125,17 +125,17 @@ function saveForm(c, job, drives, refresh) {
     whyBox.hidden = !whyBox.textContent;
     f.querySelector('button[type=submit]').disabled = !!why || !!job;
   };
-  const f = form([restartNote(c, 'backup'), field('Drive to back up', drive), field('Method', h('div', {}, method, methodHint)), field('Write to', h('div', {}, target, hint)), field('Name', file),
+  const f = form([restartNote(c, 'backup'), field('Drive to back up', h('div', { class: 'plain' }, driveLabel(drives[0]))), field('Method', h('div', {}, method, methodHint)), field('Write to', h('div', {}, target, hint)), field('Name', file),
     field('Command', cmd, 'Runs as root on the client. Change it if you want other options.'), note, whyBox], async () => {
     if (win && !await confirmBox(`Restart ${c.name} for the backup`, restartText(c, 'backup'), 'Restart and back up')) return;
     await api('POST', `/clients/${c.id}/backup`, { drive: drive.value, target: target.value, file: file.value.trim(), method: method.value, command: cmd.value });
-    delete f.dataset.dirty; toast(win ? 'The PC restarts, then the backup starts' : 'Backup started'); refresh();
+    done(); toast(win ? 'The PC restarts, then the backup starts' : 'Backup started'); refresh();
   }, win ? 'Restart and back up' : 'Start backup', [button('Use the standard command', () => { delete tmpls[method.value]; fill(); })]);
   allow();
   return f;
 }
 
-function restoreForm(c, job, drives, refresh) {
+export function restoreForm(c, job, drives, refresh, done) {
   const win = winOnly(c); // its own drives can't be searched then
   const from = select('', [['', 'Choose where the backup is'], ...c.backupTargets.filter(t => !win || !t.drive).map(t => [t.id, targetLabel(t) + (t.problem ? ', not available' : '')])]);
   const file = h('select', { disabled: true }), about = h('div'), drive = h('select'), driveHint = h('div', { class: 'hint' }), cmd = h('textarea', { class: 'mono', rows: 3, spellcheck: 'false' });
@@ -158,6 +158,12 @@ function restoreForm(c, job, drives, refresh) {
     driveHint.textContent = !d ? 'No drive is large enough. The drive must be at least as large as the one that was backed up.'
       : 'Everything on this drive is erased.' + (b.driveBytes && !d.vm && d.sizeBytes > b.driveBytes ? ` ${bytes(d.sizeBytes - b.driveBytes)} at its end stay unused until you extend a partition.` : '') + (b.driveBytes ? '' : ' The size of the original drive is not known. This one must be at least as large.');
   };
+  // The backups of this drive come first.
+  const groups = l => {
+    const d = drives[0], own = b => b.client === c.name && (b.drive === d.name || b.drive === d.model || !!d.model && b.drive?.endsWith(`(${d.model})`));
+    const opts = want => l.map((b, i) => own(b) === want ? h('option', { value: i }, `${b.path} (${b.method}, ${bytes(b.size)})`) : null).filter(Boolean), mine = opts(true), rest = opts(false);
+    return [mine.length ? h('optgroup', { label: 'Backups of this drive' }, mine) : null, rest.length ? h('optgroup', { label: mine.length ? 'All others' : 'Backups of other drives' }, rest) : null].filter(Boolean);
+  };
   const pick = () => {
     const b = picked(), t = place();
     rest.hidden = !b;
@@ -165,7 +171,7 @@ function restoreForm(c, job, drives, refresh) {
     tmpl = restoreCommand(b);
     const was = drive.value;
     drive.replaceChildren(h('option', { value: '' }, 'Choose a drive'), ...drives.filter(d => d.path !== t.drive).map(d => h('option', { value: d.path, disabled: !d.vm && d.sizeBytes < b.driveBytes }, driveLabel(d) + (!d.vm && d.sizeBytes < b.driveBytes ? ' (too small)' : ''))));
-    drive.value = was; if (drive.selectedIndex < 0) drive.value = '';
+    drive.value = was || drives[0].path; if (drive.selectedIndex < 0 || drive.selectedOptions[0].disabled) drive.value = '';
     about.replaceChildren(h('div', { style: 'margin-bottom:12px' }, list([['Method', b.method], ['Made', when(b.made)], b.client && ['Client', b.client], b.drive && ['Drive', b.drive], b.driveBytes && ['Drive size', bytes(b.driveBytes)], ['Backup size', bytes(b.size)],
       generation(b.boot) && ['Starts with', b.boot.toUpperCase()],
       b.parts && ['Partitions', b.parts.map(p => h('div', {}, `${p.number ? `${p.number}: ` : ''}${p.label ? `"${p.label}", ` : ''}${p.fs || 'no known file system'}, ${bytes(p.bytes)}${{ full: ', copied in full', swap: ', made anew', skipped: ', content left out' }[p.how] || ''}`))]])),
@@ -182,7 +188,7 @@ function restoreForm(c, job, drives, refresh) {
       const l = await api('GET', `/clients/${c.id}/backups?from=${encodeURIComponent(from.value)}`);
       if (mine !== ask) return;
       found = l;
-      file.replaceChildren(h('option', { value: '' }, l.length ? 'Choose a backup' : 'No backups were found there'), ...l.map((b, i) => h('option', { value: i }, `${b.path} (${b.method}, ${bytes(b.size)})`)));
+      file.replaceChildren(h('option', { value: '' }, l.length ? 'Choose a backup' : 'No backups were found there'), ...groups(l));
       file.disabled = !l.length;
     } catch (e) {
       if (mine === ask) file.replaceChildren(h('option', { value: '' }, sentence(e.message)));
@@ -191,7 +197,7 @@ function restoreForm(c, job, drives, refresh) {
   file.replaceChildren(h('option', { value: '' }, ''));
   from.addEventListener('change', look); file.addEventListener('change', pick); drive.addEventListener('change', () => { fill(); if (!drive.value) driveHint.textContent = 'Everything on this drive is erased.'; });
   cmd.addEventListener('input', () => { if (!pickedDrive()) return; const p = paths(); tmpl = cmd.value.replaceAll(p.source, '{source}').replaceAll(p.target, '{target}'); });
-  rest.append(about, field('Restore to', h('div', {}, drive, driveHint)), tpmRow, field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
+  rest.append(about, field('Restore to', h('div', {}, h('div', { class: 'plain' }, driveLabel(drives[0])), driveHint)), tpmRow, field('Command', cmd, 'Runs as root on the client. The standard one fits the backup.'));
   const whyBox = h('p', { class: 'muted' });
   const allow = () => {
     const d = pickedDrive(), why = d?.ct ? blockedCT(c, job, d) : blocked(c, job, d, 'A restore needs the drive to itself.') || (ctRunning(c).length ? 'Stop the containers first. A restore needs the drive to itself.' : '');
@@ -207,35 +213,11 @@ function restoreForm(c, job, drives, refresh) {
       h('p', {}, `Then ${b.path} is written to it.`),
       h('p', { class: 'muted' }, 'The copy has the same drive and partition identifiers as the original. Don\'t start a PC with both drives in it.'), win ? restartText(c, 'restore') : null), win ? 'Restart, erase and restore' : 'Erase and restore', true)) return;
     await api('POST', `/clients/${c.id}/restore`, { from: from.value, file: b.path, method: b.method, drive: d.path, driveBytes: d.sizeBytes, driveModel: d.model, command: cmd.value, tpm: !!b.hasTpm && hasTPM(d) && tpm.input.checked });
-    delete f.dataset.dirty; toast(win ? 'The PC restarts, then the restore starts' : 'Restore started'); refresh();
+    done(); toast(win ? 'The PC restarts, then the restore starts' : 'Restore started'); refresh();
   }, win ? 'Restart and restore' : 'Restore', [button('Use the standard command', () => { if (picked()) { tmpl = restoreCommand(picked()); fill(); } })]);
   drive.addEventListener('change', allow); file.addEventListener('change', allow);
+  const first = c.backupPlan?.target;
+  if (first && [...from.options].some(o => o.value === first)) { from.value = first; look(); }
   allow();
   return f;
 }
-
-const busy = j => j.state === 'running' || j.state === 'waiting';
-
-export const backup = {
-  open(el, { refresh, swap }) {
-    const out = h('div'), boxes = [h('div'), h('div')], shown = ['', ''];
-    el.append(out, ...boxes);
-    return {
-      update(s, c) {
-        const inv = c.inventory, job = jobOf(c);
-        swap(out, [c.backup, c.restore].filter(Boolean).sort((a, b) => busy(b) - busy(a) || new Date(b.at) - new Date(a.at)).map(j => jobPanel(c, j, refresh)));
-        const drives = [...(inv?.disks || []).filter(d => !d.bootDrive), ...vmDrives(c)];
-        const key = JSON.stringify([drives, c.backupTargets.map(t => [t.id, t.name, t.dir, !t.problem]), c.online, vmBusy(c), ctRunning(c).map(x => x.id), !!job, winOnly(c), winOnly(c) && [c.boot.back, c.windows.status?.restartNeeded]]);
-        [['Back up a local drive', saveForm], ['Restore a backup to a local drive', restoreForm]].forEach(([title, make], i) => {
-          const box = boxes[i];
-          if (key === shown[i] || (shown[i] && box.querySelector('form')?.dataset.dirty && !job)) return;
-          shown[i] = key;
-          if (!drives.length) return box.replaceChildren(i ? '' : h('div', { class: 'note' }, 'No local drive was found on this client.'));
-          const f = make(c, job, drives, refresh);
-          f.addEventListener('input', () => { f.dataset.dirty = 1; });
-          box.replaceChildren(panel(title, h('div', { class: 'in' }, f)));
-        });
-      },
-    };
-  },
-};

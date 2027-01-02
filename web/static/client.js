@@ -6,8 +6,8 @@ import { deployLinux, linuxPC } from './linux.js';
 import { osOf, winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
 import { sendClients } from './glpi.js';
 import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton, waiting } from './boot.js';
-import { backup } from './backup.js';
-import { bitLockerPanel } from './bitlocker.js';
+import { bitLockerPanel, keysMissing } from './bitlocker.js';
+import { drivesPanel, jobsPanel, lastPanel } from './drives.js';
 import { windowsKeyPanel } from './windowskey.js';
 import { clientHealth } from './health.js';
 import { rdpOf, rdpBusy, rdpState, rdpNotes } from './rdp.js';
@@ -15,11 +15,11 @@ import { reserved } from './disks.js';
 import { containersTab, ctRunning, ctNames } from './containers.js';
 import { vmAddress, mainVM, hypervisorPage, newVMPage, vmScreen, vmSummary, vmSettings, vmBoot, vmHardware } from './hypervisor.js';
 import { monitorName } from './vms.js';
-import { driveType, partitionText, machinePanel, processorPanel, devicePanels } from './machine.js';
+import { machinePanel, processorPanel, devicePanels } from './machine.js';
 import { clientUSB } from './usb.js';
 import { openConsole, consolePane, consolePreview } from './console.js';
 
-export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health.job].find(j => j?.state === 'running') || waiting(c);
+export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health?.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 // runningVMs lists the states of the VMs that run, and runningVM is that of one, or null.
 export const runningVMs = c => !vmOf(c) ? [] : (c.status.vms?.length ? c.status.vms : [c.status.vm]).filter(v => v.state !== 'stopped');
@@ -55,6 +55,8 @@ async function act(c, action, refresh, force, vm) {
 }
 // startVM asks before it starts a VM for which the memory may be too small.
 export async function startVM(c, vm, refresh, force) {
+  const v = c.vms.find(x => x.id === vm), locked = force ? [] : (c.inventory?.disks || []).filter(d => v && hasDrive(v, d) && keysMissing(c, d).length);
+  if (locked.length && !await confirmBox('BitLocker key missing', `${locked.map(d => d.model || d.name).join(' and ')} ${locked.length > 1 ? 'are' : 'is'} locked with BitLocker, and no recovery key is saved. Windows will probably ask for it on the console. You can save the key beside the drive, on the Hardware page of the client, and it is typed in for you.`, 'Start anyway')) return;
   try { await api('POST', `/clients/${c.id}/action`, { action: 'start', vm, force: !!force }); } catch (e) {
     if (e.data?.force && await confirmBox('Not enough memory', `${sentence(e.message)} If you start it anyway and the VMs use all of their memory, Linux ends one of them, and its unsaved work is lost.`, 'Start anyway', true)) return startVM(c, vm, refresh, true);
     if (!e.data?.force) toast(e.message, true);
@@ -122,8 +124,8 @@ export function notes(c, refresh) {
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
     button('Restart client', runningVMs(c).length ? askAct(c, 'reboot', refresh, 'Restart the client', 'A VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
-  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', firmware: 'Firmware is being installed. Don\'t turn the client off.' }[job.kind], ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
-    button('Show', () => { location.hash = job.kind === 'scan' ? 'server/virus' : `client/${c.id}/${{ test: 'hardware/tests', firmware: 'hardware/health' }[job.kind] || 'backup'}`; })));
+  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', firmware: 'Firmware is being installed. Don\'t turn the client off.' }[job.kind], ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : job.drives?.length ? 'VMs on other drives can run meanwhile.' : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
+    button('Show', () => { location.hash = job.kind === 'scan' && !job.drives?.length ? 'server/virus' : `client/${c.id}/${{ test: 'hardware/tests', firmware: 'hardware/health' }[job.kind] || 'hardware'}`; })));
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
   if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset and Stop are off.'), button('Show targets', () => { location.hash = `client/${c.id}/boot/iscsi`; })));
   const of = id => c.vms.length > 1 ? ` of ${nameOfVM(c, id)}` : '';
@@ -180,7 +182,7 @@ const summary = {
             meter('Memory', `${bytes(hst.memUsed)} of ${bytes(hst.memTotal)}, ${bytes(hst.memTotal - hst.memUsed)} available`, hst.memUsed / hst.memTotal),
             hst.swapTotal ? meter('Swap (compressed memory)', `${bytes(hst.swapUsed)} of ${bytes(hst.swapTotal)}`, hst.swapUsed / hst.swapTotal) : null] : null,
           list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
-            c.test && ['Hardware test', h('a', { href: `#client/${c.id}/hardware/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/backup` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
+            c.test && ['Hardware test', h('a', { href: `#client/${c.id}/hardware/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/hardware` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
           refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), button('Delete client', () => deleteClient(c, refresh), 'danger')),
           panel('Virtual machines and containers', h('div', { class: 'in' }, list([
             ...c.vms.map(v => { const r = runningVM(c, v.id); return [h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), r ? [r.state === 'paused' ? 'Paused' : `Running for ${duration(r.uptimeSec)}`, h('div', { class: 'muted' }, `Processor ${pct(r.cpuPercent)}, memory ${bytes(r.memTotal)}`)] : vm ? 'Stopped' : c.online ? 'Not available in this mode' : 'Unknown']; }),
@@ -200,7 +202,9 @@ const usedBy = (c, other, has) => {
   const l = [other, ...c.vms.filter(has).map(v => h('a', { href: `#client/${c.id}/${vmAddress(v)}/hardware` }, v.name))].filter(Boolean);
   return l.length ? l.map(x => h('div', {}, x)) : h('span', { class: 'muted' }, 'Nothing');
 };
-const hasDrive = (v, d) => v.config.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
+// runsOn finds the running VM that has a drive of the client, or a file on it.
+export const runsOn = (c, d) => runningVMs(c).find(v => hasDrive({ config: v.config || c.vms.find(x => x.id === (v.vmId || ''))?.config || { disks: [] } }, d));
+export const hasDrive = (v, d) => v.config.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
 
 // hardware is the real machine: everything Linux sees on the client, usable by a VM or not.
 const hardware = {
@@ -211,11 +215,11 @@ const hardware = {
         const i = c.inventory;
         state = s;
         if (!i) { swap(el, h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
-        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), refreshButton(c, refresh)),
+        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}`), h('span', { class: 'sp' }), refreshButton(c, refresh)), jobsPanel(c, refresh),
           h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. VMs can use the drives, the wired network adapters and the USB devices. Follow a link under Used by to change that.'),
           h('div', { class: 'cols' }, machinePanel(i, [['UUID', h('span', { class: 'mono' }, c.uuid || 'None')]]), processorPanel(i, [['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.']])),
-          panel('Drives', table(['Name', 'Model', 'Serial number', 'Type', '#Size', 'Partitions', 'Used by'], i.disks.map(d => h('tr', {}, h('td', {}, d.name), h('td', {}, d.model || 'Unknown'), h('td', { class: 'mono' }, d.serial), h('td', {}, driveType(d)), h('td', { class: 'num' }, bytes(d.sizeBytes)),
-            h('td', {}, partitionText(d)), h('td', {}, usedBy(c, d.bootDrive ? 'iPXE start' : c.san?.drives.includes(d.path) ? h('a', { href: `#client/${c.id}/boot/iscsi` }, 'iSCSI storage') : null, v => hasDrive(v, d))))), 'No drives found.')),
+          drivesPanel(s, c, () => [state, state.clients.find(x => x.id === c.id)], refresh, d => usedBy(c, d.bootDrive ? 'iPXE start' : c.san?.drives.includes(d.path) ? h('a', { href: `#client/${c.id}/boot/iscsi` }, 'iSCSI storage') : null, v => hasDrive(v, d))),
+          lastPanel(c, refresh),
           panel('Monitors', table(['Name', 'Best size', 'Connector'], (i.monitors || []).map(m => h('tr', {}, h('td', {}, monitorName(m)), h('td', {}, `${m.width} x ${m.height}`), h('td', {}, m.port || 'Unknown'))), 'No monitor was found, or its size is not known. VMs with an automatic screen size use the size of the last one.')),
           windowsKeyPanel(c), bitLockerPanel(c, refresh),
           panel('Network adapters', table(['Name', 'Model', 'MAC address', 'Driver', 'Cable', '#Speed', 'Used by'], i.nics.map(n => h('tr', {}, h('td', {}, n.name), h('td', {}, n.model || 'Unknown'), h('td', { class: 'mono' }, n.mac), h('td', {}, n.driver), h('td', {}, n.carrier ? 'Connected' : 'No cable'), h('td', { class: 'num' }, n.speedMb > 0 ? `${n.speedMb} Mb/s` : ''),
@@ -233,7 +237,18 @@ const dots = { running: 'pause', passed: 'run', failed: 'err' };
 export const result = (state, label) => h('span', { class: 'st ' + (state === 'failed' ? 'fail' : '') }, h('span', { class: 'dot ' + (dots[state] || '') }), label || results[state]);
 export const lost = c => c.online ? null : h('p', { class: 'fail', style: 'margin:8px 0 0' }, 'The client does not answer. If it crashed or restarted, this is marked as failed as soon as it is back.');
 export const vmBusy = c => runningVMs(c).length > 0;
-export const cancelButton = (c, refresh, what, more = '') => button('Cancel', askAct(c, 'cancel', refresh, `Cancel the ${what}`, `The ${what} stops on the client.${more}`, `Cancel the ${what}`, true), 'danger');
+export const cancelButton = (c, refresh, what, more = '') => button('Cancel', async () => {
+  if (!await confirmBox(`Cancel the ${what}`, `The ${what} stops.${more}`, `Cancel the ${what}`, true)) return;
+  try { await api('POST', `/clients/${c.id}/cancel`); } catch (e) { toast(e.message, true); }
+  refresh();
+}, 'danger');
+
+export const testPanel = (c, t, refresh) => panel(t.state === 'running' ? 'Hardware test in progress' : 'Results', [
+  h('div', { class: 'in' }, t.state === 'running' ? [meter(`Running for ${duration(t.seconds)}`, `${Math.floor(t.percent)}%`, t.percent / 100), lost(c)]
+    : h('div', {}, result(t.state, { passed: 'All tests passed', failed: sentence(t.error || 'Failed'), canceled: 'Canceled' }[t.state])),
+  h('div', { class: 'muted', style: 'margin-top:6px' }, `${t.thorough ? 'Thorough' : 'Quick'} test, started ${when(t.at)}`)),
+  table(['Test', 'Result', 'Details', '#Time'], (t.tests || []).map(x => h('tr', {}, h('td', {}, x.name), h('td', {}, result(x.state, x.state === 'running' ? `Running, ${Math.floor(x.percent)}%` : '')), h('td', {}, x.detail ? sentence(x.detail) : ''), h('td', { class: 'num' }, x.seconds ? duration(x.seconds) : ''))), 'No results were received.'),
+], t.state === 'running' && c.online ? cancelButton(c, refresh, 'test') : null);
 
 const tests = {
   open(el, { refresh, swap }) {
@@ -243,12 +258,7 @@ const tests = {
     return {
       update(_, c) {
         const inv = c.inventory, t = c.test, job = jobOf(c);
-        swap(out, t ? panel('Results', [
-          h('div', { class: 'in' }, t.state === 'running' ? [meter(`Running for ${duration(t.seconds)}`, `${Math.floor(t.percent)}%`, t.percent / 100), lost(c)]
-            : h('div', {}, result(t.state, { passed: 'All tests passed', failed: sentence(t.error || 'Failed'), canceled: 'Canceled' }[t.state])),
-          h('div', { class: 'muted', style: 'margin-top:6px' }, `${t.thorough ? 'Thorough' : 'Quick'} test, started ${when(t.at)}`)),
-          table(['Test', 'Result', 'Details', '#Time'], (t.tests || []).map(x => h('tr', {}, h('td', {}, x.name), h('td', {}, result(x.state, x.state === 'running' ? `Running, ${Math.floor(x.percent)}%` : '')), h('td', {}, x.detail ? sentence(x.detail) : ''), h('td', { class: 'num' }, x.seconds ? duration(x.seconds) : ''))), 'No results were received.'),
-        ], t.state === 'running' && c.online ? cancelButton(c, refresh, 'test') : null) : null);
+        swap(out, t ? testPanel(c, t, refresh) : null);
         const key = JSON.stringify([inv?.disks.map(d => [d.path, d.name]), inv?.nics.map(n => [n.mac, n.name, n.carrier]), c.online, vmBusy(c), ctRunning(c).length, !!job]);
         if (key === shown) return;
         shown = key;
@@ -339,7 +349,6 @@ export function clientMenu(s, c) {
       { id: 'containers', name: 'Containers', ...containersTab },
       { id: 'new-vm', name: 'Deploy new VM', ...newVMPage }] },
     { id: 'hardware', name: 'Hardware', ...hardware, kids: [{ id: 'hardware/health', name: 'Health', ...clientHealth }, { id: 'hardware/tests', name: 'Tests', ...tests }] },
-    { id: 'backup', name: 'Backup', ...backup },
     { id: 'settings', name: 'Settings', ...settings, kids: [
       { id: 'boot', name: 'Boot menu', ...bootMenu, kids: [
         { id: 'boot/windows', name: 'Install Windows', hidden: true, ...deployWindows },
@@ -351,7 +360,7 @@ export function clientMenu(s, c) {
 // clientAddress turns addresses from before this menu, and those that depend on the client, into the address of a page.
 export function clientAddress(c, page) {
   const [first, ...rest] = page.split('/'), w = c.windows, to = a => [a, ...rest].join('/');
-  const old = { health: 'hardware/health', tests: 'hardware/tests', san: 'boot/iscsi', console: vmAddress(c.vms.find(v => v.id === c.vmId) || c.vms[0]),
+  const old = { backup: 'hardware', health: 'hardware/health', tests: 'hardware/tests', san: 'boot/iscsi', console: vmAddress(c.vms.find(v => v.id === c.vmId) || c.vms[0]),
     windows: w && !w.linux && !installing(c) ? 'system' : 'boot/windows', linux: w?.linux && !installing(c) ? 'system' : 'boot/linux' };
   if (first === 'vm' && rest[0] === 'main') return [vmAddress(mainVM(c)), ...rest.slice(1)].join('/');
   if (first === 'vm' && !c.vms.some(v => vmAddress(v) === `vm/${rest[0]}`)) return 'hypervisor'; // it was deleted

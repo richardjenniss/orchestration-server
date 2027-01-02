@@ -378,7 +378,7 @@ func (s *Server) sendDesktops() {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	for id, a := range s.hub.conns {
-		if a.mode == proto.ModeHypervisor {
+		if a.mode == proto.ModeHypervisor && a.local == nil {
 			go s.sendDesktop(id, a)
 		}
 	}

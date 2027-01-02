@@ -1,6 +1,7 @@
 // The Hypervisor section of a client: its VMs, each with its console, summary, settings, boot menu and hardware.
 import { h, api, toast, bytes, speed, pct, duration, button, panel, list, table, meter, field, text, number, select, check, form, confirmBox } from './ui.js';
 import { chart } from './chart.js';
+import { vmDrivesPanel } from './drives.js';
 import { vmOf, runningVM, runningVMs, startVM, notes, lastHour, nameOfVM } from './client.js';
 import { virtioKnown, virtioWarning } from './drivers.js';
 import { consoleTab, consoleSettings } from './console.js';
@@ -289,7 +290,7 @@ export const vmBoot = vmPage({
         swap(more, h('p', { class: 'muted' }, 'To change the order or add a drive, open ', h('a', { href: `#client/${c.id}/${vmAddress(v)}/hardware` }, 'Hardware'), '.'),
           panel('VM profile', h('div', { class: 'in' }, v.profile ? `The hardware of this VM comes from the VM profile ${v.name}, which other clients can have too.` : 'This VM belongs to this client only. Save it as a VM profile to give it to other clients.'),
             v.profile ? button('Show VM profiles', () => { location.hash = 'server/profiles'; }, '', { 'data-k': 'profiles' }) : button('Save as VM profile', saveProfile, '', { 'data-k': 'save-profile' })),
-          panel('Backup', h('div', { class: 'in' }, 'Saves a copy of a drive to a storage or to a drive that is plugged in, and writes it back. Disks that are files or on a SAN can be saved while the VM runs, whole drives of the client only while it is stopped.'), button('Back up or restore', () => goTo(client, 'backup'), '', { 'data-k': 'backup' })),
+          panel('Backup', h('div', { class: 'in' }, 'Saves a copy of a drive to a storage or to a drive that is plugged in, and writes it back. Disks that are files or on a SAN can be saved while the VM runs, whole drives of the client only while it is stopped.'), button('Back up or restore', () => goTo(client, `${vmAddress({ id: vmId })}/hardware`), '', { 'data-k': 'backup' })),
           panel('Re-deploy', h('div', { class: 'in' }, copies.length ? ['This VM runs from its own copy of a root image: ', copies.map(k => `${s.images.find(x => x.id === k.image)?.name || 'a deleted image'}, version ${k.version}`).join('; '), on ? '. Shut it down first to start fresh.' : '. Start fresh replaces the copy with a new one.']
             : 'Install its system again, or make a root image of this VM first and give it to many clients.'),
           copies.length ? button('Start fresh', startFresh, 'danger', { disabled: on, 'data-k': 'fresh' }) : [hardDisk ? button('Make root image', () => makeImage(state, client, vm, refresh), '', { disabled: !vmOf(c), 'data-k': 'image', title: 'For copies of its disk on many clients' }) : null, button('Install Windows', () => goTo(client, 'boot/windows'), '', { 'data-k': 'windows' })]));
@@ -299,22 +300,24 @@ export const vmBoot = vmPage({
 });
 
 export const vmHardware = vmPage({
-  open(el, { refresh, vm: vmId }) {
-    let shown = '', state = null, usb = null; // state is always the latest, also while the form is being edited
-    const inUse = h('div');
+  open(el, { refresh, swap, vm: vmId }) {
+    let shown = '', state = null, client = null, usb = null; // state is always the latest, also while the form is being edited
+    const inUse = h('div'), page = h('div'), drives = h('div');
+    el.append(page, drives);
     const dirty = () => el.querySelector('form')?.dataset.dirty;
     return {
       update(s, c, v) {
         const inv = c.inventory, live = runningVM(c, vmId);
-        state = s;
+        state = s; client = c;
+        swap(drives, inv ? vmDrivesPanel(s, c, v, () => [state, client], refresh) : null);
         inUse.textContent = live?.width ? `In use now: ${live.width} x ${live.height}` : '';
         usb?.draw();
         const key = JSON.stringify([v, c.lastMonitor, c.storageKey, !!live, s.storages.map(t => t.name), s.connections.map(x => x.name), s.vlans, c.bitLockerKeys.length, readyImages(s).map(x => x.name), inv?.disks, inv?.nics.map(n => [n.mac, n.name])]);
         if (key === shown || (shown && dirty())) return;
         shown = key;
-        if (!inv) { el.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
+        if (!inv) { page.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
         const head = h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, `Hardware of ${v.name}`));
-        if (v.profile) { usb = usbEditor(c, () => state, () => {}, { id: v.id, config: v.config, fixed: true }); el.replaceChildren(head, ...profileNote(() => state, c, v, refresh, usb)); return; }
+        if (v.profile) { usb = usbEditor(c, () => state, () => {}, { id: v.id, config: v.config, fixed: true }); page.replaceChildren(head, ...profileNote(() => state, c, v, refresh, usb)); return; }
         const mark = () => { frm.dataset.dirty = 1; };
         usb = usbEditor(c, () => state, mark, { id: v.id, config: v.config });
         const disks = diskEditor(c, () => state, mark, refresh, { id: v.id, config: v.config, usb });
@@ -333,7 +336,7 @@ export const vmHardware = vmPage({
           delete frm.dataset.dirty; shown = ''; toast('VM hardware saved'); refresh();
         }, 'Save hardware');
         frm.addEventListener('input', mark);
-        el.replaceChildren(head, frm);
+        page.replaceChildren(head, frm);
       },
     };
   },

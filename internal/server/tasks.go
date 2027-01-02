@@ -238,6 +238,9 @@ type work struct {
 
 // begin starts a task. When ctx belongs to a running task, it starts a step of that.
 func (l *eventLog) begin(ctx context.Context, client int, what string) (context.Context, *work) {
+	if client == hostID {
+		client = 0 // the list calls the server so
+	}
 	o := originOf(ctx)
 	now := time.Now()
 	l.mu.Lock()

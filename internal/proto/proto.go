@@ -297,6 +297,10 @@ type ISOSource struct {
 	URL      string `json:"url,omitempty"`
 }
 
+// SourceLocal is the kind of an ISOSource that is a folder on the machine
+// itself, in Path. Only the server uses it, for its own drives.
+const SourceLocal = "local"
+
 type StartVM struct {
 	VMID   string   `json:"vmId,omitempty"` // tells several VMs of a client apart, empty for the first
 	Config VMConfig `json:"config"`
@@ -438,6 +442,7 @@ type Status struct {
 	Install *InstallStatus `json:"install,omitempty"` // the last installation since the client started
 	Job     *JobStatus     `json:"job,omitempty"`     // the running job, or the last one since the client started
 	SAN     *SANStatus     `json:"san,omitempty"`
+	Shares  []ShareStatus  `json:"shares,omitempty"`
 	RDP     *RDPStatus     `json:"rdp,omitempty"`
 
 	Containers []CTStatus `json:"containers,omitempty"`
@@ -508,6 +513,10 @@ type JobStatus struct {
 	Scan   *ScanResult `json:"scan,omitempty"`   // virus scan
 
 	Untouched bool `json:"untouched,omitempty"` // restore: nothing was written to the drive
+
+	// Drives are the only ones that the job needs. VMs can go on beside it, unless
+	// they use one of them. Empty: it needs the whole machine.
+	Drives []string `json:"drives,omitempty"`
 }
 
 func (j *JobStatus) Running() bool { return j != nil && j.State == JobRunning }
@@ -525,6 +534,8 @@ type StartTest struct {
 	ID       string   `json:"id"`
 	Tests    []string `json:"tests"`
 	Thorough bool     `json:"thorough"`
+	// Beside lets VMs go on that don't use the tested drives. For tests of drives only.
+	Beside bool `json:"beside,omitempty"`
 }
 
 // StartBackup copies a drive with a command that the administrator can edit.
