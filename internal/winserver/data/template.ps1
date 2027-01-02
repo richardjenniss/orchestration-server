@@ -105,18 +105,20 @@ elseif ($ad) {
 
 # ---- accounts on this server ----
 
+function Short($t) { $t = "$t"; $t.Substring(0, [Math]::Min(48, $t.Length)) } # the most that the commands take
+
 if ($dc) { if ((Items 'user') -or (Items 'group')) { Report 'skipped' 'Accounts on this server' 'A domain controller has only those of the domain' } }
 else {
   foreach ($i in Items 'user') { Step "User $($i.name)" {
     if (Get-LocalUser -Name $i.name -ErrorAction SilentlyContinue) { return 'It was there already, and was not changed' }
-    New-LocalUser -Name $i.name -FullName $i.data.fullName -Description $i.data.description -Password (NewPassword) -PasswordNeverExpires:$i.data.neverExpires -Disabled | Out-Null
+    New-LocalUser -Name $i.name -FullName $i.data.fullName -Description (Short $i.data.description) -Password (NewPassword) -PasswordNeverExpires:$i.data.neverExpires -Disabled | Out-Null
     'Created, but turned off. Set a password, and turn it on'
   } }
   foreach ($i in Items 'group') {
     $n = if ($i.data.builtin) { (Account $i.name).Split('\')[-1] } else { $i.name }
     Step "Group $n" {
       $r = 'It was there already'
-      if (-not (Get-LocalGroup -Name $n -ErrorAction SilentlyContinue)) { New-LocalGroup -Name $n -Description $i.data.description | Out-Null; $r = 'Created' }
+      if (-not (Get-LocalGroup -Name $n -ErrorAction SilentlyContinue)) { New-LocalGroup -Name $n -Description (Short $i.data.description) | Out-Null; $r = 'Created' }
       foreach ($m in $i.data.members) {
         try { Add-LocalGroupMember -Group $n -Member (Sid $m); $r = 'Members added' }
         catch { if ($_.FullyQualifiedErrorId -notlike 'MemberExists*') { $script:lacks += $_.Exception.Message } }
