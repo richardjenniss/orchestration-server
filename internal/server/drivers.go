@@ -473,7 +473,7 @@ func (s *Server) handleContinue(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.command(id, "Continue Windows Setup", proto.CmdInstallContinue, proto.InstallContinue{ID: d.ID, Drivers: len(in.Drivers) > 0, VMD: append(vmd, d.VMD...)}, 3*time.Minute); err != nil {
+	if err := s.command(r.Context(), id, "Continue Windows Setup", proto.CmdInstallContinue, proto.InstallContinue{ID: d.ID, Drivers: len(in.Drivers) > 0, VMD: append(vmd, d.VMD...)}, 3*time.Minute); err != nil {
 		s.updateDeploy(id, d.ID, func(_ *Client, d *Deploy) error { d.Paused = d.Stage == DeployInstalling; return nil })
 		httpError(w, http.StatusConflict, err)
 		return
@@ -501,7 +501,7 @@ func (s *Server) driverRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		if err := s.startDownload(&s.virtioGet, linuxDownload{System: "virtio", Storage: in.Storage}, "Download the VirtIO drivers",
+		if err := s.startDownload(r.Context(), &s.virtioGet, linuxDownload{System: "virtio", Storage: in.Storage}, "Download the VirtIO drivers",
 			func(ctx context.Context) (string, error) { return s.downloadVirtIO(ctx, in.Storage) }); err != nil {
 			httpError(w, http.StatusConflict, err)
 			return

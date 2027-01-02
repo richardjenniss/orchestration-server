@@ -56,7 +56,7 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.store.Get()
 	err := wake(st.Settings, st.client(id).MACs)
-	s.events.add(id, "Turn on client (Wake-on-LAN sent)", err)
+	s.events.add(r.Context(), id, "Turn on client (Wake-on-LAN sent)", err)
 	if err != nil {
 		httpError(w, http.StatusConflict, err)
 		return

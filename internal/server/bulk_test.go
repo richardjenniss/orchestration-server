@@ -38,7 +38,7 @@ func TestBulkBootLocally(t *testing.T) {
 	pc.vm(proto.VMRunning)
 	until(t, "no status", func() bool { return s.hub.get(100).vmState() == proto.VMRunning })
 	r := only(bulkRequest{Action: bulkBoot, Choice: choiceLocal, Every: true, Restart: true})
-	if _, err := s.startBulk(r); err != nil {
+	if _, err := s.startBulk(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
 	if it := item(t, s); it.State != proto.JobFailed || !strings.Contains(it.Error, "no drive with a system") {
@@ -47,7 +47,7 @@ func TestBulkBootLocally(t *testing.T) {
 	s.store.Update(func(st *State) error { st.client(100).Inventory.Disks[0].BIOSBoot = true; return nil })
 
 	// A VM that doesn't shut down stops the command, until it is forced.
-	if _, err := s.startBulk(r); err != nil {
+	if _, err := s.startBulk(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
 	if n := pc.command(nil); n != proto.CmdVMShutdown {
@@ -61,7 +61,7 @@ func TestBulkBootLocally(t *testing.T) {
 		t.Fatal(c.Orchestration)
 	}
 	r.Force = true
-	s.startBulk(r)
+	s.startBulk(t.Context(), r)
 	pc.command(nil)
 	if n := pc.command(nil); n != proto.CmdVMStop {
 		t.Fatal(n)
@@ -80,7 +80,7 @@ func TestBulkBootLocally(t *testing.T) {
 func TestBulkWindows(t *testing.T) {
 	s, url := bulkServer(t)
 	win := startWindows(t, s, url)
-	s.startBulk(only(bulkRequest{Action: bulkBoot, Choice: OrchHypervisor, Restart: true, StartVM: true}))
+	s.startBulk(t.Context(), only(bulkRequest{Action: bulkBoot, Choice: OrchHypervisor, Restart: true, StartVM: true}))
 	var p proto.WinPower
 	if n := win.command(&p); n != proto.CmdWinPower || !p.Restart || p.Delay != 60 {
 		t.Fatalf("%s %+v", n, p)
@@ -105,7 +105,7 @@ func TestBulkBusyAndRetry(t *testing.T) {
 	pc := connectClient(t, s, url, false, false)
 	pc.report(proto.JobStatus{ID: "x", Kind: proto.JobTest, State: proto.JobRunning})
 	until(t, "no job", func() bool { return s.hub.get(100).occupied() != nil })
-	s.startBulk(only(bulkRequest{Action: bulkPowerOff, Force: true}))
+	s.startBulk(t.Context(), only(bulkRequest{Action: bulkPowerOff, Force: true}))
 	if it := item(t, s); it.State != proto.JobFailed || !strings.Contains(it.Error, "a restore or a copy") {
 		t.Fatalf("%+v", it)
 	}

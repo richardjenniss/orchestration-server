@@ -27,6 +27,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // What happens inside of containers: their network settings, passwords, the
@@ -157,12 +158,12 @@ func dhcpInside(root *os.Root, nics int, put func(name, text string) error) erro
 }
 
 // attach runs a program in the container as root.
-func (c *container) attach(ctx context.Context, env []string, args ...string) *exec.Cmd {
+func (c *container) attach(ctx context.Context, env []string, args ...string) *trace.Cmd {
 	a := []string{"-P", ctLXC, "-n", c.in.ID, "--clear-env", "-v", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "-v", "HOME=/root", "-v", "USER=root", "-v", "TERM=xterm-256color"}
 	for _, e := range env {
 		a = append(a, "-v", e)
 	}
-	return exec.CommandContext(ctx, "lxc-attach", append(append(a, "--"), args...)...)
+	return trace.Command(ctx, "lxc-attach", append(append(a, "--"), args...)...)
 }
 
 func (c *container) setupKey() string {
@@ -205,15 +206,19 @@ func (m *ctManager) prepare(c *container) {
 	var in strings.Builder
 	in.WriteString(ctSetupScript)
 	env := []string{"DESKTOP=" + map[bool]string{true: "1"}[cfg.Desktop], "DUSER=" + cfg.User, "PACKAGES=" + cfg.Packages, "PWHASH=" + cfg.Password, "INSTALL=" + map[bool]string{true: "1"}[rec.Setup != key]}
-	cmd := c.attach(ctx, env, "/bin/sh", "-s")
+	cmd := c.attach(reports.With(ctx, "ct:"+c.in.ID, nil), env, "/bin/sh", "-s")
+	cmd.Input = in.String()
 	cmd.Stdin = strings.NewReader(in.String())
 	out := &lastLine{f: func(l string) {
+		cmd.Trace().Line(l)
 		if l, ok := strings.CutPrefix(l, "STEP "); ok && key != "" {
 			set(proto.CTSetupRunning, l, "")
 		}
 	}}
-	cmd.Stdout, cmd.Stderr = out, out
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		err = cmd.Wait()
+	}
 	if c.pid() == 0 {
 		return
 	}
@@ -361,7 +366,7 @@ func (c *container) shell() (net.Conn, error) {
 	cmd := c.attach(context.Background(), []string{"LANG=C.UTF-8"}, "/bin/sh", "-c", shellLine)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-	t := &terminal{f: master, cmd: cmd}
+	t := &terminal{f: master, cmd: cmd.Cmd}
 	t.size(80, 24)
 	if err := cmd.Start(); err != nil {
 		master.Close()
@@ -456,17 +461,17 @@ func (a *Agent) exportCT(ctx context.Context, in *proto.CTExport) error {
 		return errors.New("the container is running. Stop it first")
 	}
 	c := a.ct.newContainer(in.Start)
-	c.cleanup()
+	c.cleanup(ctx)
 	if err := os.MkdirAll(c.dir, 0o711); err != nil {
 		return err
 	}
-	defer c.cleanup()
+	defer c.cleanup(ctx)
 	if _, err := a.ct.open(ctx, c, false); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "tar", "--create", "--directory="+c.file("root"), "--numeric-owner", "--format=pax", "--xattrs", "--xattrs-include=*", "--sort=none", "--warning=no-file-ignored", ".")
+	cmd := trace.Command(ctx, "tar", "--create", "--directory="+c.file("root"), "--numeric-owner", "--format=pax", "--xattrs", "--xattrs-include=*", "--sort=none", "--warning=no-file-ignored", ".")
 	var msg bytes.Buffer
 	cmd.Stderr = &msg
 	out, err := cmd.StdoutPipe()

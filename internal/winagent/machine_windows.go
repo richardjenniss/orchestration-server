@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 	"github.com/richardjenniss/orchestration-server/internal/winread"
 )
 
@@ -220,14 +221,14 @@ func restartPending() bool {
 		regExists(`SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending`)
 }
 
-func (w *windowsPC) power(restart bool, delay time.Duration, why string) error {
+func (w *windowsPC) power(ctx context.Context, restart bool, delay time.Duration, why string) error {
 	kind := "/s"
 	if restart {
 		kind = "/r"
 	}
-	exec.Command("shutdown.exe", "/a").Run() // a restart that was planned earlier gives way
+	trace.Plain(ctx, "shutdown.exe", "/a").Run() // a restart that was planned earlier gives way
 	// Without /hybrid this is a full shutdown, so the drives are left clean.
-	out, err := exec.Command("shutdown.exe", kind, "/f", "/t", strconv.Itoa(int(delay.Seconds())), "/d", "p:4:1", "/c", why).CombinedOutput()
+	out, err := trace.Plain(ctx, "shutdown.exe", kind, "/f", "/t", strconv.Itoa(int(delay.Seconds())), "/d", "p:4:1", "/c", why).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -308,7 +309,15 @@ func (w *windowsPC) build() int {
 	return n
 }
 
-func runCommand(ctx context.Context, env []string, line func(string), cmd *exec.Cmd) (int, error) {
+func runCommand(ctx context.Context, env []string, line func(string), cmd *exec.Cmd) (code int, err error) {
+	text := trace.Quote(cmd.Args)
+	if cmd.SysProcAttr != nil && cmd.SysProcAttr.CmdLine != "" {
+		text = cmd.SysProcAttr.CmdLine
+	}
+	rec := trace.Begin(ctx, text)
+	defer func() { rec.Exit(code, err) }()
+	show := line
+	line = func(l string) { rec.Line(l); show(l) }
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0, err

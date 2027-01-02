@@ -57,7 +57,7 @@ func TestVMSet(t *testing.T) {
 		t.Errorf("%+v", st)
 	}
 	start := func(several bool, dev string) string {
-		if err := s.start(&proto.StartVM{VMID: "v0000000c", Several: several, Config: proto.VMConfig{Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: dev}}}}); err != nil {
+		if err := s.start(t.Context(), &proto.StartVM{VMID: "v0000000c", Several: several, Config: proto.VMConfig{Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: dev}}}}); err != nil {
 			return err.Error()
 		}
 		return ""
@@ -71,7 +71,7 @@ func TestVMSet(t *testing.T) {
 	if e := start(true, "/dev/files"); !strings.Contains(e, "has the drive") {
 		t.Error("a drive with the disk file of another VM:", e)
 	}
-	if err := s.start(&proto.StartVM{VMID: "v0000000c", Several: true, Config: proto.VMConfig{Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskLocal, Path: "/dev/files", File: "P0000000a.qcow2"}}}}); err == nil || !strings.Contains(err.Error(), "has the disk file") {
+	if err := s.start(t.Context(), &proto.StartVM{VMID: "v0000000c", Several: true, Config: proto.VMConfig{Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskLocal, Path: "/dev/files", File: "P0000000a.qcow2"}}}}); err == nil || !strings.Contains(err.Error(), "has the disk file") {
 		t.Error(err)
 	}
 }

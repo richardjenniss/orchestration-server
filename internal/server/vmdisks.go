@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // The disks of the VMs: what they may be, how a client reaches them, and that
@@ -498,7 +498,7 @@ func (s *Server) release(id int, which func(DiskUse) bool) {
 		return nil
 	})
 	if err := s.syncVMShares(); err != nil {
-		s.events.add(0, "Close the storage of a VM", err)
+		s.events.add(s.ctx, 0, "Close the storage of a VM", err)
 	}
 	s.storage.Kick()
 }
@@ -699,7 +699,7 @@ func (s *Server) makeDisk(storage, p, format string, size uint64) error {
 	// The file is complete before it gets its name.
 	ctx, cancel := context.WithTimeout(s.ctx, time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "qemu-img", "create", "-q", "-f", format, filepath.Join(w.root.Name(), w.tmp), fmt.Sprint(size)).CombinedOutput()
+	out, err := trace.Command(ctx, "qemu-img", "create", "-q", "-f", format, filepath.Join(w.root.Name(), w.tmp), fmt.Sprint(size)).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("the disk file could not be made: %s", strings.TrimSpace(string(out)))
 	}
@@ -726,7 +726,7 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
-		s.events.add(0, "Disk "+in.Path+" made", nil)
+		s.events.add(r.Context(), 0, "Disk "+in.Path+" made", nil)
 		writeJSON(w, ok)
 	})
 	// Files on the client's own drives.
@@ -749,7 +749,7 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			return
 		}
 		l := []proto.FileEntry{}
-		if err := s.askClient(id, proto.CmdFiles, proto.LocalFile{Device: dev, Path: p}, 45*time.Second, &l); err != nil {
+		if err := s.askClient(r.Context(), id, proto.CmdFiles, proto.LocalFile{Device: dev, Path: p}, 45*time.Second, &l); err != nil {
 			fail(w, err)
 			return
 		}
@@ -769,9 +769,9 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			err = errors.New("unknown format of a disk file")
 		}
 		if err == nil {
-			err = s.askClient(id, proto.CmdDiskMake, in, time.Minute, nil)
+			err = s.askClient(r.Context(), id, proto.CmdDiskMake, in, time.Minute, nil)
 		}
-		s.events.add(id, "Make disk "+in.Path, err)
+		s.events.add(r.Context(), id, "Make disk "+in.Path, err)
 		if err != nil {
 			fail(w, err)
 			return
@@ -787,7 +787,7 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			return
 		}
 		in.ID, in.CDROM = r.PathValue("disk"), true
-		if err := s.changeMedia(id, s.pickVM(id, r), in); err != nil {
+		if err := s.changeMedia(r.Context(), id, s.pickVM(id, r), in); err != nil {
 			fail(w, err)
 			return
 		}
@@ -820,7 +820,7 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			}
 			return nil
 		}) {
-			s.events.add(id, "Storage ID changed", nil)
+			s.events.add(r.Context(), id, "Storage ID changed", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -836,13 +836,13 @@ func (s *Server) diskRoutes(mux *http.ServeMux) {
 			return
 		}
 		s.releaseAll(id)
-		s.events.add(id, "Disks released", nil)
+		s.events.add(r.Context(), id, "Disks released", nil)
 		writeJSON(w, ok)
 	})
 }
 
 // changeMedia puts another disc into a CD/DVD drive of a VM, in the settings and while it runs.
-func (s *Server) changeMedia(id int, vm string, d proto.VMDisk) error {
+func (s *Server) changeMedia(ctx context.Context, id int, vm string, d proto.VMDisk) error {
 	st := s.store.Get()
 	c := st.client(id)
 	ref := c.vm(vm)
@@ -864,7 +864,7 @@ func (s *Server) changeMedia(id int, vm string, d proto.VMDisk) error {
 		if p.source != nil {
 			what = "Insert " + p.source.Label
 		}
-		if err := s.command(id, c.vmTask(what, vm), proto.CmdMedia, proto.ChangeMedia{VM: vm, Disk: d, Source: p.source}, 90*time.Second); err != nil {
+		if err := s.command(ctx, id, c.vmTask(what, vm), proto.CmdMedia, proto.ChangeMedia{VM: vm, Disk: d, Source: p.source}, 90*time.Second); err != nil {
 			return err
 		}
 	}

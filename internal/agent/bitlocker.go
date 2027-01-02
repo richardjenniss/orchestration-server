@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // readBitLocker reads which keys open a BitLocker partition. This part of it
@@ -16,7 +17,7 @@ import (
 func readBitLocker(dev string) *proto.BitLocker {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, "cryptsetup", "bitlkDump", dev).Output()
+	out, _ := trace.Command(ctx, "cryptsetup", "bitlkDump", dev).Output()
 	return parseBitLocker(string(out))
 }
 
@@ -45,7 +46,7 @@ func parseBitLocker(s string) *proto.BitLocker {
 func testBitLocker(ctx context.Context, dev, key string) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "cryptsetup", "open", "--type", "bitlk", "--test-passphrase", "--readonly", "--key-file", "-", dev)
+	cmd := trace.Command(ctx, "cryptsetup", "open", "--type", "bitlk", "--test-passphrase", "--readonly", "--key-file", "-", dev)
 	cmd.Stdin = strings.NewReader(key)
 	out, err := cmd.CombinedOutput()
 	if err == nil {

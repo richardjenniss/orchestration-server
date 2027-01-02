@@ -253,11 +253,11 @@ func (s *Server) emailWhile(subject, text string, still func() bool) {
 				err = sendMail(s.ctx, m, msg)
 			}
 			if err == nil {
-				s.events.add(0, "Email sent: "+subject, nil)
+				s.events.add(s.ctx, 0, "Email sent: "+subject, nil)
 				return
 			}
 			if i == 0 || i == len(mailRetries) {
-				s.events.add(0, "Send email: "+subject, err)
+				s.events.add(s.ctx, 0, "Send email: "+subject, err)
 			}
 			if i == len(mailRetries) || s.store.Get().Mail == nil {
 				return
@@ -416,13 +416,13 @@ func (s *Server) mailRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
 	mux.HandleFunc("PUT /api/mail", func(w http.ResponseWriter, r *http.Request) {
 		if in := s.readMail(w, r); in != nil && s.save(w, func(st *State) error { st.Mail = in; return nil }) {
-			s.events.add(0, "Email settings saved", nil)
+			s.events.add(r.Context(), 0, "Email settings saved", nil)
 			writeJSON(w, ok)
 		}
 	})
 	mux.HandleFunc("DELETE /api/mail", func(w http.ResponseWriter, r *http.Request) {
 		if s.save(w, func(st *State) error { st.Mail = nil; return nil }) {
-			s.events.add(0, "Email turned off", nil)
+			s.events.add(r.Context(), 0, "Email turned off", nil)
 			writeJSON(w, ok)
 		}
 	})
@@ -433,7 +433,7 @@ func (s *Server) mailRoutes(mux *http.ServeMux) {
 		}
 		now := time.Now().In(s.store.Get().zone())
 		err := sendMail(r.Context(), in, mailMessage(in, "Test from your orchestration server", "Email works. This is how problems will be reported.\n", now))
-		s.events.add(0, "Send test email", err)
+		s.events.add(r.Context(), 0, "Send test email", err)
 		if err != nil {
 			httpError(w, http.StatusBadGateway, err)
 			return
@@ -474,7 +474,7 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, err := s.sys.run("date", "-u", "-s", "@"+strconv.FormatInt(t.Unix(), 10))
-		s.events.add(0, "Set the clock", err)
+		s.events.add(r.Context(), 0, "Set the clock", err)
 		if err != nil {
 			httpError(w, http.StatusInternalServerError, err)
 			return

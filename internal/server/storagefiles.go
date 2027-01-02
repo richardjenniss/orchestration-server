@@ -516,7 +516,7 @@ func (s *Server) fileRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
-		s.events.add(0, "Uploaded "+f.path+" to "+f.st.Name, nil)
+		s.events.add(r.Context(), 0, "Uploaded "+f.path+" to "+f.st.Name, nil)
 		writeJSON(w, map[string]string{"path": f.path})
 	})
 	// A browser can't show our error while it is still sending a large file,
@@ -550,7 +550,7 @@ func (s *Server) fileRoutes(mux *http.ServeMux) {
 			httpError(w, http.StatusConflict, err)
 			return
 		}
-		s.events.add(0, "Deleted "+p+" from "+x.Name, nil)
+		s.events.add(r.Context(), 0, "Deleted "+p+" from "+x.Name, nil)
 		writeJSON(w, map[string]bool{"ok": true})
 	})
 }

@@ -20,6 +20,7 @@ import (
 	"unsafe"
 
 	"github.com/richardjenniss/orchestration-server/internal/proto"
+	"github.com/richardjenniss/orchestration-server/internal/trace"
 )
 
 // errSkip marks a test that can't say anything about this hardware.
@@ -49,7 +50,7 @@ func (a *Agent) checks(in *proto.StartTest) ([]check, error) {
 			c.run = func(ctx context.Context, p func(float64)) (string, error) { return testMemory(ctx, p, in.Thorough) }
 		case "log":
 			c.name = "Hardware errors since the start"
-			c.run = func(context.Context, func(float64)) (string, error) { return testLog() }
+			c.run = func(context.Context, func(float64)) (string, error) { return testLog(context.Background()) }
 		case "disk":
 			for _, d := range inv.Disks {
 				if d.Path == arg {
@@ -336,7 +337,7 @@ type smartJSON struct {
 func smartctl(ctx context.Context, args ...string) (*smartJSON, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	b, _ := exec.CommandContext(ctx, "smartctl", append([]string{"-j"}, args...)...).Output() // the exit code is a bit field
+	b, _ := trace.Command(ctx, "smartctl", append([]string{"-j"}, args...)...).Output() // the exit code is a bit field
 	var s smartJSON
 	return &s, json.Unmarshal(b, &s)
 }
@@ -412,14 +413,14 @@ func testDisk(ctx context.Context, progress func(float64), d proto.Disk, thoroug
 
 // selfTest runs the drive's own short test, which takes about two minutes.
 func selfTest(ctx context.Context, path string, progress func(float64)) (bool, error) {
-	if exec.CommandContext(ctx, "smartctl", "-t", "short", path).Run() != nil {
+	if trace.Command(ctx, "smartctl", "-t", "short", path).Run() != nil {
 		return false, nil // it says it can, but doesn't
 	}
 	begin := time.Now()
 	for time.Since(begin) < 10*time.Minute {
 		select {
 		case <-ctx.Done():
-			exec.Command("smartctl", "-X", path).Run()
+			trace.Plain(ctx, "smartctl", "-X", path).Run()
 			return false, errCanceled
 		case <-time.After(3 * time.Second):
 		}
@@ -510,7 +511,7 @@ func testNIC(ctx context.Context, progress func(float64), n proto.NIC, server st
 		link = fmt.Sprintf("Link at %d Mb/s", n.SpeedMb)
 	}
 	self := ""
-	if out, err := exec.CommandContext(ctx, "ethtool", "-t", n.Name, "online").CombinedOutput(); strings.Contains(string(out), "result is PASS") {
+	if out, err := trace.Command(ctx, "ethtool", "-t", n.Name, "online").CombinedOutput(); strings.Contains(string(out), "result is PASS") {
 		self = "the adapter's self-test passed"
 	} else if strings.Contains(string(out), "result is FAIL") && err != nil {
 		return "", errors.New("the adapter failed its own self-test")
@@ -586,8 +587,8 @@ func download(ctx context.Context, url string, d time.Duration, progress func(fl
 
 var hardwareErrorRE = regexp.MustCompile(`(?i)\[hardware error\]|machine check|\bEDAC\b.*\b[CU]E\b|I/O error, dev (sd|nvme|hd)|uncorrect(able|ed).*error|AER: .*(corrected|fatal|uncorrect)|nvme.*(controller is down|timeout)|ata\d+(\.\d+)?: (failed command|exception emask)|critical (medium|target) error`)
 
-func testLog() (string, error) {
-	b, err := exec.Command("journalctl", "-k", "-b", "-o", "cat", "--no-pager").Output()
+func testLog(ctx context.Context) (string, error) {
+	b, err := trace.Plain(ctx, "journalctl", "-k", "-b", "-o", "cat", "--no-pager").Output()
 	if err != nil {
 		return "", errSkip("The system log can't be read")
 	}
