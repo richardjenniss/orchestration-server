@@ -149,6 +149,16 @@ the printer needs a driver, and print a test page. **Print** and **PDF** are on 
 network map. Under **Notifications**, tick **Print** beside each problem that should come out on paper, and under **Printer** set up a regular
 summary. If the printer is off, the documents wait for it. The same printer can also be shared with everyone.
 
+### Printing asset labels
+
+Plug a **Brother PT-E550W** into a USB port of the server and turn it on. It needs no setup. A tape of 24 mm is best, 12 mm is the smallest that works.
+
+**Print label** is on the **Summary** page of each client and of the server, and on the **GLPI** page for network devices and for several clients at once. The label has a QR code
+with the asset's address in GLPI, followed by its name. Scan it with a phone to open the asset, where you can add a ticket, problem or change. If the asset is not in GLPI yet, it is sent there first.
+
+The labels need a name for GLPI, such as `glpi.orch.lan`. A GLPI that this server deployed has one. For another GLPI, enter it on the **GLPI** page under **Change**, **Name for people**, and tick
+the box to add it to the server's DNS. The phone has to find that name, so its network has to use this server's DNS or know the name itself.
+
 ## What it does
 
 | Part | How |
@@ -191,6 +201,7 @@ summary. If the printer is off, the documents wait for it. The same printer can 
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
 | Shared drives | A drive of a client or the server, as files (Windows share, NFS) or whole (iSCSI, NVMe over TCP, NBD), read only or writable. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
+| Asset labels | Prints a QR code with the asset's address in GLPI and its name, for clients, the server and network devices, on a Brother PT-E550W at the server. |
 | Reports | Hardware, health, tests, virus findings, backups, the network map and a summary, printed by the server or saved as a PDF. Problems and a regular summary can be printed automatically. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
 | TPM and Secure Boot | A virtual TPM 2.0 and Secure Boot for VMs that start with UEFI, as Windows 11 wants them. On by default for new Windows 11 and Windows Server VMs. Each VM and each copy of a root image has a TPM of its own. Or, as an experiment, the client's own TPM. |
