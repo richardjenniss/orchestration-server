@@ -106,6 +106,7 @@ IgnoreCarrierLoss=yes
 		// A direct uplink wins over the router when both exist.
 		lan += fmt.Sprintf("\n[Route]\nGateway=%s\nMetric=2048\n", c.Router)
 	}
+	lan += c.routes()
 	up := ""
 	if u := c.Uplink; u.Interface != "" {
 		up = fmt.Sprintf("[Match]\nMACAddress=%s\nType=ether\n\n[Link]\nRequiredForOnline=no\n\n[Network]\n", u.Interface)
@@ -189,25 +190,71 @@ func (c *Settings) nameServers() []string {
 
 func keaConfig(s *State, ifname string) ([]byte, error) {
 	c := s.Settings
-	p, err := netip.ParsePrefix(c.Address)
-	if err != nil {
+	if _, err := netip.ParsePrefix(c.Address); err != nil {
 		return nil, err
 	}
-	dns := strings.Join(c.nameServers(), ", ")
-	opts := []m{
-		{"name": "domain-name-servers", "data": dns},
-		{"name": "domain-name", "data": c.Domain},
+	subnets := []m{}
+	for _, l := range c.lans() {
+		opts := []m{
+			{"name": "domain-name-servers", "data": strings.Join(c.nameServers(), ", ")},
+			{"name": "domain-name", "data": c.Domain},
+		}
+		if l.router != "" {
+			opts = append(opts, m{"name": "routers", "data": l.router})
+		}
+		n := m{
+			"id": 1, "subnet": l.prefix.String(),
+			"pools":        []m{{"pool": l.start.String() + " - " + l.end.String()}},
+			"next-server":  c.IP(),
+			"option-data":  opts,
+			"reservations": s.keaReservations(&l),
+		}
+		if l.sub != nil {
+			n["id"] = l.sub.ID
+			if l.sub.Relay != "" { // otherwise Kea knows the network by the relay's address in it
+				n["relay"] = m{"ip-addresses": []string{l.sub.Relay}}
+			}
+		}
+		subnets = append(subnets, n)
 	}
-	if c.Router != "" {
-		opts = append(opts, m{"name": "routers", "data": c.Router})
+	conf := m{
+		"interfaces-config": m{
+			"interfaces":                      []string{ifname},
+			"service-sockets-max-retries":     100000,
+			"service-sockets-retry-wait-time": 3000,
+		},
+		"authoritative":                true,
+		"match-client-id":              false, // iPXE and Linux send different ids; the MAC is stable
+		"valid-lifetime":               c.LeaseSeconds,
+		"lease-database":               m{"type": "memfile", "persist": true, "name": "/var/lib/kea/kea-leases4.csv", "lfc-interval": 3600},
+		"host-reservation-identifiers": []string{"hw-address"},
+		"control-socket":               m{"socket-type": "unix", "socket-name": keaSocket},
+		"hooks-libraries":              []m{{"library": keaLeaseCmds}},
+		"subnet4":                      subnets,
+		"client-classes":               netbootClasses(s),
+		"loggers":                      []m{{"name": "kea-dhcp4", "severity": "WARN", "output_options": []m{{"output": "stdout"}}}},
 	}
+	return json.MarshalIndent(m{"Dhcp4": conf}, "", "  ")
+}
+
+// keaReservations are the machines that get something of their own in a network.
+func (s *State) keaReservations(l *lan) []m {
+	c := &s.Settings
 	// Kea wants one entry for each machine. A reservation that no longer fits the network is left out.
 	res, seen, kept := []m{}, map[string]bool{}, map[string]m{}
-	for _, r := range s.Reservations {
-		if c.canReserve(r.Address) == nil {
-			kept[r.MAC] = m{"hw-address": r.MAC, "ip-address": r.Address}
-			res = append(res, kept[r.MAC])
+	keep := func(mac, address string) {
+		if a, err := netip.ParseAddr(address); err == nil && l.prefix.Contains(a) && c.canReserve(address) == nil && kept[mac] == nil {
+			kept[mac] = m{"hw-address": mac, "ip-address": address}
+			res = append(res, kept[mac])
 		}
+	}
+	for _, cl := range s.Clients { // first, because the client uses it in any case
+		if a, _, ok := strings.Cut(staticAddress(cl), "/"); ok && macRE.MatchString(cl.BootMAC) {
+			keep(cl.BootMAC, a)
+		}
+	}
+	for _, r := range s.Reservations {
+		keep(r.MAC, r.Address)
 	}
 	// Per-client DNS applies to the client itself and to its VM's adapters.
 	for _, cl := range s.Clients {
@@ -236,30 +283,7 @@ func keaConfig(s *State, ifname string) ([]byte, error) {
 			}
 		}
 	}
-	conf := m{
-		"interfaces-config": m{
-			"interfaces":                      []string{ifname},
-			"service-sockets-max-retries":     100000,
-			"service-sockets-retry-wait-time": 3000,
-		},
-		"authoritative":                true,
-		"match-client-id":              false, // iPXE and Linux send different ids; the MAC is stable
-		"valid-lifetime":               c.LeaseSeconds,
-		"lease-database":               m{"type": "memfile", "persist": true, "name": "/var/lib/kea/kea-leases4.csv", "lfc-interval": 3600},
-		"host-reservation-identifiers": []string{"hw-address"},
-		"control-socket":               m{"socket-type": "unix", "socket-name": keaSocket},
-		"hooks-libraries":              []m{{"library": keaLeaseCmds}},
-		"subnet4": []m{{
-			"id": 1, "subnet": p.Masked().String(),
-			"pools":        []m{{"pool": c.DHCPStart + " - " + c.DHCPEnd}},
-			"next-server":  c.IP(),
-			"option-data":  opts,
-			"reservations": res,
-		}},
-		"client-classes": netbootClasses(s),
-		"loggers":        []m{{"name": "kea-dhcp4", "severity": "WARN", "output_options": []m{{"output": "stdout"}}}},
-	}
-	return json.MarshalIndent(m{"Dhcp4": conf}, "", "  ")
+	return res
 }
 
 // netbootClasses give iPXE to machines that boot from the network by
@@ -319,7 +343,7 @@ func dnsNames(s *State) map[string]string {
 		return out
 	}
 	for _, c := range s.Clients {
-		if a, err := netip.ParseAddr(c.LastIP); err == nil && ip.Contains(a) && nameRE.MatchString(c.Name) {
+		if a, err := netip.ParseAddr(c.LastIP); err == nil && s.Settings.lanOf(c.LastIP) != nil && nameRE.MatchString(c.Name) {
 			out[c.Name] = a.String()
 		}
 	}
@@ -340,7 +364,7 @@ func bindFiles(s *State) (options, local, fwd, rev, glpi string) {
 	p, _ := netip.ParsePrefix(c.Address)
 	var b strings.Builder
 	fmt.Fprintf(&b, "options {\n\tdirectory \"/var/cache/bind\";\n\tlisten-on { 127.0.0.1; %s; };\n\tlisten-on-v6 { none; };\n", c.IP())
-	fmt.Fprintf(&b, "\tallow-query { localhost; %s; };\n\tallow-transfer { none; };\n\tdnssec-validation no;\n", p.Masked())
+	fmt.Fprintf(&b, "\tallow-query { localhost; %s; };\n\tallow-transfer { none; };\n\tdnssec-validation no;\n", strings.Join(c.networks(), "; "))
 	f := forwarders(c)
 	if len(f) > 0 {
 		fmt.Fprintf(&b, "\trecursion yes;\n\tforward only;\n\tforwarders { %s; };\n", strings.Join(f, "; "))

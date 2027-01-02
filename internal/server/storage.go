@@ -125,8 +125,16 @@ func (g *storageManager) sync(s *State) {
 }
 
 func (g *storageManager) unexport(dir string, c Settings) {
-	if n := clientNet(c); n != "" {
+	for _, n := range c.networks() {
 		g.sys.run("exportfs", "-u", n+":"+dir)
+	}
+}
+
+// unexportAll stops sharing with a network that this server has no longer.
+func (g *storageManager) unexportAll(network string) {
+	ents, _ := os.ReadDir(g.base)
+	for _, e := range ents {
+		g.sys.run("exportfs", "-u", network+":"+filepath.Join(g.base, e.Name()))
 	}
 }
 
@@ -233,21 +241,17 @@ func mountShare(src proto.ISOSource, dir, mode string) error {
 	return nil
 }
 
-func clientNet(c Settings) string {
-	i := strings.LastIndexByte(c.Address, '/')
-	if i < 0 {
-		return ""
-	}
-	return networkOf(c.Address)
-}
-
 func (g *storageManager) export(st *Storage, dir string, c Settings) error {
 	for _, ip := range g.writersOf(st.ID) {
 		if err := g.exportTo(ip, st.ID); err != nil {
 			return err
 		}
 	}
-	_, err := g.sys.run("exportfs", "-o", "ro,no_subtree_check,insecure,all_squash,fsid="+fsid(st.ID), clientNet(c)+":"+dir)
+	args := []string{"-o", "ro,no_subtree_check,insecure,all_squash,fsid=" + fsid(st.ID)}
+	for _, n := range c.networks() {
+		args = append(args, n+":"+dir)
+	}
+	_, err := g.sys.run("exportfs", args...)
 	return err
 }
 

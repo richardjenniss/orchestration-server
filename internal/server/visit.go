@@ -230,7 +230,7 @@ func (s *Server) wakeIntoHypervisor(ctx context.Context, id int, v *Visit, save 
 			if c == nil {
 				return false, errors.New("the client was deleted")
 			}
-			err := wake(st.Settings, c.MACs)
+			_, err := s.wake(ctx, c)
 			if err != nil {
 				return false, fmt.Errorf("the client could not be turned on: %w", err)
 			}
