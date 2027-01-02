@@ -29,7 +29,7 @@ import { clientNetwork } from './clientnet.js';
 import { networkTests } from './nettest.js';
 import { clientFlows } from './netflow.js';
 
-export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health?.job].find(j => j?.state === 'running') || waiting(c);
+export const jobOf = c => [c.test, c.backup, c.restore, c.backupTest, c.copy, c.scan, c.health?.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
 // runningVMs lists the states of the VMs that run, and runningVM is that of one, or null.
 export const runningVMs = c => !vmOf(c) ? [] : (c.status.vms?.length ? c.status.vms : [c.status.vm]).filter(v => v.state !== 'stopped');
@@ -43,7 +43,7 @@ export function clientState(c) {
   if (w) return w;
   if (!c.online) return 'Offline';
   const job = jobOf(c);
-  if (job) return `${{ test: 'Testing hardware', backup: 'Backing up', restore: 'Restoring a drive', copy: 'Copying a disk', scan: 'Scanning for viruses', firmware: 'Installing firmware' }[job.kind]}, ${Math.floor(job.percent)}%`;
+  if (job) return `${{ test: 'Testing hardware', backup: 'Backing up', restore: 'Restoring a drive', copy: 'Copying a disk', scan: 'Scanning for viruses', backuptest: 'Testing a backup', firmware: 'Installing firmware' }[job.kind]}, ${Math.floor(job.percent)}%`;
   if (c.mode !== 'hypervisor') return c.needsReboot ? 'Restart needed' : 'Waiting for an orchestration';
   const vm = vmOf(c);
   if (!vm) return 'Connecting';
@@ -144,8 +144,8 @@ export function notes(c, refresh) {
   if (c.needsReboot && !c.boot.hasNext && !c.boot.fallback) out.push(h('div', { class: 'note warn' }, h('span', {}, c.orchestration ? `Restart this client so that it starts ${c.boot.name}.` : 'Restart this client so that it starts without an orchestration.'),
     button('Restart client', runningVMs(c).length ? askAct(c, 'reboot', refresh, 'Restart the client', 'A VM on this client is still running. Restarting is like pulling its power plug.', 'Restart client', true) : () => act(c, 'reboot', refresh), 'primary')));
   const job = jobOf(c);
-  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', firmware: 'Firmware is being installed. Don\'t turn the client off.', copy: 'A disk is being copied.' }[job.kind] || '', ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : job.drives?.length ? 'VMs on other drives can run meanwhile.' : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
-    button('Show', () => { location.hash = job.kind === 'scan' && !job.drives?.length ? 'server/virus' : `client/${c.id}/${{ test: 'hardware/tests', firmware: 'hardware/health' }[job.kind] || 'hardware'}`; })));
+  if (job && job.state === 'running') out.push(h('div', { class: 'note' }, h('span', {}, { test: 'A hardware test is running.', backup: `A backup of ${job.drive} is running.`, restore: `A backup is being restored to ${job.drive}.`, scan: 'A virus scan is running.', backuptest: `The backup ${job.file} is being tested.`, firmware: 'Firmware is being installed. Don\'t turn the client off.', copy: 'A disk is being copied.' }[job.kind] || '', ` ${c.boot.returning ? `The PC then restarts into ${c.boot.back}.` : job.drives?.length || job.kind === 'backuptest' ? 'VMs on other drives can run meanwhile.' : 'The VM can start when it is finished.'} ${Math.floor(job.percent)}% done.`),
+    button('Show', () => { location.hash = job.kind === 'scan' && !job.drives?.length ? 'server/virus' : job.kind === 'backuptest' ? 'server/schedules' : `client/${c.id}/${{ test: 'hardware/tests', firmware: 'hardware/health' }[job.kind] || 'hardware'}`; })));
   if (!c.orchestration && !c.needsReboot) out.push(h('div', { class: 'note' }, h('span', {}, c.online ? 'The hardware inventory is saved and the client is waiting. Choose what to boot to continue.' : 'No orchestration is assigned to this client.'), button('Open the boot menu', () => { location.hash = `client/${c.id}/boot`; }, 'primary')));
   if (isStorage(c)) out.push(h('div', { class: 'note' }, h('span', {}, 'This client runs as iSCSI storage. It has no VM, so Start, Shut down, Pause, Reset and Stop are off.'), button('Show targets', () => { location.hash = `client/${c.id}/boot/iscsi`; })));
   const of = id => c.vms.length > 1 ? ` of ${nameOfVM(c, id)}` : '';

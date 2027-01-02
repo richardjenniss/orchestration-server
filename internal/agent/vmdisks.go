@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -227,7 +228,7 @@ func (v *vmManager) openDisk(ctx context.Context, d proto.VMDisk, s *proto.DiskS
 			x.node["cache"], file["cache"] = obj{"direct": true}, obj{"direct": true}
 		}
 	case s.Own != "":
-		x.node = fileNode(d.Node(), "raw", s.Own, ro)
+		x.node = fileNode(d.Node(), cmp.Or(s.Format, "raw"), s.Own, ro)
 	case s.Share != nil && s.Share.Kind == "http":
 		x.remote = true
 		x.node = obj{"driver": "raw", "node-name": d.Node(), "read-only": true,

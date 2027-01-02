@@ -90,8 +90,9 @@ type State struct {
 	TimeServers []string `json:"timeServers,omitempty"` // empty for the usual ones, see clock.go
 	TimeZone    string   `json:"timeZone,omitempty"`    // of schedules and emails, such as Europe/Berlin
 
-	Schedules []*Schedule `json:"schedules,omitempty"`
-	Runs      []*Run      `json:"runs,omitempty"` // oldest first
+	Schedules   []*Schedule   `json:"schedules,omitempty"`
+	Runs        []*Run        `json:"runs,omitempty"`        // oldest first
+	BackupTests []*BackupTest `json:"backupTests,omitempty"` // the last one of each drive, oldest first
 
 	Host         *Client       `json:"host,omitempty"`         // for jobs and shares with this server's own drives, see hostdrives.go
 	HostHealth   *HealthRecord `json:"hostHealth,omitempty"`   // this server's own machine
@@ -184,6 +185,7 @@ type Client struct {
 	Test          *JobRecord       `json:"test,omitempty"`        // the last hardware test
 	Backup        *JobRecord       `json:"backup,omitempty"`      // the last drive backup
 	Restore       *JobRecord       `json:"restore,omitempty"`     // the last drive restore
+	BackupTest    *JobRecord       `json:"backupTest,omitempty"`  // the last test of a backup that ran here
 	Scan          *JobRecord       `json:"scan,omitempty"`        // the last virus scan by ClamAV
 	FirmwareJob   *JobRecord       `json:"firmwareJob,omitempty"` // the last installation of firmware
 	Health        *HealthRecord    `json:"health,omitempty"`

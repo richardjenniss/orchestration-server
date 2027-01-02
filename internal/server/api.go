@@ -288,6 +288,7 @@ type clientView struct {
 	Test          *JobRecord     `json:"test"`
 	Backup        *JobRecord     `json:"backup"`
 	Restore       *JobRecord     `json:"restore"`
+	BackupTest    *JobRecord     `json:"backupTest"`
 	Copy          *JobRecord     `json:"copy"`
 	Health        *healthView    `json:"health"`
 	VMDisks       []vmDiskView   `json:"vmDisks"` // that can be backed up, besides the drives
@@ -371,38 +372,39 @@ type hostView struct {
 }
 
 type stateView struct {
-	SetupDone  bool             `json:"setupDone"`
-	Settings   Settings         `json:"settings"`
-	ServerIP   string           `json:"serverIp"`
-	ApplyError string           `json:"applyError"`
-	Host       hostView         `json:"host"`
-	Services   []serviceBrief   `json:"services"`
-	Clients    []clientView     `json:"clients"`
-	Storages   []storageView    `json:"storages"`
-	Tasks      []taskView       `json:"tasks"` // the last ones
-	TaskLimits TaskLimits       `json:"taskLimits"`
-	Lamps      map[string]Lamp  `json:"lamps"`
-	LampRules  LampRules        `json:"lampRules"`
-	Answers    []answerView     `json:"answers"`
-	Software   Software         `json:"software"`
-	WazuhAgent *offeredAgent    `json:"wazuhAgent"` // when it can be installed
-	Builtins   []BuiltinCommand `json:"builtinCommands"`
-	GLPI       glpiView         `json:"glpi"`
-	Linux      linuxView        `json:"linux"`
-	VirtIO     VirtIOView       `json:"virtio"`
-	Domains    []domainServer   `json:"domains"`
-	Mail       *mailView        `json:"mail"`
-	Notify     notifyView       `json:"notify"`
-	TimeZone   string           `json:"timeZone"`
-	Schedules  []scheduleView   `json:"schedules"`
-	Runs       []*Run           `json:"runs"`
-	Findings   []*FoundFile     `json:"findings"`
-	Health     *healthView      `json:"health"` // of this server
-	LVFS       lvfsView         `json:"lvfs"`
-	Virus      virusView        `json:"virus"`
-	Groups     []*Group         `json:"groups"`
-	VLANs      []VLANName       `json:"vlans"`
-	Switches   switchesView     `json:"switches"`
+	SetupDone   bool             `json:"setupDone"`
+	Settings    Settings         `json:"settings"`
+	ServerIP    string           `json:"serverIp"`
+	ApplyError  string           `json:"applyError"`
+	Host        hostView         `json:"host"`
+	Services    []serviceBrief   `json:"services"`
+	Clients     []clientView     `json:"clients"`
+	Storages    []storageView    `json:"storages"`
+	Tasks       []taskView       `json:"tasks"` // the last ones
+	TaskLimits  TaskLimits       `json:"taskLimits"`
+	Lamps       map[string]Lamp  `json:"lamps"`
+	LampRules   LampRules        `json:"lampRules"`
+	Answers     []answerView     `json:"answers"`
+	Software    Software         `json:"software"`
+	WazuhAgent  *offeredAgent    `json:"wazuhAgent"` // when it can be installed
+	Builtins    []BuiltinCommand `json:"builtinCommands"`
+	GLPI        glpiView         `json:"glpi"`
+	Linux       linuxView        `json:"linux"`
+	VirtIO      VirtIOView       `json:"virtio"`
+	Domains     []domainServer   `json:"domains"`
+	Mail        *mailView        `json:"mail"`
+	Notify      notifyView       `json:"notify"`
+	TimeZone    string           `json:"timeZone"`
+	Schedules   []scheduleView   `json:"schedules"`
+	BackupTests []*BackupTest    `json:"backupTests"`
+	Runs        []*Run           `json:"runs"`
+	Findings    []*FoundFile     `json:"findings"`
+	Health      *healthView      `json:"health"` // of this server
+	LVFS        lvfsView         `json:"lvfs"`
+	Virus       virusView        `json:"virus"`
+	Groups      []*Group         `json:"groups"`
+	VLANs       []VLANName       `json:"vlans"`
+	Switches    switchesView     `json:"switches"`
 
 	Connections []connectionView `json:"connections"`
 	Profiles    []profileView    `json:"profiles"`
@@ -482,7 +484,7 @@ func (s *Server) view() stateView {
 	st := s.store.Get()
 	v := stateView{SetupDone: st.AdminHash != "", Settings: st.Settings, ServerIP: st.Settings.IP(), Host: s.hostInfo(), Services: s.serviceBriefs(st),
 		Clients: []clientView{}, Storages: []storageView{}, TaskLimits: st.taskLimits(), Lamps: s.lamps(), LampRules: st.lampRules(), Answers: []answerView{}, Domains: st.Domains, Linux: linuxView{linuxSystems, s.linuxGet.view(), st.linuxProfileViews(), st.LinuxSoftware.view()}, GLPI: s.glpiView(st), Software: st.Software.view(), WazuhAgent: s.offeredAgent(st), Builtins: builtins,
-		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
+		Mail: st.Mail.view(), TimeZone: st.TimeZone, Schedules: st.schedulesView(), BackupTests: st.backupTestsView(), Runs: append([]*Run{}, st.Runs...), Findings: append([]*FoundFile{}, st.Findings...), Virus: virusView{st.virusAction(), s.definitionsView()}, Connections: st.connectionViews(), Profiles: st.profileViews(), Desktops: st.desktopViews(), Pools: s.poolViews(st), Images: append([]*RootImage{}, st.Images...), Copies: append([]*DiskCopy{}, st.Copies...), NewClients: st.NewClients, Groups: append([]*Group{}, st.Groups...), Bulk: s.bulk.view(), Templates: templateView{append([]*Template{}, st.Templates...), s.templateGet.view()}, CTProfiles: st.ctProfileViews()}
 	recent, _ := s.events.find(taskQuery{Client: -1, Limit: taskPage})
 	v.Tasks = s.taskViews(recent)
 	v.USB, v.USBNotes = s.usbViews(st)
@@ -507,7 +509,7 @@ func (s *Server) view() stateView {
 		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
 			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, Static: c.Static, NetTrial: s.trials.view(c.ID, time.Now()), VM: *shown.Config,
-			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
+			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupTest: c.BackupTest, Copy: c.Copy, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, NetFlow: c.NetFlow, Shares: c.shareViews(), Backups: c.Backups}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), shownUses(c.Uses)
 		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
@@ -524,7 +526,7 @@ func (s *Server) view() stateView {
 			cv.Status = a.status
 			a.mu.Unlock()
 			if cv.Status != nil {
-				cv.Copy = c.Copy.live(cv.Status.Job)
+				cv.Copy, cv.BackupTest = c.Copy.live(cv.Status.Job), c.BackupTest.live(cv.Status.Job)
 				cv.Test, cv.Backup, cv.Restore, cv.Scan = c.Test.live(cv.Status.Job), c.Backup.live(cv.Status.Job), c.Restore.live(cv.Status.Job), c.Scan.live(cv.Status.Job)
 			}
 		}
@@ -755,6 +757,7 @@ func (s *Server) api() http.Handler {
 	s.mailRoutes(mux)
 	s.notifyRoutes(mux)
 	s.scheduleRoutes(mux)
+	s.backupTestRoutes(mux)
 	s.scanRoutes(mux)
 	s.healthRoutes(mux)
 	s.netTestRoutes(mux)

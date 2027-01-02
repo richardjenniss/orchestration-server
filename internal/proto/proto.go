@@ -52,7 +52,9 @@ const (
 	CmdTest        = "job.test"
 	CmdBackup      = "job.backup"
 	CmdRestore     = "job.restore"
-	CmdBackups     = "backup.list" // answers with a list of image.Found
+	CmdBackupTest  = "job.backuptest"     // StartBackupTest
+	CmdTestPicture = "backuptest.picture" // the ID of its job, answers with a ScreenPicture
+	CmdBackups     = "backup.list"        // answers with a list of image.Found
 	CmdJobCancel   = "job.cancel"
 	CmdScreen      = "screen.picture" // ScreenRequest, answered with a ScreenPicture. Windows agents know it too
 	CmdSAN         = "san.apply"
@@ -545,6 +547,8 @@ const (
 	JobBackup  = "backup"
 	JobRestore = "restore"
 	JobCopy    = "copy" // of a VM's disk, for root images
+	// JobBackupTest restores a backup into a file, starts a VM from it and deletes it again.
+	JobBackupTest = "backuptest"
 )
 
 // States of a job and of each test in it.
@@ -585,7 +589,7 @@ type JobStatus struct {
 func (j *JobStatus) Running() bool { return j != nil && j.State == JobRunning }
 
 type TestResult struct {
-	ID      string  `json:"id"` // cpu, memory, log, disk:<path> or net:<mac>
+	ID      string  `json:"id"` // cpu, memory, log, disk:<path> or net:<mac>. Of a backup test: one of the Check constants
 	Name    string  `json:"name"`
 	State   string  `json:"state"`
 	Percent float64 `json:"percent"`

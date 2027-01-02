@@ -146,6 +146,7 @@ func (v *vmManager) event(name string) {
 		}
 		if name == "RESET" {
 			v.armed = time.Now().Add(unlockWindow)
+			v.resets++
 		}
 		v.mu.Unlock()
 	}

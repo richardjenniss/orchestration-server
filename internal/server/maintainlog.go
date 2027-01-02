@@ -25,7 +25,6 @@ import (
 const (
 	EntryNote     = "note"     // without a form
 	EntryReplaced = "replaced" // batteries
-	EntryTest     = "test"     // of a backup, see backuptest.go
 )
 
 // LogEntry is a form that was filled in.

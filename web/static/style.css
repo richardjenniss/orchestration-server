@@ -467,3 +467,4 @@ textarea.words { font-family: inherit; } .withunit { display: flex; align-items:
 .tech { height: 100%; display: flex; flex-direction: column; } .tech .top { gap: 12px; } .tech .top .who { opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tech .top a.btn { color: inherit; } .tech .view { width: 100%; max-width: 1200px; margin: 0 auto; } .tech .top [hidden] { display: none; }
 @media (max-width: 480px) { .tech .top .who { display: none; } }
 @media (max-width: 760px) { .cells input { width: 74px !important; } .cells th, .cells td { padding: 3px; } .cells .say { min-width: 56px; } .maint .actions .big { flex: 1; } }
+.testpic { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }

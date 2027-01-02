@@ -5,8 +5,8 @@ import { clockPanel } from './mail.js';
 import { jobOf } from './client.js';
 import { reportButtons } from './paper.js';
 
-const kinds = { drives: 'Back up drives of clients', settings: 'Back up the settings of this server', images: 'Back up root images and container templates', services: 'Back up the services of this server', scan: 'Virus scan of clients' };
-const creates = { drives: 'New drive backup', settings: 'New settings backup', images: 'New image and template backup', services: 'New service backup', scan: 'New virus scan' };
+const kinds = { drives: 'Back up drives of clients', settings: 'Back up the settings of this server', images: 'Back up root images and container templates', services: 'Back up the services of this server', scan: 'Virus scan of clients', test: 'Test backups: restore, start and delete again' };
+const creates = { drives: 'New drive backup', settings: 'New settings backup', images: 'New image and template backup', services: 'New service backup', scan: 'New virus scan', test: 'New backup test' };
 const methods = { '': 'Automatic: VHDX for Windows, partclone for everything else', 'qemu-img': 'qemu-img: one VHDX file, for Hyper-V and Windows', partclone: 'partclone: fast and small, one file per partition', dd: 'dd: exact copy of every byte, compressed' };
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], week = [1, 2, 3, 4, 5, 6, 0];
 const states = { waiting: 'Waiting', running: 'Running', passed: 'OK', failed: 'Failed', canceled: 'Canceled', skipped: 'Skipped' };
@@ -16,6 +16,7 @@ const word = x => h('span', { class: x.state === 'failed' ? 'fail' : x.state ===
 
 export const often = w => ({ day: 'Every day', week: `Every ${week.filter(d => w.days.includes(d)).map(d => days[d]).join(', ')}`, month: `Every month on day ${w.day}` })[w.every] + ` at ${w.at}`;
 function targetText(s, x) {
+  if (x.kind === 'test') return `${x.count ? count(x.count, 'backup') + ' each time' : 'All backups'} on ${s.storages.find(t => t.id === x.storage)?.name || 'a storage that is gone'}, by ${s.clients.find(c => c.id === x.tester)?.name || 'a client that is gone'}`;
   const t = x.targets;
   return [...(t.groups || []).map(id => s.groups.find(g => g.id === id)?.name).filter(Boolean), ...(t.clients || []).map(id => s.clients.find(c => c.id === id)?.name).filter(Boolean)].join(', ') || 'No clients';
 }
@@ -45,10 +46,44 @@ export function scanFields(s, x) {
     get value() { return { targets: pick.value, engine: engine.value, thorough: !!deep.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) }; } };
 }
 
+// testFields choose what is tested, and which client does it.
+function testFields(s, x, storage) {
+  const pcs = s.clients.filter(c => c.inventory), tester = select(x.tester || pcs[0]?.id, pcs.map(c => [c.id, `${c.id} (${c.name})`])), work = h('select'), amount = number(x.count ?? 3, { min: 0, max: 500 });
+  const places = () => {
+    const c = pcs.find(y => y.id === Number(tester.value)), old = work.value || x.work || '';
+    work.replaceChildren(new Option('The storage with the backups, over the network', ''), ...(c?.backupTargets || []).filter(t => t.id.startsWith('drive:')).map(t => new Option(t.name, t.id)));
+    work.value = [...work.options].some(o => o.value === old) ? old : '';
+  };
+  tester.addEventListener('change', places); places();
+  const wake = check('Turn the client on if it is off, and turn it off again afterwards', x.wake), hours = number(x.signedHours, { min: 0, max: 72 });
+  return { rows: [
+    h('p', { class: 'muted' }, 'A client restores the newest backup of a drive into a file, reads its files, and starts a VM from it that has no network. The test is passed when the system starts and turns itself off again. Then everything is deleted. Your PCs and VMs are not touched.'),
+    field('Backups on', storage, s.storages.length ? 'Drives of clients, disks of VMs and containers, services and the settings of this server. Of drives without an operating system, only the files are read. Root images and container templates are not started either.' : h('span', {}, 'Add a storage for backups under ', h('a', { href: '#server/storage' }, 'Storage'), ' first.')),
+    field('Backups for each run', amount, 'Those whose last test is the oldest come first. 0 tests all of them, which can take many hours.'),
+    field('Client that does it', tester, 'It needs about 3 GB of free memory and a processor that can run VMs. Its own VMs can go on.'),
+    field('Restore to', work, 'A drive in the client is much faster. It needs as much free space as the largest drive has data.'),
+    field('If the client is off', wake), field('Wait for people to sign out (hours)', hours, 'If the PC runs Windows or Linux, it restarts into the hypervisor for the test and back afterwards, but only while nobody is signed in.')],
+  get value() { return { targets: {}, storage: storage.value, tester: Number(tester.value), work: work.value, count: Number(amount.value), wake: wake.input.checked, signedHours: Number(hours.value) }; } };
+}
+
+function showTest(s, t) {
+  modal(`Test of ${t.name}`, h('div', { class: 'in' }, h('p', { class: t.state === 'failed' ? 'fail' : '' }, t.error ? sentence(t.error) : 'This backup can be restored.'),
+    grid(['', ''], [['Backup', t.file], ['Made', new Date(t.made).getFullYear() > 2000 ? when(t.made) : 'Unknown'], ['Tested', when(t.at)], ['Last passed', t.lastGood ? when(t.lastGood) : 'Never']]),
+    t.steps?.length ? grid(['Step', 'Result', 'Details', 'Took'], t.steps.map(x => [x.name, word(x), x.detail ? sentence(x.detail) : '', x.seconds ? duration(x.seconds) : ''])) : null,
+    t.picture ? h('div', {}, h('h3', {}, 'What the VM showed'), h('img', { class: 'testpic', alt: 'The screen of the VM in the test', src: `/api/backup-tests/${t.id}/picture?${Date.parse(t.at)}` })) : null,
+    t.times?.length > 1 ? grid(['Passed tests', 'Restoring took'], [...t.times].reverse().map(x => [when(x.at), duration(x.seconds)])) : null));
+}
+
+function testsPanel(s) {
+  const l = [...s.backupTests].reverse().sort((a, b) => (b.state === 'failed') - (a.state === 'failed'));
+  return l.length ? panel('Tested backups', grid(['Backup of', 'Storage', 'Last test', 'Result', 'Restoring took', ''], l.map(t => [t.name, s.storages.find(x => x.id === t.storage)?.name || '', when(t.at),
+    h('div', {}, word(t), t.error ? h('div', { class: 'muted' }, sentence(t.error)) : null), t.state === 'passed' && t.times?.length ? duration(t.times.at(-1).seconds) : '', button('Details', () => showTest(s, t), '', { 'data-k': 'test' + t.id })]))) : null;
+}
+
 // edit makes a schedule when x is empty, at first for these clients.
 export function edit(s, x, kind, refresh, clients) {
   const isNew = !x;
-  x ||= { kind, name: { settings: 'Settings', images: 'Root images', services: 'Server services', scan: 'Virus scan' }[kind] || '', engine: 'clamav', thorough: false, when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: clients ? { clients } : {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
+  x ||= { kind, name: { settings: 'Settings', images: 'Root images', services: 'Server services', scan: 'Virus scan', test: 'Backup test' }[kind] || '', engine: 'clamav', thorough: false, when: { every: { settings: 'day', test: 'month' }[kind] || 'week', days: [6], day: 1, at: '02:00' }, targets: clients ? { clients } : {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
   const name = text(x.name, { maxlength: 60, required: true, placeholder: 'Weekly backup' }), on = check('Runs by itself', !x.off), w = whenFields(x.when);
   const stores = s.storages.filter(t => t.use !== 'files');
   const storage = select(x.storage || stores[0]?.id, stores.map(t => [t.id, t.name])), keep = number(x.keep, { min: 1, max: 1000 });
@@ -65,6 +100,9 @@ export function edit(s, x, kind, refresh, clients) {
   } else if (x.kind === 'scan') {
     const sc = scanFields(s, x);
     rows.push(...sc.rows); body = () => sc.value;
+  } else if (x.kind === 'test') {
+    const t = testFields(s, x, storage);
+    rows.push(...t.rows); body = () => t.value;
   } else if (x.kind === 'images') {
     rows.push(h('p', { class: 'muted' }, 'All finished root images and all container templates are included, also those you make later. They never change, so each is copied once. Later runs read that copy again and check it. Disks that VMs made from a root image are not in it: back those up with the clients.'));
   } else if (x.kind === 'services') {
@@ -74,11 +112,11 @@ export function edit(s, x, kind, refresh, clients) {
     rows.push(field('Password of the backup', h('div', {}, pass, none), 'With a password the file is encrypted, and it includes the saved BitLocker keys and the passwords of remote desktops. Without one it leaves them out.'));
     body = () => ({ targets: {}, password: none?.input.checked ? '' : pass.value || (x.hasPassword ? '(unchanged)' : '') });
   }
-  if (x.kind !== 'scan') rows.push(field('Write to', storage, stores.length ? '' : h('span', {}, 'Add a storage for backups under ', h('a', { href: '#server/storage' }, 'Storage'), ' first.')),
+  if (!['scan', 'test'].includes(x.kind)) rows.push(field('Write to', storage, stores.length ? '' : h('span', {}, 'Add a storage for backups under ', h('a', { href: '#server/storage' }, 'Storage'), ' first.')),
     field('Backups to keep', keep, x.kind === 'drives' ? 'For each drive. The oldest is deleted only after a new one was written and checked.' : x.kind === 'images' ? 'The newest copy of a root image or template that still exists always stays. Only copies of deleted ones count as old. Write to another drive than the one they are on.' : 'The oldest is deleted only after a new one was written and checked.'));
   rows.push(...w.rows, field('Active', on));
   const d = modal(isNew ? kinds[x.kind] : `Schedule ${x.name}`, form(rows, async () => {
-    await api(isNew ? 'POST' : 'PUT', '/schedules' + (isNew ? '' : '/' + x.id), { kind: x.kind, name: name.value, off: !on.input.checked, when: w.value, ...(x.kind === 'scan' ? {} : { storage: storage.value, keep: Number(keep.value) }), ...body() });
+    await api(isNew ? 'POST' : 'PUT', '/schedules' + (isNew ? '' : '/' + x.id), { kind: x.kind, name: name.value, off: !on.input.checked, when: w.value, ...(['scan', 'test'].includes(x.kind) ? {} : { storage: storage.value, keep: Number(keep.value) }), ...body() });
     d.close(); toast('Schedule saved'); refresh();
   }, 'Save schedule', [button('Cancel', () => d.close())]));
   name.focus();
@@ -96,11 +134,11 @@ function runRows(s, r) {
   });
 }
 
-const part = r => ({ scan: '', act: 'File', settings: '', images: 'Image or template', services: 'Service' })[r.kind] ?? 'Drive';
+const part = r => ({ scan: '', act: 'File', settings: '', images: 'Image or template', services: 'Service', test: 'Backup' })[r.kind] ?? 'Drive';
 export function runPanel(s, r, refresh) {
   return panel(`${r.name}, running since ${when(r.started)}`, grid(['Client', part(r), 'State', 'Details', 'Took'], runRows(s, r)),
     button('Cancel', async () => {
-      if (!await confirmBox(`Cancel ${r.name}`, (r.kind === 'drives' ? 'The backup that is being written is deleted. Finished ones stay. ' : '') + (r.kind === 'images' ? 'The copy that is being written is deleted. Finished ones stay.' : 'The clients go back to what they ran before.'), 'Cancel the run', true)) return;
+      if (!await confirmBox(`Cancel ${r.name}`, (r.kind === 'drives' ? 'The backup that is being written is deleted. Finished ones stay. ' : '') + (r.kind === 'test' ? 'What was restored for the test is deleted. The backups stay.' : r.kind === 'images' ? 'The copy that is being written is deleted. Finished ones stay.' : 'The clients go back to what they ran before.'), 'Cancel the run', true)) return;
       act(() => api('POST', `/runs/${r.id}/cancel`), 'Canceling', refresh)();
     }, 'danger'));
 }
@@ -128,9 +166,10 @@ export const schedulePage = {
               h('div', { class: 'chips' }, button('Run now', act(() => api('POST', `/schedules/${x.id}/run`), 'Started', refresh), '', { disabled: busy(x), 'data-k': 'run' + x.id }),
                 button('Edit', () => edit(now, now.schedules.find(y => y.id === x.id), x.kind, refresh), '', { 'data-k': 'edit' + x.id }),
                 button('Delete', async () => {
-                  if (await confirmBox(`Delete the schedule ${x.name}`, 'The backups that it made stay on the storage.', 'Delete schedule', true)) act(() => api('DELETE', `/schedules/${x.id}`), 'Schedule deleted', refresh)();
+                  if (await confirmBox(`Delete the schedule ${x.name}`, x.kind === 'test' ? 'The backups and the results stay.' : 'The backups that it made stay on the storage.', 'Delete schedule', true)) act(() => api('DELETE', `/schedules/${x.id}`), 'Schedule deleted', refresh)();
                 }, 'danger', { 'data-k': 'del' + x.id }))];
           }), 'Nothing runs regularly yet.'), ...Object.entries(creates).map(([k, t]) => button(t, () => edit(now, null, k, refresh), '', { 'data-k': 'new-' + k }))),
+          testsPanel(s),
           panel('History', grid(['Started', 'Name', 'Result', 'Details', ''], runs.filter(r => r.state !== 'running').map(r => [when(r.started), r.name + (r.manual ? ' (by hand)' : ''), word(r),
             r.error ? sentence(r.error) : count(r.items.filter(i => i.state === 'passed').length, 'item') + ' done', r.items.length ? button('Details', () => showRun(now, r), '', { 'data-k': 'show' + r.id }) : '']), 'Nothing has run yet.')),
           clockPanel(clock, refresh));

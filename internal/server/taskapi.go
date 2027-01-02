@@ -351,7 +351,7 @@ func (s *State) refOver(t *Task) (bool, error) {
 	}
 	switch kind {
 	case "job":
-		for _, k := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan, proto.JobCopy, proto.JobFirmware} {
+		for _, k := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan, proto.JobCopy, proto.JobFirmware, proto.JobBackupTest} {
 			if r := *c.job(k); r != nil && r.ID == id {
 				return result(r.State, r.Error)
 			}

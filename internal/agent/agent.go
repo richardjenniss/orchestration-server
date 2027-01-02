@@ -225,6 +225,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	switchOnNICs(ctx)
 	allowWake(ctx)
 	trace.Plain(ctx, "modprobe", "edd").Run() // knows how the BIOS numbered the drives
+	a.clearTest(ctx)
 	a.vms.recover()
 	TakeBackUSB()
 	go a.vms.loop(ctx)
@@ -525,6 +526,8 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 		data, err = a.listBackups(ctx, m.Data)
 	} else if m.Name == proto.CmdFiles || m.Name == proto.CmdDiskTest {
 		data, err = a.diskQuestion(ctx, m)
+	} else if m.Name == proto.CmdTestPicture {
+		data, err = a.testPicture(m.Data)
 	} else if m.Name == proto.CmdScreen {
 		data, err = a.screenPicture(m.Data)
 	} else if m.Name == proto.CmdLayout {
@@ -923,6 +926,17 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		return start(st,
 			func(ctx context.Context, j *job) error { return a.restore(ctx, j, &in) })
+	case proto.CmdBackupTest:
+		var in proto.StartBackupTest
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		if a.boot.Mode != proto.ModeHypervisor {
+			return errors.New("this client is not running the QEMU hypervisor, which a test of a backup needs")
+		}
+		// VMs can go on and start. It only needs the device that shows the restored drive.
+		st := proto.JobStatus{ID: in.ID, Kind: proto.JobBackupTest, Drives: append([]string{proto.VMDiskDevice}, nonEmpty(in.Device)...), Tests: backupChecks(&in)}
+		return a.startDiskJob(st, func(ctx context.Context, j *job) error { return a.testBackup(ctx, j, &in) })
 	case proto.CmdDiskCopy:
 		var in proto.CopyDisk
 		if err := json.Unmarshal(m.Data, &in); err != nil {

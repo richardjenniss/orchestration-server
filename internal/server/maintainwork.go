@@ -389,7 +389,7 @@ func judgeEntry(st *State, x *LogEntry, r *Routine, before []*LogEntry) error {
 	}
 	var found []string
 	level := ""
-	if x.Kind == RoutineUPS || x.Kind == EntryTest { // from this server itself
+	if x.Kind == RoutineUPS { // from this server itself
 		for _, v := range x.Values {
 			if v.Level != "" {
 				found = append(found, v.Name+": "+v.Text)
@@ -661,7 +661,7 @@ func (s *Server) correct(x *LogEntry, why, by string) (*LogEntry, error) {
 	if old == nil {
 		return nil, errors.New("that entry does not exist")
 	}
-	if old.Kind == RoutineUPS || old.Kind == EntryTest || old.Kind == EntryReplaced {
+	if old.Kind == RoutineUPS || old.Kind == EntryReplaced {
 		return nil, errors.New("this entry can't be changed. Add a note to the logbook")
 	}
 	why, err := cleanText(why, 500)

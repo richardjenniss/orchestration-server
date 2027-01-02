@@ -25,6 +25,7 @@ type JobRecord struct {
 	Method    string    `json:"method,omitempty"`
 	Storage   string    `json:"storage,omitempty"`   // through this server: the storage it uses
 	VMDisk    bool      `json:"vmDisk,omitempty"`    // Drive is a disk of the VM that is a file or block storage
+	Writes    bool      `json:"writes,omitempty"`    // it may write to Storage, besides a backup
 	Container string    `json:"container,omitempty"` // the same for the disk of this container
 }
 
@@ -38,6 +39,9 @@ func (r *JobRecord) live(j *proto.JobStatus) *JobRecord {
 	return &x
 }
 
+// writes tells that the job needs its storage for writing.
+func (r *JobRecord) writes() bool { return r.Kind == proto.JobBackup || r.Writes }
+
 func (c *Client) job(kind string) **JobRecord {
 	switch kind {
 	case proto.JobBackup:
@@ -46,6 +50,8 @@ func (c *Client) job(kind string) **JobRecord {
 		return &c.Restore
 	case proto.JobCopy:
 		return &c.Copy
+	case proto.JobBackupTest:
+		return &c.BackupTest
 	case proto.JobScan:
 		return &c.Scan
 	case proto.JobFirmware:
@@ -104,7 +110,7 @@ func (s *Server) busyWith(id int, vm bool) error {
 	case a.status.NetTest.Running():
 		return errors.New("a network test is running on this client")
 	case a.status.Job.Running():
-		return errors.New("a hardware test, a virus scan, a backup, a restore or a copy is still running on this client")
+		return errors.New("a hardware test, a virus scan, a backup, a restore, a copy or the test of a backup is still running on this client")
 	}
 	return nil
 }
@@ -133,7 +139,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 	if c == nil {
 		return
 	}
-	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan, proto.JobCopy, proto.JobFirmware} {
+	for _, kind := range []string{proto.JobTest, proto.JobBackup, proto.JobRestore, proto.JobScan, proto.JobCopy, proto.JobFirmware, proto.JobBackupTest} {
 		r := *c.job(kind)
 		if r == nil || r.State != proto.JobRunning {
 			continue
@@ -143,7 +149,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			if j.Running() {
 				s.jobSteps(j)
 				if r.Storage != "" {
-					s.reopenShare(id, r.Storage, kind == proto.JobBackup) // after a restart of this server
+					s.reopenShare(id, r.Storage, r.writes()) // after a restart of this server
 				}
 				continue
 			}
@@ -185,7 +191,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 			s.checkAgain(id, true)
 		}
 		if end.Storage != "" {
-			s.shares.adopt(s.storage, id, end.Storage, kind == proto.JobBackup)
+			s.shares.adopt(s.storage, id, end.Storage, r.writes())
 			go s.closeShare(id)
 		}
 		if kind == proto.JobCopy {
@@ -235,6 +241,8 @@ func (s *Server) logJob(id int, r *JobRecord) {
 		what = "Backup of " + r.Drive
 	case proto.JobRestore:
 		what = "Restore of " + r.File + " to " + r.Drive
+	case proto.JobBackupTest:
+		what = "Test of the backup " + r.File
 	case proto.JobCopy:
 		what = r.File
 	}
