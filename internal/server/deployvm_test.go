@@ -21,11 +21,11 @@ func twoVMs(t *testing.T, s *Server) *fakePC {
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
 		nic := proto.VMNIC{Adapter: c.BootMAC, MAC: "52:54:00:aa:bb:cc", Model: "e1000e"}
-		c.VM.UUID, c.VM.AutoStart = "uuid-main", false
-		c.MoreVMs = []*ClientVM{{ID: "v00000001", Name: "Two", NVRAM: []byte("old"), TPM: []byte("old"), Config: proto.VMConfig{UUID: "uuid-two", Cores: 2, MemoryMB: 2048, Firmware: "uefi", NICs: []proto.VMNIC{nic}, Disks: []proto.VMDisk{
+		c.first().Config.UUID, c.first().Config.AutoStart = "uuid-main", false
+		c.VMs = append([]*ClientVM{c.first()}, []*ClientVM{{ID: "v00000001", Name: "Two", NVRAM: []byte("old"), TPM: []byte("old"), Config: proto.VMConfig{UUID: "uuid-two", Cores: 2, MemoryMB: 2048, Firmware: "uefi", NICs: []proto.VMNIC{nic}, Disks: []proto.VMDisk{
 			{ID: "cd1", CDROM: true}, {ID: "disk1", Kind: proto.DiskDrive, Path: "/dev/sda", Bus: "sata"},
 			{ID: "disk2", Kind: proto.DiskFile, Storage: "s00000001", Bus: "virtio", File: "two.qcow2", Format: "qcow2", Bytes: 64 << 30},
-			{ID: "disk3", Kind: proto.DiskLocal, Path: "/dev/disk/by-partuuid/0a1b2c3d-01", Bus: "virtio", File: "small.qcow2", Format: "qcow2", Bytes: 8 << 30}, {ID: "disk4", Kind: proto.DiskClone, Image: "i00000001"}}}}}
+			{ID: "disk3", Kind: proto.DiskLocal, Path: "/dev/disk/by-partuuid/0a1b2c3d-01", Bus: "virtio", File: "small.qcow2", Format: "qcow2", Bytes: 8 << 30}, {ID: "disk4", Kind: proto.DiskClone, Image: "i00000001"}}}}}...)
 		c.Inventory.Disks[0].Partitions = []proto.Partition{{Name: "sda1", Path: "/dev/disk/by-partuuid/0a1b2c3d-01", FSType: "ext4", SizeBytes: 1 << 39}}
 		return nil
 	})
@@ -39,7 +39,7 @@ func twoVMs(t *testing.T, s *Server) *fakePC {
 // dropCopy removes the disk whose root image does not exist, because a VM can't start with it.
 func dropCopy(s *Server) {
 	s.store.Update(func(st *State) error {
-		d := &st.client(100).MoreVMs[0].Config.Disks
+		d := &st.client(100).others()[0].Config.Disks
 		*d = (*d)[:4]
 		return nil
 	})
@@ -71,16 +71,16 @@ func TestWindowsOnVMDisk(t *testing.T) {
 		w := do(t, api, "POST", "/api/clients/100/windows", `{"answer":"`+s.store.Get().Answers[0].ID+`","vm":{"id":"`+vm+`","disk":"`+disk+`"}}`)
 		return w.Code, w.Body.String()
 	}
-	for _, x := range [][3]string{{"v00000009", "disk2", "does not exist"}, {"v00000001", "", "choose"}, {"v00000001", "cd1", "choose"}, {"v00000001", "disk1", "client's own boot menu"}, {"v00000001", "disk3", "at least"}, {"v00000001", "disk4", "root image"}} {
+	for _, x := range [][3]string{{"v00000009", "disk2", "does not exist"}, {"v00000001", "", "choose"}, {"v00000001", "cd1", "choose"}, {"v00000001", "disk3", "at least"}, {"v00000001", "disk4", "root image"}} {
 		if code, b := post(x[0], x[1]); code == 200 || !strings.Contains(b, x[2]) {
 			t.Errorf("%v: %d %s", x, code, b)
 		}
 	}
-	s.store.Update(func(st *State) error { st.client(100).MoreVMs[0].Config.NICs[0].VLAN = 5; return nil })
+	s.store.Update(func(st *State) error { st.client(100).others()[0].Config.NICs[0].VLAN = 5; return nil })
 	if code, b := post("v00000001", "disk2"); code == 200 || !strings.Contains(b, "network adapter") {
 		t.Error(code, b)
 	}
-	s.store.Update(func(st *State) error { st.client(100).MoreVMs[0].Config.NICs[0].VLAN = 0; return nil })
+	s.store.Update(func(st *State) error { st.client(100).others()[0].Config.NICs[0].VLAN = 0; return nil })
 	dropCopy(s)
 	if code, b := post("v00000001", "disk2"); code != 200 {
 		t.Fatal(b)
@@ -105,8 +105,8 @@ func TestWindowsOnVMDisk(t *testing.T) {
 	in = proto.StartVM{}
 	pc.next(proto.CmdVMStart, &in)
 	c := s.store.Get().client(100)
-	v := c.MoreVMs[0]
-	if in.VMID != "v00000001" || in.Install != nil || c.Orchestration != choiceVM+"v00000001" || v.Config.Disks[0].ID != "disk2" || v.Config.Disks[0].Bus != "sata" || len(v.Config.Disks) != 4 || v.NVRAM != nil || v.TPM != nil || !v.Config.AutoStart || c.Deploy.Stage != DeployStarting {
+	v := c.others()[0]
+	if in.VMID != "v00000001" || in.Install != nil || c.Orchestration != OrchHypervisor || v.Local || v.Config.Disks[0].ID != "disk2" || v.Config.Disks[0].Bus != "sata" || len(v.Config.Disks) != 4 || v.NVRAM != nil || v.TPM != nil || !v.Config.AutoStart || c.Deploy.Stage != DeployStarting {
 		t.Errorf("%+v %+v %s", in, v, c.Orchestration)
 	}
 	if _, err := c.mainLocal(); err == nil && c.Inventory.Disks[0].Partitions == nil {
@@ -116,7 +116,7 @@ func TestWindowsOnVMDisk(t *testing.T) {
 	go cancelAt(t, s, DeployStarting)
 	var a proto.VMAction
 	pc.next(proto.CmdVMStop, &a)
-	if a.VM != "v00000001" || s.store.Get().client(100).MoreVMs[0].Config.AutoStart {
+	if a.VM != "v00000001" || s.store.Get().client(100).others()[0].Config.AutoStart {
 		t.Errorf("%+v", a)
 	}
 }
@@ -161,7 +161,7 @@ func TestLinuxOnVMDisk(t *testing.T) {
 	in = proto.StartVM{}
 	pc.next(proto.CmdVMStart, &in)
 	c := s.store.Get().client(100)
-	if in.VMID != "v00000001" || c.Orchestration != choiceVM+"v00000001" || c.MoreVMs[0].Config.Disks[0].ID != "disk2" || c.MoreVMs[0].Config.Disks[0].Bus != "virtio" || c.Deploy.Stage != DeployStarting {
+	if in.VMID != "v00000001" || c.Orchestration != OrchHypervisor || c.others()[0].Config.Disks[0].ID != "disk2" || c.others()[0].Config.Disks[0].Bus != "virtio" || c.Deploy.Stage != DeployStarting {
 		t.Errorf("%+v %s %+v", in, c.Orchestration, c.Deploy)
 	}
 
@@ -181,7 +181,7 @@ func TestLinuxOnVMDisk(t *testing.T) {
 	go cancelAt(t, s, DeployInstalling)
 	var a proto.VMAction
 	pc.next(proto.CmdVMStop, &a)
-	if code := report(proto.LinuxReport{State: proto.InstallRunning}); a.VM != "" || code != 410 {
+	if code := report(proto.LinuxReport{State: proto.InstallRunning}); a.VM != proto.InstallVM || code != 410 {
 		t.Errorf("%+v %d", a, code)
 	}
 }

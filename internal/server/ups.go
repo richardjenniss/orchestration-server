@@ -492,7 +492,7 @@ func (s *Server) upsProblem(u *UPS) (string, bool) {
 		switch {
 		case c == nil:
 			return "The client that it was plugged into was deleted", true
-		case a == nil && s.win.get(id) != nil:
+		case a == nil && s.win.pc(id) != nil:
 			return c.Name + " runs its own system. The UPS can only be read while it runs our Linux", false
 		case a == nil:
 			return c.Name + " is off or not connected", false

@@ -20,7 +20,7 @@ func restVMs(t *testing.T) (*Server, string) {
 	s, url := severalVMs(t, true)
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart, c.MoreVMs[0].Config.AutoStart = false, false
+		c.first().Config.AutoStart, c.others()[0].Config.AutoStart = false, false
 		return nil
 	})
 	return s, url

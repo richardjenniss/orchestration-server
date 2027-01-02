@@ -29,10 +29,10 @@ func TestOldVMSettings(t *testing.T) {
 		}
 		return out
 	}
-	if got := show(&st.Clients[0].VM); got != "cd0:filea.iso disk0:drive/dev/a disk1:drive/dev/b " {
+	if got := show(&st.Clients[0].first().Config); got != "cd0:filea.iso disk0:drive/dev/a disk1:drive/dev/b " {
 		t.Error(got)
 	}
-	if got := show(&st.Clients[1].VM); got != "disk0:drive/dev/a " {
+	if got := show(&st.Clients[1].first().Config); got != "disk0:drive/dev/a " {
 		t.Error(got)
 	}
 	if st.Clients[0].StorageKey != uuidA || st.Clients[1].StorageKey != "aa-bb-cc-00-00-09" {
@@ -42,7 +42,7 @@ func TestOldVMSettings(t *testing.T) {
 	if strings.Contains(string(b), `"boot":"`) || strings.Contains(string(b), `"iso":`) {
 		t.Errorf("old fields are still there: %s", b)
 	}
-	if again, err := decodeState(b); err != nil || show(&again.Clients[0].VM) != show(&st.Clients[0].VM) {
+	if again, err := decodeState(b); err != nil || show(&again.Clients[0].first().Config) != show(&st.Clients[0].first().Config) {
 		t.Error("changed twice")
 	}
 }
@@ -112,7 +112,7 @@ func TestDiskUse(t *testing.T) {
 		st.Storages = []*Storage{{ID: "s1", Name: "one", Kind: "usb", FSUUID: "1234"}}
 		for i, c := range st.Clients {
 			c.LastIP = fmt.Sprint("10.77.0.10", i)
-			c.VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s1", File: "vm/a.qcow2", Format: "qcow2"}, {ID: "cd0", CDROM: true}}
+			c.first().Config.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s1", File: "vm/a.qcow2", Format: "qcow2"}, {ID: "cd0", CDROM: true}}
 		}
 		return nil
 	})
@@ -139,7 +139,7 @@ func TestDiskUse(t *testing.T) {
 	if w := s.storage.writersOf("s1"); len(w) != 1 || !s.storage.held("s1") {
 		t.Errorf("the storage is not open: %v", w)
 	}
-	if _, err := s.openDisks(101, "", &s.store.Get().client(101).VM); err == nil || !strings.Contains(err.Error(), "in use by the VM of client-100") {
+	if _, err := s.openDisks(101, "", &s.store.Get().client(101).first().Config); err == nil || !strings.Contains(err.Error(), "in use by the VM of client-100") {
 		t.Errorf("two VMs got the same disk: %v", err)
 	}
 	if err := s.deleteFile("s1", "vm/a.qcow2"); err == nil || !strings.Contains(err.Error(), "still uses") {
@@ -147,7 +147,7 @@ func TestDiskUse(t *testing.T) {
 	}
 	state(proto.VMStopped)
 	until(t, "disks not released", func() bool { return len(s.store.Get().client(100).Uses) == 0 && !s.storage.held("s1") })
-	if _, err := s.openDisks(101, "", &s.store.Get().client(101).VM); err != nil {
+	if _, err := s.openDisks(101, "", &s.store.Get().client(101).first().Config); err != nil {
 		t.Error(err)
 	}
 }

@@ -336,8 +336,11 @@ type ISOSource struct {
 // itself, in Path. Only the server uses it, for its own drives.
 const SourceLocal = "local"
 
+// InstallVM is the VMID that the temporary VM of an installation reports.
+const InstallVM = "install"
+
 type StartVM struct {
-	VMID   string   `json:"vmId,omitempty"` // tells several VMs of a client apart, empty for the first
+	VMID   string   `json:"vmId,omitempty"` // tells the VMs of a client apart. One of them can have an empty one
 	Config VMConfig `json:"config"`
 	// Sources say how to open the disks that are not whole local drives, by VMDisk.ID.
 	Sources map[string]*DiskSource `json:"sources,omitempty"`
@@ -384,11 +387,11 @@ type BitLockerKey struct {
 
 // Console says how people use the VM of a client. The zero value is the default.
 type Console struct {
-	NoScreen bool   `json:"noScreen"` // the VM is not shown on the client's own monitor
+	NoScreen bool   `json:"noScreen"` // no VM is shown on the client's own monitor. The server sets it when none is chosen
 	NoSound  bool   `json:"noSound"`
 	Layout   string `json:"layout"` // keyboard layout set inside the VM
-	// Monitor is the VM for the client's own monitor when several run. If it
-	// does not run, the one that runs longest is shown.
+	// Monitor is the VM for the client's own monitor. No other is shown there,
+	// except one that has a graphics card of its own.
 	Monitor string `json:"monitor,omitempty"`
 	// Own comes with it. The server keeps it apart.
 	Own OwnScreen `json:"own,omitzero"`

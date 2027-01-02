@@ -36,7 +36,7 @@ func TestNetworkLinks(t *testing.T) {
 
 	// Without any switch to ask, the machines themselves are enough.
 	s.hub.conns[1] = &agentConn{status: &proto.Status{Host: proto.HostStatus{NICs: []proto.NetRate{{MAC: "11:11:11:11:11:11", Up: true, RxPS: 1}, {MAC: mac(1), Up: true, SpeedMb: 1000, RxPS: 95e6}}}}}
-	s.win.m = map[int]*winConn{2: {agentConn: &agentConn{}, status: &proto.WinStatus{NICs: []proto.NetRate{{MAC: "22:22:22:22:22:22", Up: true, SpeedMb: 2500}, {MAC: mac(77), Main: true, Up: true, SpeedMb: 100, TxPS: 1e6}}}}}
+	s.win.m = map[sysID]*winConn{pcOf(2): {agentConn: &agentConn{}, status: &proto.WinStatus{NICs: []proto.NetRate{{MAC: "22:22:22:22:22:22", Up: true, SpeedMb: 2500}, {MAC: mac(77), Main: true, Up: true, SpeedMb: 100, TxPS: 1e6}}}}}
 	l := s.buildLinks(st, nil, server)
 	if x := findLink(t, l, "server"); x.Level != linkRed || x.Percent != 94.4 || x.Source != fromServer || x.FromPS != 118e6 {
 		t.Errorf("server: %+v", x)

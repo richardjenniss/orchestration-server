@@ -16,8 +16,8 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
-// vmSet has all VMs of this client. Each has a vmManager of its own. The first
-// one, without an ID, always exists. It also runs installations.
+// vmSet has all VMs of this client. Each has a vmManager of its own. The one
+// without an ID always exists, because it also runs installations.
 type vmSet struct {
 	dir   string
 	first *vmManager
@@ -25,7 +25,7 @@ type vmSet struct {
 
 	mu      sync.Mutex
 	list    map[string]*vmManager
-	monitor string // the VM that belongs on the client's monitor when several run
+	monitor string // the VM that belongs on the client's monitor
 
 	handing atomic.Bool // a graphics card is on its way to a VM
 	screens func()      // like arrange, and looks at the containers too
@@ -50,6 +50,9 @@ func (s *vmSet) adopt(v *vmManager) {
 func (s *vmSet) get(id string) (*vmManager, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if id == proto.InstallVM {
+		id = ""
+	}
 	if v := s.list[id]; v != nil {
 		return v, nil
 	}
@@ -224,8 +227,8 @@ func (s *vmSet) setMonitor(id string) {
 	s.mu.Unlock()
 }
 
-// onMonitor is the VM that belongs on the client's monitor: the chosen one, or
-// else the one that runs longest.
+// onMonitor is the VM that belongs on the client's monitor: the chosen one, if it
+// runs, or one with a graphics card of its own.
 func (s *vmSet) onMonitor() *vmManager {
 	s.mu.Lock()
 	want := s.monitor
@@ -238,7 +241,10 @@ func (s *vmSet) onMonitor() *vmManager {
 		// One with a graphics card of its own has the picture on that, and needs
 		// the keyboard and mouse.
 		card := v.cardID() != ""
-		if best == nil || card && best.cardID() == "" || v.vmID == want && card == (best.cardID() != "") {
+		if !card && v.vmID != want {
+			continue
+		}
+		if best == nil || card && best.cardID() == "" || v.vmID == want && best.cardID() == "" {
 			best = v
 		}
 	}
@@ -302,7 +308,9 @@ func (s *vmSet) fill(st *proto.Status) {
 	st.VM = one.status()
 	for _, v := range s.all() {
 		if x := v.status(); x.State != proto.VMStopped || x.LastError != "" {
-			x.VMID = v.vmID
+			if x.State == proto.VMStopped {
+				x.VMID = v.vmID
+			}
 			st.VMs = append(st.VMs, x)
 		}
 	}

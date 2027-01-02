@@ -304,7 +304,7 @@ func TestContainerRuns(t *testing.T) {
 	s, ts := ctServer(t)
 	s.store.Update(func(st *State) error {
 		for _, c := range st.Clients {
-			c.VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s1", File: "a.qcow2", Format: "qcow2"}}
+			c.first().Config.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s1", File: "a.qcow2", Format: "qcow2"}}
 			for i, f := range []string{"web.qcow2", "a.qcow2"} {
 				c.Containers = append(c.Containers, &ClientCT{ID: fmt.Sprint("c0000000", i), Name: fmt.Sprint("ct", i), Config: proto.CTConfig{Template: "t00000001",
 					Disk: proto.VMDisk{ID: "disk0", Kind: proto.DiskFile, Bus: "virtio", Storage: "s1", File: f, Format: "qcow2"}}})
@@ -340,7 +340,7 @@ func TestContainerRuns(t *testing.T) {
 	}
 
 	// The VM beside it gets its own disks, and a second container can't have those.
-	vm := s.store.Get().client(100).VM
+	vm := s.store.Get().client(100).first().Config
 	if _, err := s.openDisks(100, "", &vm); err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestContainerRuns(t *testing.T) {
 	if _, err := s.openContainer(101, s.store.Get().client(101).Containers[0]); err == nil || !strings.Contains(err.Error(), "in use by a container of client-100") {
 		t.Error(err)
 	}
-	s.releaseUses(100, s.store.Get().client(100).VM.UUID)
+	s.releaseUses(100, s.store.Get().client(100).first().Config.UUID)
 	if n := len(s.store.Get().client(100).Uses); n != 2 {
 		t.Errorf("the container lost its disks with the VM: %d", n)
 	}

@@ -19,20 +19,30 @@ import (
 //     server, as on a real client.
 //  2. The temporary VM ends when the installer wants to restart. The client
 //     then reports the outcome to installReport.
-//  3. The VM becomes the main one and starts from the disk.
+//  3. The VM starts from the disk, now and with every start of the client.
 
 // DeployVM is where such an installation goes.
 type DeployVM struct {
 	ID   string `json:"id"` // of the VM
 	Name string `json:"name"`
-	Disk string `json:"disk"`           // its ID
-	Done bool   `json:"done,omitempty"` // the Linux installer has finished, and its VM ends now
+	Disk string `json:"disk"` // its ID
+	// Local shows the VM on the client's own monitor, where no other one is.
+	Local bool `json:"local,omitempty"`
+	Done  bool `json:"done,omitempty"` // the Linux installer has finished, and its VM ends now
 }
 
 // vmID is the VM that an installation in a VM leads to.
 func (d *Deploy) vmID() string {
 	if d == nil || d.VM == nil {
 		return ""
+	}
+	return d.VM.ID
+}
+
+// target is where the new system runs: a VM, or the client itself.
+func (d *Deploy) target() string {
+	if d == nil || d.VM == nil {
+		return sysPC
 	}
 	return d.VM.ID
 }
@@ -55,6 +65,11 @@ func (c *Client) clientNIC(v *proto.VMConfig) int {
 
 // deployTarget checks where an installation should go and names the disk.
 func (s *State) deployTarget(c *Client, in *DeployVM, linux, virtio bool) (string, error) {
+	if c.vm(in.ID) == nil && s.profile(in.ID) != nil { // the client gets the VM of this profile
+		if _, err := s.addProfile(c, in.ID); err != nil {
+			return "", err
+		}
+	}
 	r := c.vm(in.ID)
 	if r == nil {
 		return "", errors.New("that VM does not exist any more")
@@ -72,14 +87,23 @@ func (s *State) deployTarget(c *Client, in *DeployVM, linux, virtio bool) (strin
 	if linux {
 		least, system = minLinuxDrive, "Linux"
 	}
+	bytes := d.Bytes
+	if d.Kind == proto.DiskDrive {
+		x := c.disk(d.Path)
+		if x == nil {
+			return "", errors.New("the drive of this VM is not in the client any more")
+		}
+		if x.BootDrive || x.Borrowed {
+			return "", errors.New("nothing can be installed on that drive of the client")
+		}
+		bytes = x.SizeBytes
+	}
 	switch {
-	case d.Kind == proto.DiskDrive:
-		return "", errors.New("this is a drive of the client itself. Install on it from the client's own boot menu")
 	case d.Kind == proto.DiskClone:
 		return "", errors.New("this drive is a copy of a root image, which has a system already")
-	case d.Bytes > 0 && d.Bytes < least:
+	case bytes > 0 && bytes < least:
 		return "", fmt.Errorf("%s needs a drive of at least %d GB", system, least/1e9)
-	case c.clientNIC(r.Config) < 0:
+	case c.clientNIC(&r.Config) < 0:
 		return "", errors.New("the VM needs a network adapter in the client network, without a VLAN. The new system reports to this server through it")
 	}
 	if r.Profile { // its settings belong to other clients too, so they stay as they are
@@ -90,7 +114,7 @@ func (s *State) deployTarget(c *Client, in *DeployVM, linux, virtio bool) (strin
 			return "", errors.New("this drive uses VirtIO, and the answer file does not add the VirtIO drivers to Windows")
 		}
 	}
-	name := s.diskLabels(c, r.Config)[d.ID]
+	name := s.diskLabels(c, &r.Config)[d.ID]
 	if name == "" {
 		name = d.ID
 	}
@@ -128,6 +152,9 @@ func (s *Server) vmInstallRequest(id int) (*proto.StartVM, error) {
 		return nil, errors.New("no such client")
 	}
 	d := c.Deploy
+	if c.vm(d.VM.ID) == nil {
+		return nil, errors.New("that VM does not exist any more")
+	}
 	if _, err := st.deployTarget(c, &DeployVM{ID: d.VM.ID, Disk: d.VM.Disk}, d.linux(), d.VirtIO); err != nil { // it can have been changed meanwhile
 		return nil, err
 	}
@@ -137,7 +164,7 @@ func (s *Server) vmInstallRequest(id int) (*proto.StartVM, error) {
 	if d.linux() {
 		at := "http://" + st.Settings.IP() + "/linux/" + d.Token + "/"
 		nics := slices.Clone(r.Config.NICs) // all of them, so that they have the same names later
-		mac := strings.ReplaceAll(nics[c.clientNIC(r.Config)].MAC, ":", "-")
+		mac := strings.ReplaceAll(nics[c.clientNIC(&r.Config)].MAC, ":", "-")
 		req = &proto.StartVM{Install: &proto.Install{ID: d.ID, Linux: &proto.InstallLinux{Kernel: at + "vmlinuz", Initrd: []string{at + "initrd.gz", at + "disc.cpio", at + "answers.cpio"},
 			Command: linuxKernelArgs("01-"+mac) + " --- net.ifnames=0 quiet"}},
 			Config: proto.VMConfig{Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)-linuxFiles), NICs: nics}}
@@ -226,12 +253,15 @@ func (c *Client) startsDeployed(d *Deploy) {
 		r.Config.Disks = append([]proto.VMDisk{x}, slices.DeleteFunc(slices.Clone(r.Config.Disks), func(y proto.VMDisk) bool { return y.ID == x.ID })...)
 		r.Config.LocalTime = !d.linux()
 		if d.Server != nil && d.Server.Adapter != "" && !slices.ContainsFunc(r.Config.NICs, func(n proto.VMNIC) bool { return n.Adapter == d.Server.Adapter }) {
-			r.Config.NICs = append(r.Config.NICs, proto.VMNIC{Adapter: d.Server.Adapter, Model: r.Config.NICs[c.clientNIC(r.Config)].Model, MAC: newMAC()})
+			r.Config.NICs = append(r.Config.NICs, proto.VMNIC{Adapter: d.Server.Adapter, Model: r.Config.NICs[c.clientNIC(&r.Config)].Model, MAC: newMAC()})
 		}
 	}
-	r.Config.AutoStart = true
-	*r.NVRAM, *r.SecureNVRAM, *r.TPM = nil, nil, nil // a new one finds the system by itself
-	c.Orchestration = r.choice()
+	c.startWithPC(r, true)
+	if d.VM.Local && c.localVM() == nil {
+		c.showLocally(r)
+	}
+	r.NVRAM, r.SecureNVRAM, r.TPM = nil, nil, nil // a new one finds the system by itself
+	c.Orchestration = OrchHypervisor
 	if d.linux() && !d.Linux.Agent {
 		d.stage(DeployReady) // nothing more is heard of it
 	}

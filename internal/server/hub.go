@@ -346,6 +346,9 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.events.add(ctx, cl.ID, "Client connected and waiting, inventory updated", nil)
 	}
 
+	if hello.FirstBoot && cl.Picked != nil {
+		s.store.Update(func(st *State) error { st.client(cl.ID).Picked = nil; return nil })
+	}
 	if hello.FirstBoot { // whatever VM and containers it had ended with the restart
 		s.releaseAll(cl.ID)
 	}
@@ -440,7 +443,7 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				err := s.store.Update(func(st *State) error {
 					if c := st.client(cl.ID); c != nil {
 						if r := c.vm(in.Name); r != nil {
-							*r.NVRAM = nv
+							r.NVRAM = nv
 						}
 					}
 					return nil
@@ -536,6 +539,9 @@ func (s *Server) startVM(ctx context.Context, id int) error {
 	if c == nil {
 		return errors.New("no such client")
 	}
+	if c.usualVM() == nil {
+		return errNoVM
+	}
 	return s.startVMByID(ctx, id, c.usualVM().ID)
 }
 
@@ -563,10 +569,10 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if g := st.runsElsewhere(id, ref.Config.UUID); g != nil {
 		return fail(fmt.Errorf("this VM still runs on %s, or that client was not shut down properly", g.Name))
 	}
-	if v := c.more(vm); v != nil && v.Move != nil {
+	if v := c.vm(vm); v != nil && v.Move != nil {
 		return fail(errors.New("the disks of this VM are being copied to this client. It can start afterwards"))
 	}
-	if s.heldFor(id, ref.Config) {
+	if s.heldFor(id, &ref.Config) {
 		return fail(errHeld)
 	}
 	if c.Deploy.vmDisk() && c.Deploy.vmID() == vm {
@@ -578,9 +584,9 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if a := s.hub.get(id); a != nil && a.version != Version {
 		return fail(fmt.Errorf("this client still runs version %s. Restart it, so that it loads the one of this server", a.version))
 	}
-	req := proto.StartVM{VMID: vm, Config: *ref.Config, Console: st.console(c), Several: c.Several, Monitor: cmp.Or(c.Own.Size, c.LastMonitor), Unlock: st.unlockKeys(c, ref.Config)}
+	req := proto.StartVM{VMID: vm, Config: ref.Config, Console: st.console(c), Several: c.Several, Monitor: cmp.Or(c.Own.Size, c.LastMonitor), Unlock: st.unlockKeys(c, &ref.Config)}
 	if h, hv := st.origin(c, vm); h != c {
-		req.Unlock = st.unlockKeys(h, h.vm(hv).Config)
+		req.Unlock = st.unlockKeys(h, &h.vm(hv).Config)
 	}
 	if ref.Config.Firmware == "uefi" {
 		req.NVRAM = *ref.vars(ref.Config.SecureBoot)
@@ -588,7 +594,7 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	switch ref.Config.TPM {
 	case proto.TPMVirtual:
 		var err error
-		if req.TPM, err = st.openTPM(*ref.TPM); err != nil {
+		if req.TPM, err = st.openTPM(ref.TPM); err != nil {
 			return fail(err)
 		}
 	case proto.TPMHost:
@@ -627,10 +633,10 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	case len(l) > 0 && !c.Several:
 		return fail(errors.New("a VM is already running on this client"))
 	}
-	if err := c.drivesFree(append(slices.Clone(l), st.lentVMs(c)...), vm, ref.Config); err != nil {
+	if err := c.drivesFree(append(slices.Clone(l), st.lentVMs(c)...), vm, &ref.Config); err != nil {
 		return fail(err)
 	}
-	if err := c.memoryFor(l, ref.Config); err != nil && !force {
+	if err := c.memoryFor(l, &ref.Config); err != nil && !force {
 		return fail(err)
 	}
 	st = s.store.Get()
@@ -643,13 +649,13 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 		}
 		return fail(errors.New("a disk is being copied on this client"))
 	}
-	for _, p := range c.drivesIn(ref.Config) {
+	for _, p := range c.drivesIn(&ref.Config) {
 		if x := c.shared(p); x != nil {
 			return fail(fmt.Errorf("the drive %s of this VM is shared over the network. Stop sharing it first, under Hardware of the client", x.DriveName))
 		}
 	}
 	if a := s.hub.get(id); a != nil {
-		if err := c.jobFree(a, ref.Config); err != nil {
+		if err := c.jobFree(a, &ref.Config); err != nil {
 			return fail(errors.New("the VM can't start now: " + err.Error()))
 		}
 	}
@@ -666,7 +672,7 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if err := s.syncLends(ctx, id); err != nil {
 		return fail(err)
 	}
-	if req.Sources, err = s.openDisks(id, vm, ref.Config); err != nil {
+	if req.Sources, err = s.openDisks(id, vm, &ref.Config); err != nil {
 		return fail(err)
 	}
 	err = s.command(ctx, id, what, proto.CmdVMStart, req, wait)

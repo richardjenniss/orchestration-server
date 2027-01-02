@@ -130,16 +130,14 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 	inv := h.Inventory
 	c.Inventory, c.InventoryAt = &inv, now
 	c.seen(&inv)
-	if c.VM.UUID == "" {
-		c.VM = defaultVM(c)
-	}
 	s.followProfiles(c, true)
 	s.followCTProfiles(c)
 	// A VM with an empty disk may start from the network too.
 	if reg.created && s.NewClients != "" && !shared && !s.isVM(c.UUID) {
 		if choice, err := s.addProfile(c, s.NewClients); err == nil {
-			c.Orchestration = choice
-			c.vmOf(choice).Config.AutoStart = true
+			r := c.vmOf(choice)
+			c.setEvery(choice)
+			c.showLocally(r)
 		}
 	}
 	return reg, nil
@@ -147,7 +145,7 @@ func register(s *State, h *proto.Hello, token, ip string, now time.Time) (regist
 
 func (s *State) isVM(uuid string) bool {
 	return slices.ContainsFunc(s.Clients, func(c *Client) bool {
-		return slices.ContainsFunc(c.vms(), func(r vmRef) bool { return r.Config.UUID == uuid })
+		return slices.ContainsFunc(c.VMs, func(r *ClientVM) bool { return r.Config.UUID == uuid })
 	})
 }
 

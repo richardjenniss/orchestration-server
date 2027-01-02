@@ -63,11 +63,11 @@ func (s *State) openTPM(sealed []byte) ([]byte, error) {
 }
 
 // vars are the UEFI variables for the firmware that the VM starts with.
-func (r vmRef) vars(secure bool) *[]byte {
+func (r *ClientVM) vars(secure bool) *[]byte {
 	if secure {
-		return r.SecureNVRAM
+		return &r.SecureNVRAM
 	}
-	return r.NVRAM
+	return &r.NVRAM
 }
 
 // maxTPM is far more than swtpm needs.
@@ -87,7 +87,7 @@ func (s *Server) saveVMStore(id int, x *proto.VMStore) {
 	if len(x.NVRAM) > 0 && bytes.Equal(*r.vars(x.SecureBoot), x.NVRAM) {
 		x.NVRAM = nil
 	}
-	if old, err := st.openTPM(*r.TPM); err == nil && bytes.Equal(old, x.TPM) {
+	if old, err := st.openTPM(r.TPM); err == nil && bytes.Equal(old, x.TPM) {
 		x.TPM = nil
 	}
 	if len(x.NVRAM) == 0 && len(x.TPM) == 0 {
@@ -107,7 +107,7 @@ func (s *Server) saveVMStore(id int, x *proto.VMStore) {
 			if err != nil {
 				return err
 			}
-			*r.TPM = b
+			r.TPM = b
 		}
 		return nil
 	})
@@ -154,11 +154,11 @@ func withoutTPMs(l []*Client) []*Client {
 	l = slices.Clone(l)
 	for i, c := range l {
 		x := *c
-		x.TPM, x.TPMBack, x.MoreVMs = nil, nil, slices.Clone(c.MoreVMs)
-		for j, v := range x.MoreVMs {
+		x.TPMBack, x.VMs = nil, slices.Clone(c.VMs)
+		for j, v := range x.VMs {
 			y := *v
 			y.TPM = nil
-			x.MoreVMs[j] = &y
+			x.VMs[j] = &y
 		}
 		l[i] = &x
 	}
@@ -177,9 +177,9 @@ func (s *State) keepTPMs(old *State) {
 		if o == nil || !bytes.Equal(s.TPMKey, old.TPMKey) {
 			continue
 		}
-		for _, r := range c.vms() {
-			if x := o.vm(r.ID); x != nil && x.Config.UUID == r.Config.UUID && len(*x.TPM) > 0 {
-				*r.TPM = *x.TPM
+		for _, r := range c.VMs {
+			if x := o.vm(r.ID); x != nil && x.Config.UUID == r.Config.UUID && len(x.TPM) > 0 {
+				r.TPM = x.TPM
 			}
 		}
 	}
@@ -196,7 +196,7 @@ type tpmBack struct {
 
 // tpmVM is the VM whose TPM belongs to a drive in a backup or restore: the one
 // with that disk or, for a whole drive of the client, the only one that has it.
-func (c *Client) tpmVM(drive string) *vmRef {
+func (c *Client) tpmVM(drive string) *ClientVM {
 	if ctOfDrive(drive) != "" {
 		return nil
 	}
@@ -206,13 +206,13 @@ func (c *Client) tpmVM(drive string) *vmRef {
 		}
 		return nil
 	}
-	var found *vmRef
-	for _, r := range c.vms() {
+	var found *ClientVM
+	for _, r := range c.VMs {
 		if r.Config.TPM == proto.TPMVirtual && slices.ContainsFunc(r.Config.Disks, func(d proto.VMDisk) bool { return d.Kind == proto.DiskDrive && d.Path == drive }) {
 			if found != nil {
 				return nil
 			}
-			found = &r
+			found = r
 		}
 	}
 	return found
@@ -260,6 +260,6 @@ func (c *Client) restoreTPM(r *JobRecord) {
 	}
 	c.TPMBack = nil
 	if x := c.vm(b.VM); x != nil && r.State == proto.JobPassed {
-		*x.TPM = b.Data
+		x.TPM = b.Data
 	}
 }

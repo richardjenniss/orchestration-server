@@ -23,19 +23,19 @@ func TestVMSecurity(t *testing.T) {
 	s, url := severalVMs(t, true)
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart, c.MoreVMs[0].Config.AutoStart = false, false
-		c.VM.Firmware, c.VM.TPM, c.VM.SecureBoot = "uefi", proto.TPMVirtual, true
-		c.VM.NICs = []proto.VMNIC{{Adapter: c.BootMAC, Model: "virtio", MAC: "52:54:00:00:00:01"}}
-		c.NVRAM = []byte("plain firmware")
+		c.first().Config.AutoStart, c.others()[0].Config.AutoStart = false, false
+		c.first().Config.Firmware, c.first().Config.TPM, c.first().Config.SecureBoot = "uefi", proto.TPMVirtual, true
+		c.first().Config.NICs = []proto.VMNIC{{Adapter: c.BootMAC, Model: "virtio", MAC: "52:54:00:00:00:01"}}
+		c.first().NVRAM = []byte("plain firmware")
 		return nil
 	})
 	pc := connectClient(t, s, url, false, false)
 	client := func() *Client { return s.store.Get().client(100) }
 	pc.stores(proto.VMStore{SecureBoot: true, NVRAM: []byte("secure firmware"), TPM: []byte("endorsement")})
-	until(t, "nothing saved", func() bool { return len(client().TPM) > 0 })
+	until(t, "nothing saved", func() bool { return len(client().first().TPM) > 0 })
 	c := client()
-	if string(c.NVRAM) != "plain firmware" || string(c.SecureNVRAM) != "secure firmware" || bytes.Contains(c.TPM, []byte("endorsement")) {
-		t.Errorf("%q %q %q", c.NVRAM, c.SecureNVRAM, c.TPM)
+	if string(c.first().NVRAM) != "plain firmware" || string(c.first().SecureNVRAM) != "secure firmware" || bytes.Contains(c.first().TPM, []byte("endorsement")) {
+		t.Errorf("%q %q %q", c.first().NVRAM, c.first().SecureNVRAM, c.first().TPM)
 	}
 	// The same once more saves nothing.
 	before := s.store.Get()
@@ -54,7 +54,7 @@ func TestVMSecurity(t *testing.T) {
 
 	// A new VLAN reaches the VM while it runs, and a wrong one is refused.
 	patch := func(change func(*proto.VMConfig)) string {
-		v := client().VM
+		v := client().first().Config
 		v.NICs = append([]proto.VMNIC{}, v.NICs...)
 		change(&v)
 		b, _ := json.Marshal(map[string]any{"vm": v})
@@ -98,8 +98,8 @@ func TestTPMInSettingsBackup(t *testing.T) {
 	s, _ := severalVMs(t, true)
 	s.store.Update(func(st *State) (err error) {
 		c := st.client(100)
-		if c.TPM, err = st.sealTPM([]byte("one")); err == nil {
-			c.MoreVMs[0].TPM, err = st.sealTPM([]byte("two"))
+		if c.first().TPM, err = st.sealTPM([]byte("one")); err == nil {
+			c.others()[0].TPM, err = st.sealTPM([]byte("two"))
 		}
 		return err
 	})
@@ -121,24 +121,24 @@ func TestTPMInSettingsBackup(t *testing.T) {
 		return st
 	}
 	plain := open("")
-	if c := plain.client(100); len(plain.TPMKey)+len(c.TPM)+len(c.MoreVMs[0].TPM) > 0 {
+	if c := plain.client(100); len(plain.TPMKey)+len(c.first().TPM)+len(c.others()[0].TPM) > 0 {
 		t.Error("a backup without a password has TPMs")
 	}
-	if len(now.TPMKey) != 32 || len(now.client(100).MoreVMs[0].TPM) == 0 {
+	if len(now.TPMKey) != 32 || len(now.client(100).others()[0].TPM) == 0 {
 		t.Error("the backup changed the state")
 	}
 	plain.keepTPMs(now)
-	if b, err := plain.openTPM(plain.client(100).MoreVMs[0].TPM); err != nil || string(b) != "two" {
+	if b, err := plain.openTPM(plain.client(100).others()[0].TPM); err != nil || string(b) != "two" {
 		t.Error(string(b), err)
 	}
 	full := open("secret")
-	if b, err := full.openTPM(full.client(100).TPM); err != nil || string(b) != "one" {
+	if b, err := full.openTPM(full.client(100).first().TPM); err != nil || string(b) != "one" {
 		t.Error(string(b), err)
 	}
 	// On another server, those of the backup count.
-	other := &State{TPMKey: bytes.Repeat([]byte{1}, 32), Clients: []*Client{{ID: 100, TPM: []byte("x"), VM: full.client(100).VM}}}
+	other := &State{TPMKey: bytes.Repeat([]byte{1}, 32), Clients: []*Client{{ID: 100, VMs: []*ClientVM{{TPM: []byte("x"), Config: full.client(100).first().Config}}}}}
 	full.keepTPMs(other)
-	if b, err := full.openTPM(full.client(100).TPM); err != nil || string(b) != "one" {
+	if b, err := full.openTPM(full.client(100).first().TPM); err != nil || string(b) != "one" {
 		t.Error(string(b), err)
 	}
 }
@@ -152,7 +152,7 @@ func TestTPMInDriveBackup(t *testing.T) {
 	s.store.Update(func(st *State) (err error) {
 		sealed, err = st.sealTPM([]byte("old"))
 		c := st.client(100)
-		c.VM.Firmware, c.VM.TPM, c.TPM = "uefi", proto.TPMVirtual, sealed
+		c.first().Config.Firmware, c.first().Config.TPM, c.first().TPM = "uefi", proto.TPMVirtual, sealed
 		return err
 	})
 	st := s.store.Get()
@@ -189,14 +189,14 @@ func TestTPMInDriveBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for state, want := range map[string]string{proto.JobFailed: "new", proto.JobPassed: "old"} {
-		c := &Client{TPM: []byte("new"), TPMBack: j.tpm}
+		c := &Client{VMs: []*ClientVM{{TPM: []byte("new")}}, TPMBack: j.tpm}
 		c.restoreTPM(&JobRecord{JobStatus: proto.JobStatus{ID: "other", State: proto.JobPassed}})
 		c.restoreTPM(&JobRecord{JobStatus: proto.JobStatus{ID: j.rec.ID, State: state}})
 		if want == "old" {
 			want = string(sealed)
 		}
-		if string(c.TPM) != want || c.TPMBack != nil {
-			t.Errorf("%s: %q", state, c.TPM)
+		if string(c.first().TPM) != want || c.TPMBack != nil {
+			t.Errorf("%s: %q", state, c.first().TPM)
 		}
 	}
 	// The web interface only learns that there is one.
@@ -230,10 +230,10 @@ func TestVLANNames(t *testing.T) {
 
 // The task list says that somebody turned the TPM on, but not what is in it.
 func TestTaskListHasNoTPMContents(t *testing.T) {
-	before := &State{Clients: []*Client{{ID: 100, MoreVMs: []*ClientVM{{ID: "v1", Name: "Second"}}}}}
-	now := &State{TPMKey: []byte("sealing key"), Clients: []*Client{{ID: 100, TPM: []byte("contents"), SecureNVRAM: []byte("variables"), TPMBack: &tpmBack{"j1", "", []byte("backup")},
-		MoreVMs: []*ClientVM{{ID: "v1", Name: "Second", TPM: []byte("contents"), SecureNVRAM: []byte("variables")}}}}}
-	now.Clients[0].VM.TPM = proto.TPMVirtual
+	before := &State{Clients: []*Client{{ID: 100, VMs: []*ClientVM{{}, {ID: "v1", Name: "Second"}}}}}
+	now := &State{TPMKey: []byte("sealing key"), Clients: []*Client{{ID: 100, TPMBack: &tpmBack{"j1", "", []byte("backup")},
+		VMs: []*ClientVM{{TPM: []byte("contents"), SecureNVRAM: []byte("variables")}, {ID: "v1", Name: "Second", TPM: []byte("contents"), SecureNVRAM: []byte("variables")}}}}}
+	now.Clients[0].first().Config.TPM = proto.TPMVirtual
 	got := (&changes{st: before}).since(now, 100)
 	if len(got) != 1 || got[0].To != proto.TPMVirtual {
 		t.Errorf("%+v", got)

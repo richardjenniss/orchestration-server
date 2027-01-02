@@ -134,7 +134,8 @@ func (s *Server) taskProgress(t *Task) (percent float64, step string, ok bool) {
 			return float64(r.Percent), r.Step, true
 		}
 	case "win":
-		if c := s.win.get(t.Client); c != nil {
+		if at, _ := s.store.Get().client(t.Client).winJob(id); s.win.get(at) != nil {
+			c := s.win.get(at)
 			if st := c.last(); st != nil && st.Job.Running() && st.Job.ID == id {
 				return winPercent(st.Job), st.Job.Step, true
 			}
@@ -175,7 +176,10 @@ func (s *Server) stopper(t *Task) func(context.Context) error {
 		return func(ctx context.Context) error {
 			return s.command(ctx, t.Client, "Cancel: "+t.What, proto.CmdJobCancel, nil, 30*time.Second)
 		}
-	case kind == "win" && c != nil && c.Windows.job(id) != nil:
+	case kind == "win":
+		if _, r := c.winJob(id); r == nil {
+			return nil
+		}
 		return func(ctx context.Context) error { return s.cancelWinJob(ctx, t.Client, id) }
 	}
 	if kind == "run" {
@@ -357,7 +361,7 @@ func (s *State) refOver(t *Task) (bool, error) {
 			}
 		}
 	case "win":
-		if r := c.Windows.job(id); r != nil {
+		if _, r := c.winJob(id); r != nil {
 			return result(r.Status.State, r.Status.Error)
 		}
 	case "deploy":

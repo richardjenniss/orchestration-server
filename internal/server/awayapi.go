@@ -27,7 +27,7 @@ func (s *State) placeView(c *Client, v *vmView) {
 		v.Away = &vmPlace{g.ID, g.Name, x.ID}
 		return
 	}
-	x := c.more(v.ID)
+	x := c.vm(v.ID)
 	if x == nil || x.Home == nil {
 		return
 	}
@@ -36,7 +36,7 @@ func (s *State) placeView(c *Client, v *vmView) {
 		v.Lent = append(v.Lent, d.ID)
 	}
 	if h, hv := s.origin(c, v.ID); h != c {
-		v.Notes = fitNotes(h, h.vm(hv).Config, c)
+		v.Notes = fitNotes(h, &h.vm(hv).Config, c)
 	}
 }
 
@@ -59,7 +59,7 @@ func (s *State) noGuests(id int) error {
 	if c == nil {
 		return nil
 	}
-	for _, r := range c.vms() {
+	for _, r := range c.VMs {
 		if r.Home != nil {
 			return fmt.Errorf("the VM %s of %s is on this client. Return it or keep it here first", r.Name, s.clientName(r.Home.Client))
 		}
@@ -95,8 +95,8 @@ func (s *Server) awayView(c *Client, vm string) awayView {
 		return v
 	}
 	v.Problem = errText(s.canLeave(st, c, vm))
-	labels := st.diskLabels(c, r.Config)
-	for _, d := range localDisks(r.Config) {
+	labels := st.diskLabels(c, &r.Config)
+	for _, d := range localDisks(&r.Config) {
 		if v.Discs = v.Discs || d.CDROM; !d.CDROM {
 			v.Local = append(v.Local, labels[d.ID])
 		}
@@ -110,7 +110,7 @@ func (s *Server) awayView(c *Client, vm string) awayView {
 		t := awayTarget{ID: x.ID, Name: x.Name, Problem: errText(s.takes(st, c, vm, x)), Notes: []string{}}
 		b := s.hub.get(x.ID)
 		if t.Online = b != nil && b.mode == proto.ModeHypervisor; t.Problem == "" {
-			t.Notes = fitNotes(c, r.Config, x)
+			t.Notes = fitNotes(c, &r.Config, x)
 			if len(b.running()) > 0 && !x.Several {
 				t.Notes = append(t.Notes, "Another VM runs there now")
 			}
@@ -136,10 +136,10 @@ func (s *State) checkPlace(c *Client, p movePlace) error {
 func (s *Server) beginMove(r *http.Request, id int, vm string, place movePlace, start, undo bool) error {
 	err := s.store.Update(func(st *State) error {
 		c := st.client(id)
-		if c == nil || c.more(vm) == nil || c.more(vm).Home == nil {
+		if c == nil || c.vm(vm) == nil || c.vm(vm).Home == nil {
 			return errors.New("that VM is not a guest here any more")
 		}
-		v := c.more(vm)
+		v := c.vm(vm)
 		if v.Move != nil {
 			return errors.New("the disks of this VM are being copied already")
 		}
@@ -203,7 +203,7 @@ func (s *Server) awayRoutes(mux *http.ServeMux) {
 			return
 		}
 		st := s.store.Get()
-		name := st.client(in.Client).more(vm).Name
+		name := st.client(in.Client).vm(vm).Name
 		s.events.add(about(r.Context(), aboutVM(in.VM)), id, "VM "+before.client(id).vm(in.VM).Name+" goes to "+st.clientName(in.Client), nil)
 		s.changeVLANs(r.Context(), before)
 		s.changed()
@@ -212,7 +212,7 @@ func (s *Server) awayRoutes(mux *http.ServeMux) {
 		if in.Move {
 			if err = s.beginMove(r, in.Client, vm, in.Place, in.Start, true); err != nil {
 				s.store.Update(func(st *State) error {
-					if c := st.client(in.Client); c != nil && c.more(vm) != nil && c.more(vm).Home != nil {
+					if c := st.client(in.Client); c != nil && c.vm(vm) != nil && c.vm(vm).Home != nil {
 						c.dropVM(vm)
 					}
 					return nil
@@ -241,7 +241,7 @@ func (s *Server) awayRoutes(mux *http.ServeMux) {
 		}
 		home, name, hv, before := 0, "", "", s.store.Get()
 		if err := s.store.Update(func(st *State) error {
-			if v := st.client(id).more(in.VM); v != nil && v.Home != nil {
+			if v := st.client(id).vm(in.VM); v != nil && v.Home != nil {
 				home, hv, name = v.Home.Client, v.Home.VM, v.Name
 			}
 			return s.returnGuest(st, id, in.VM)

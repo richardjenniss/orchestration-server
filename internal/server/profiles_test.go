@@ -43,22 +43,22 @@ func TestProfiles(t *testing.T) {
 		t.Fatalf("%+v %+v", a, b)
 	}
 
-	// The boot menu knows it, with its own start box.
+	// Chosen in the boot menu for every start, it starts with the client.
 	choice := choiceVM + made.ID
-	if c := call("POST", "/api/clients/100/boot", map[string]any{"choice": choice, "autoStarts": map[string]bool{choice: true}}, nil); c != 200 {
+	if c := call("POST", "/api/clients/100/boot", map[string]any{"choice": choice}, nil); c != 200 {
 		t.Fatal(c)
 	}
 	c := client(100)
-	if c.Orchestration != choice || bootMode(c.Orchestration) != proto.ModeHypervisor || c.VM.AutoStart || !c.vm(made.ID).Config.AutoStart || c.choiceName(choice) != "QEMU hypervisor, Class PC" || c.usualVM().ID != made.ID {
+	if c.Orchestration != OrchHypervisor || bootMode(c.Orchestration) != proto.ModeHypervisor || c.first().Config.AutoStart || !c.vm(made.ID).Config.AutoStart || c.choiceName(choice) != "QEMU hypervisor, Class PC" || c.usualVM().ID != made.ID {
 		t.Errorf("%+v %s", c, c.choiceName(choice))
 	}
-	if n := c.choiceName(OrchHypervisor); n != "QEMU hypervisor, VM" {
+	if n := c.choiceName(OrchHypervisor); n != "QEMU hypervisor" {
 		t.Error(n)
 	}
 
 	// An edit of the profile reaches every client, and keeps what is its own.
 	s.store.Update(func(st *State) error {
-		*st.client(100).vm(made.ID).NVRAM = []byte("x")
+		st.client(100).vm(made.ID).NVRAM = []byte("x")
 		st.client(100).vm(made.ID).Config.Disks[1] = proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskFile, Storage: "usb", File: "a.iso"}
 		st.followProfiles(st.client(100), true)
 		return nil
@@ -71,7 +71,7 @@ func TestProfiles(t *testing.T) {
 		t.Fatal(c)
 	}
 	n := client(100).vm(made.ID)
-	if n.Config.Cores != 1 || n.Config.UUID != a.Config.UUID || n.Config.NICs[0].MAC != a.Config.NICs[0].MAC || !n.Config.AutoStart || string(*n.NVRAM) != "x" || n.Config.Disk("cd0").File != "" {
+	if n.Config.Cores != 1 || n.Config.UUID != a.Config.UUID || n.Config.NICs[0].MAC != a.Config.NICs[0].MAC || !n.Config.AutoStart || string(n.NVRAM) != "x" || n.Config.Disk("cd0").File != "" {
 		t.Errorf("%+v", n.Config)
 	}
 	if c := call("PATCH", "/api/clients/100", map[string]any{"vm": n.Config, "vmId": made.ID}, nil); c != 400 {
@@ -87,20 +87,20 @@ func TestProfiles(t *testing.T) {
 		t.Fatal(c)
 	}
 	v := client(100).vm(own.ID)
-	if v.Config.UUID == client(100).VM.UUID || v.Config.NICs[0].MAC == client(100).VM.NICs[0].MAC {
+	if v.Config.UUID == client(100).first().Config.UUID || v.Config.NICs[0].MAC == client(100).first().Config.NICs[0].MAC {
 		t.Error("the copy has the identifiers of the first VM")
 	}
-	cfg := *v.Config
-	cfg.NICs = append([]proto.VMNIC{}, client(100).VM.NICs...)
+	cfg := v.Config
+	cfg.NICs = append([]proto.VMNIC{}, client(100).first().Config.NICs...)
 	if c := call("PATCH", "/api/clients/100", map[string]any{"vm": cfg, "vmId": own.ID}, nil); c != 400 {
 		t.Error("two VMs with one MAC address", c)
 	}
-	cfg = *v.Config
+	cfg = v.Config
 	cfg.Cores = 1
 	if c := call("PATCH", "/api/clients/100", map[string]any{"vm": cfg, "vmId": own.ID}, nil); c != 200 || client(100).vm(own.ID).Config.Cores != 1 {
 		t.Error(c)
 	}
-	if c := call("PUT", "/api/clients/100/vms/", map[string]string{"name": "Main one"}, nil); c != 200 || client(100).vms()[0].Name != "Main one" {
+	if c := call("PUT", "/api/clients/100/vms/", map[string]string{"name": "Main one"}, nil); c != 200 || client(100).VMs[0].Name != "Main one" {
 		t.Error(c)
 	}
 	if c := call("PUT", "/api/clients/100/vms/"+own.ID, map[string]string{"name": "Other"}, nil); c != 200 || client(100).vm(own.ID).Name != "Other" {
@@ -120,7 +120,7 @@ func TestProfiles(t *testing.T) {
 		t.Error(c)
 	}
 	c = client(100)
-	if len(s.store.Get().Profiles) != 0 || len(c.MoreVMs) != 0 || c.Orchestration != OrchHypervisor {
+	if len(s.store.Get().Profiles) != 0 || len(c.others()) != 0 || c.Orchestration != OrchHypervisor {
 		t.Errorf("%+v", c)
 	}
 }
@@ -131,10 +131,10 @@ func TestLocalMenu(t *testing.T) {
 	s.store.Update(func(st *State) error {
 		reg(t, st, hello(uuidA, proto.ModeHypervisor, macA), "")
 		c := st.client(100)
-		c.VM.AutoStart = true
-		c.VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path, Bus: "sata"}}
+		c.first().Config.AutoStart = true
+		c.first().Config.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path, Bus: "sata"}}
 		c.Menu = LocalMenu{On: true, Seconds: 15}
-		st.Profiles = []*Profile{{ID: "p00000001", Name: "Class PC", Config: proto.VMConfig{Cores: 1, MemoryMB: 1024, Firmware: "bios", Disks: c.VM.Disks}}}
+		st.Profiles = []*Profile{{ID: "p00000001", Name: "Class PC", Config: proto.VMConfig{Cores: 1, MemoryMB: 1024, Firmware: "bios", Disks: c.first().Config.Disks}}}
 		_, err := st.addProfile(c, "p00000001")
 		return err
 	})
@@ -164,7 +164,7 @@ func TestLocalMenu(t *testing.T) {
 	}
 	var m proto.Menu
 	next(proto.CmdMenu, &m, "") // instead of starting the VM at once
-	if m.Seconds != 15 || m.Default != OrchHypervisor || len(m.Entries) < 4 || m.Entries[1].ID != "vm:p00000001" || m.Entries[1].Name != "Class PC" {
+	if m.Seconds != 15 || m.Default != "vm:" || len(m.Entries) < 4 || m.Entries[1].ID != "vm:p00000001" || m.Entries[1].Name != "Class PC" {
 		t.Errorf("%+v", m)
 	}
 	pick("vm:p00000001")

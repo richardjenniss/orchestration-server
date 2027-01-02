@@ -340,8 +340,8 @@ func (s *Server) wazuhWaits(st *State, r *WinRecord) bool {
 }
 
 // wazuhScript fills in what an agent job does. The key in it is made now.
-func (s *Server) wazuhScript(ctx context.Context, c *Client, job *proto.WinJob, t *work) error {
-	linux := c.Windows.Linux
+func (s *Server) wazuhScript(ctx context.Context, c *Client, w *WinPC, job *proto.WinJob, t *work) error {
+	linux := w.Linux
 	if job.Builtin == wazuhRemove {
 		job.Script = svc.WazuhAgent(linux, svc.Vars{"REMOVE": "1"})
 		return nil
@@ -449,17 +449,19 @@ func failedLine(out string) string {
 }
 
 // queueWazuh installs or removes the agent on all PCs for which pick is true.
-func (s *Server) queueWazuh(ctx context.Context, remove bool, pick func(c *Client) bool) (n int, err error) {
+func (s *Server) queueWazuh(ctx context.Context, remove bool, pick func(w *WinPC) bool) (n int, err error) {
 	for _, linux := range []bool{false, true} {
-		var ids []int
+		var ids []sysID
 		for _, c := range s.store.Get().Clients {
-			if c.Windows != nil && c.Windows.Token != "" && c.Windows.Linux == linux && pick(c) {
-				ids = append(ids, c.ID)
+			for _, id := range c.systems() {
+				if w := c.win(id.VM); w.Token != "" && w.Linux == linux && pick(w) {
+					ids = append(ids, id)
+				}
 			}
 		}
 		for _, id := range ids { // one that can't take it must not keep the others from it
 			r := wazuhRecord(remove, linux)
-			if e := s.queueJobs(ctx, []int{id}, r.Name, r.Job, linux); e != nil {
+			if e := s.queueJobs(ctx, []sysID{id}, r.Name, r.Job, linux); e != nil {
 				err = errors.Join(err, e)
 			} else {
 				n++
@@ -547,7 +549,7 @@ func (s *Server) forgetWazuh(ctx context.Context, v *Service, agents bool, t *wo
 		s.removeFile(v.Storage, a.File)
 	}
 	if agents {
-		n, err := s.queueWazuh(ctx, true, func(c *Client) bool { return c.Windows.Wazuh != "" })
+		n, err := s.queueWazuh(ctx, true, func(w *WinPC) bool { return w.Wazuh != "" })
 		if err != nil {
 			t.note("Not every agent can be removed: " + err.Error())
 		}
@@ -605,8 +607,10 @@ type wazuhMember struct {
 func (s *State) wazuhView(v *Service) *wazuhView {
 	x := &wazuhView{Services: v.Wazuh.Services, Missing: v.State == svcReady && (v.Wazuh.agent(true) == nil || v.Wazuh.agent(false) == nil), On: []wazuhMember{}}
 	for _, c := range s.Clients {
-		if w := c.Windows; w != nil && w.Wazuh != "" {
-			x.On = append(x.On, wazuhMember{c.ID, c.Name, w.system(), w.Wazuh})
+		for _, id := range c.systems() {
+			if w := c.win(id.VM); w.Wazuh != "" {
+				x.On = append(x.On, wazuhMember{c.ID, c.systemName(id.VM), w.system(), w.Wazuh})
+			}
 		}
 	}
 	return x

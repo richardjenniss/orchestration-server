@@ -87,7 +87,7 @@ func TestBulkWindows(t *testing.T) {
 	}
 	win.quit(s)
 	c := s.store.Get().client(100)
-	if c.Next == nil || !c.VM.AutoStart {
+	if c.Next == nil || !c.first().Config.AutoStart {
 		t.Fatalf("%+v", c)
 	}
 	connectClient(t, s, url, true, true) // the fallback

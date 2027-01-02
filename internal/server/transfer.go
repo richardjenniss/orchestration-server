@@ -66,17 +66,17 @@ func (s *Server) fileTarget(id int, at string) (*fileTarget, error) {
 	}
 	kind, x, _ := strings.Cut(at, ":")
 	t := &fileTarget{id: id, conn: s.hub.get(id)}
-	w := s.win.get(id)
-	agent := func() (*fileTarget, error) {
+	w := s.win.pc(id)
+	agent := func(w *winConn, sys *WinPC) (*fileTarget, error) {
 		if w.old {
 			return nil, errors.New("the agent in this system is being updated. Try again in a minute")
 		}
-		t.conn, t.kind, t.linux = w.agentConn, "agent", c.Windows != nil && c.Windows.Linux
+		t.conn, t.kind, t.linux = w.agentConn, "agent", sys != nil && sys.Linux
 		return t, nil
 	}
 	switch {
 	case kind == "pc" && w != nil && t.conn == nil:
-		return agent()
+		return agent(w, c.Windows)
 	case t.conn == nil:
 		return nil, errOffline
 	case kind == "ct":
@@ -92,8 +92,9 @@ func (s *Server) fileTarget(id int, at string) (*fileTarget, error) {
 			return nil, errors.New("the VM is not running")
 		}
 		t.name = v.Name
-		if w != nil && strings.EqualFold(w.uuid, v.Config.UUID) {
-			return agent()
+		h, hv := s.store.Get().origin(c, x) // the agent of a guest stays with its own client
+		if w := s.win.get(sysID{h.ID, hv}); w != nil {
+			return agent(w, h.win(hv))
 		}
 		t.open.VM, t.kind = new(x), "drive"
 		return t, nil

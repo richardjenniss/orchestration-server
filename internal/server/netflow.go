@@ -132,7 +132,7 @@ func (c *Client) checkFlow(f *ClientFlow) error {
 		if strings.EqualFold(x.MAC, c.BootMAC) {
 			return errors.New("the client is connected to this server with that adapter, so it can't be for listening only")
 		}
-		for _, r := range c.vms() {
+		for _, r := range c.VMs {
 			if slices.ContainsFunc(r.Config.NICs, func(n proto.VMNIC) bool { return strings.EqualFold(n.Adapter, x.MAC) }) {
 				return fmt.Errorf("the VM %s uses that adapter, so it can't be for listening only", r.Name)
 			}

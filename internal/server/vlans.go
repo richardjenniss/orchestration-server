@@ -99,7 +99,7 @@ type netOwner struct {
 
 func (c *Client) netOwners() []netOwner {
 	var l []netOwner
-	for _, r := range c.vms() {
+	for _, r := range c.VMs {
 		o := netOwner{proto.CmdVMNet, r.ID, c.vmTask("Change the VLAN of the VM", r.ID), map[string]int{}}
 		for _, n := range r.Config.NICs {
 			o.vlans[n.MAC] = n.VLAN

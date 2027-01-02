@@ -68,9 +68,8 @@ type Deploy struct {
 	Drivers     int                  `json:"drivers,omitempty"`     // how many were added
 
 	Server *ServerSetup `json:"server,omitempty"` // what a Windows Server gets afterwards
-	InVM   bool         `json:"inVm,omitempty"`   // it then runs in the client's VM, and not on the machine itself
 
-	VM *DeployVM `json:"vm,omitempty"` // it goes on a VM's own disk, see deployvm.go. Disk is empty then
+	VM *DeployVM `json:"vm,omitempty"` // it goes on a disk of a VM, see deployvm.go. Disk is empty then
 
 	Before *WinPC `json:"before,omitempty"` // the system until now, which stays if this is canceled early enough
 
@@ -298,7 +297,6 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Answer string    `json:"answer"`
 		Disk   string    `json:"disk"`
-		InVM   bool      `json:"inVm"`
 		VM     *DeployVM `json:"vm"` // instead of Disk
 		serverInput
 	}
@@ -341,7 +339,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 			if diskName, err = st.deployTarget(c, in.VM, false, a.Options.VirtIO); err != nil {
 				return err
 			}
-			in.Disk, in.InVM = "", true
+			in.Disk = ""
 		} else {
 			d := c.disk(in.Disk)
 			if d == nil {
@@ -368,19 +366,16 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 			}
 			setup.Secrets[winserver.SecretAdmin] = a.Options.AdminPassword
 		}
-		if in.InVM && in.VM == nil && len(c.VM.Disks) > 4 {
-			return errors.New("the VM of this client has no room for another drive")
-		}
 		st.dropDomains(c.ID)
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
 			Disk: in.Disk, DiskName: diskName, VM: in.VM, Started: time.Now(),
-			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none", VirtIO: a.Options.VirtIO, Paused: a.Options.Pause, VMD: vmd, Server: setup, InVM: in.InVM}
+			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none", VirtIO: a.Options.VirtIO, Paused: a.Options.Pause, VMD: vmd, Server: setup}
 		if u := a.Options.Updates; u.Install {
 			c.Deploy.Updates = &proto.WinUpdateOptions{Optional: u.Optional, Drivers: u.Drivers, Restart: proto.RestartAlways}
 		}
 		// The new Windows is another one, with a key of its own.
-		c.Deploy.Before = c.Windows
-		c.Windows = &WinPC{Token: randomHex(16)}
+		at := c.system(c.Deploy.target())
+		c.Deploy.Before, *at = *at, &WinPC{Token: randomHex(16)}
 		c.Deploy.stage(DeployWaiting)
 		c.Next = nil
 		return nil
@@ -393,7 +388,7 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	} else if conn != nil {
 		go s.command(ctx, id, "Restart client to start the QEMU hypervisor", proto.CmdReboot, nil, 20*time.Second)
 	} else if s.windowsOnline(id) {
-		go s.windowsPower(ctx, id, true, true) // the hypervisor then starts and installs the new Windows
+		go s.windowsPower(ctx, pcOf(id), true, true) // the hypervisor then starts and installs the new Windows
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -528,8 +523,10 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 		return nil, err
 	}
 	var agent []byte
-	if _, _, err := s.winProgram(); err == nil && c.Windows != nil {
-		if agent, err = json.Marshal(s.winConfig(st, c.Windows.Token)); err != nil {
+	if w := c.win(c.Deploy.target()); w != nil {
+		if _, _, err := s.winProgram(); err != nil {
+			w = nil
+		} else if agent, err = json.Marshal(s.winConfig(st, w.Token)); err != nil {
 			return nil, err
 		}
 	}
@@ -546,7 +543,7 @@ func (s *Server) installRequest(id int) (*proto.StartVM, error) {
 	iso := proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskFile, Storage: a.Options.ISO.Storage, File: a.Options.ISO.Path}
 	return &proto.StartVM{Sources: map[string]*proto.DiskSource{"cd0": {Label: a.Options.ISO.Path, Share: src, File: a.Options.ISO.Path, ReadOnly: true}}, Install: &proto.Install{ID: c.Deploy.ID, Answer: xml, WinAgent: agent != nil,
 		Drivers: a.Options.VirtIO || len(a.Options.Drivers) > 0, Pause: a.Options.Pause, VMD: c.Deploy.VMD},
-		Config: proto.VMConfig{UUID: c.VM.UUID, Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
+		Config: proto.VMConfig{UUID: newUUID(), Cores: min(8, max(1, c.Inventory.Threads)), MemoryMB: min(4096, maxVMMemory(c.Inventory)),
 			Firmware: fw, Disks: []proto.VMDisk{iso, {ID: "disk0", Kind: proto.DiskDrive, Path: c.Deploy.Disk, Bus: "sata"}}, NICs: []proto.VMNIC{}}}, nil
 }
 
@@ -584,12 +581,6 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 			c.startsDeployed(d)
 			return nil
 		}
-		if d.InVM {
-			c.Orchestration = OrchHypervisor
-			c.VM = installedVM(c, d)
-			c.NVRAM, c.SecureNVRAM, c.TPM = nil, nil, nil // a new one finds Windows by itself
-			return nil
-		}
 		c.Orchestration = choiceDrive + d.Disk
 		return nil
 	})
@@ -613,8 +604,6 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 			}
 			if c != nil && c.Deploy != nil && c.Deploy.VM != nil {
 				s.startDeployed(ctx, c)
-			} else if c != nil && c.Deploy != nil && c.Deploy.InVM {
-				s.events.add(ctx, id, stepRestart, s.startVM(ctx, id))
 			} else {
 				s.command(ctx, id, stepRestart, proto.CmdReboot, nil, 20*time.Second)
 			}

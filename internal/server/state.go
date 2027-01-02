@@ -15,7 +15,8 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 )
 
-const stateVersion = 1
+// stateVersion 2 has all VMs of a client in one list, see migrate.go.
+const stateVersion = 2
 
 // Orchestrations a client can be assigned. Systems on its own drives are in boot.go.
 const (
@@ -172,13 +173,8 @@ type Client struct {
 	LastIP        string           `json:"lastIp"`
 	DNS           proto.DNS        `json:"dns"`
 	Static        *proto.StaticNet `json:"static,omitempty"` // its address without DHCP, see clientnet.go
-	VM            proto.VMConfig   `json:"vm"`
-	NVRAM         []byte           `json:"nvram,omitempty"`
-	SecureNVRAM   []byte           `json:"secureNvram,omitempty"` // the same with Secure Boot, which has its own
-	TPM           []byte           `json:"tpmData,omitempty"`     // encrypted
+	VMs           []*ClientVM      `json:"vms,omitempty"`    // see profiles.go
 	TPMBack       *tpmBack         `json:"tpmBack,omitempty"`
-	VMName        string           `json:"vmName,omitempty"`
-	MoreVMs       []*ClientVM      `json:"moreVms,omitempty"` // besides VM, see profiles.go
 	Containers    []*ClientCT      `json:"containers,omitempty"`
 	Menu          LocalMenu        `json:"menu"` // on its own monitor
 	Deploy        *Deploy          `json:"deploy,omitempty"`
@@ -193,7 +189,7 @@ type Client struct {
 	BackupPlan    *BackupPlan      `json:"backupPlan,omitempty"`
 	Waiting       *WaitingJob      `json:"waiting,omitempty"` // a backup or restore, until the PC has left Windows
 	Back          *WayBack         `json:"back,omitempty"`    // what it returns to after that
-	Windows       *WinPC           `json:"windows,omitempty"` // when our agent runs in it
+	Windows       *WinPC           `json:"windows,omitempty"` // on the PC itself, when our agent runs in it. Those in VMs are in ClientVM
 	Console       proto.Console    `json:"console"`
 	Own           proto.OwnScreen  `json:"own"`            // what its own monitor shows, see ownmonitor.go
 	Next          *NextBoot        `json:"next,omitempty"` // overrides Orchestration for one start
@@ -204,7 +200,7 @@ type Client struct {
 	MadeDisks     []string         `json:"madeDisks,omitempty"`   // disk files that were made for it, see made
 	MainDrive     string           `json:"mainDrive,omitempty"`   // the boot choice for its own system, empty to find it
 	Several       bool             `json:"several,omitempty"`     // several VMs may run at the same time
-	MonitorVM     string           `json:"monitorVm,omitempty"`   // boot choice of the VM for its own monitor, empty for the main one
+	Picked        *string          `json:"picked,omitempty"`      // VM that somebody chose at its monitor and that is shown there, until it restarts
 	LastMonitor   string           `json:"lastMonitor,omitempty"` // best size of the monitor that was connected last
 	Desktops      []DesktopRef     `json:"desktops,omitempty"`    // that it may use, see followDesktops
 	Display       proto.Display    `json:"display"`               // for remote desktops
@@ -439,19 +435,20 @@ func decodeState(b []byte) (*State, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return nil, err
 	}
-	if st.Version != stateVersion {
+	if st.Version != 1 && st.Version != stateVersion {
 		return nil, fmt.Errorf("saved data has version %d, this server understands %d", st.Version, stateVersion)
 	}
 	migrateBoot(&st)
+	if st.Version == 1 {
+		if err := migrateVMs(&st, b); err != nil {
+			return nil, err
+		}
+	}
 	for _, c := range st.Clients {
 		if c == nil {
 			continue
 		}
 		c.setStorageKey()
-		c.VM.Migrate()
-		if c.VM.UUID != "" && c.VM.Screen == "" { // saved before there was a choice
-			c.VM.Screen = proto.DefaultScreen
-		}
 	}
 	st.followDesktops()
 	return &st, nil

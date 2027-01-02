@@ -525,7 +525,7 @@ func (s *Server) drivesBusy(id int, drives []string) error {
 	for _, v := range append(a.running(), s.store.Get().lentVMs(c)...) {
 		r, have := c.vm(v.VMID), v.Config
 		if have == nil && r != nil {
-			have = r.Config
+			have = &r.Config
 		}
 		if have == nil {
 			continue

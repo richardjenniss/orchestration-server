@@ -54,7 +54,7 @@ var (
 )
 
 func (c *Client) usesDisk(f func(*proto.VMDisk) bool) bool {
-	for _, r := range c.vms() {
+	for _, r := range c.VMs {
 		for i := range r.Config.Disks {
 			if f(&r.Config.Disks[i]) {
 				return true
@@ -368,7 +368,7 @@ func (s *State) diskFree(client int, owner, key string) error {
 			if isCTOwner(u.VM) {
 				return fmt.Errorf("%s is in use by a container of %s", u.Label, c.Name)
 			}
-			if r := c.vmByUUID(u.VM); r != nil && len(c.MoreVMs) > 0 {
+			if r := c.vmByUUID(u.VM); r != nil && len(c.VMs) > 1 {
 				return fmt.Errorf("%s is in use by the VM %s of %s", u.Label, r.Name, c.Name)
 			}
 			return fmt.Errorf("%s is in use by the VM of %s", u.Label, c.Name)
@@ -915,7 +915,7 @@ func (s *Server) vmNow(c *Client, vm string) *proto.VMConfig {
 		return x.Config
 	}
 	if r := c.vm(vm); r != nil {
-		return r.Config
+		return &r.Config
 	}
 	return nil
 }
@@ -989,7 +989,7 @@ func (s *Server) vmDisk(st *State, c *Client, drive string) (*proto.VMDisk, stri
 		return nil, "", fmt.Errorf("this VM runs on %s now", g.Name)
 	}
 	what := "VM disk " + id
-	if r != nil && len(c.MoreVMs) > 0 {
+	if r != nil && len(c.VMs) > 1 {
 		what = r.Name + ", " + what
 	}
 	for _, d := range copyable(cfg) {
@@ -1029,7 +1029,7 @@ func (s *State) diskLabels(c *Client, cfg *proto.VMConfig) map[string]string {
 			label = "a disk that is missing on its client"
 			if r := c.vmByUUID(cfg.UUID); r != nil && r.Home != nil {
 				if h, hv := s.origin(c, r.ID); h != c {
-					label = s.diskLabels(h, h.vm(hv).Config)[d.ID] + " of " + h.Name
+					label = s.diskLabels(h, &h.vm(hv).Config)[d.ID] + " of " + h.Name
 				}
 			}
 		case proto.DiskClone:
@@ -1091,7 +1091,7 @@ func (s *Server) vmDiskViews(st *State, c *Client) []vmDiskView {
 			add(x.VMID)
 		}
 	}
-	for _, r := range c.vms() {
+	for _, r := range c.VMs {
 		if a.runs(r.ID) == nil {
 			add(r.ID)
 		}

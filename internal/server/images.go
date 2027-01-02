@@ -63,6 +63,7 @@ type ImageVersion struct {
 	Job     string `json:"job,omitempty"`
 	// The command that runs sysprep, when the Windows agent does that.
 	WinClient int    `json:"winClient,omitempty"`
+	WinVM     string `json:"winVm,omitempty"`
 	WinJob    string `json:"winJob,omitempty"`
 }
 
@@ -189,8 +190,8 @@ func (s *State) placeFree(id string) error {
 		}
 	}
 	for _, c := range s.Clients {
-		for _, r := range c.vms() {
-			if uses(r.Config) {
+		for _, r := range c.VMs {
+			if uses(&r.Config) {
 				return fmt.Errorf("a VM of %s makes copies of a root image on it", c.Name)
 			}
 		}
@@ -577,7 +578,7 @@ func (s *Server) freshCopies(pick func(*DiskCopy) bool) (int, error) {
 		}
 		if err := s.store.Update(func(st *State) error { // a new system gets a new TPM
 			if c := st.client(k.Client); c != nil && c.vm(k.VM) != nil {
-				*c.vm(k.VM).TPM = nil
+				c.vm(k.VM).TPM = nil
 			}
 			return nil
 		}); err != nil {
@@ -614,14 +615,18 @@ func (s *State) imageName(id, n string) (string, error) {
 	return n, nil
 }
 
-// agentIn finds the client that the Windows agent in a VM is listed as.
-func (s *Server) agentIn(st *State, v *proto.VMConfig) int {
+// agentIn finds the Windows agent in a VM. It can be listed as a client of its own.
+func (s *Server) agentIn(st *State, v *proto.VMConfig) sysID {
 	for _, c := range st.Clients {
-		if (c.UUID == v.UUID || c.Windows != nil && c.Windows.VM == v.UUID) && c.Windows != nil && !c.Windows.Linux && s.windowsOnline(c.ID) {
-			return c.ID
+		for _, id := range c.systems() {
+			if id.inVM() && c.vm(id.VM).Config.UUID == v.UUID || !id.inVM() && c.UUID == v.UUID {
+				if !c.win(id.VM).Linux && s.win.get(id) != nil {
+					return id
+				}
+			}
 		}
 	}
-	return 0
+	return sysID{}
 }
 
 // sysprepScript ends with the VM shut down, or says what is in the way.
@@ -689,7 +694,8 @@ func (s *Server) requestImage(ctx context.Context, in imageRequest) (string, err
 	v := &ImageVersion{N: 1, At: time.Now(), State: imageWaits, Place: in.Place, From: ref.Name + " of " + c.Name, Firmware: ref.Config.Firmware, Bus: d.Bus,
 		LocalTime: ref.Config.LocalTime, Cores: ref.Config.Cores, MemoryMB: ref.Config.MemoryMB, TPM: ref.Config.TPM, Secure: ref.Config.SecureBoot, Client: c.ID, VM: in.VM, Disk: in.Disk, Sysprep: in.Sysprep}
 	if in.Run {
-		if v.WinClient = s.agentIn(st, ref.Config); v.WinClient == 0 || !runs || !in.Sysprep {
+		at := s.agentIn(st, &ref.Config)
+		if v.WinClient, v.WinVM = at.Client, at.VM; at.Client == 0 || !runs || !in.Sysprep {
 			return "", errors.New("the Windows agent in this VM is not connected. Run sysprep in the VM yourself")
 		}
 	}
@@ -725,13 +731,13 @@ func (s *Server) requestImage(ctx context.Context, in imageRequest) (string, err
 		return "", err
 	}
 	if in.Run {
-		if err := s.queueWindows(ctx, []int{v.WinClient}, "Sysprep for a root image", proto.WinJob{Kind: proto.WinCommand, Script: sysprepScript, Minutes: 60}); err != nil {
+		if err := s.queueWindows(ctx, []sysID{{v.WinClient, v.WinVM}}, "Sysprep for a root image", proto.WinJob{Kind: proto.WinCommand, Script: sysprepScript, Minutes: 60}); err != nil {
 			s.failVersion(id, v.N, err)
 			return "", err
 		}
 		job := ""
-		if w := s.store.Get().client(v.WinClient); w != nil && len(w.Windows.Jobs) > 0 {
-			for _, r := range w.Windows.Jobs {
+		if w := s.system(sysID{v.WinClient, v.WinVM}); w != nil {
+			for _, r := range w.Jobs {
 				if r.Name == "Sysprep for a root image" && r.open() {
 					job = r.Job.ID
 				}
@@ -857,8 +863,8 @@ func (s *Server) checkWaitingImages() {
 				}
 				continue
 			}
-			if w := st.client(v.WinClient); w != nil && w.Windows != nil && v.WinJob != "" {
-				if r := w.Windows.job(v.WinJob); r != nil && (r.Status.State == proto.JobFailed || r.Status.State == proto.JobCanceled) {
+			if v.WinJob != "" {
+				if _, r := st.client(v.WinClient).winJob(v.WinJob); r != nil && (r.Status.State == proto.JobFailed || r.Status.State == proto.JobCanceled) {
 					out := strings.TrimSpace(r.Status.Output)
 					if len(out) > 1500 {
 						out = out[len(out)-1500:]
@@ -936,8 +942,8 @@ func (s *State) imageFree(id string) error {
 		}
 	}
 	for _, c := range s.Clients {
-		for _, r := range c.vms() {
-			if uses(r.Config) {
+		for _, r := range c.VMs {
+			if uses(&r.Config) {
 				return fmt.Errorf("the VM %s of %s still uses this root image", r.Name, c.Name)
 			}
 		}

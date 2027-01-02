@@ -60,19 +60,10 @@ func (n *clientNames) client() *Client {
 	return &Client{ID: n.ID, Name: n.Name, UUID: n.UUID, StorageKey: n.StorageKey, BootMAC: n.BootMAC, Inventory: &proto.Inventory{Serial: n.Serial}}
 }
 
-func (c *Client) more(id string) *ClientVM {
-	for _, v := range c.MoreVMs {
-		if v.ID == id {
-			return v
-		}
-	}
-	return nil
-}
-
 // guestOf finds where a VM of a client is a guest now.
 func (s *State) guestOf(client int, vm string) (*Client, *ClientVM) {
 	for _, c := range s.Clients {
-		for _, v := range c.MoreVMs {
+		for _, v := range c.VMs {
 			if v.Home != nil && v.Home.Client == client && v.Home.VM == vm {
 				return c, v
 			}
@@ -83,7 +74,7 @@ func (s *State) guestOf(client int, vm string) (*Client, *ClientVM) {
 
 // origin is where a VM belongs: for a guest its home, otherwise where it is.
 func (s *State) origin(c *Client, vm string) (*Client, string) {
-	if v := c.more(vm); v != nil && v.Home != nil {
+	if v := c.vm(vm); v != nil && v.Home != nil {
 		if h := s.client(v.Home.Client); h != nil && h.vm(v.Home.VM) != nil {
 			return h, v.Home.VM
 		}
@@ -94,7 +85,7 @@ func (s *State) origin(c *Client, vm string) (*Client, string) {
 // namesFor is the client whose names a VM uses for a connection.
 func (s *State) namesFor(c *Client, vm, connection string) *Client {
 	c, vm = s.origin(c, vm)
-	if v := c.more(vm); v != nil && v.SANNames[connection] != nil {
+	if v := c.vm(vm); v != nil && v.SANNames[connection] != nil {
 		return v.SANNames[connection].client()
 	}
 	return c
@@ -187,7 +178,7 @@ func guestConfig(home *Client, cfg *proto.VMConfig, c *Client, old *proto.VMConf
 // client that they are on.
 func (s *State) followGuests() {
 	for _, c := range s.Clients {
-		for _, v := range c.MoreVMs {
+		for _, v := range c.VMs {
 			if v.Home == nil {
 				continue
 			}
@@ -196,7 +187,7 @@ func (s *State) followGuests() {
 				continue
 			}
 			r := h.vm(v.Home.VM)
-			v.Name, v.Config = c.guestName(v.ID, r.Name, h.Name), guestConfig(h, r.Config, c, &v.Config)
+			v.Name, v.Config = c.guestName(v.ID, r.Name, h.Name), guestConfig(h, &r.Config, c, &v.Config)
 			v.Config.Screen = cmp.Or(r.Screen, v.Config.Screen)
 		}
 	}
@@ -248,7 +239,7 @@ func (s *Server) settled(st *State, c *Client, vm string) error {
 	if g, _ := st.guestOf(c.ID, vm); g != nil {
 		return fmt.Errorf("this VM is on %s now. Return it first", g.Name)
 	}
-	if v := c.more(vm); v != nil && v.Home != nil {
+	if v := c.vm(vm); v != nil && v.Home != nil {
 		return fmt.Errorf("this VM belongs to %s. Return it or keep it here first", st.clientName(v.Home.Client))
 	}
 	return s.still(st, c, vm)
@@ -323,7 +314,7 @@ func (s *Server) takes(st *State, home *Client, vm string, c *Client) error {
 		return errors.New("it is the VM's own client")
 	case c.Inventory == nil:
 		return errors.New("it has no hardware inventory yet")
-	case len(c.MoreVMs)+1 >= maxVMs:
+	case len(c.VMs) >= maxVMs:
 		return fmt.Errorf("it has %d VMs already", maxVMs)
 	case c.Deploy.active():
 		return errors.New("a system is being installed on it")
@@ -344,32 +335,32 @@ func (s *Server) addGuest(st *State, id int, vm string, to int) (string, error) 
 		return "", fmt.Errorf("%s can't run this VM: %w", g.Name, err)
 	}
 	r := c.vm(vm)
-	v := &ClientVM{ID: "v" + randomHex(4), Home: &VMHome{Client: id, VM: vm}, NVRAM: *r.NVRAM, SecureNVRAM: *r.SecureNVRAM}
+	v := &ClientVM{ID: "v" + randomHex(4), Home: &VMHome{Client: id, VM: vm}, NVRAM: r.NVRAM, SecureNVRAM: r.SecureNVRAM}
 	if r.Config.TPM == proto.TPMVirtual {
-		v.TPM = *r.TPM
+		v.TPM = r.TPM
 	}
-	g.MoreVMs = append(g.MoreVMs, v)
+	g.VMs = append(g.VMs, v)
 	return v.ID, nil
 }
 
 // returnGuest ends the stay of a guest. What it changed in its firmware and TPM goes home with it.
 func (s *Server) returnGuest(st *State, id int, vm string) error {
 	c := st.client(id)
-	if c == nil || c.more(vm) == nil || c.more(vm).Home == nil {
+	if c == nil || c.vm(vm) == nil || c.vm(vm).Home == nil {
 		return errors.New("that VM is not a guest here any more")
 	}
 	if err := s.still(st, c, vm); err != nil {
 		return err
 	}
-	v := c.more(vm)
+	v := c.vm(vm)
 	if v.Move != nil {
 		return errors.New("the disks of this VM are being copied to this client. Cancel that first")
 	}
 	if h, hv := st.origin(c, vm); h != c {
 		r := h.vm(hv)
-		*r.NVRAM, *r.SecureNVRAM = v.NVRAM, v.SecureNVRAM
+		r.NVRAM, r.SecureNVRAM = v.NVRAM, v.SecureNVRAM
 		if r.Config.TPM == proto.TPMVirtual {
-			*r.TPM = v.TPM
+			r.TPM = v.TPM
 		}
 		if !r.Profile {
 			for i := range r.Config.Disks {
@@ -387,10 +378,10 @@ func (s *Server) returnGuest(st *State, id int, vm string) error {
 // keepGuest makes a guest a VM of the client that it is on. Its local disks were copied.
 func (s *Server) keepGuest(st *State, id int, vm string) error {
 	c := st.client(id)
-	if c == nil || c.more(vm) == nil || c.more(vm).Home == nil {
+	if c == nil || c.vm(vm) == nil || c.vm(vm).Home == nil {
 		return errors.New("that VM is not a guest here any more")
 	}
-	v := c.more(vm)
+	v := c.vm(vm)
 	h, hv := st.origin(c, vm)
 	if h == c {
 		return errors.New("the VM at home does not exist any more")
@@ -417,29 +408,14 @@ func (s *Server) keepGuest(st *State, id int, vm string) error {
 		}
 		*d = v.Move.Done[d.ID]
 	}
-	uuid := v.Config.UUID
 	for _, k := range st.Copies {
 		if k.Client == h.ID && k.VM == hv {
 			k.Client, k.Name, k.VM = c.ID, c.Name, vm
 		}
 	}
-	// The system in the VM, with its agent, belongs to this client now.
-	if w := h.Windows; w != nil && strings.EqualFold(w.VM, uuid) {
-		if h.Windows = nil; c.Windows == nil {
-			c.Windows = w
-		}
-	}
+	v.Windows = h.vm(hv).Windows // the system in the VM, with its agent
 	v.Home, v.Move, v.SANNames = nil, nil, names
-	if hv != "" {
-		h.dropVM(hv)
-		return nil
-	}
-	h.VMName, h.NVRAM, h.SecureNVRAM, h.TPM = "", nil, nil, nil
-	if h.Inventory != nil {
-		h.VM = defaultVM(h)
-	} else {
-		h.VM = proto.VMConfig{UUID: newUUID(), Disks: []proto.VMDisk{}, NICs: []proto.VMNIC{}}
-	}
+	h.dropVM(hv)
 	return nil
 }
 
@@ -450,10 +426,10 @@ func (s *Server) keepGuest(st *State, id int, vm string) error {
 func (s *Server) moveNext(ctx context.Context, id int, vm string) error {
 	st := s.store.Get()
 	c := st.client(id)
-	if c == nil || c.more(vm) == nil || c.more(vm).Move == nil {
+	if c == nil || c.vm(vm) == nil || c.vm(vm).Move == nil {
 		return errors.New("that VM is not a guest here any more")
 	}
-	v := c.more(vm)
+	v := c.vm(vm)
 	m := v.Move
 	var d *proto.VMDisk
 	for _, x := range lentDisks(&v.Config) {
@@ -522,10 +498,10 @@ func (s *Server) moveNext(ctx context.Context, id int, vm string) error {
 		req := proto.CopyDisk{ID: randomHex(8), From: from.disk, Read: *from.source, To: *target.source, Bytes: bytes, Blank: true, Plain: true}
 		if err := s.store.Update(func(st *State) error {
 			c := st.client(id)
-			if c == nil || c.more(vm) == nil || c.more(vm).Move == nil {
+			if c == nil || c.vm(vm) == nil || c.vm(vm).Move == nil {
 				return errors.New("that VM is not a guest here any more")
 			}
-			m := c.more(vm).Move
+			m := c.vm(vm).Move
 			m.Job, m.Disk, m.To, m.At = req.ID, d.ID, &to, time.Now()
 			return nil
 		}); err != nil {
@@ -544,24 +520,22 @@ func (s *Server) moveNext(ctx context.Context, id int, vm string) error {
 
 // kept ends a move whose disks are all here.
 func (s *Server) kept(ctx context.Context, id int, vm string) error {
-	var name string
+	var name, home string
 	start, from := false, 0
 	before := s.store.Get()
 	err := s.store.Update(func(st *State) error {
-		v := st.client(id).more(vm)
+		v := st.client(id).vm(vm)
 		if v == nil || v.Home == nil {
 			return errors.New("that VM is not a guest here any more")
 		}
-		name, from, start = v.Name, v.Home.Client, v.Move != nil && v.Move.Start
+		name, from, home, start = v.Name, v.Home.Client, v.Home.VM, v.Move != nil && v.Move.Start
 		return s.keepGuest(st, id, vm)
 	})
 	s.events.add(ctx, id, "VM "+name+" from "+before.clientName(from)+" stays here", err)
 	if err != nil {
 		return err
 	}
-	if b := before.client(from); b != nil && b.Windows != nil && s.store.Get().client(from).Windows == nil {
-		s.win.forget(from) // its agent comes back to the client where it is now
-	}
+	s.win.forget(sysID{from, home}) // its agent comes back to the client where it is now
 	s.changeVLANs(ctx, before)
 	s.changed()
 	s.menuChanged(0)
@@ -577,18 +551,18 @@ func (s *Server) moveDone(id int, j *proto.JobStatus) bool {
 	if c == nil {
 		return false
 	}
-	i := slices.IndexFunc(c.MoreVMs, func(v *ClientVM) bool { return v.Move != nil && v.Move.Job == j.ID })
+	i := slices.IndexFunc(c.VMs, func(v *ClientVM) bool { return v.Move != nil && v.Move.Job == j.ID })
 	if i < 0 {
 		return false
 	}
-	vm := c.MoreVMs[i].ID
+	vm := c.VMs[i].ID
 	if j.State == proto.JobPassed {
 		err := s.store.Update(func(st *State) error {
 			c := st.client(id)
-			if c == nil || c.more(vm) == nil || c.more(vm).Move == nil {
+			if c == nil || c.vm(vm) == nil || c.vm(vm).Move == nil {
 				return errors.New("that VM is not a guest here any more")
 			}
-			m := c.more(vm).Move
+			m := c.vm(vm).Move
 			if m.Done == nil {
 				m.Done = map[string]proto.VMDisk{}
 			}
@@ -601,7 +575,7 @@ func (s *Server) moveDone(id int, j *proto.JobStatus) bool {
 		if err == nil {
 			return true
 		}
-		s.events.add(s.ctx, id, "Keep the VM "+c.MoreVMs[i].Name+" here", err)
+		s.events.add(s.ctx, id, "Keep the VM "+c.VMs[i].Name+" here", err)
 	}
 	s.moveFailed(id, vm)
 	return true
@@ -612,10 +586,10 @@ func (s *Server) moveFailed(id int, vm string) {
 	var drop []proto.VMDisk
 	s.store.Update(func(st *State) error {
 		c := st.client(id)
-		if c == nil || c.more(vm) == nil || c.more(vm).Move == nil {
+		if c == nil || c.vm(vm) == nil || c.vm(vm).Move == nil {
 			return nil
 		}
-		v := c.more(vm)
+		v := c.vm(vm)
 		m := v.Move
 		if v.Move = nil; m.To != nil {
 			drop = append(drop, *m.To)
@@ -640,13 +614,13 @@ func (s *Server) moveFailed(id int, vm string) {
 
 // moving tells that disks are being copied to this client, also before and between the copies.
 func (c *Client) moving() bool {
-	return slices.ContainsFunc(c.MoreVMs, func(v *ClientVM) bool { return v.Move != nil })
+	return slices.ContainsFunc(c.VMs, func(v *ClientVM) bool { return v.Move != nil })
 }
 
 // staleMoves ends those whose copy never started, such as after a power cut of this server.
 func (s *Server) staleMoves() {
 	for _, c := range s.store.Get().Clients {
-		for _, v := range c.MoreVMs {
+		for _, v := range c.VMs {
 			if v.Move != nil && !c.copying() && time.Since(v.Move.At) > 5*time.Minute {
 				s.events.add(s.ctx, c.ID, "Keep the VM "+v.Name+" here", errors.New("the copy of its disks was interrupted"))
 				s.moveFailed(c.ID, v.ID)
@@ -770,7 +744,7 @@ func (s *Server) lendable(ctx context.Context, id int, vm string) error {
 	if h == c {
 		return nil
 	}
-	cfg := *h.vm(hv).Config
+	cfg := h.vm(hv).Config
 	cfg.Disks = localDisks(&cfg)
 	cfg.Disks = slices.DeleteFunc(cfg.Disks, func(d proto.VMDisk) bool {
 		g := c.vm(vm).Config.Disk(d.ID)
@@ -957,7 +931,7 @@ func (s *Server) watchLends() {
 func (s *State) checkGuests() error {
 	seen := map[VMHome]bool{}
 	for _, c := range s.Clients {
-		for _, v := range c.MoreVMs {
+		for _, v := range c.VMs {
 			if v.Home == nil {
 				continue
 			}
@@ -965,7 +939,7 @@ func (s *State) checkGuests() error {
 			if h == nil || h == c || h.ID == hostID || h.vm(v.Home.VM) == nil || seen[*v.Home] || v.Profile {
 				return errors.New("its list of VMs on other clients is damaged")
 			}
-			if x := h.more(v.Home.VM); x != nil && x.Home != nil {
+			if x := h.vm(v.Home.VM); x != nil && x.Home != nil {
 				return errors.New("its list of VMs on other clients is damaged")
 			}
 			seen[*v.Home] = true
@@ -982,20 +956,6 @@ func (s *State) runsElsewhere(id int, uuid string) *Client {
 		}
 	}
 	return nil
-}
-
-// isAway tells that a system with this UUID runs on another client than its own.
-func (s *State) isAway(id int, uuid string) bool {
-	c := s.client(id)
-	if c == nil {
-		return false
-	}
-	r := c.vmByUUID(uuid)
-	if r == nil {
-		return false
-	}
-	g, _ := s.guestOf(id, r.ID)
-	return g != nil
 }
 
 func (s *Server) away(id int, vm string) bool {

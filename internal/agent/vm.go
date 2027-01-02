@@ -607,13 +607,21 @@ func (v *vmManager) look(i int) {
 	}
 }
 
+// reportID is how the server knows this VM. An installation is none of its VMs.
+func (v *vmManager) reportID() string {
+	if v.vmID == "" && v.q != nil && v.inst != nil && v.inst.State == proto.InstallRunning {
+		return proto.InstallVM
+	}
+	return v.vmID
+}
+
 func (v *vmManager) status() proto.VMStatus {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	st := v.st
 	st.LastError = v.lastError
 	if st.State != proto.VMStopped {
-		st.VMID, st.Width, st.Height = v.vmID, v.width, v.height
+		st.VMID, st.Width, st.Height = v.reportID(), v.width, v.height
 		st.Unlock, st.Screen, st.Sound = v.unlock, v.onLocal, v.session.Sound
 		st.Files, st.Best = v.filesState, v.session.Best
 		if v.typing != nil {

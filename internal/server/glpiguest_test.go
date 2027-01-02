@@ -36,9 +36,9 @@ func TestSendGuestsToGLPI(t *testing.T) {
 	eventually(t, "connection", func() bool { return s.hub.get(100) != nil })
 	if err := s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.Cores, c.VM.MemoryMB = 2, 4096
-		c.VM.Disks = []proto.VMDisk{{ID: "cd0", CDROM: true}, {ID: "disk0", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path}, {ID: "disk1", Kind: proto.DiskFile, File: "{id}.qcow2", Storage: "x", Bytes: 1 << 30}}
-		c.VM.NICs = []proto.VMNIC{{Model: "virtio", MAC: "52:54:00:AA:00:01"}}
+		c.first().Config.Cores, c.first().Config.MemoryMB = 2, 4096
+		c.first().Config.Disks = []proto.VMDisk{{ID: "cd0", CDROM: true}, {ID: "disk0", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path}, {ID: "disk1", Kind: proto.DiskFile, File: "{id}.qcow2", Storage: "x", Bytes: 1 << 30}}
+		c.first().Config.NICs = []proto.VMNIC{{Model: "virtio", MAC: "52:54:00:AA:00:01"}}
 		c.Containers = []*ClientCT{{ID: "c12345678", Name: "Web", Config: proto.CTConfig{NICs: []proto.CTNIC{{MAC: "52:54:00:aa:00:02"}}}}}
 		return nil
 	}); err != nil {
@@ -76,7 +76,7 @@ func TestSendGuestsToGLPI(t *testing.T) {
 		t.Errorf("%+v", asked)
 	}
 	if len(x.Disks) != 2 || x.Disks[0].MiB != 77 || x.Disks[1].MiB != 1024 || x.Memory[0].MiB != 4096 || x.CPUs[0].Cores != 2 || x.Ports[0].MAC != "52:54:00:aa:00:01" ||
-		x.UUID != s.store.Get().client(100).VM.UUID || len(vm.Record.Windows) != 1 || len(vm.Record.Notes) != 0 || vm.Host != nil {
+		x.UUID != s.store.Get().client(100).first().Config.UUID || len(vm.Record.Windows) != 1 || len(vm.Record.Notes) != 0 || vm.Host != nil {
 		t.Errorf("%+v", vm)
 	}
 	if reserved != 0 || len(s.store.Get().client(100).Uses) != 0 || s.isStarting(100) {

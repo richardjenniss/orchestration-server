@@ -69,7 +69,7 @@ func (c *Client) desktop(choice string) *DesktopRef {
 
 // followDesktops writes down for each client which connections it may use. It
 // runs after every change, because groups change too. A client whose usual
-// choice is gone shows its first VM instead.
+// choice is gone runs the hypervisor instead.
 func (s *State) followDesktops() {
 	if slices.Contains(s.Desktops, nil) || slices.Contains(s.Clients, nil) || slices.Contains(s.Groups, nil) {
 		return // a damaged backup, which is refused later

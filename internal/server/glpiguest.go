@@ -82,8 +82,8 @@ func (c *Client) hostHardware() (h proto.Hardware) {
 	return h
 }
 
-func (s *Server) vmGuest(c *Client, r *vmRef) glpi.Guest {
-	cfg := cmp.Or(s.vmNow(c, r.ID), r.Config)
+func (s *Server) vmGuest(c *Client, r *ClientVM) glpi.Guest {
+	cfg := cmp.Or(s.vmNow(c, r.ID), &r.Config)
 	return glpi.Guest{UUID: r.Config.UUID, Name: r.Name, Kind: "QEMU", Running: s.hub.get(c.ID).runs(r.ID) != nil, VCPU: cfg.Cores, MiB: cfg.MemoryMB}
 }
 
@@ -100,9 +100,9 @@ func (s *Server) ctGuest(c *Client, x *ClientCT) glpi.Guest {
 
 // guestsOf lists all VMs and containers of a client.
 func (s *Server) guestsOf(c *Client) (out []glpi.Guest) {
-	for _, r := range c.vms() {
+	for _, r := range c.VMs {
 		if r.Config.UUID != "" && r.Home == nil {
-			out = append(out, s.vmGuest(c, &r))
+			out = append(out, s.vmGuest(c, r))
 		}
 	}
 	for _, x := range c.Containers {
@@ -120,8 +120,8 @@ func guestHardware(c *Client, g *glpi.Guest) proto.Hardware {
 	return h
 }
 
-func (s *Server) vmHardware(st *State, c *Client, r *vmRef, g *glpi.Guest) proto.Hardware {
-	cfg := cmp.Or(s.vmNow(c, r.ID), r.Config)
+func (s *Server) vmHardware(st *State, c *Client, r *ClientVM, g *glpi.Guest) proto.Hardware {
+	cfg := cmp.Or(s.vmNow(c, r.ID), &r.Config)
 	h := guestHardware(c, g)
 	h.Chassis, h.Manufacturer, h.Model = "Virtual machine", "QEMU", "Standard PC (Q35 + ICH9, 2009)"
 	h.Memory = append(h.Memory, proto.HWMemory{MiB: cfg.MemoryMB, Type: "RAM", Form: "DIMM", Vendor: "QEMU", Slot: "DIMM 0"})
@@ -234,7 +234,7 @@ func (s *Server) readGuest(k machineKey, key string) (*proto.Record, *guestRecor
 		rec.Hardware = s.vmHardware(st, c, r, &gr.Guest)
 		name, unread = c.Name+" "+r.Name, "Only the hardware of the VM is shown. What is installed in it was not read: "
 		if gr.Running {
-			in, err = s.askSystem(c, r.Config.UUID)
+			in, err = s.askSystem(st, c, r)
 		} else {
 			keys := st.recoveryKeys(c)
 			if key != "" {
@@ -294,16 +294,12 @@ func askRecord(ctx context.Context, a *agentConn, name string, in any) (*proto.R
 }
 
 // askSystem asks our agent in a running VM.
-func (s *Server) askSystem(c *Client, uuid string) (*proto.Record, error) {
+func (s *Server) askSystem(st *State, c *Client, r *ClientVM) (*proto.Record, error) {
 	const how = "the VM is running. Install our agent in it, or shut it down and read again if it has Windows"
-	a := s.win.get(c.ID)
+	h, hv := st.origin(c, r.ID) // the agent of a guest stays with its own client
+	a := s.win.get(sysID{h.ID, hv})
 	switch {
 	case a == nil:
-		return nil, errors.New(how)
-	case !strings.EqualFold(a.uuid, uuid):
-		if len(c.MoreVMs) > 0 {
-			return nil, errors.New("the VM is running, and our agent in another system of this client is connected. Only one per client can be. Shut this VM down and read again if it has Windows")
-		}
 		return nil, errors.New(how)
 	case a.old:
 		return nil, errors.New("our agent in the VM is being updated. Try again in a minute")
@@ -331,7 +327,7 @@ func (s *Server) readable(c *Client) (*agentConn, error) {
 
 // readVMDisks looks for Windows on the disks of a VM that is off. Nothing can
 // start it meanwhile.
-func (s *Server) readVMDisks(c *Client, r *vmRef, keys []string) (*proto.Record, error) {
+func (s *Server) readVMDisks(c *Client, r *ClientVM, keys []string) (*proto.Record, error) {
 	var rec *proto.Record
 	err := s.withVMOff(c, r, "", func(a *agentConn, cfg *proto.VMConfig, src map[string]*proto.DiskSource) (err error) {
 		if len(cfg.Disks) == 0 {
@@ -349,7 +345,7 @@ func (s *Server) readVMDisks(c *Client, r *vmRef, keys []string) (*proto.Record,
 
 // withVMOff opens the disks of a VM that is off for reading, or only one of them.
 // Disks that don't exist yet are left out. Nothing can start the VM meanwhile.
-func (s *Server) withVMOff(c *Client, r *vmRef, only string, f func(a *agentConn, cfg *proto.VMConfig, src map[string]*proto.DiskSource) error) error {
+func (s *Server) withVMOff(c *Client, r *ClientVM, only string, f func(a *agentConn, cfg *proto.VMConfig, src map[string]*proto.DiskSource) error) error {
 	a, err := s.readable(c)
 	if err != nil {
 		return err
@@ -365,7 +361,7 @@ func (s *Server) withVMOff(c *Client, r *vmRef, only string, f func(a *agentConn
 		return errors.New("the VM was just started. Read it again")
 	}
 	st := s.store.Get()
-	cfg := *r.Config
+	cfg := r.Config
 	// What doesn't exist yet would be made.
 	cfg.Disks = slices.DeleteFunc(slices.Clone(cfg.Disks), func(d proto.VMDisk) bool {
 		if d.Kind == proto.DiskClone {

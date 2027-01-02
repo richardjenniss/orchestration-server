@@ -383,7 +383,7 @@ func (s *Server) layoutViews(id int) map[string]layoutView {
 			out[d.Path] = p
 		}
 	}
-	if w := s.win.get(id); w != nil && s.hub.get(id) == nil {
+	if w := s.win.pc(id); w != nil && s.hub.get(id) == nil {
 		if st := w.last(); st != nil {
 			fillLive(out, c.Inventory.Disks, st.Drives, now)
 		}

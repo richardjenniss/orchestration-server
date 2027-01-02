@@ -10,7 +10,7 @@ import (
 
 func flowClient() *Client {
 	c := &Client{ID: 100, Name: "pca", BootMAC: macA, MACs: []string{macA}, LastIP: "10.77.0.100", Inventory: &proto.Inventory{NICs: []proto.NIC{{Name: "eno1", MAC: macA}, {Name: "eno2", MAC: macB}}}}
-	c.VM.NICs = []proto.VMNIC{{Adapter: macA, MAC: "52:54:00:aa:00:01"}}
+	c.first().Config.NICs = []proto.VMNIC{{Adapter: macA, MAC: "52:54:00:aa:00:01"}}
 	return c
 }
 
@@ -34,7 +34,7 @@ func TestFlowSettings(t *testing.T) {
 	if err := c.checkFlow(&f); err != nil || len(f.Targets) != 1 || f.Targets[0] != "10.0.0.5:9995" || f.Version != proto.FlowV9 {
 		t.Errorf("%+v %v", f, err)
 	}
-	c.VM.NICs[0].Adapter = macB
+	c.first().Config.NICs[0].Adapter = macB
 	if err := c.checkFlow(&f); err == nil || !strings.Contains(err.Error(), "uses that adapter") {
 		t.Error(err)
 	}

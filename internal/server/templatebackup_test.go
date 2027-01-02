@@ -86,7 +86,7 @@ func TestScheduledContainers(t *testing.T) {
 	s.store.Update(func(st *State) error {
 		st.Templates = []*Template{{ID: "t00000001", Name: "Debian", Storage: "s00000001", File: "t.squashfs"}}
 		c, x := st.client(100), st.schedule(id)
-		c.VM.AutoStart = false
+		c.first().Config.AutoStart = false
 		for i, d := range []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "virtio", Storage: "s00000001", File: "web.qcow2", Format: "qcow2"}, {}, {ID: "disk0", Kind: proto.DiskFile, Bus: "virtio", Storage: "s00000001", File: "{id}.qcow2", Format: "qcow2"}} {
 			c.Containers = append(c.Containers, &ClientCT{ID: fmt.Sprint("c0000000", i), Name: fmt.Sprint("ct ", i), Config: proto.CTConfig{Template: "t00000001", Disk: d}})
 		}

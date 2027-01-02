@@ -410,7 +410,7 @@ func (s *Server) buildLinks(st *State, devs map[string]*polled, server []proto.N
 				own = mainRate(a.status.Host.NICs, c)
 			}
 			a.mu.Unlock()
-		} else if w := s.win.get(c.ID); w != nil {
+		} else if w := s.win.pc(c.ID); w != nil {
 			source = fromAgent
 			if x := w.last(); x != nil {
 				own = mainRate(x.NICs, c)
