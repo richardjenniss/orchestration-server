@@ -28,7 +28,7 @@ type changes struct {
 }
 
 // Parts of the state that change by themselves, or that say nothing to people.
-var quietKeys = []string{"version", "inventory", "inventoryAt", "firstSeen", "lastIp", "nvram", "deploy", "test", "backup", "restore", "scan", "firmwareJob", "health", "copy",
+var quietKeys = []string{"version", "inventory", "inventoryAt", "firstSeen", "lastIp", "nvram", "secureNvram", "tpmData", "tpmBack", "tpmKey", "deploy", "test", "backup", "restore", "scan", "firmwareJob", "health", "copy",
 	"waiting", "back", "windows", "next", "lastStart", "uses", "madeDisks", "lastMonitor", "token", "runs", "findings", "alerts", "hostHealth", "hostFirmware", "secret", "tlsCert",
 	"tlsKey", "nextId", "winKey", "copies", "due", "updated", "id", "uuid", "storageKey", "certs", "data", "seen", "lastSeen", "files", "adminHash"}
 

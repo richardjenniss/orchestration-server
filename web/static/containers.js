@@ -6,6 +6,7 @@ import { screenPicker, ownScreen, adapters, diskBox } from './vms.js';
 import { runningVMs } from './client.js';
 import { targetPicker, label, count } from './groups.js';
 import { usbEditor, usbText } from './usb.js';
+import { vlanPicker, vlanNote, vlanText, silentNote } from './security.js';
 import { send } from './storage.js';
 import { sendClients, ctMachine } from './glpi.js';
 import RFB from './novnc/core/rfb.js';
@@ -52,15 +53,16 @@ function editContainer(state, c, x, refresh, lead) {
 
   const usb = usbEditor(c, state, () => {}, { id: x?.id || '', config: v, ct: true });
   const choices = c ? c.inventory.nics.map(n => [n.mac, n.boot || n.mac === c.bootMac ? `${n.name}: shared with the hypervisor (client network)` : `${n.name}: ${n.model || n.mac}`]) : adapters;
-  const nics = h('div');
+  const nics = h('div'), vlans = vlanNote(() => [...nics.children]);
   const nicRow = n => {
     const on = select(n.adapter, choices.some(a => a[0] === n.adapter) ? choices : [...choices, [n.adapter, `Missing: ${n.adapter}`]], { class: 'wide', 'aria-label': 'Connected to' });
     const mac = c ? text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }) : null;
-    const row = h('div', { class: 'line' }, on, mac, button('Remove', () => row.remove(), 'danger'));
-    row.read = () => ({ adapter: on.value, mac: mac?.value || '' });
+    const vlan = vlanPicker(s, n.vlan, () => vlans.draw()), row = h('div', { class: 'line' }, on, vlan.els, mac, button('Remove', () => { row.remove(); vlans.draw(); }, 'danger'));
+    row.vlan = vlan;
+    row.read = () => ({ adapter: on.value, mac: mac?.value || '', vlan: vlan.value });
     nics.append(row);
   };
-  v.nics.forEach(nicRow);
+  v.nics.forEach(nicRow); vlans.draw();
 
   const desk = check('With desktop: a light desktop (XFCE) on a screen of its own', v.desktop), size = screenPicker(v.screen, c), user = text(v.user, { maxlength: 31 });
   const pkgs = text(v.packages, { maxlength: 2000, placeholder: 'firefox-esr, nginx' }), local = check('Show it on the client\'s own monitor when no VM runs', !v.noScreen);
@@ -82,7 +84,7 @@ function editContainer(state, c, x, refresh, lead) {
       field('Options', h('div', {}, auto, priv, h('div', { class: 'hint in-check' }, 'Leave this off unless a program needs it. A privileged container can take over the client.'))))),
     panel('Disk', h('div', { class: 'in' }, h('p', { class: 'muted', style: 'margin-top:0' }, 'The template is shared and never changes. A disk holds what this container changed.'), diskBoxEl)),
     panel('Desktop and packages', h('div', { class: 'in' }, only, field('Desktop', desk), sizeRow, userRow, pkgRow, field('Client\'s monitor', local))),
-    panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => nicRow({ adapter: choices[0][0], mac: '' })))), usb.el,
+    panel('Network adapters', h('div', { class: 'in' }, nics, vlans.el, button('Add network adapter', () => nicRow({ adapter: choices[0][0], mac: '' })))), usb.el,
   ], async () => {
     if (!tmpl.value) throw new Error('add a template under Deployments, Linux, LXC containers on the server first');
     const on = desk.input.checked && apt();
@@ -140,9 +142,9 @@ function saveAs(s, c, x, refresh) {
 }
 
 // profileOf makes a container fit for other clients.
-const profileOf = (c, x) => ({ name: x.name + ' profile', config: { ...structuredClone(x.config), disk: {}, nics: x.config.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', mac: '' })) } });
+const profileOf = (c, x) => ({ name: x.name + ' profile', config: { ...structuredClone(x.config), disk: {}, nics: x.config.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', mac: '', vlan: n.vlan })) } });
 
-const hardwareOf = v => JSON.stringify({ ...v, autoStart: null, password: null, noScreen: null, usb: null });
+const hardwareOf = v => JSON.stringify({ ...v, nics: v.nics.map(n => [n.adapter, n.mac]), autoStart: null, password: null, noScreen: null, usb: null });
 
 function card(s, c, x, refresh, latest) {
   const l = liveOf(c, x.id), on = active(l), run = l?.state === 'running', can = c.online && c.mode === 'hypervisor', key = k => ({ 'data-k': `${k}-${x.id}` });
@@ -153,12 +155,14 @@ function card(s, c, x, refresh, latest) {
     : l?.setup === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The desktop or a package could not be installed: ' + sentence(l.setupError)), button('Try again', act(c, x.id, 'setup', refresh), '', key('setup'))) : null;
   return panel(h('span', { class: 'st' }, dot(l), x.name), h('div', { class: 'in' },
     l?.error ? h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(l.error))) : null, setup,
+    silentNote(s, on && l.silentVlans),
     on && l.config && hardwareOf(l.config) !== hardwareOf(x.config) ? h('div', { class: 'note warn' }, h('span', {}, 'The settings were changed after this container started. Stop it and start it again to use them.')) : null,
     on ? [meter('Processor', `${pct(l.cpuPercent)} of the client`, l.cpuPercent / 100),
       meter('Memory', limit ? `${bytes(l.memory)} of ${bytes(limit * MB)}` : bytes(l.memory), l.memory / ((limit || c.maxMemoryMb) * MB)),
       l.diskSize ? meter(x.config.disk.kind ? 'Disk' : 'Changes in memory', `${bytes(l.diskUsed)} of ${bytes(l.diskSize)}`, l.diskUsed / l.diskSize) : null] : null,
     list([['State', (states[l?.state] || (c.online ? 'Stopped' : 'Unknown')) + (run ? `, for ${duration(l.uptimeSec)}` : '')],
       on && ['Address', l.address ? h('span', { class: 'mono' }, l.address) : 'None yet'], on && ['Network', `${speed(l.netRxPs)} received, ${speed(l.netTxPs)} sent`],
+      x.config.nics.some(n => n.vlan) && ['VLAN', x.config.nics.map(n => vlanText(s, n.vlan) || 'None').join('; ')],
       ['Template', t?.name || h('span', { class: 'fail' }, 'Missing')], ['Disk', x.config.disk.kind ? x.diskName : 'None, changes are lost at the stop'], ['Name on the network', x.host],
       (x.config.usb || []).length && ['USB devices', x.config.usb.map(d => h('div', {}, d.name, h('div', { class: 'hint' }, usbText(s, c, 'ct:' + x.id, d, run, 'container'))))], x.config.autoStart && ['Starts', 'With the client'], x.config.privileged && ['Privileged', 'Yes'], x.profile && ['Comes from', h('a', { href: '#server/containers' }, 'A container profile')]]),
     h('div', { class: 'actions', style: 'flex-wrap:wrap' },

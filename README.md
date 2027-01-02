@@ -161,6 +161,8 @@ Windows and Linux. The computers need the printer maker's driver. Everyone on th
 | USB devices | Give a VM or a container a USB device that is plugged into its client, another client or the server, such as a serial port, scanner or printer. It is part of the VM's or profile's settings, can be added while the VM runs, and is used by one VM or container at a time. |
 | Shared printers | A USB printer on a client or the server becomes a network printer for everyone, including PCs that run Windows directly. |
 | VM hardware | Cores, memory, screen size that follows the monitor or is fixed, from 640 x 480 to 3840 x 2160, BIOS or UEFI, network adapters bridged to any of the client's adapters, including the one it booted from. |
+| TPM and Secure Boot | A virtual TPM 2.0 and Secure Boot for VMs that start with UEFI, as Windows 11 wants them. On by default for new Windows 11 and Windows Server VMs. Each VM and each copy of a root image has a TPM of its own. Or, as an experiment, the client's own TPM. |
+| VLANs | Each network adapter of a VM or container can be in a VLAN of your switch, also while it runs. The system inside sees a normal network and can't change the VLAN. |
 | Several VMs | A client can have several VMs and runs one at a time, or several at once when you allow it on its Hypervisor page. Each has its own line in the boot menu, its own console and its own start box. Deploy new VM makes one from an ISO file, a root image or a VM profile. |
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
 | Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
@@ -212,6 +214,35 @@ drive in the server, format that drive with ext4.
 To start the VM right away on clients that already run the QEMU hypervisor, choose **Start VM** as the command and then the profile. Clients that don't have the profile yet get it.
 
 A change to the profile reaches all its clients, at the next start of the VM.
+
+## TPM and Secure Boot for a VM
+
+Open **Settings**, **Hardware** of the VM, or the VM profile. Both need UEFI as the firmware, and count from the next start of the VM.
+
+- **Virtual TPM 2.0** is the right choice for Windows 11. The server keeps its contents encrypted, because clients run from
+  memory. A backup of the VM's drive includes them, and the restore offers to put them back. A settings backup includes them only
+  when it has a password. That backup also holds the key, so keep one: another server can't use the TPM from a drive backup without it.
+- **The client's own TPM** is experimental. One running VM at a time can have it, and the VM can clear it. Save the BitLocker
+  recovery keys of the client's drives first. The server asks for that.
+- **Secure Boot** is only about the system in the VM. Secure Boot of the client itself stays off.
+
+Leave the TPM off for a VM that starts the Windows on the PC's own drive, if that Windows uses BitLocker with the PC's TPM.
+It would meet another TPM whenever it changes between the PC and the VM, and ask for the recovery key.
+
+If you choose **None** later, the server keeps the contents, and **Virtual TPM 2.0** brings the same TPM back. They are deleted with the VM.
+
+## VLANs for VMs and containers
+
+1. Set the switch port of the client: the VLAN **tagged**, and the client network **untagged** as before.
+2. Give the VLAN a name under **Server**, **Settings**, **Network**, if you like.
+3. Choose it beside the network adapter of the VM or container, or in the profile. This works at once, also while it runs.
+
+A VLAN is a number from 2 to 4094. VLAN 1 is what switches call the network without a tag, so leave the field at **No VLAN** for it. This server
+stays in the client network: in another VLAN something else has to give out addresses, and the agent in the VM needs a router
+to reach this server. The console always works. If nothing ever comes back from a VLAN, the VM's or container's page says so.
+
+An adapter drops frames that the VM or container tags itself, also without a VLAN. So a VM can't be a router for several VLANs
+over one adapter. Give it one adapter for each.
 
 ## A client as a thin client
 

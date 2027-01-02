@@ -156,6 +156,7 @@ func (s *Server) trackJob(id int, j *proto.JobStatus) {
 		err := s.store.Update(func(st *State) error {
 			if c := st.client(id); c != nil {
 				*c.job(kind) = &end
+				c.restoreTPM(&end)
 			}
 			return nil
 		})

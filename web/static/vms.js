@@ -4,6 +4,7 @@ import { runningVM } from './client.js';
 import { diskEditor, diskText, diskKind } from './disks.js';
 import { usbEditor } from './usb.js';
 import { targetPicker, label, count } from './groups.js';
+import { securityFields, securityText, vlanPicker, vlanNote, vlanText } from './security.js';
 
 // The same list is in internal/proto.
 const screenSizes = ['640x480', '800x600', '1024x768', '1280x720', '1280x768', '1280x800', '1280x1024', '1366x768', '1440x900', '1400x1050', '1680x1050', '1920x1080', '1920x1200', '2560x1080', '2560x1440', '3440x1440', '3840x2160'];
@@ -52,27 +53,29 @@ export function ownScreen(c, at, own, profile, refresh) {
 const nicModels = [['e1000e', 'Intel e1000e'], ['virtio', 'VirtIO (faster, needs driver)']];
 
 // vmFields are the fields for one VM configuration v. o has: adapters, the choices for a
-// network adapter; disks, from diskEditor; usb, from usbEditor; auto and mac, whether those can be set here; and hints.
+// network adapter; state, which returns the latest state; disks, from diskEditor; usb, from usbEditor; auto and mac, whether those can be set here; and hints.
 export function vmFields(v, o) {
   const cores = number(v.cores, { min: 1, max: o.maxCores || 512 }), mem = number(v.memoryMb, { min: 128, max: o.maxMemory || 4194304, step: 1 });
   const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]), size = screenPicker(v.screen, o.client);
   const auto = o.auto ? check('Start this VM when the client starts', v.autoStart) : null, local = check('Clock in local time (for Windows)', v.localTime);
-  const nics = h('div');
+  const nics = h('div'), rows = () => [...nics.children], vlans = vlanNote(rows), sec = securityFields(v, fw, o.client);
   const nicRow = n => {
     const known = o.adapters.some(a => a[0] === n.adapter), mac = o.mac ? text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }) : null;
     const on = select(n.adapter, known ? o.adapters : [...o.adapters, [n.adapter, `Missing: ${n.adapter}`]], { class: 'wide', 'aria-label': 'Connected to' }), model = select(n.model, nicModels, { 'aria-label': 'Model' });
-    const row = h('div', { class: 'line' }, on, model, mac, button('Remove', () => { row.remove(); o.mark(); }, 'danger'));
-    row.read = () => ({ adapter: on.value, model: model.value, mac: mac?.value || '' });
+    const vlan = vlanPicker(o.state(), n.vlan, () => vlans.draw()), row = h('div', { class: 'line' }, on, model, vlan.els, mac, button('Remove', () => { row.remove(); vlans.draw(); o.mark(); }, 'danger'));
+    row.vlan = vlan;
+    row.read = () => ({ adapter: on.value, model: model.value, mac: mac?.value || '', vlan: vlan.value });
     nics.append(row);
   };
-  v.nics.forEach(nicRow);
+  v.nics.forEach(nicRow); vlans.draw();
   return {
     els: [
       panel('System', h('div', { class: 'in' }, field('Processor cores', cores, o.coresHint), field('Memory (MB)', mem, o.memoryHint), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
+      panel('Security', h('div', { class: 'in' }, sec.els)),
       panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. With several monitors, the largest one counts. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
       o.disks.el, o.identity, o.usb.el,
-      panel('Network adapters', h('div', { class: 'in' }, nics, button('Add network adapter', () => { nicRow({ adapter: o.adapters[0][0], model: 'e1000e', mac: '' }); o.mark(); })))],
-    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: [...nics.children].map(r => r.read()) }),
+      panel('Network adapters', h('div', { class: 'in' }, nics, vlans.el, button('Add network adapter', () => { nicRow({ adapter: o.adapters[0][0], model: 'e1000e', mac: '' }); o.mark(); }), h('div', { class: 'hint' }, 'A new VLAN is used at once, also while the VM runs. Other changes count from its next start.')))],
+    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, ...sec.get(), screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: rows().map(r => r.read()) }),
   };
 }
 
@@ -97,7 +100,7 @@ const fresh = { cores: 4, memoryMb: 4096, firmware: 'uefi', screen: 'auto', loca
 export function profileFrom(c, v) {
   const x = structuredClone(v.config), left = x.disks.filter(d => d.kind === 'drive' || d.kind === 'local').length;
   x.disks = x.disks.filter(d => d.kind !== 'drive' && d.kind !== 'local');
-  x.nics = x.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', model: n.model }));
+  x.nics = x.nics.map(n => ({ adapter: n.adapter === c.bootMac ? 'boot' : 'other', model: n.model, vlan: n.vlan }));
   return { profile: { name: v.name + ' profile', config: x }, left };
 }
 
@@ -108,7 +111,7 @@ export function editProfile(state, p, refresh, lead) {
   const mark = () => {};
   const usb = usbEditor(null, state, mark, { config: v });
   const disks = diskEditor(null, state, mark, refresh, { config: v, usb, fileName: n => `vm/${slug()}-{id}-disk${n}.qcow2` });
-  const f = vmFields(v, { adapters, disks, usb, mark, coresHint: 'A client with fewer threads gets as many as it has.', memoryHint: 'A client with less memory gets as much as it can give.' });
+  const f = vmFields(v, { adapters, state, disks, usb, mark, coresHint: 'A client with fewer threads gets as many as it has.', memoryHint: 'A client with less memory gets as much as it can give.' });
   const shared = () => f.get().disks.filter(d => !d.cdrom && d.kind === 'file' && !d.file.includes('{'));
   const d = modal(p?.id ? 'Edit VM profile' : 'New VM profile', form([lead ? h('p', { class: 'lead' }, lead) : null, field('Name', name), ...f.els], async () => {
     const l = shared();
@@ -165,6 +168,6 @@ export function profileNote(state, c, v, refresh, usb) {
   const disks = diskEditor(c, state, () => {}, refresh, { id: v.id, config: v.config, fixed: true });
   const p = state().profiles.find(x => x.id === v.id);
   return [h('div', { class: 'note' }, h('span', {}, 'This VM comes from a VM profile on the server, so its hardware is changed there, for all clients that have it.'), p ? button('Edit VM profile', () => editProfile(state, p, refresh), 'primary') : null),
-    panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], 
-      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac))) : 'None']]))), p ? ownScreen(c, `vms/${v.id}`, v.ownScreen, p.config.screen || '1280x1024', refresh) : null, disks.el, usb.el].filter(Boolean);
+    panel('System', h('div', { class: 'in' }, list([['Processor cores', v.config.cores], ['Memory', `${v.config.memoryMb} MB`], ['Firmware', v.config.firmware.toUpperCase()], ['Security', securityText(v.config)],
+      ['Network adapters', v.config.nics.length ? v.config.nics.map(n => h('div', {}, `${c.inventory?.nics.find(x => x.mac === n.adapter)?.name || 'Missing'}, `, h('span', { class: 'mono' }, n.mac), n.vlan ? `, ${vlanText(state(), n.vlan)}` : '')) : 'None']]))), p ? ownScreen(c, `vms/${v.id}`, v.ownScreen, p.config.screen || '1280x1024', refresh) : null, disks.el, usb.el].filter(Boolean);
 }
