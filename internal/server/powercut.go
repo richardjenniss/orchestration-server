@@ -64,8 +64,8 @@ func (p *PowerPlan) check(st *State, u *UPS) error {
 		return errors.New("the UPS can only turn off its output when this server shuts down too")
 	case u.reader() != 0 && slices.Contains(p.Clients, u.reader()) && !p.Server:
 		return fmt.Errorf("the UPS is plugged into %s. If only that client shuts down, nobody sees anymore when the power is back. Let this server shut down too, or leave that client on", st.machineName(u.reader()))
-	case p.Cut && u.reader() != 0:
-		return errors.New("the UPS can only turn off its output when it is plugged into this server or has a network card")
+	case p.Cut && !u.canCut():
+		return errors.New("only a UPS that is plugged into this server by USB can turn off its output at the right time")
 	}
 	return nil
 }

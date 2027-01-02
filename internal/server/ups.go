@@ -54,6 +54,16 @@ func (u *UPS) reader() int {
 	return 0
 }
 
+// canCut tells that this server decides how long the UPS waits before it turns off its
+// output. A network card has its own setting for that, which may be too short.
+func (u *UPS) canCut() bool {
+	if u.USB == nil || u.USB.From != 0 {
+		return false
+	}
+	m, _ := ups.Known(u.USB.Kind)
+	return m.Driver == "usbhid-ups"
+}
+
 func (u *UPS) check(st *State) error {
 	u.Name, u.Room, u.Circuit = strings.TrimSpace(u.Name), strings.TrimSpace(u.Room), strings.TrimSpace(u.Circuit)
 	switch {
@@ -589,7 +599,7 @@ func (s *Server) powerView(st *State) powerView {
 				y.Vars[k] = t
 			}
 		}
-		y.CanTest, y.CanCut = slices.Contains(x.Commands, cmdTest), slices.Contains(x.Commands, cmdCut)
+		y.CanTest, y.CanCut = testCommand(x.Commands) != "", u.canCut() && slices.Contains(x.Commands, cmdCut)
 		if u.SNMP != nil {
 			a := *u.SNMP
 			y.HasCommunity, y.HasAuthKey, y.HasPrivKey = a.Community != "", a.AuthKey != "", a.PrivKey != ""
@@ -645,7 +655,16 @@ func keepKeys(a, old *netscan.Access) {
 	}
 }
 
-const cmdTest = "test.battery.start.quick"
+// testCommand is the one for a short battery test. CyberPower's network card has it
+// under another name.
+func testCommand(known []string) string {
+	for _, c := range []string{"test.battery.start.quick", "test.battery.start"} {
+		if slices.Contains(known, c) {
+			return c
+		}
+	}
+	return ""
+}
 
 func (s *Server) upsDo(ctx context.Context, u *UPS, command string) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -731,7 +750,12 @@ func (s *Server) powerRoutes(mux *http.ServeMux) {
 			s.power.mu.Lock()
 			s.power.live(u.ID).tested = time.Now()
 			s.power.mu.Unlock()
-			err = s.upsDo(r.Context(), u, cmdTest)
+			x, _ := s.upsNow(u.ID)
+			if c := testCommand(x.Commands); c != "" {
+				err = s.upsDo(r.Context(), u, c)
+			} else {
+				err = errors.New("this UPS can't be tested from here at the moment")
+			}
 		}
 		s.events.add(r.Context(), 0, "Start the battery test of "+u.Name, err)
 		if err != nil {
@@ -809,4 +833,28 @@ func (s *State) dropLimits(source string) {
 	m.Limits = maps.Clone(m.Limits)
 	maps.DeleteFunc(m.Limits, func(k string, _ Limit) bool { return sourceOf(k) == source })
 	s.Measure = &m
+}
+
+// powerFinding is for the lamp in the top bar.
+func (s *Server) powerFinding(st *State) (finding, string) {
+	if len(st.UPS) == 0 {
+		return foundOff, "No UPS is set up"
+	}
+	worst, text := foundGood, ""
+	for _, u := range st.UPS {
+		for _, k := range []string{"battery", "low", "overload", "replace", "bypass", "off", "silent"} {
+			m := s.timeline.lasting(u.source() + "/" + k)
+			switch {
+			case m == nil:
+			case m.Level == levelBad:
+				return foundFailure, m.Text
+			case worst == foundGood:
+				worst, text = foundWarning, m.Text
+			}
+		}
+	}
+	if worst == foundGood {
+		text = "No UPS is on battery"
+	}
+	return worst, text
 }

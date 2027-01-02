@@ -485,6 +485,8 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Zone string `json:"zone"`
 		Time int64  `json:"time"` // milliseconds, 0 to leave the clock alone
+
+		Servers *[]string `json:"servers"` // time servers, null to leave them alone
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -492,6 +494,14 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 	if _, err := time.LoadLocation(in.Zone); err != nil || in.Zone == "" || in.Zone == "Local" {
 		httpError(w, http.StatusBadRequest, errors.New("the time zone is not known"))
 		return
+	}
+	var servers []string
+	if in.Servers != nil {
+		var err error
+		if servers, err = checkTimeServers(*in.Servers); err != nil {
+			httpError(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	if in.Time != 0 {
 		t := time.UnixMilli(in.Time)
@@ -509,7 +519,14 @@ func (s *Server) handleClock(w http.ResponseWriter, r *http.Request) {
 			log.Print("hwclock: ", err)
 		}
 	}
-	if s.save(w, func(st *State) error { st.TimeZone = in.Zone; st.resetDue(); return nil }) {
+	if s.save(w, func(st *State) error {
+		st.TimeZone = in.Zone
+		if in.Servers != nil {
+			st.TimeServers = servers
+		}
+		st.resetDue()
+		return nil
+	}) {
 		writeJSON(w, map[string]bool{"ok": true})
 	}
 }

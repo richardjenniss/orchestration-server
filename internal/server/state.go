@@ -77,7 +77,8 @@ type State struct {
 	Measure  *MeasureSettings `json:"measure,omitempty"`
 	Told     []string         `json:"told,omitempty"` // kinds of alerts that were turned on once by themselves, see tellAbout
 
-	TimeZone string `json:"timeZone,omitempty"` // of schedules and emails, such as Europe/Berlin
+	TimeServers []string `json:"timeServers,omitempty"` // empty for the usual ones, see clock.go
+	TimeZone    string   `json:"timeZone,omitempty"`    // of schedules and emails, such as Europe/Berlin
 
 	Schedules []*Schedule `json:"schedules,omitempty"`
 	Runs      []*Run      `json:"runs,omitempty"` // oldest first

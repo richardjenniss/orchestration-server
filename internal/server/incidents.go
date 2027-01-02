@@ -379,9 +379,14 @@ func (x *Incident) lowest(from, to time.Time) string {
 			continue
 		}
 		lo, n := math.Inf(1), 0
-		for _, p := range v.Points {
-			if p.T >= from.Add(-10*time.Second).UnixMilli() && p.T <= to.Add(10*time.Second).UnixMilli() {
-				lo, n = min(lo, p.Min), n+1
+		for _, before := range []time.Duration{10 * time.Second, coarsePoint} { // one for 5 minutes can begin that much earlier
+			for _, p := range v.Points {
+				if p.T >= from.Add(-before).UnixMilli() && p.T <= to.Add(10*time.Second).UnixMilli() {
+					lo, n = min(lo, p.Min), n+1
+				}
+			}
+			if n > 0 {
+				break
 			}
 		}
 		if n > 0 {

@@ -101,6 +101,9 @@ func (x Reading) shown(v float64) string {
 	} else if a < 1 {
 		d = 2
 	}
+	if x.Unit == "%" {
+		return strconv.FormatFloat(v, 'f', d, 64) + "%"
+	}
 	return strings.TrimSpace(strconv.FormatFloat(v, 'f', d, 64) + " " + x.Unit)
 }
 
