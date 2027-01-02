@@ -1,6 +1,9 @@
 package winagent
 
 import (
+	"bytes"
+	"cmp"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -79,6 +82,90 @@ func (a *Agent) virtioDrivers(ctx context.Context, dir string) error {
 		}
 	}
 	return err
+}
+
+// jobInput saves the text that the server has for a job.
+func (a *Agent) jobInput(ctx context.Context, job, file string) error {
+	return a.retry(ctx, func(addr string) error {
+		req, err := http.NewRequestWithContext(ctx, "GET", "https://"+addr+"/winagent/data/"+job, nil)
+		if err != nil {
+			return err
+		}
+		req.Header = a.header()
+		res, err := a.http.Do(req)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		if err := answerError(res); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(file, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(f, res.Body)
+		return errors.Join(err, f.Close())
+	})
+}
+
+// jobOutput sends the server what a job wrote.
+func (a *Agent) jobOutput(ctx context.Context, job, file string) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return errors.New("the command wrote no result")
+	}
+	var packed bytes.Buffer
+	z := gzip.NewWriter(&packed)
+	z.Write(b)
+	if err := z.Close(); err != nil {
+		return err
+	}
+	return a.retry(ctx, func(addr string) error {
+		req, err := http.NewRequestWithContext(ctx, "POST", "https://"+addr+"/winagent/result/"+job, bytes.NewReader(packed.Bytes()))
+		if err != nil {
+			return err
+		}
+		req.Header = a.header()
+		req.Header.Set("Content-Type", "application/gzip")
+		res, err := a.http.Do(req)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		return answerError(res)
+	})
+}
+
+// answerError is the server's own text when it refused something.
+func answerError(res *http.Response) error {
+	if res.StatusCode < 300 {
+		return nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 500))
+	return errRefused(cmp.Or(strings.TrimSpace(string(b)), "the server answered "+res.Status))
+}
+
+// retry tries each address of the server, and again after a while, because
+// setting up a server can interrupt its network.
+func (a *Agent) retry(ctx context.Context, do func(addr string) error) error {
+	for tries := 1; ; tries++ {
+		var err error
+		for _, addr := range a.addresses() {
+			var no errRefused
+			if err = do(addr); err == nil || errors.As(err, &no) {
+				return err
+			}
+		}
+		if tries == 6 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryWait):
+		}
+	}
 }
 
 func saveZip(res *http.Response, dir string) error {

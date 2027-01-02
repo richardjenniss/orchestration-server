@@ -2,6 +2,7 @@ package winserver
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 )
 
@@ -35,3 +36,20 @@ var byName = sync.OnceValue(func() map[string]bool {
 
 // Known says whether there is a feature with this name.
 func Known(name string) bool { return byName()[name] }
+
+// Lowest leaves out the features that another one in the list is a part of,
+// because Windows installs those by itself. Asked for one of them by its name,
+// it installs parts that are not in the list too.
+func Lowest(names []string) []string {
+	parent := map[string]string{}
+	for _, f := range Features() {
+		parent[f.Name] = f.Parent
+	}
+	above := map[string]bool{}
+	for _, n := range names {
+		for p := parent[n]; p != ""; p = parent[p] {
+			above[p] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return above[n] })
+}
