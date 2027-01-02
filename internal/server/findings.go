@@ -241,7 +241,7 @@ func (s *Server) wakeWindows(ctx context.Context, id int, v *Visit, save func(),
 		if c == nil {
 			return errors.New("the client was deleted")
 		}
-		if err := wake(s.store.Get().Settings, c.MACs); err != nil {
+		if _, err := s.wake(ctx, c); err != nil {
 			return fmt.Errorf("the client could not be turned on: %w", err)
 		}
 		v.Woke = true

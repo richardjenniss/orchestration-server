@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path"
@@ -446,11 +445,11 @@ func (s *Server) linuxAnswers(st *State, c *Client, dir string) ([]debinst.Entry
 	}
 	o := &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, DNS: dns, User: l.User, PasswordHash: l.PasswordHash, GrubPassword: l.GrubPassword, Removable: d.VM != nil}
 	if l.Address != "" {
-		p, err := netip.ParsePrefix(st.Settings.Address)
-		if err != nil {
-			return nil, err
+		n := st.Settings.lanOf(l.Address)
+		if n == nil {
+			return nil, fmt.Errorf("the fixed address %s is not in a network of this server", l.Address)
 		}
-		o.Address, o.Gateway = fmt.Sprintf("%s/%d", l.Address, p.Bits()), st.Settings.Router
+		o.Address, o.Gateway = fmt.Sprintf("%s/%d", l.Address, n.prefix.Bits()), n.router
 	}
 	return debinst.Answers(string(disc), o, setup, program)
 }

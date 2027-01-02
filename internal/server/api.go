@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"runtime"
 	"slices"
@@ -263,6 +264,8 @@ type clientView struct {
 	Inventory     *proto.Inventory `json:"inventory"`
 	InventoryAt   time.Time        `json:"inventoryAt"`
 	DNS           proto.DNS        `json:"dns"`
+	Static        *proto.StaticNet `json:"static"`
+	NetTrial      *trialView       `json:"netTrial"` // of another address
 	VM            proto.VMConfig   `json:"vm"`
 	MaxMemoryMB   int              `json:"maxMemoryMb"`
 	GoodMemoryMB  int              `json:"goodMemoryMb"` // the most that leaves enough for the client itself
@@ -494,7 +497,7 @@ func (s *Server) view() stateView {
 	for _, c := range st.Clients {
 		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
-			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, VM: *shown.Config,
+			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, Static: c.Static, NetTrial: s.trials.view(c.ID, time.Now()), VM: *shown.Config,
 			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, Copy: c.Copy, BackupPlan: c.BackupPlan,
 			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, NetFlow: c.NetFlow, Shares: c.shareViews(), Backups: c.Backups}
 		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), append([]DiskUse{}, c.Uses...)
@@ -598,6 +601,7 @@ func (s *Server) api() http.Handler {
 		if in.UpstreamDNS == nil {
 			in.UpstreamDNS = []string{}
 		}
+		in.Subnets = nil // they have a list of their own, see subnets.go
 		err := in.validate()
 		if err == nil && !s.cfg.Dev {
 			for _, x := range []string{in.Interface, in.Uplink.Interface} {
@@ -611,13 +615,17 @@ func (s *Server) api() http.Handler {
 			return
 		}
 		s.reachSaved()
+		before := s.store.Get().Settings
 		if s.save(w, func(st *State) error {
-			in.Bridge = st.Settings.Bridge
+			in.Bridge, in.Subnets = st.Settings.Bridge, st.Settings.Subnets
+			if err := in.validate(); err != nil {
+				return err
+			}
 			st.Settings = in
 			return st.servicesFit()
 		}) {
 			s.events.add(r.Context(), 0, "Network settings changed", nil)
-			s.storage.Kick()
+			s.subnetsChanged(before)
 			writeJSON(w, ok)
 		} else {
 			s.reachApplied()
@@ -716,6 +724,8 @@ func (s *Server) api() http.Handler {
 	s.networkRoutes(mux)
 	s.reachRoutes(mux)
 	s.leaseRoutes(mux)
+	s.subnetRoutes(mux)
+	s.clientNetRoutes(mux)
 	s.bootRoutes(mux)
 	s.bitLockerRoutes(mux)
 	s.consoleRoutes(mux)
@@ -1183,6 +1193,14 @@ func checkBackup(s *State) error {
 		}
 		if err := validateDNS(c.DNS); err != nil {
 			return err
+		}
+		if c.Static != nil {
+			if p, err := netip.ParsePrefix(c.Static.Address); err != nil || !p.Addr().Is4() {
+				return errors.New("its client list is damaged")
+			}
+			if g, err := netip.ParseAddr(c.Static.Gateway); c.Static.Gateway != "" && (err != nil || !g.Is4()) {
+				return errors.New("its client list is damaged")
+			}
 		}
 		if d := c.Deploy; d != nil && (d.ESP != "" && !partUUIDRE.MatchString(d.ESP) || d.BIOSDrive != "" && !biosDriveRE.MatchString(d.BIOSDrive)) {
 			return errors.New("its client list is damaged")

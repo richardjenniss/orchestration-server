@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -137,35 +136,18 @@ func (s *State) fixedAddress(c *Client, fixed bool, address string) (string, err
 	if err != nil {
 		return "", errors.New("enter the fixed address of this client, such as 10.77.0.20")
 	}
-	p, err := netip.ParsePrefix(s.Settings.Address)
-	if err != nil {
+	l := s.Settings.lanFor(c)
+	if !l.host(a) {
+		return "", fmt.Errorf("the fixed address must be in %s", l.name())
+	}
+	if l.inRange(a) {
+		return "", fmt.Errorf("the address %s is one that this server hands out to clients (%s to %s). Choose one outside of that range", a, l.start, l.end)
+	}
+	if who := s.Settings.takenBy(a.String()); who != "" {
+		return "", fmt.Errorf("the address %s is taken by %s", a, who)
+	}
+	if err := s.addressFree(c, a.String()); err != nil {
 		return "", err
-	}
-	if !p.Contains(a) || a == p.Masked().Addr() || a == lastAddr(p) {
-		return "", fmt.Errorf("the fixed address must be in the client network %s", p.Masked())
-	}
-	lo, _ := netip.ParseAddr(s.Settings.DHCPStart)
-	hi, _ := netip.ParseAddr(s.Settings.DHCPEnd)
-	if lo.IsValid() && hi.IsValid() && !a.Less(lo) && !hi.Less(a) {
-		return "", fmt.Errorf("the address %s is one that this server hands out to clients (%s to %s). Choose one outside of that range", a, lo, hi)
-	}
-	if x := a.String(); x == s.Settings.IP() || x == s.Settings.Router || x == s.Settings.DNS2 {
-		return "", fmt.Errorf("the address %s is taken by this server, the router or the secondary DNS server", a)
-	}
-	for _, r := range s.Reservations {
-		if r.Address == a.String() && !slices.Contains(c.MACs, r.MAC) {
-			return "", fmt.Errorf("the address %s is kept for another machine, under Network, DHCP", a)
-		}
-	}
-	for _, x := range s.Services {
-		if x.Address == a.String() && !slices.Contains(c.MACs, x.MAC) {
-			return "", fmt.Errorf("the address %s belongs to %s on this server", a, x.name())
-		}
-	}
-	for _, x := range s.Clients {
-		if x.ID != c.ID && (x.LastIP == a.String() || x.hasFixed(a.String())) {
-			return "", fmt.Errorf("the address %s already belongs to %s", a, x.Name)
-		}
 	}
 	return a.String(), nil
 }

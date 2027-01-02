@@ -42,6 +42,10 @@ const (
 	CmdVMNet       = "vm.net"       // NetChange
 	CmdVNCOpen     = "vnc.open"
 	CmdSetDNS      = "dns.set"
+	CmdNetTry      = "net.try"   // NetTry
+	CmdNetRenew    = "net.renew" // ask DHCP again now
+	CmdNetReach    = "net.reach" // list of NetPort, answered with a list of NetReach
+	CmdWake        = "net.wake"  // WakeUp: turn on machines in the client's own network
 	CmdReboot      = "host.reboot"
 	CmdPowerOff    = "host.poweroff"
 	CmdRefresh     = "inventory.refresh"
@@ -93,12 +97,19 @@ type Hello struct {
 	Once      bool      `json:"once"`      // started this way by a "next start only" choice
 	Fallback  bool      `json:"fallback"`  // started because the chosen drive could not be started
 	Inventory Inventory `json:"inventory"`
+
+	NetTry    string `json:"netTry,omitempty"`    // the NetTry whose address it has now
+	NetFailed string `json:"netFailed,omitempty"` // the last one that didn't work
 }
 
 type Welcome struct {
 	ClientID int    `json:"clientId"`
 	Name     string `json:"name"`
 	DNS      DNS    `json:"dns"`
+	// Usual are the DNS settings for a static address where DNS says nothing.
+	Usual DNS `json:"usual"`
+	// KeepNet confirms the address in Hello.NetTry.
+	KeepNet bool `json:"keepNet,omitempty"`
 	// Display says whether the client may use the driver of its graphics chip.
 	Display Display `json:"display"`
 	// Own is what the client shows on its own monitor.
@@ -491,6 +502,7 @@ type Status struct {
 	SAN     *SANStatus     `json:"san,omitempty"`
 	Shares  []ShareStatus  `json:"shares,omitempty"`
 	RDP     *RDPStatus     `json:"rdp,omitempty"`
+	Net     *NetStatus     `json:"net,omitempty"`
 
 	Containers []CTStatus     `json:"containers,omitempty"`
 	NetTest    *NetTestStatus `json:"netTest,omitempty"`

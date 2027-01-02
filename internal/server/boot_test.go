@@ -174,8 +174,8 @@ func TestSAN(t *testing.T) {
 }
 
 func TestMagicPacket(t *testing.T) {
-	b := magicPacket(macA)
-	if len(b) != 102 || b[5] != 0xff || b[6] != 0xaa || b[101] != 0x01 || magicPacket("x") != nil {
+	b := proto.MagicPacket(macA)
+	if len(b) != 102 || b[5] != 0xff || b[6] != 0xaa || b[101] != 0x01 || proto.MagicPacket("x") != nil {
 		t.Errorf("%x", b)
 	}
 }

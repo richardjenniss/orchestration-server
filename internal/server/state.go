@@ -122,6 +122,8 @@ type Settings struct {
 	Uplink       Uplink   `json:"uplink"`
 	// Bridge puts the address on a bridge that the services of this server share.
 	Bridge bool `json:"bridge,omitempty"`
+	// Subnets are other networks whose machines boot from here through a DHCP relay.
+	Subnets []*Subnet `json:"subnets,omitempty"`
 }
 
 // Uplink is an optional second adapter that reaches another network, for
@@ -147,6 +149,7 @@ type Client struct {
 	FirstSeen     time.Time        `json:"firstSeen"`
 	LastIP        string           `json:"lastIp"`
 	DNS           proto.DNS        `json:"dns"`
+	Static        *proto.StaticNet `json:"static,omitempty"` // its address without DHCP, see clientnet.go
 	VM            proto.VMConfig   `json:"vm"`
 	NVRAM         []byte           `json:"nvram,omitempty"`
 	SecureNVRAM   []byte           `json:"secureNvram,omitempty"` // the same with Secure Boot, which has its own
@@ -283,6 +286,13 @@ func validateDNS(d proto.DNS) error {
 }
 
 func (s *Settings) validate() error {
+	if err := s.validateOwn(); err != nil {
+		return err
+	}
+	return s.validateSubnets()
+}
+
+func (s *Settings) validateOwn() error {
 	p, err := netip.ParsePrefix(s.Address)
 	if err != nil || !p.Addr().Is4() || p.Bits() < 8 || p.Bits() > 29 {
 		return errors.New("the server address must look like 10.77.0.1/24, with a prefix from /8 to /29")
@@ -369,13 +379,7 @@ func (s *Settings) validate() error {
 	return nil
 }
 
-func lastAddr(p netip.Prefix) netip.Addr {
-	b := p.Masked().Addr().As4()
-	for i := p.Bits(); i < 32; i++ {
-		b[i/8] |= 1 << (7 - i%8)
-	}
-	return netip.AddrFrom4(b)
-}
+func lastAddr(p netip.Prefix) netip.Addr { return proto.LastAddr(p) }
 
 // Store keeps the state in memory and on disk. Readers get an immutable
 // snapshot; writers go through Update.

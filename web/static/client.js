@@ -24,6 +24,7 @@ import { consolePane, consolePreview } from './console.js';
 import { taskHistory } from './tasks.js';
 import { reportButtons } from './paper.js';
 import { diagButton } from './diag.js';
+import { clientNetwork } from './clientnet.js';
 
 export const jobOf = c => [c.test, c.backup, c.restore, c.copy, c.scan, c.health?.job].find(j => j?.state === 'running') || waiting(c);
 export const vmOf = c => c.online && c.mode === 'hypervisor' ? c.status?.vm : null;
@@ -301,22 +302,21 @@ const tests = {
   },
 };
 
-// ---- name, DNS, power ----
+// ---- name, power ----
 
 const settings = {
   open(el, { refresh }) {
     let shown = '';
     return {
       update(s, c) {
-        const key = JSON.stringify([c.name, c.dns, c.online]);
+        const key = JSON.stringify([c.name, c.online]);
         if (key === shown || (shown && el.querySelector('[data-dirty]'))) return;
         shown = key;
         const patch = async (f, body, msg) => { await api('PATCH', '/clients/' + c.id, body); delete f.dataset.dirty; shown = ''; toast(msg); refresh(); };
-        const name = text(c.name), search = text(c.dns.search, { placeholder: s.settings.domain }), servers = text((c.dns.servers || []).join(', '), { placeholder: s.serverIp });
+        const name = text(c.name);
         const f2 = form([field('Name', name, `Also its DNS name: ${c.name}.${s.settings.domain}`)], () => patch(f2, { name: name.value }, 'Name saved'));
-        const f3 = form([field('Search domain', search), field('DNS servers', servers, 'Up to three, separated by commas. Used by the client and by VM adapters on the client network. Leave empty to use this server.')], () => patch(f3, { dns: { search: search.value, servers: servers.value.split(/[\s,]+/).filter(Boolean) } }, 'DNS saved'));
-        for (const f of [f2, f3]) f.addEventListener('input', () => { f.dataset.dirty = 1; });
-        el.replaceChildren(panel('Name', h('div', { class: 'in' }, f2)), panel('DNS', h('div', { class: 'in' }, f3)),
+        f2.addEventListener('input', () => { f2.dataset.dirty = 1; });
+        el.replaceChildren(panel('Name', h('div', { class: 'in' }, f2)),
           panel('Client machine', h('div', { class: 'in actions', style: 'margin:0' },
             button('Restart at once', askAct(c, 'reboot', refresh, 'Restart the client at once', 'This does not wait for anything, so use it only when Restart at the top does not work. The physical machine restarts. Its containers are shut down first. If a VM is running, that is like pulling its power plug. A running test, backup or restore ends, and so do iSCSI connections.', 'Restart at once', true)),
             button('Power off at once', askAct(c, 'poweroff', refresh, 'Power off the client at once', 'This does not wait for anything, so use it only when Shut down at the top does not work. The physical machine turns off. Its containers are shut down first. If a VM is running, that is like pulling its power plug.', 'Power off at once', true)),
@@ -383,6 +383,7 @@ export function clientMenu(s, { kind, c, v, x }) {
     { id: 'summary', name: 'Overview', ...summary },
     { id: 'hypervisor', name: 'Hypervisor', ...hypervisorPage, kids: [{ id: 'containers', name: 'Containers', ...containersTab }, { id: 'new-vm', name: 'Deploy new VM', ...newVMPage }] },
     { id: 'hardware', name: 'Hardware', ...hardware, kids: [{ id: 'hardware/health', name: 'Health', ...clientHealth }, { id: 'hardware/tests', name: 'Tests', ...tests }] },
+    { id: 'network', name: 'Network', ...clientNetwork },
     { id: 'boot', name: 'Boot menu', ...bootMenu, kids: [
       { id: 'boot/windows', name: 'Install Windows', hidden: true, ...deployWindows },
       { id: 'boot/linux', name: 'Install Linux', hidden: true, ...deployLinux }, lead === 'storage' ? null : iscsi].filter(Boolean) },

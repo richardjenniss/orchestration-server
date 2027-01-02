@@ -48,15 +48,11 @@ func (c *Settings) canReserve(address string) error {
 	if err != nil {
 		return err
 	}
-	p, err := netip.ParsePrefix(c.Address)
-	if err != nil {
-		return err
+	if l := c.lanOf(address); l == nil || !l.host(a) {
+		return fmt.Errorf("%s is not in a network of this server", address)
 	}
-	if !p.Contains(a) || a == p.Masked().Addr() || a == lastAddr(p) {
-		return fmt.Errorf("%s is not in the client network", address)
-	}
-	if a == p.Addr() || address == c.Router || address == c.DNS2 {
-		return fmt.Errorf("%s belongs to this server, the router or the secondary DNS server", address)
+	if who := c.takenBy(address); who != "" {
+		return fmt.Errorf("%s belongs to %s", address, who)
 	}
 	return nil
 }
@@ -156,6 +152,8 @@ type leaseView struct {
 	Reserved bool       `json:"reserved"`
 	Problem  string     `json:"problem,omitempty"` // why the reservation has no effect
 	InUse    bool       `json:"inUse"`             // the client is connected right now
+	Network  string     `json:"network,omitempty"` // name of the other network that it is in
+	Static   bool       `json:"static,omitempty"`  // the client uses it without asking DHCP
 }
 
 type leasesView struct {
@@ -199,14 +197,15 @@ func (s *Server) machineNames(st *State) map[string]leaseView {
 func (s *Server) leasesView(st *State, l []keaLease) leasesView {
 	c := st.Settings
 	known, v := s.machineNames(st), leasesView{Leases: []leaseView{}}
-	a, _ := netip.ParseAddr(c.DHCPStart)
-	b, _ := netip.ParseAddr(c.DHCPEnd)
-	if a.Is4() && b.Is4() {
-		v.Total = int(ipNumber(b)-ipNumber(a)) + 1
+	lans := c.lans()
+	for _, n := range lans {
+		if n.start.Is4() && n.end.Is4() {
+			v.Total += int(ipNumber(n.end)-ipNumber(n.start)) + 1
+		}
 	}
 	used := map[netip.Addr]bool{}
 	use := func(address string) {
-		if x, err := netip.ParseAddr(address); err == nil && !x.Less(a) && !b.Less(x) {
+		if x, err := netip.ParseAddr(address); err == nil && slices.ContainsFunc(lans, func(n lan) bool { return n.inRange(x) }) {
 			used[x] = true
 		}
 	}
@@ -216,6 +215,12 @@ func (s *Server) leasesView(st *State, l []keaLease) leasesView {
 			x = leaseView{Name: name, Maker: macMaker(mac)}
 		}
 		x.MAC, x.Address = mac, address
+		if n := c.lanOf(address); n != nil && n.sub != nil {
+			x.Network = n.sub.Name
+		}
+		if o := st.client(x.Client); o != nil && x.Kind == "client" {
+			x.Static = o.hasStatic(address)
+		}
 		return x
 	}
 	has := map[string]bool{} // reserved addresses that are in use
@@ -366,6 +371,9 @@ func (s *Server) leaseRoutes(mux *http.ServeMux) {
 			for _, x := range st.Clients {
 				if x.hasFixed(in.Address) && !slices.Contains(x.MACs, mac) {
 					return fmt.Errorf("Linux on %s has this fixed address", x.Name)
+				}
+				if x.hasStatic(in.Address) && !slices.Contains(x.MACs, mac) {
+					return fmt.Errorf("%s has this static address", x.Name)
 				}
 			}
 			if x := st.reservation(mac); x != nil {

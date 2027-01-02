@@ -819,6 +819,33 @@ The boot adapter becomes a port of the bridge `br0`, which carries the client's 
 adapter that shares it. Every other adapter gets a bridge of its own when a VM uses it, and the hypervisor
 takes no address there.
 
+### The client's address
+
+`internal/agent/ownnet.go` (client), `internal/server/clientnet.go` (server), `web/static/clientnet.js` (page). Another part adds its panel to the
+page through `sections` in that file.
+
+`Client.Static` is the static address. It gets into the boot file as `orch.ip` and `orch.gw`. iPXE and the start of the image always use DHCP, so the same address
+is reserved in Kea for the boot adapter. The agent then writes `10-br0.network` for systemd-networkd in `/run` and lets it read that again.
+networkd checks for another machine with the address first (ARP).
+
+- **A change while it runs** (`net.try`) is a trial. The agent answers, changes the address, drops its connection and connects again with the number of the trial. Only then
+  does the server save the address and confirm it (`Welcome.KeepNet`). Without that within a minute, the agent goes back to what it had and reports the
+  failure at its next connection. So nothing that doesn't work is ever saved. It is refused while a VM or container runs, as the bridge loses its address for a moment.
+- **At a start**, the agent waits a minute for the server, then asks DHCP. The status says `fallback`. What is saved stays.
+- **Lease details** come from networkd's lease file and `networkctl`. Its file has times such as `12h` in newer versions, and seconds in older ones.
+
+### Other networks
+
+`internal/server/subnets.go`. `Settings.Subnets` holds networks behind a router, `lans()` is the client network and all of them, and `lanFor(client)` the one
+that a client is in. Everything that used to take the client network's router or length for a client asks that function.
+
+- Each is a `subnet4` of its own in Kea, chosen by the relay's address. Kea's raw socket also takes relayed requests. Its number is made from the network's address, so that leases stay with it.
+- The server gets a route to each (systemd-networkd), BIND answers them, and the NFS exports allow them.
+- **Wake-on-LAN** goes through another connected client there (`net.wake`), else as a directed broadcast.
+- **The test** pings the routers, looks whether a machine there has an address from Kea (then the relay works), and lets a connected client there try each port (`net.reach`).
+
+Only for own networks: the boot files and images are sent without encryption.
+
 ### VLANs
 
 `internal/vlan` uses the VLAN filter of the Linux bridge. The client's end of an adapter (the tap of a VM, the veth of a container) is an

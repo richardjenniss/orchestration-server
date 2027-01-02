@@ -92,25 +92,20 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 	if err := o.Validate(); err != nil {
 		return nil, err
 	}
-	net, err := netip.ParsePrefix(st.Settings.Address)
-	if err != nil {
-		return nil, err
-	}
+	here := st.Settings.lanFor(c)
 	if o.Address != "" {
 		a := netip.MustParseAddr(o.Address)
-		if !net.Contains(a) || a == net.Masked().Addr() || a == broadcast(net) {
-			return nil, fmt.Errorf("the address of the server must be in the client network %s", net.Masked())
+		if !here.host(a) {
+			return nil, fmt.Errorf("the address of the server must be in %s", here.name())
 		}
-		lo, _ := netip.ParseAddr(st.Settings.DHCPStart)
-		hi, _ := netip.ParseAddr(st.Settings.DHCPEnd)
-		if lo.IsValid() && hi.IsValid() && !a.Less(lo) && !hi.Less(a) {
-			return nil, fmt.Errorf("the address %s is one that this server hands out to clients (%s to %s). Choose one outside of that range", a, lo, hi)
+		if here.inRange(a) {
+			return nil, fmt.Errorf("the address %s is one that this server hands out to clients (%s to %s). Choose one outside of that range", a, here.start, here.end)
 		}
-		if o.Address == st.Settings.IP() || o.Address == st.Settings.Router {
-			return nil, fmt.Errorf("the address %s is taken by this server or the router", a)
+		if who := st.Settings.takenBy(o.Address); who != "" {
+			return nil, fmt.Errorf("the address %s is taken by %s", a, who)
 		}
 		for _, x := range st.Clients {
-			if x.ID != c.ID && (x.LastIP == o.Address || x.Windows != nil && x.Windows.Setup != nil && x.Windows.Setup.Options.Address == o.Address ||
+			if x.ID != c.ID && (x.LastIP == o.Address || x.hasStatic(o.Address) || x.Windows != nil && x.Windows.Setup != nil && x.Windows.Setup.Options.Address == o.Address ||
 				x.Deploy.active() && x.Deploy.Server != nil && x.Deploy.Server.Options.Address == o.Address) {
 				return nil, fmt.Errorf("the address %s already belongs to %s", a, x.Name)
 			}
@@ -119,12 +114,12 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 	if o.AD != nil && strings.EqualFold(o.AD.Domain, st.Settings.Domain) {
 		return nil, fmt.Errorf("%s is the DNS domain of this orchestration server. The Windows domain needs another name, such as ad.%s", o.AD.Domain, st.Settings.Domain)
 	}
-	setup := &ServerSetup{Options: o}
+	setup, err := &ServerSetup{Options: o}, error(nil)
 	if setup.Secrets, err = o.CheckSecrets(in.Secrets); err != nil {
 		return nil, err
 	}
 	if o.DHCP != nil {
-		if p, _ := netip.ParsePrefix(o.DHCP.Address); p.Overlaps(net) {
+		if p, _ := netip.ParsePrefix(o.DHCP.Address); slices.ContainsFunc(st.Settings.lans(), func(l lan) bool { return l.prefix.Overlaps(p) }) {
 			return nil, errors.New("this server hands out the addresses in the client network. The DHCP role needs another network")
 		}
 		setup.Adapter = strings.ToLower(in.Adapter)
@@ -145,14 +140,6 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 }
 
 var errOwnNetwork = errors.New("this adapter is on the client network, where this server hands out the addresses. The DHCP role needs another adapter")
-
-func broadcast(p netip.Prefix) netip.Addr {
-	a := p.Masked().Addr().As4()
-	for i := p.Bits(); i < 32; i++ {
-		a[i/8] |= 1 << (7 - i%8)
-	}
-	return netip.AddrFrom4(a)
-}
 
 // jobs are the steps that this server needs, in their order.
 func (x *ServerSetup) jobs() (features, rest []*WinRecord) {
@@ -180,10 +167,11 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 		return errors.New("the settings for this server are gone")
 	}
 	x, step := c.Windows.Setup, strings.TrimPrefix(job.Builtin, serverJob)
-	p, err := netip.ParsePrefix(st.Settings.Address)
-	if err != nil {
-		return err
+	here := st.Settings.lanFor(c)
+	if l := st.Settings.lanOf(x.Options.Address); l != nil {
+		here = *l
 	}
+	var err error
 	if a := x.Options.AD; step == winserver.StepDomain && a != nil && a.DNS != "" {
 		// From now on everybody here finds the domain, this server first of all.
 		if err := s.store.Update(func(st *State) error { st.addDomain(domainServer{Domain: a.Domain, Address: a.DNS}); return nil }); err != nil {
@@ -200,7 +188,7 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 			}
 		}
 	}
-	if job.Script, err = winserver.Script(step, winserver.Context{Options: x.Options, Server: st.Settings.IP(), Prefix: p.Bits(), Gateway: st.Settings.Router,
+	if job.Script, err = winserver.Script(step, winserver.Context{Options: x.Options, Server: st.Settings.IP(), Prefix: here.prefix.Bits(), Gateway: here.router,
 		DNS: []string{st.Settings.IP()}, Adapter: adapter, Remove: x.Remove}); err != nil {
 		return err
 	}

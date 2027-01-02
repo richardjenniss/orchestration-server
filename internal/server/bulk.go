@@ -794,9 +794,8 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 		}
 		step("Restarting")
 	} else if r.Action == bulkWake || r.Wake {
-		st := s.store.Get()
-		err := wake(st.Settings, c.MACs)
-		s.events.add(ctx, id, "Turn on client (Wake-on-LAN sent)", err)
+		how, err := s.wake(ctx, c)
+		s.events.add(ctx, id, wakeWord(how), err)
 		if err != nil {
 			return err
 		}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -186,11 +185,12 @@ func (s *Server) trackNet(id int, st *proto.NetTestStatus) {
 
 // netEnd is one end of a test.
 type netEnd struct {
-	id     int
-	name   string
-	nic    proto.NIC
-	ip     string // of that adapter, when it is known
-	beside string // what runs there
+	id      int
+	name    string
+	nic     proto.NIC
+	ip      string // of that adapter, when it is known
+	gateway string
+	beside  string // what runs there
 }
 
 // netEnd finds the adapter of a machine: the one with this address, or the one that
@@ -214,7 +214,7 @@ func (s *Server) netEnd(st *State, id int, mac string) (e netEnd, err error) {
 			nics = s.host.inv.NICs
 		}
 		s.host.mu.Unlock()
-		main, e.ip = st.Settings.Interface, strings.Split(st.Settings.Address, "/")[0]
+		main, e.ip, e.gateway = st.Settings.Interface, strings.Split(st.Settings.Address, "/")[0], st.Settings.Router
 	} else {
 		if a.mode != proto.ModeHypervisor && a.mode != proto.ModeStorage && a.mode != proto.ModeInventory {
 			return e, fmt.Errorf("%s does not run our Linux", e.name)
@@ -223,6 +223,9 @@ func (s *Server) netEnd(st *State, id int, mac string) (e netEnd, err error) {
 			nics = c.Inventory.NICs
 		}
 		main, e.ip = c.BootMAC, a.ip
+		if l := st.Settings.lanOf(a.ip); l != nil {
+			e.gateway = l.router
+		}
 	}
 	if mac == "" {
 		mac = main
@@ -238,6 +241,9 @@ func (s *Server) netEnd(st *State, id int, mac string) (e netEnd, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if x := a.status; x != nil {
+		if n := x.Net; n != nil && strings.EqualFold(n.Adapter, mac) {
+			e.ip, e.gateway = strings.Split(n.Address, "/")[0], n.Gateway
+		}
 		if x.NetTest.Running() {
 			return e, fmt.Errorf("a network test is already running on %s", e.name)
 		}
@@ -267,13 +273,14 @@ func (s *Server) netEnd(st *State, id int, mac string) (e netEnd, err error) {
 // Adapters without a known address count as in one: if they aren't, the far end
 // doesn't answer, and the test says so.
 func (s *Server) netVia(st *State, a, b netEnd) (string, error) {
-	x, e1 := netip.ParseAddr(a.ip)
-	y, e2 := netip.ParseAddr(b.ip)
-	p, e3 := netip.ParsePrefix(st.Settings.Address)
-	if e1 != nil || e2 != nil || e3 != nil || p.Contains(x) == p.Contains(y) {
+	x, y := st.Settings.lanOf(a.ip), st.Settings.lanOf(b.ip)
+	if a.ip == "" || b.ip == "" || x == nil && y == nil || x != nil && y != nil && x.prefix == y.prefix {
 		return "", nil
 	}
-	return "", errors.New("these two are in different networks")
+	if a.gateway == "" || b.gateway == "" {
+		return "", fmt.Errorf("%s and %s are in different networks, and one of them has no router to reach the other", a.name, b.name)
+	}
+	return a.gateway, nil
 }
 
 var noteRE = regexp.MustCompile(`^[^\x00-\x1f]{0,200}$`)

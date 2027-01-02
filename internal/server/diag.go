@@ -167,6 +167,9 @@ func (s *Server) diagnoseServer(ctx context.Context, st *State, p *diagPart) {
 	line("DHCP", "%s to %s, %d minutes", x.DHCPStart, x.DHCPEnd, x.LeaseSeconds/60)
 	line("Router", "%s", cmp.Or(x.Router, "none"))
 	line("DNS", "domain %s, outside names from %s, secondary %s", x.Domain, cmp.Or(strings.Join(x.UpstreamDNS, " "), "nobody"), cmp.Or(x.DNS2, "none"))
+	for _, n := range x.Subnets {
+		line("Other network", "%s, %s, router %s, DHCP %s to %s, reached through %s, relay %s", n.Name, n.Network, n.Router, n.DHCPStart, n.DHCPEnd, cmp.Or(n.Via, x.Router), cmp.Or(n.Relay, n.Router))
+	}
 	line("Second adapter", "%s", cmp.Or(x.Uplink.Interface, "none"))
 	for _, e := range h.Services {
 		line("Service "+e.Name, "%s", e.State)
