@@ -282,7 +282,9 @@ func (c *container) run(ctx context.Context, host bool) error {
 		// A server that shuts down ends the container properly, and only then its
 		// disk and the storage below that.
 		args = append(args, "-p", "RequiresMountsFor="+c.file("root"), "-p", "After="+c.unit()+"-disk.service", "-p", fmt.Sprintf("TimeoutStopSec=%d", ctStopTime+10),
-			"-p", fmt.Sprintf("ExecStop=-/usr/bin/lxc-stop -P %s -n %s -t %d", ctLXC, c.in.ID, ctStopTime))
+			"-p", fmt.Sprintf("ExecStop=-/usr/bin/lxc-stop -P %s -n %s -t %d", ctLXC, c.in.ID, ctStopTime),
+			// Without this the disk would go away while its file system is mounted.
+			"-p", fmt.Sprintf(`ExecStopPost=-/bin/sh -c '[ "$$(systemctl is-system-running)" = stopping ] || exit 0; for i in 1 2 3 4 5 6 7 8; do umount %s && break; sleep 1; done; umount %s || sync'`, c.file("root"), c.file("rw")))
 	}
 	err := run(ctx, "systemd-run", append(args, "--",
 		"lxc-start", "-P", ctLXC, "-n", c.in.ID, "-f", c.file("config"), "-d", "-p", c.file("pid"), "-o", logf, "-l", "WARN")...)
