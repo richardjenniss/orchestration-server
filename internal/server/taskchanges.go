@@ -33,6 +33,9 @@ var quietKeys = []string{"version", "inventory", "inventoryAt", "firstSeen", "la
 	"tlsKey", "nextId", "winKey", "copies", "due", "updated", "id", "uuid", "storageKey", "certs", "data", "seen", "lastSeen", "files", "adminHash",
 	"applied", "serviceKey", "serviceCa", "created"}
 
+// The same for a service. Its steps tell this already.
+var quietService = []string{"state", "error", "on", "template", "first", "archive", "version"}
+
 const maxChanges = 80
 
 // since lists what is different now, for the clients only for the given one.
@@ -82,7 +85,7 @@ func compare(out *[]Change, path []string, key string, a, b any) {
 	bm, bok := b.(map[string]any)
 	if (aok || a == nil) && (bok || b == nil) && (aok || bok) {
 		for _, k := range slices.Sorted(keysOf(am, bm)) {
-			if !slices.Contains(quietKeys, k) {
+			if !slices.Contains(quietKeys, k) && !(len(path) > 0 && path[0] == "services" && slices.Contains(quietService, k)) {
 				compare(out, append(slices.Clone(path), wordsOf(k)), k, am[k], bm[k])
 			}
 		}
@@ -98,6 +101,8 @@ func compare(out *[]Change, path []string, key string, a, b any) {
 				if m, _ := m.(map[string]any); m != nil {
 					if n, _ := m["name"].(string); n != "" {
 						name = n
+					} else if n, _ := m["kind"].(string); len(path) > 0 && path[0] == "services" && serviceKinds[n].Name != "" {
+						name = serviceKinds[n].Name
 					}
 				}
 			}

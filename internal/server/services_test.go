@@ -230,9 +230,14 @@ func TestServiceSettles(t *testing.T) {
 		t.Error("it is changed again and again")
 	}
 	call := caller(t, s)
+	before := s.store.Get()
 	edit := map[string]any{"host": "help", "address": "10.77.0.22", "cores": 2, "memoryMb": 3072, "rights": []groupRight{{"users", "Self-Service"}}}
 	if c := call("PUT", "/api/services/"+id, edit, nil); c != 200 {
 		t.Fatal(c)
+	}
+	b, _ := json.Marshal((&changes{st: before}).since(s.store.Get(), 0))
+	if !strings.Contains(string(b), `services › GLPI › address`) || strings.Contains(string(b), id) {
+		t.Errorf("the change reads badly in the task list: %s", b)
 	}
 	look()
 	h.mu.Lock()

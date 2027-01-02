@@ -270,6 +270,7 @@ func (s *Server) openHost(st *State) bool {
 			x.held[id] = st.storage(v.Storage)
 		}
 	}
+	h.Recover() // before anybody sees them as stopped and gives their storage back
 	x.host = h
 	go h.Run(s.ctx)
 	go s.serveProxy()

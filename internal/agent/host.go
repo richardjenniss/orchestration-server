@@ -26,14 +26,15 @@ func NewHost(mac string, changed func()) *Host {
 // HostBridge is where the containers are plugged in.
 const HostBridge = bootBridge
 
-// Run finds the containers that were started before, and then watches them.
-func (h *Host) Run(ctx context.Context) {
-	h.m.recover()
-	h.m.loop(ctx)
-}
+// Recover finds the containers that were started before. Until then they count
+// as stopped.
+func (h *Host) Recover() { h.m.recover() }
+
+// Run watches the containers.
+func (h *Host) Run(ctx context.Context) { h.m.loop(ctx) }
 
 // Recovered tells which containers run that this program did not start. It can
-// be asked before Run.
+// be asked before Recover.
 func (h *Host) Recovered() []string { return h.m.left() }
 
 func (h *Host) Start(ctx context.Context, in proto.StartCT) error    { return h.m.start(ctx, in) }
