@@ -238,8 +238,10 @@ func TestServerScreen(t *testing.T) {
 			t.Error(from, body)
 		}
 	}
-	if code, _ := req("POST", "/api/install", near); code != 404 {
-		t.Error("an installation could be started in a browser: ", code)
+	for _, from := range []string{near, far} {
+		if code, body := req("POST", "/api/install", from); code != 403 {
+			t.Error("an installation could be started without the password: ", code, body)
+		}
 	}
 	if code, body := req("PUT", "/api/server/update", near); code == 200 {
 		t.Error(body)

@@ -250,7 +250,7 @@ func (c *Client) derive(p *Profile, old *proto.VMConfig, keepDiscs bool) proto.V
 	var other []string
 	if inv := c.Inventory; inv != nil {
 		v.Cores = min(v.Cores, max(1, inv.Threads))
-		v.MemoryMB = min(v.MemoryMB, maxVMMemory(inv))
+		v.MemoryMB = min(v.MemoryMB, goodVMMemory(inv))
 		for _, n := range inv.NICs {
 			if n.MAC != c.BootMAC {
 				other = append(other, n.MAC)

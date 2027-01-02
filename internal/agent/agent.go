@@ -428,6 +428,8 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 		data, err = a.diskQuestion(ctx, m)
 	} else if m.Name == proto.CmdScreen {
 		data, err = a.screenPicture(m.Data)
+	} else if m.Name == proto.CmdDiagnose {
+		data, err = a.diagnose(ctx)
 	} else if m.Name == proto.CmdUSBShare {
 		data, err = a.shareUSB(ctx, m.Data)
 	} else {

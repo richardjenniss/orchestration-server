@@ -12,6 +12,7 @@ const (
 	CmdVMRecord     = "record.vm"      // ReadVMRecord
 	CmdCTRecord     = "record.ct"      // ReadCTRecord
 	CmdSystemRecord = "windows.record" // to the agent in a Windows or Linux, about that system
+	CmdDiagnose     = "diagnose"       // to any agent, answers with []diag.Section
 )
 
 // RecordTimeout is how long a client may take for it.

@@ -10,6 +10,7 @@ import { sendServer } from './glpi.js';
 import { labelButton, printLabels } from './labels.js';
 import { machinePanel, processorPanel, devicePanels } from './machine.js';
 import { reportButtons } from './paper.js';
+import { diagButton } from './diag.js';
 
 const speedText = m => m > 0 ? m >= 1000 ? `${m / 1000} Gb/s` : `${m} Mb/s` : '';
 const glpiButton = (s, refresh) => button('Send to GLPI', () => sendServer(s, refresh), '', { disabled: !s.host.inventory, 'data-k': 'host-glpi' });
@@ -25,7 +26,6 @@ const refreshButton = refresh => button('Refresh hardware', async e => {
 const note = (level, text, link) => h('div', { class: 'note ' + level, role: 'alert' }, h('span', {}, text), link ? button('Show', () => { location.hash = link.replace('#', ''); }) : null);
 const notes = s => [
   s.applyError ? note('bad', 'The network services have a problem: ' + s.applyError) : null,
-  s.host.noSave ? note('warn', 'This server started from a medium it can\'t write to, so it forgets all settings at a restart. Write the ISO file to a USB drive to keep them.') : null,
   ...(s.host.notices || []).map(n => note(n.level, n.text, n.link))];
 
 const serviceState = { active: ['run', 'Running'], activating: ['pause', 'Starting'], inactive: ['', 'Not running'], failed: ['err', 'Failed'] };
@@ -62,7 +62,7 @@ export const hostSummary = {
             meter('Memory', `${bytes(x.memUsed)} of ${bytes(x.memTotal)}, ${bytes(x.memTotal - x.memUsed)} available`, x.memUsed / x.memTotal),
             now.swapTotal ? meter('Swap (compressed memory)', `${bytes(now.swapUsed)} of ${bytes(now.swapTotal)}`, now.swapUsed / now.swapTotal) : null,
             list([now.swapTotal ? null : ['Swap', 'None'], ['Model', `${x.vendor} ${x.product}`.trim() || 'Unknown'], ['Processor', x.cpu], ['Running for', duration(x.uptime)], ['Version', x.version], ['Kernel', x.kernel]])),
-          refreshButton(refresh), glpiButton(s, refresh), hostLabel(s, refresh)),
+          diagButton(s, null, 'server'), refreshButton(refresh), glpiButton(s, refresh), hostLabel(s, refresh)),
           panel('System drive', h('div', { class: 'in' },
             x.noSave ? null : space('Save area for settings', x.saveSize, x.saveFree),
             list([['Drive', d ? d.disc ? 'Disc' : `${d.model || 'Unknown model'} (${d.name})` : 'Unknown'], d && !d.disc && ['Connected by', (d.kind || 'unknown').toUpperCase()], d && ['Size', bytes(d.size)], d && ['Traffic', `${speed(d.readPs)} read, ${speed(d.writePs)} written`],
