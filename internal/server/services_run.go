@@ -431,7 +431,11 @@ func (s *State) wanted(v *Service) map[string]string {
 	}
 	if v.Kind == svcNodeRED {
 		in, err := s.nodeSetup(v)
-		out["app"] = sum(in, err != nil)
+		out["app"] = sum(in, err != nil, ca)
+	}
+	if v.Kind == svcHome {
+		in, err := s.homeSetup(v)
+		out["app"] = sum(in, err != nil, ca)
 	}
 	if u := v.mqttUser(); u != "" {
 		out["mqtt"] = "" // nothing to connect with
@@ -512,7 +516,7 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 		if err == nil && v.Kind == svcGLPI {
 			err = s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": "", "PROXY": ""}, "glpi")
 		}
-		if err == nil && (v.Kind == svcWiki || v.Kind == svcFlow || v.Kind == svcNodeRED) {
+		if err == nil && (v.Kind == svcWiki || v.Kind == svcFlow || v.Kind == svcNodeRED || v.Kind == svcHome) {
 			err = s.installProgram(ctx, st, v, nil)
 		}
 	case "zone":
@@ -576,6 +580,14 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 				err = e
 			} else {
 				err = s.inService(ctx, v, in, "nodered-setup")
+			}
+			break
+		}
+		if v.Kind == svcHome {
+			if in, e := st.homeSetup(v); e != nil {
+				err = e
+			} else {
+				err = s.inService(ctx, v, in, "home-talk", "home-setup")
 			}
 			break
 		}

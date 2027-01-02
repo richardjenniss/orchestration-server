@@ -50,6 +50,7 @@ type serviceView struct {
 	Flow     *flowView    `json:"netflow,omitempty"`
 	MQTT     *mqttView    `json:"mqtt,omitempty"`
 	Node     *nodeService `json:"nodered,omitempty"`
+	Home     *homeService `json:"home,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -161,7 +162,7 @@ func (s *Server) servicesView() servicesView {
 		if v.Wazuh != nil {
 			x.Agents = st.wazuhView(v)
 		}
-		x.Wiki, x.Node = v.Wiki, v.Node
+		x.Wiki, x.Node, x.Home = v.Wiki, v.Node, v.Home
 		if v.Flow != nil {
 			x.Flow = st.flowView(v)
 		}
@@ -200,6 +201,8 @@ func newService(kind string) *Service {
 		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	case svcFlow:
 		v.Flow = &flowService{Days: 30, GB: 20, Rights: slices.Clone(k.Rights)}
+	case svcHome:
+		v.Home = &homeService{Rights: slices.Clone(k.Rights)}
 	case svcNodeRED:
 		v.Node = &nodeService{Rights: slices.Clone(k.Rights)}
 	case svcMQTT:
@@ -298,6 +301,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			NetFlow                      *flowService
 			MQTT                         *struct{ Plain bool }
 			NodeRED                      *struct{ Open bool }
+			Home                         *struct{ Release string }
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -332,6 +336,10 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		}
 		if in.NodeRED != nil && v.Node != nil {
 			v.Node.Open = in.NodeRED.Open
+		}
+		if err == nil && in.Home != nil && v.Home != nil {
+			v.Home.Release = in.Home.Release
+			err = v.Home.check()
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -395,6 +403,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			NetFlow         *flowService
 			MQTT            *struct{ Plain bool }
 			NodeRED         *struct{ Open bool }
+			Home            *struct{ Release string }
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -450,6 +459,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			}
 			if v.Node != nil && in.NodeRED != nil {
 				v.Node.Open = in.NodeRED.Open
+			}
+			if v.Home != nil && in.Home != nil {
+				v.Home.Release = in.Home.Release
+				if err := v.Home.check(); err != nil {
+					return err
+				}
 			}
 			if err := v.checkSize(); err != nil {
 				return err

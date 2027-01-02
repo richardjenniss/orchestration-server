@@ -76,6 +76,8 @@ const (
 	doTryFlow   = "Test the sign-in and the collector"
 	doTryWiki   = "Test the sign-in and write a test page"
 	doTryMQTT   = "Send a test message"
+	doHome      = "Get Home Assistant"
+	doTryHome   = "Test the sign-in to Home Assistant"
 	doTryNode   = "Test the sign-in to Node-RED"
 )
 
@@ -96,6 +98,9 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 			steps = append(steps, doGLPI)
 		}
 		steps = append(steps, doContainer, doUpdates, partStep("zone"), partStep("access"), partStep("cert"), doProgram)
+		if v.Kind == svcHome {
+			steps = slices.Insert(steps, len(steps)-1, doHome)
+		}
 		if v.Kind == svcWazuh {
 			steps = append(steps, doAgents)
 		}
@@ -107,7 +112,7 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 			steps = append(steps, partStep("app"))
 		}
 		steps = append(steps, doSeal, doRestart)
-		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh, svcMQTT: doTryMQTT, svcNodeRED: doTryNode}[v.Kind])
+		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh, svcMQTT: doTryMQTT, svcNodeRED: doTryNode, svcHome: doTryHome}[v.Kind])
 		t.plan(steps...)
 		err := s.deploySteps(ctx, id)
 		if err != nil {
@@ -217,7 +222,11 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if err := do(doProgram, func(ctx context.Context, t *work) error { return s.installProgram(ctx, st, v, archive) }); err != nil {
+	if v.Kind == svcHome {
+		if _, err := s.newHome(ctx, id, do); err != nil {
+			return err
+		}
+	} else if err := do(doProgram, func(ctx context.Context, t *work) error { return s.installProgram(ctx, st, v, archive) }); err != nil {
 		return err
 	}
 	if v.Kind == svcWazuh {
@@ -270,6 +279,8 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		return do(doTryFlow, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcMQTT:
 		return do(doTryMQTT, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
+	case svcHome:
+		return do(doTryHome, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcNodeRED:
 		return do(doTryNode, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcWiki:
@@ -546,6 +557,8 @@ func (s *Server) installProgram(ctx context.Context, st *State, v *Service, arch
 			}
 		}
 		return s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": at, "PROXY": s.proxyURL(st)}, "glpi")
+	case svcHome: // a new version goes through newHome
+		return s.installHome(ctx, st, v, "")
 	case svcNodeRED:
 		return s.installNode(ctx, st, v, archive)
 	case svcMQTT:
@@ -595,8 +608,8 @@ func (s *Server) dropDisk(v *Service) error {
 func (s *Server) answers(ctx context.Context, id string) error {
 	var last error
 	patience := 2 * time.Minute
-	if v := s.store.Get().service(id); v != nil && v.Kind == svcWazuh {
-		patience = 10 * time.Minute // three programs, and a large database
+	if v := s.store.Get().service(id); v != nil && (v.Kind == svcWazuh || v.Kind == svcHome) {
+		patience = 10 * time.Minute // large programs
 	}
 	err := s.wait(ctx, patience, errors.New("it does not answer"), func() (bool, error) {
 		last = s.ping(ctx, id)
@@ -632,6 +645,9 @@ func (s *Server) ping(ctx context.Context, id string) error {
 	}
 	if v.Kind == svcMQTT {
 		return s.pingMQTT(ctx, st, v)
+	}
+	if v.Kind == svcHome {
+		return s.pingHome(ctx, st, v)
 	}
 	if v.Kind == svcNodeRED {
 		return s.pingNode(ctx, st, v)
@@ -811,6 +827,11 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 				defer archive.Close()
 				return s.installProgram(ctx, st, v, archive)
 			}); err != nil {
+				return err
+			}
+		}
+		if v.Kind == svcHome {
+			if _, err := s.newHome(ctx, id, do); err != nil {
 				return err
 			}
 		}

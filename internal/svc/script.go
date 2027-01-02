@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-//go:embed data data/wiki
+//go:embed data data/wiki data/home/__init__.py
 var data embed.FS
 
 func file(name string) string {
@@ -93,6 +93,11 @@ func WikiFiles() Vars {
 // NodeREDFiles are the settings of Node-RED and a program that talks with it.
 func NodeREDFiles() Vars {
 	return Vars{"SETTINGS": file("nodered/settings.js"), "TALK": file("nodered/talk.js")}
+}
+
+// HomeFiles are what Home Assistant gets from this server.
+func HomeFiles() Vars {
+	return Vars{"TALK": file("home/talk.py"), "CA_TOOL": file("home/ca.py"), "COMPONENT": file("home/__init__.py"), "MANIFEST": file("home/manifest.json")}
 }
 
 // GLPISetup is the program that sets up GLPI from the inside.

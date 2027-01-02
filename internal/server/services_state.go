@@ -62,6 +62,8 @@ var serviceKinds = map[string]serviceKind{
 	// It has no people of its own, only accounts of devices, see mqttDevice.
 	svcMQTT:    {Name: "MQTT broker", Host: "mqtt", Ports: mqttTLS, Keep: "", Cores: 1, MemoryMB: 512, DiskGB: 10, LDAP: true, System: debian},
 	svcNodeRED: {Name: "Node-RED", Host: "node-red", Ports: "80 443", Keep: "rsync apache2", Cores: 2, MemoryMB: 1024, DiskGB: 20, HTTPS: true, LDAP: true, System: debian, Profiles: nodeProfiles, Rights: nodeRights},
+	// Port 5353 is for finding devices in the network.
+	svcHome: {Name: "Home Assistant", Host: "home", Ports: "80 443 udp/5353", Keep: "rsync apache2", Cores: 2, MemoryMB: 2048, DiskGB: 40, HTTPS: true, LDAP: true, System: debian, Profiles: homeProfiles, Rights: homeRights},
 	// For up to 25 agents, as its guide says. It supports no Debian.
 	svcWazuh: {Name: "Wazuh", Host: "wazuh", Ports: "443 1517", Keep: "rsync", Cores: 4, MemoryMB: 8192, DiskGB: 120, HTTPS: true, LDAP: true, System: ubuntu, Profiles: wazuhProfiles, Rights: wazuhRights},
 }
@@ -117,6 +119,8 @@ type Service struct {
 	Flow  *flowService  `json:"netflow,omitempty"`
 	MQTT  *mqttService  `json:"mqtt,omitempty"`
 	Node  *nodeService  `json:"nodered,omitempty"`
+
+	Home *homeService `json:"home,omitempty"`
 
 	// For the deployment, until it is over.
 	First   *firstPerson `json:"first,omitempty"`
@@ -193,6 +197,8 @@ func (v *Service) rights() *[]groupRight {
 		return &v.Flow.Rights
 	case v.Kind == svcNodeRED && v.Node != nil:
 		return &v.Node.Rights
+	case v.Kind == svcHome && v.Home != nil:
+		return &v.Home.Rights
 	}
 	return nil
 }
@@ -497,7 +503,7 @@ func (s *State) checkServices() error {
 		if _, err := parseV4("the address of a service", v.Address); err != nil {
 			return err
 		}
-		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || len(v.kind().Profiles) > 0 && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil || v.Kind == svcMQTT && v.MQTT.check() != nil {
+		if v.Kind == svcLDAP && (v.LDAP == nil || !baseRE.MatchString(v.LDAP.Base)) || len(v.kind().Profiles) > 0 && (v.rights() == nil || checkRights(v.Kind, *v.rights()) != nil) || v.Kind == svcWiki && v.Wiki.check() != nil || v.Kind == svcWazuh && v.Wazuh.check() != nil || v.Kind == svcFlow && v.Flow.check(v.DiskGB) != nil || v.Kind == svcMQTT && v.MQTT.check() != nil || v.Kind == svcHome && v.Home.check() != nil {
 			return bad
 		}
 		seen[v.ID], seen[v.Kind] = true, true

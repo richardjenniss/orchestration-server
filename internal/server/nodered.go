@@ -154,6 +154,9 @@ func (s *Server) connectMQTT(ctx context.Context, st *State, v *Service) error {
 	if l == nil || err != nil {
 		return err
 	}
+	if v.Kind == svcHome {
+		return s.connectHome(ctx, st, v, l)
+	}
 	if err := s.inService(ctx, v, svc.Vars{"MQTT_HOST": l.Host, "MQTT_PORT": mqttTLS, "MQTT_USER": l.User, "MQTT_PASSWORD": l.Password}, "nodered-mqtt"); err != nil {
 		return err
 	}

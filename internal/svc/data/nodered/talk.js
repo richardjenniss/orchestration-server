@@ -37,24 +37,20 @@ async function main() {
             await sleep(1000);
         }
     }
-    try {
-        const { flows, rev } = await call("/flows", token);
-        if (input.mqtt && !fs.existsSync(mark) && !flows.some(n => n.id === broker)) {
-            const add = [
-                { id: tls, type: "tls-config", name: "Certificate of this server", cert: "", key: "", ca: "", certname: "", keyname: "", caname: "", servername: "", verifyservercert: true, alpnprotocol: "" },
-                { id: broker, type: "mqtt-broker", name: "MQTT broker of the server", broker: "${MQTT_HOST}", port: "${MQTT_PORT}", tls, clientid: "", autoConnect: true, usetls: true, protocolVersion: "4", keepalive: "60", cleansession: true, autoUnsubscribe: true,
-                    birthTopic: "", birthQos: "0", birthPayload: "", birthMsg: {}, closeTopic: "", closeQos: "0", closePayload: "", closeMsg: {}, willTopic: "", willQos: "0", willPayload: "", willMsg: {}, userProps: "", sessionExpiry: "",
-                    credentials: { user: "${MQTT_USER}", password: "${MQTT_PASSWORD}" } },
-            ];
-            if (!flows.some(n => n.type === "tab")) {
-                add.push({ id: tab, type: "tab", label: "Flow 1", disabled: false, info: "" },
-                    { id: note, type: "comment", z: tab, name: "Drag \"mqtt in\" here and choose \"MQTT broker of the server\"", info: "The broker and its password are filled in already. The topic `#` shows every message.", x: 280, y: 60, wires: [] });
-            }
-            await call("/flows", token, { flows: [...flows, ...add], rev }, { "Node-RED-Deployment-Type": "nodes" });
-            fs.writeFileSync(mark, "");
+    const { flows, rev } = await call("/flows", token);
+    if (input.mqtt && !fs.existsSync(mark) && !flows.some(n => n.id === broker)) {
+        const add = [
+            { id: tls, type: "tls-config", name: "Certificate of this server", cert: "", key: "", ca: "", certname: "", keyname: "", caname: "", servername: "", verifyservercert: true, alpnprotocol: "" },
+            { id: broker, type: "mqtt-broker", name: "MQTT broker of the server", broker: "${MQTT_HOST}", port: "${MQTT_PORT}", tls, clientid: "", autoConnect: true, usetls: true, protocolVersion: "4", keepalive: "60", cleansession: true, autoUnsubscribe: true,
+                birthTopic: "", birthQos: "0", birthPayload: "", birthMsg: {}, closeTopic: "", closeQos: "0", closePayload: "", closeMsg: {}, willTopic: "", willQos: "0", willPayload: "", willMsg: {}, userProps: "", sessionExpiry: "",
+                credentials: { user: "${MQTT_USER}", password: "${MQTT_PASSWORD}" } },
+        ];
+        if (!flows.some(n => n.type === "tab")) {
+            add.push({ id: tab, type: "tab", label: "Flow 1", disabled: false, info: "" },
+                { id: note, type: "comment", z: tab, name: "Drag \"mqtt in\" here and choose \"MQTT broker of the server\"", info: "The broker and its password are filled in already. The topic `#` shows every message.", x: 280, y: 60, wires: [] });
         }
-    } finally {
-        await call("/auth/revoke", token, { token }).catch(() => {});
+        await call("/flows", token, { flows: [...flows, ...add], rev }, { "Node-RED-Deployment-Type": "nodes" });
+        fs.writeFileSync(mark, "");
     }
 }
 

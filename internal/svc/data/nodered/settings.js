@@ -26,12 +26,18 @@ function ask(args, input) {
     });
 }
 
-// A session keeps the permissions that it began with. So they are a part of the
-// name: with other rights in the directory, an old session has nobody any more.
-const shown = p => p.profile === "Editor" ? p.user : p.user + " (read only)";
-const account = p => ({ username: shown(p), permissions: permissions[p.profile] });
+// Node-RED's own sessions keep the permissions that they began with. Ours only name
+// the person, and the permissions are those that the person has right now.
+const days = 7;
+const key = name => crypto.createHmac("sha256", fs.readFileSync(dir + "secret")).update(name === local.user ? local.hash : "ldap").digest();
+const sign = (name, body) => crypto.createHmac("sha256", key(name)).update(body).digest();
 
-const known = new Map(); // name as shown -> { at, user }
+function session(name) {
+    const body = Buffer.from(JSON.stringify({ name, until: Date.now() + days * 86400000, id: crypto.randomBytes(16).toString("hex") })).toString("base64url");
+    return body + "." + sign(name, body).toString("base64url");
+}
+
+const known = new Map(); // name -> { at, user }
 
 async function users(name) {
     if (name === local.user) {
@@ -43,13 +49,27 @@ async function users(name) {
     }
     let user = null;
     try {
-        const p = await ask(["find", String(name).replace(/ \(read only\)$/, "")]);
-        user = p && shown(p) === name ? account(p) : null;
+        const p = await ask(["find", String(name)]);
+        user = p && { username: p.user, permissions: permissions[p.profile] };
     } catch (e) {
         user = k ? k.user : null; // the directory is down: whoever is in stays in
     }
     known.set(name, { at: Date.now(), user });
     return user;
+}
+
+async function tokens(token) {
+    const [body, sum] = String(token).split(".");
+    try {
+        const t = JSON.parse(Buffer.from(body, "base64url").toString());
+        const want = sign(t.name, body), got = Buffer.from(sum, "base64url");
+        if (got.length === want.length && crypto.timingSafeEqual(got, want) && t.until > Date.now()) {
+            return await users(t.name);
+        }
+    } catch (e) {
+        // not one of ours
+    }
+    return null;
 }
 
 async function authenticate(name, password) {
@@ -58,16 +78,16 @@ async function authenticate(name, password) {
     }
     if (name === local.user) {
         const got = crypto.scryptSync(password, Buffer.from(local.salt, "hex"), 32);
-        return crypto.timingSafeEqual(got, Buffer.from(local.hash, "hex")) ? { username: local.user, permissions: "*" } : null;
+        return crypto.timingSafeEqual(got, Buffer.from(local.hash, "hex")) ? { username: name, permissions: "*", token: session(name) } : null;
     }
     try {
         const p = await ask(["check"], { user: name, password });
         if (!p) {
             return null;
         }
-        const user = account(p);
-        known.set(user.username, { at: Date.now(), user });
-        return user;
+        const user = { username: p.user, permissions: permissions[p.profile] };
+        known.set(p.user, { at: Date.now(), user });
+        return { ...user, token: session(p.user) };
     } catch (e) {
         console.error("The sign-in of " + JSON.stringify(name) + " failed: the LDAP server does not answer");
         return null;
@@ -98,5 +118,5 @@ module.exports = {
     uiPort: 1880,
     httpAdminRoot: "/editor",
     httpNodeRoot: "/",
-    adminAuth: { type: "credentials", sessionExpiryTime: 86400 * 7, users, authenticate },
+    adminAuth: { type: "credentials", users, authenticate, tokens },
 };
