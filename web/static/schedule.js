@@ -90,7 +90,7 @@ function runRows(s, r) {
   return r.items.map(i => {
     const c = s.clients.find(x => x.id === i.client), j = c && i.job && i.state === 'running' ? jobOf(c) : null;
     const live = j && j.id === i.job && j.state === 'running';
-    return [i.client ? h('a', { href: `#client/${i.client}/summary` }, `${i.client} (${i.clientName})`) : 'Server', i.name || '',
+    return [i.client ? h('a', { href: `#client/${i.client}` }, `${i.client} (${i.clientName})`) : 'Server', i.name || '',
       live ? meter(j.step || 'Starting', `${j.percent.toFixed(0)}%`, j.percent / 100) : word(i),
       h('div', {}, i.error ? sentence(i.error) : i.note || i.file || i.detail || '', i.found?.length ? h('div', {}, h('a', { href: '#server/virus', class: 'fail' }, count(i.found.length, 'infected file'))) : null, (i.notes || []).map(n => h('div', { class: 'muted' }, sentence(n))), i.bytes ? h('span', { class: 'muted' }, ` ${bytes(i.bytes)}`) : null), i.seconds ? duration(i.seconds) : ''];
   });

@@ -43,7 +43,7 @@ restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` f
 The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
 allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
 
-**The boot menu of a VM** (`web/static/vmboot.js`) is only on the main VM, because it decides which VM that is. It saves the
+**The boot menu of a VM** (`web/static/vmboot.js`) is on every VM. What is chosen there for every start is then the main VM. It saves the
 same boot choice as the client's own menu. A VM profile that the client does not have yet is added first. The VM from before
 stays with its drives. "Save and start now" shuts down the VM that runs and starts the chosen one, with the command `vm-start`
 for many clients (`bulk.go`), so the browser can be closed meanwhile.
@@ -1239,26 +1239,55 @@ the session loses every right but to look at them. The next key or click asks fo
 
 ## The menus of the web interface
 
-`web/static/menu.js` draws the menu beside a page and finds the page for an address. `serverMenu()` in `server.js` and
-`clientMenu(state, client)` in `client.js` return the entries, for the state as it is now: a client's menu has an entry for
-each of its VMs. To add a page, write an object with `open(el, ctx)` in the file of its subject and add one line to the menu,
-`{ id: 'leases', name: 'Leases', ...leasesPage }`, in the `kids` of its section. The comment at the top of `menu.js` lists
-what an entry can have.
+The page has three parts: the tree of machines at the left (`web/static/tree.js`), the menu of what is selected there
+(`web/static/menu.js`) and the page itself. `drawFrame` in `app.js` puts them together.
 
+**Parts.** What can be selected in the tree is a part: the server, a service, a client, a VM or a container. `partOf` in
+`client.js` and `servicePart` in `tree.js` find the one for an address. `look` in `tree.js` gives its icon, its dot and its state in
+words, `controls` its buttons. The line above the page and the right-click menu both come from `controls`. The main VM has no entry of
+its own below its client, because a click on the client shows it. Which one that is isn't saved anywhere: it is the VM that the client's boot choice
+starts, or the first one. `leadOf` says what a client shows first: its main VM, the system on its own drive, or its iSCSI storage.
+
+**To add a page**, write an object with `open(el, ctx)` in the file of its subject, and add one line to the right list. The comment at
+the top of `menu.js` lists what an entry can have.
+
+| The page is about | The list |
+| --- | --- |
+| the PC itself, such as its network | `clientMenu` in `client.js`, after `{ group: 'This PC' }` |
+| every VM | `vmPages` in `hypervisor.js`. The main VM and the others then both have it |
+| every container of a client | `containerPages` in `containers.js` |
+| every service | `servicePages` in `services.js` |
+| the server | `serverMenu` in `server.js` |
+
+For example, `{ id: 'network', name: 'Network', ...networkPage }` under "This PC" is the page `#client/101/network`, and
+`kids: [{ id: 'network/tests', name: 'Tests', ...networkTests }]` puts another one below it.
+
+- What a page does to a whole VM, container or PC, such as starting it elsewhere, belongs in `controls` in `tree.js`. It is then under **More** and
+  in the right-click menu too. What changes the PC's power is in `power.js`.
 - The `id` is the address after `#server/` or `#client/101/`. What follows it goes to the page as `ctx.sub`. IDs stay when an
   entry moves, and `clientAddress` translates the addresses from before, such as `#client/101/console`.
-- The pages of a VM are `vm/<ID>`, `/summary`, `/settings`, `/boot` and `/hardware`, and get its ID as `ctx.vm`. The first VM has an empty ID and
-  the address `vm/first`. `vm/main` leads to the main VM of whichever client is open. All of them are in `hypervisor.js`, except the boot menu, which only the main VM has.
-- The main VM is not saved anywhere. It is the one that the client's boot choice starts, or the first one.
+- The pages of a VM are `vm/<ID>/summary`, `/console`, `/hardware`, `/boot`, `/settings` (Options), `/backup` and `/history`, and get its
+  ID as `ctx.vm`. The first VM has an empty ID and the address `vm/first`. `vm/main` leads to the main VM of whichever client is open.
+- `#client/101` is always the first page. The page "Overview" of the PC has the address `summary`, as before.
+- The state is new every 2 seconds, and `swap` keeps elements that look the same. Handlers must therefore look up the client again by its ID
+  instead of using the one they were made with.
 - `hidden` entries, such as the installation of Windows, are opened from another page and are in the menu only meanwhile.
 - Choosing iSCSI storage in the boot menu before it is set up opens its setup. The boot choice is saved only after the
   setup was, so canceling changes nothing.
-- The browser remembers which sections are open (`localStorage`).
-- "OS in the main VM" or "OS on this PC" is under Summary while our agent in that system is connected, and only then Summary has an
-  arrow (`unfold`). Its address always works, so the page stays open when the VM stops and says so. A client has one such agent.
-- The icons on the Summary (`guests.js`) follow the same rules as the buttons at the top, from `vmActions` in `client.js`.
+- The browser remembers which sections and machines are open (`localStorage`).
+- "OS in the main VM" is under the main VM's Summary, and "Manage Windows" or "Manage Linux" under "OS on this PC", while our agent in that
+  system is connected. The address always works, so the page stays open when the VM stops and says so. A client has one such agent.
+- The icons on the Overview (`guests.js`) follow the same rules as the buttons at the top, from `vmActions` in `client.js`.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".
+
+**Drawers.** `drawer` in `drawers.js` makes the tree and the task list into drawers, with a handle, an edge to drag and a size that the browser
+remembers. They start closed on small screens. The closed tree is a strip of icons. On a phone the **Menu** button opens it over the page instead.
+
+**Restart and shut down.** `internal/server/power.go` restarts a VM by shutting it down and starting it again, so that new hardware settings
+count. It restarts or turns off a PC after its VMs and containers have shut down. These run as tasks that can be stopped. A VM that is
+still on after 3 minutes stops them, unless the administrator allowed to turn it off. While a job such as a backup runs on the client, the server refuses.
+"Restart at once" and "Power off at once" on the client's Settings don't wait for anything.
 
 ## The top bar and its lamps
 
@@ -1268,6 +1297,8 @@ the storage. A check returns a `finding`, and `lampMemory` turns it into a color
 that is new or was not long ago, red for one that lasts, or for something that has not worked once since the server started.
 Settings that can't be saved and a missing or failing drive are red at once, a network share only when the fault lasts. To add
 a lamp, call `set` in `lamps()` and add an icon to `kinds`.
+
+The bar also has the power buttons of the PC that is open, or of the server (`web/static/power.js`), in one border with its name and state.
 
 When the lamp for saving is red, `web/static/saving.js` puts a warning above every page. `orch-setup` writes the reason to `/run/orch-save-why`.
 
@@ -1293,6 +1324,9 @@ output doesn't pass the server, so steps 2 and 3 don't apply.
 Everything that somebody or the server does is a task, with its steps and the exact commands. `internal/server/tasks.go` keeps
 them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 
+- The list is a drawer at the bottom. Closed, it is one line with the latest task, which turns red when one failed that nobody has seen yet.
+- `Task.Guest` names the VM, container or service that a task is about (`about` in `power.go`), so that its page **Task history** can show
+  only those: `/api/tasks?client=101&guest=vm:<ID>`. Tasks from earlier versions don't have it. New commands for a VM should set it.
 - The context says who does something and which task it belongs to. `s.events.begin(ctx, client, name)` starts a task, or a
   step when `ctx` belongs to a task that runs. `plan` names steps that are still to come, `hide` keeps secrets out, `stopWith`
   allows the Stop button, `end(err)` says how it went. `s.events.add` is for what is over at once.

@@ -12,7 +12,7 @@ const words = { green: 'Works', yellow: 'Needs attention', red: 'Does not work',
 const mbps = n => { const x = n * 8 / 1e6; return x >= 99.95 ? String(Math.round(x)) : x.toFixed(1); };
 const key = 'orch-top';
 
-// topBar makes the drawer. menu opens the list of clients on small screens, closed hides it. who is signed in.
+// topBar makes the drawer. menu opens the tree on small screens, closed hides it. who is signed in.
 export function topBar(menu, closed, signOut, who) {
   let worst = '';
   const lamps = kinds.map(([id, name, icon]) => {
@@ -25,9 +25,12 @@ export function topBar(menu, closed, signOut, who) {
     svg(['M12 3v18', 'M5 14l7 7l7 -7']), down, svg(['M12 21v-18', 'M5 10l7 -7l7 7']), up, h('span', { class: 'unit' }, 'Mbps'), tip);
   const led = h('span', { class: 'led', hidden: true });
   const handle = h('button', { type: 'button', class: 'handle', onclick: () => flip(!node.classList.contains('shut')) }, led);
-  const bar = h('header', { class: 'top' }, button('Menu', menu, 'menu'), h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Orchestration Server'),
+  const power = h('div', { class: 'power' });
+  const bar = h('header', { class: 'top' }, button('Menu', menu, 'menu'), h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Orchestration Server'), power,
     h('div', { class: 'lamps', role: 'group', 'aria-label': 'Status of the server' }, lamps.map(l => l.node), net), h('span', { class: 'sp' }), h('span', { class: 'me' }, who), button('Sign out', signOut));
   const node = h('div', { class: 'drawer' }, h('div', { class: 'slide' }, bar), handle);
+  // On small screens the tree and the hints open below the bar, which has more than one line there.
+  new ResizeObserver(() => document.documentElement.style.setProperty('--under', `${node.offsetHeight}px`)).observe(node);
   // The hints reach out of the bar, so it is clipped only while it moves.
   node.addEventListener('transitionend', e => { if (e.target === node) node.classList.remove('moving'); });
 
@@ -52,7 +55,7 @@ export function topBar(menu, closed, signOut, who) {
   label();
 
   return {
-    node,
+    node, power, // power is for the group of power.js
     lost() { node.classList.add('stale'); },
     update(s) {
       node.classList.remove('stale');

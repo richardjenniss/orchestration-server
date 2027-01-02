@@ -10,8 +10,8 @@ import { usbEditor, usbText } from './usb.js';
 import { vlanPicker, vlanNote, vlanText, silentNote } from './security.js';
 import { switchPreview, switchNotes, switchText } from './switchports.js';
 import { send } from './storage.js';
-import { sendClients, ctMachine } from './glpi.js';
-import { consolePane, openConsole } from './console.js';
+import { consolePane } from './console.js';
+import { taskHistory } from './tasks.js';
 import { Terminal } from './xterm/xterm.mjs';
 import { FitAddon } from './xterm/addon-fit.mjs';
 
@@ -135,7 +135,7 @@ function screenDialog(c, x, p, refresh) {
 async function remove(c, x, refresh) {
   const box = diskBox(x.config.disk.kind === 'file');
   if (!await confirmBox(x.profile ? `Take ${x.name} off this client` : `Delete the container ${x.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, x.profile ? 'The container profile itself and the other clients that have it stay as they are.' : 'Its settings are deleted. The template stays.'), box), x.profile ? 'Take off' : 'Delete container', true)) return;
-  try { await api('DELETE', `/clients/${c.id}/containers/${x.id}${box?.input.checked ? '?disks=1' : ''}`); toast(x.profile ? 'Taken off this client' : 'Container deleted'); } catch (e) { toast(e.message, true); }
+  try { await api('DELETE', `/clients/${c.id}/containers/${x.id}${box?.input.checked ? '?disks=1' : ''}`); toast(x.profile ? 'Taken off this client' : 'Container deleted'); location.hash = `client/${c.id}/containers`; } catch (e) { toast(e.message, true); }
   refresh();
 }
 
@@ -153,43 +153,64 @@ const profileOf = (c, x) => ({ name: x.name + ' profile', config: { ...structure
 
 const hardwareOf = v => JSON.stringify({ ...v, nics: v.nics.map(n => [n.adapter, n.mac]), autoStart: null, password: null, noScreen: null, usb: null });
 
-function card(s, c, x, refresh, latest) {
+// ctParts makes what the pages of one container show: its state, and what can be changed.
+function ctParts(s, c, x, refresh, latest) {
   const l = liveOf(c, x.id), on = active(l), run = l?.state === 'running', can = c.online && c.mode === 'hypervisor', key = k => ({ 'data-k': `${k}-${x.id}` });
-  const open = kind => button(kind === 'shell' ? 'Terminal' : 'Desktop', () => openConsole(c, `ct/${x.id}/${kind}`, `client/${c.id}/containers/${x.id}/${kind}`), '', { disabled: kind === 'shell' ? !run : !l?.desktop, ...key(kind) });
   const t = s.templates.list.find(y => y.id === x.config.template), now = f => () => { const y = latest().client.containers.find(z => z.id === x.id); if (y) f(latest().client, y); };
   const limit = (l?.config || x.config).memoryMb;
   const setup = l?.setup === 'running' ? h('div', { class: 'note' }, h('span', { role: 'status' }, sentence(l.setupStep || 'Installing the desktop and packages') + ' This can take several minutes.'))
     : l?.setup === 'failed' ? h('div', { class: 'note bad', role: 'alert' }, h('span', {}, 'The desktop or a package could not be installed: ' + sentence(l.setupError)), button('Try again', act(c, x.id, 'setup', refresh), '', key('setup'))) : null;
-  return panel(h('span', { class: 'st' }, dot(l), x.name), h('div', { class: 'in' },
-    l?.error ? h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(l.error))) : null, setup,
-    silentNote(s, on && l.silentVlans), switchNotes(s, c, 'ct', x.id, refresh),
-    on && l.config && hardwareOf(l.config) !== hardwareOf(x.config) ? h('div', { class: 'note warn' }, h('span', {}, 'The settings were changed after this container started. Stop it and start it again to use them.')) : null,
-    on ? [meter('Processor', `${pct(l.cpuPercent)} of the client`, l.cpuPercent / 100),
-      meter('Memory', limit ? `${bytes(l.memory)} of ${bytes(limit * MB)}` : bytes(l.memory), l.memory / ((limit || c.maxMemoryMb) * MB)),
-      l.diskSize ? meter(x.config.disk.kind ? 'Disk' : 'Changes in memory', `${bytes(l.diskUsed)} of ${bytes(l.diskSize)}`, l.diskUsed / l.diskSize) : null] : null,
-    list([['State', (states[l?.state] || (c.online ? 'Stopped' : 'Unknown')) + (run ? `, for ${duration(l.uptimeSec)}` : '')],
-      on && ['Address', l.address ? h('span', { class: 'mono' }, l.address) : 'None yet'], on && ['Network', `${speed(l.netRxPs)} received, ${speed(l.netTxPs)} sent`],
+  return {
+    notes: [c.online && c.mode !== 'hypervisor' ? noHypervisor(c) : null, l?.error ? h('div', { class: 'note bad' }, h('span', {}, 'The last start failed: ' + sentence(l.error))) : null, setup, silentNote(s, on && l.silentVlans), switchNotes(s, c, 'ct', x.id, refresh),
+      on && l.config && hardwareOf(l.config) !== hardwareOf(x.config) ? h('div', { class: 'note warn' }, h('span', {}, 'The settings were changed after this container started. Shut it down and start it again to use them.')) : null],
+    summary: () => h('div', { class: 'cols' }, panel('State', h('div', { class: 'in' },
+      on ? [meter('Processor', `${pct(l.cpuPercent)} of the client`, l.cpuPercent / 100),
+        meter('Memory', limit ? `${bytes(l.memory)} of ${bytes(limit * MB)}` : bytes(l.memory), l.memory / ((limit || c.maxMemoryMb) * MB)),
+        l.diskSize ? meter(x.config.disk.kind ? 'Disk' : 'Changes in memory', `${bytes(l.diskUsed)} of ${bytes(l.diskSize)}`, l.diskUsed / l.diskSize) : null] : null,
+      list([['State', (states[l?.state] || (c.online ? 'Stopped' : 'Unknown')) + (run ? `, for ${duration(l.uptimeSec)}` : '')],
+        on && ['Address', l.address ? h('span', { class: 'mono' }, l.address) : 'None yet'], on && ['Network', `${speed(l.netRxPs)} received, ${speed(l.netTxPs)} sent`], ['Name on the network', x.host]]))),
+    panel('Container', h('div', { class: 'in' }, list([['Template', t?.name || h('span', { class: 'fail' }, 'Missing')], ['Disk', x.config.disk.kind ? x.diskName : 'None, changes are lost at the stop'], ['Processor cores', x.config.cores || 'No limit'], ['Memory', x.config.memoryMb ? `Up to ${bytes(x.config.memoryMb * MB)}` : 'No limit'],
       x.config.nics.some(n => n.vlan) && ['VLAN', x.config.nics.map(n => vlanText(s, n.vlan) || 'None').join('; ')], switchText(s, c, 'ct', x.id) && ['Switch', switchText(s, c, 'ct', x.id)],
-      ['Template', t?.name || h('span', { class: 'fail' }, 'Missing')], ['Disk', x.config.disk.kind ? x.diskName : 'None, changes are lost at the stop'], ['Name on the network', x.host],
-      (x.config.usb || []).length && ['USB devices', x.config.usb.map(d => h('div', {}, d.name, h('div', { class: 'hint' }, usbText(s, c, 'ct:' + x.id, d, run, 'container'))))], x.config.autoStart && ['Starts', 'With the client'], x.config.privileged && ['Privileged', 'Yes'], x.profile && ['Comes from', h('a', { href: '#server/containers' }, 'A container profile')]]),
-    h('div', { class: 'actions', style: 'flex-wrap:wrap' },
-      x.profile && x.config.desktop ? button('Screen size', now((c2, y) => screenDialog(c2, y, latest().state.ctProfiles.find(p => p.id === y.id), refresh)), '', key('size')) : null,
-      x.profile ? null : button('Edit', now((c2, y) => editContainer(() => latest().state, c2, y, refresh)), '', key('edit')),
-      run && !x.config.noScreen ? button(l.front ? 'On the client\'s monitor' : 'Show on the client\'s monitor', act(c, x.id, 'front', refresh), '', { disabled: l.front, ...key('front') }) : null,
-      button('Send to GLPI', now((c2, y) => sendClients([ctMachine(c2, y)], latest().state, refresh)), '', { disabled: !c.online, ...key('glpi') }),
-      on ? null : button('Save as template', now((c2, y) => saveAs(latest().state, c2, y, refresh)), '', { disabled: !can || !x.config.disk.kind, title: x.config.disk.kind ? null : 'Without a disk, a stopped container has nothing to save', ...key('save') }),
-      x.config.disk.kind ? button('Backups', now((c2, y) => { const m = modal(`Backups of ${y.name}`, vmDrivesPanel(s, c2, { ...y, ct: true }, () => [latest().state, latest().client], refresh) || 'Its disk is not known yet.'); m.classList.add('wide'); }), '', key('bak')) : null,
-      x.profile ? null : button('Save as profile', now((c2, y) => editContainer(() => latest().state, null, profileOf(c2, y), refresh, 'Many clients can have a container profile. Choose a disk with {id} in its name, so that each of them gets a disk of its own.')), '', key('prof')),
-      on ? null : button(x.profile ? 'Take off this client' : 'Delete', now((c2, y) => remove(c2, y, refresh)), 'danger', key('del')))),
-  on ? button('Stop', act(c, x.id, 'stop', refresh), '', { disabled: !run, ...key('stop') }) : button('Start', now((c2, y) => startCT(c2, y, refresh)), 'primary', { disabled: !can, ...key('start') }),
-  on ? button('Stop at once', async () => { if (await confirmBox(`Stop ${x.name} at once`, 'This is like pulling the power plug. Unsaved work in the container is lost.', 'Stop at once', true)) act(c, x.id, 'kill', refresh)(); }, 'danger', key('kill')) : null,
-  open('shell'), x.config.desktop ? open('screen') : null);
+      (x.config.usb || []).length && ['USB devices', x.config.usb.map(d => h('div', {}, d.name, h('div', { class: 'hint' }, usbText(s, c, 'ct:' + x.id, d, run, 'container'))))], ['Starts', x.config.autoStart ? 'With the client' : 'When somebody starts it'], x.config.privileged && ['Privileged', 'Yes'], x.profile && ['Comes from', h('a', { href: '#server/containers' }, 'A container profile')]])))),
+    options: () => [
+      panel('Settings', h('div', { class: 'in' }, x.profile ? 'This container comes from a container profile, and is changed there. Only the size of its screen can be different on this client.' : 'Its template, limits, disk, desktop, packages, network adapters and USB devices.'),
+        x.profile ? [x.config.desktop ? button('Screen size', now((c2, y) => screenDialog(c2, y, latest().state.ctProfiles.find(p => p.id === y.id), refresh)), '', key('size')) : null, button('Show container profiles', () => { location.hash = 'server/containers'; }, '', key('profs'))]
+          : button('Edit', now((c2, y) => editContainer(() => latest().state, c2, y, refresh)), 'primary', key('edit'))),
+      panel('For other machines', h('div', { class: 'in' }, 'A template is a copy of everything in the container, for new ones. A profile holds its settings, for many clients.', on ? h('div', { class: 'hint muted' }, 'Shut it down to save it as a template.') : x.config.disk.kind ? null : h('div', { class: 'hint muted' }, 'Without a disk, a stopped container has nothing to save as a template.')),
+        button('Save as template', now((c2, y) => saveAs(latest().state, c2, y, refresh)), '', { disabled: on || !can || !x.config.disk.kind, ...key('save') }),
+        x.profile ? null : button('Save as profile', now((c2, y) => editContainer(() => latest().state, null, profileOf(c2, y), refresh, 'Many clients can have a container profile. Choose a disk with {id} in its name, so that each of them gets a disk of its own.')), '', key('prof'))),
+      panel(x.profile ? 'Take off this client' : 'Delete this container', h('div', { class: 'in' }, on ? 'Shut it down first.' : x.profile ? 'The container profile itself and other clients that have it stay as they are.' : 'Its settings are deleted. You are asked about its disk.'),
+        button(x.profile ? 'Take off this client' : 'Delete', now((c2, y) => remove(c2, y, refresh)), 'danger', { disabled: on, ...key('del') }))],
+  };
+}
+
+const noHypervisor = c => h('div', { class: 'note' }, h('span', {}, 'This client is not running the QEMU hypervisor, which also runs containers.'), button('Boot menu', () => { location.hash = `client/${c.id}/boot`; }));
+
+// ctPage opens a page of the container with this ID. draw(s, c, x, latest, refresh) returns what is on it.
+const ctPage = (id, draw) => ({
+  open(el, { refresh, swap }) {
+    let state = null, client = null;
+    return { update(s, c) { state = s; client = c; const x = c.containers.find(y => y.id === id); if (x) swap(el, draw(s, c, x, () => ({ state, client }), refresh)); } };
+  },
+});
+
+// containerPages lists the pages of one container, for the menu.
+export function containerPages(c, { id, config }) {
+  const at = `containers/${id}`, screen = kind => ({ flush: true, open: (el, ctx) => consolePane(el, { ...ctx, target: `ct/${id}/${kind}`, page: `client/${ctx.id}/${at}/${kind}` }) });
+  return [
+    { id: at + '/summary', name: 'Summary', ...ctPage(id, (...a) => { const [s, c2, x, latest, refresh] = a, p = ctParts(s, c2, x, refresh, latest); return [p.notes, p.summary()]; }) },
+    { id: at + '/shell', name: 'Console', ...screen('shell') },
+    config.desktop ? { id: at + '/screen', name: 'Desktop', ...screen('screen') } : null,
+    { id: at + '/settings', name: 'Options', ...ctPage(id, (s, c2, x, latest, refresh) => ctParts(s, c2, x, refresh, latest).options()) },
+    { id: at + '/backup', name: 'Backup', ...ctPage(id, (s, c2, x, latest, refresh) => vmDrivesPanel(s, c2, { ...x, ct: true }, () => [latest().state, latest().client], refresh)
+      || h('div', { class: 'note' }, x.config.disk.kind ? 'Its disk can be backed up after the client was on once.' : 'This container has no disk, so there is nothing to back up.')) },
+    { id: at + '/history', name: 'Task history', ...taskHistory(c.id, 'ct:' + id) },
+  ].filter(Boolean);
 }
 
 function listView(el, { refresh, swap }) {
   const top = h('div'), box = h('div');
   let state = null, client = null;
-  const latest = () => ({ state, client });
   el.append(top, box);
   return {
     update(s, c) {
@@ -201,10 +222,14 @@ function listView(el, { refresh, swap }) {
         button('Add container', () => editContainer(() => state, client, null, refresh), 'primary', { 'data-k': 'add', disabled: none })),
       h('p', { class: 'muted', style: 'margin-top:0' }, 'A container is a small Linux system that shares the kernel of the client. Several can run at the same time, also beside the VM.'),
       none ? h('div', { class: 'note' }, h('span', {}, 'Containers are made from a template. Download or upload one first.'), button('Open templates', () => { location.hash = 'server/containers'; }, 'primary')) : null,
-      c.online && c.mode !== 'hypervisor' && c.containers.length ? h('div', { class: 'note' }, h('span', {}, 'This client is not running the QEMU hypervisor, which also runs containers.'), button('Boot menu', () => { location.hash = `client/${c.id}/boot`; })) : null,
+      c.online && c.mode !== 'hypervisor' && c.containers.length ? noHypervisor(c) : null,
       c.online && ctRunning(c).length && have > c.maxMemoryMb ? h('div', { class: 'note warn' }, h('span', {}, `The running ${vmOn ? 'VM and ' : ''}containers may use ${bytes(have * MB)} together, but this client has ${bytes(c.maxMemoryMb * MB)} for them. Lower their limits, or stop one.`)) : null,
       jobNote(s, refresh));
-      swap(box, h('div', { class: 'cols' }, c.containers.map(x => card(s, c, x, refresh, latest))), c.containers.length || none ? null : h('p', { class: 'muted' }, 'This client has no containers yet.'));
+      swap(box, h('section', { class: 'panel' }, table(['Name', 'State', 'Template', 'Address', '#Memory'], c.containers.map(x => {
+        const l = liveOf(c, x.id);
+        return h('tr', {}, h('td', {}, h('a', { href: `#client/${c.id}/containers/${x.id}/summary` }, x.name), x.profile ? h('div', { class: 'muted' }, 'From a container profile') : null), h('td', {}, h('span', { class: 'st' }, dot(l), states[l?.state] || (c.online ? 'Stopped' : 'Unknown'))),
+          h('td', {}, s.templates.list.find(t => t.id === x.config.template)?.name || h('span', { class: 'fail' }, 'Missing')), h('td', { class: 'mono' }, l?.address || ''), h('td', { class: 'num' }, active(l) ? bytes(l.memory) : ''));
+      }), 'This client has no containers yet.')));
     },
   };
 }
@@ -240,26 +265,7 @@ export function terminal(url, box, ended) {
   return { close() { ws.onclose = null; look.disconnect(); ws.close(); t.dispose(); }, focus: () => t.focus(), paste: x => t.paste(x) };
 }
 
-function consoleView(el, { id, refresh, swap, sub: [ct, kind] }) {
-  const info = h('span', { class: 'st' }), tools = h('span', { class: 'chips', style: 'margin:0' });
-  const back = button('All containers', () => { location.hash = `client/${id}/containers`; });
-  const pane = consolePane(el, { id, refresh, swap, target: `ct/${ct}/${kind}`, page: `client/${id}/containers/${ct}/${kind}`, head: h('span', { class: 'chips', style: 'margin:0' }, back, info, tools) });
-  return {
-    close: pane.close,
-    update(s, c) {
-      const x = c.containers.find(y => y.id === ct), l = x && liveOf(c, ct);
-      swap(info, x ? [dot(l), h('strong', {}, x.name), h('span', { class: 'muted' }, l?.address || '')] : null);
-      swap(tools, x && !active(l) ? button('Start', () => startCT(c, x, refresh), 'primary', { 'data-k': 'start' }) : null,
-        x?.config.desktop ? button(kind === 'shell' ? 'Desktop' : 'Terminal', () => { location.hash = `client/${id}/containers/${ct}/${kind === 'shell' ? 'screen' : 'shell'}`; }, '', { 'data-k': 'other' }) : null);
-      pane.update(s, c);
-    },
-  };
-}
-
-export const containersTab = {
-  flush: sub => sub.length > 1,
-  open: (el, ctx) => (ctx.sub.length > 1 ? consoleView : listView)(el, ctx),
-};
+export const containersTab = { open: listView };
 
 // ---- templates ----
 

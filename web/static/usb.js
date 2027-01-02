@@ -72,7 +72,7 @@ const saveUSB = (c, v, usb) => v.ct ? api('PUT', `/clients/${c.id}/containers/${
 // usedBy names what has a device now, with a link to the place where it is set up.
 export function usedBy(s, d) {
   if (d.printer) return h('a', { href: '#server/usb' }, `Everybody, as ${s.printers.find(p => p.id === d.printer)?.name || 'a printer'}`);
-  const link = (c, v) => h('a', { href: `#client/${c.id}/${v.ct ? 'containers' : `vm/${v.id || 'first'}/hardware`}` }, `${c.name}, ${v.name}`);
+  const link = (c, v) => h('a', { href: `#client/${c.id}/${v.ct ? `containers/${v.id}` : `vm/${v.id || 'first'}/hardware`}` }, `${c.name}, ${v.name}`);
   if (!d.client) {
     const l = s.clients.flatMap(c => usersOf(c).filter(v => v.config.usb?.some(x => same(x, d))).map(v => h('div', {}, link(c, v), ' (not connected now)')));
     return l.length ? l : h('span', { class: 'muted' }, 'Nothing');

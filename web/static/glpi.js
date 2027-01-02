@@ -327,7 +327,7 @@ export const glpiPage = {
             row(c, String(c.id), c.name, `${c.id} (${c.name})`, c.inventory ? `${c.inventory.vendor} ${c.inventory.product}` : '', c.inventory?.serial || '',
               !c.online ? 'Offline' : c.mode === 'storage' ? 'iSCSI storage, only the hardware can be read' : runningVMs(c).length ? 'VM running, only the hardware can be read' : 'Ready'),
             ...c.vms.map(v => guest(c, vmMachine(c, v), v.name, `client/${c.id}/vm/${v.id || 'first'}/summary`, runningVM(c, v.id))),
-            ...c.containers.map(x => guest(c, ctMachine(c, x), x.name, `client/${c.id}/containers`, ctRunning(c).some(y => y.id === x.id)))]), 'No clients yet.'),
+            ...c.containers.map(x => guest(c, ctMachine(c, x), x.name, `client/${c.id}/containers/${x.id}/summary`, ctRunning(c).some(y => y.id === x.id)))]), 'No clients yet.'),
           h('label', { class: 'check', style: 'padding:0' }, all, h('span', {}, 'All')), label, send),
           panel('Network devices', table(['Address', 'Name', 'Model', 'Last scan', 'Last sent', ''], g.devices.map(x => h('tr', {}, h('td', { class: 'mono' }, x.address), h('td', {}, x.name), h('td', {}, x.model), h('td', {}, x.scanAt ? when(x.scanAt) : 'Never'), h('td', {}, x.sentAt ? when(x.sentAt) : 'Never'),
             h('td', {}, h('div', { class: 'actions tight' }, button('Scan', () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick()), 'primary'), labelButton(s, () => printLabels({ devices: [x.id] }, () => scanDevice({ ...device(x.id) }, !!settings(), refresh, tick(true))), { disabled: !x.scanAt, title: x.scanAt ? null : 'Scan the device first', 'data-k': 'label-' + x.id }), button('Edit', () => editDevice(device(x.id), !!settings(), refresh)), button('Remove', async () => {

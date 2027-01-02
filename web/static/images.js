@@ -156,7 +156,7 @@ export const imagesPage = {
         const copies = s.copies.map(k => {
           const c = s.clients.find(y => y.id === k.client), x = s.images.find(y => y.id === k.image), top = x && newest(x), runs = !!c && !!runningVM(c, k.vm);
           const gone = !c || !c.vms.some(v => v.id === k.vm);
-          return h('tr', {}, h('td', {}, c ? h('a', { href: `#client/${c.id}/summary` }, label(c)) : `${k.name} (deleted)`, h('div', { class: 'muted' }, vmName(k))),
+          return h('tr', {}, h('td', {}, c ? h('a', { href: `#client/${c.id}` }, label(c)) : `${k.name} (deleted)`, h('div', { class: 'muted' }, vmName(k))),
             h('td', {}, x ? x.name : 'Deleted', h('div', { class: 'muted' }, `Version ${k.version}${top && top.n > k.version ? `, version ${top.n} is newer` : ''}`)),
             h('td', {}, placeName(s, k.place), h('div', { class: 'muted' }, k.linked ? 'Only the differences' : 'Full copy')), h('td', {}, stateOf(k), progress(s, k)), h('td', { class: 'muted' }, when(k.at)),
             h('td', {}, h('div', { class: 'actions tight' }, button(gone ? 'Delete' : 'Start fresh', ask(gone ? 'Delete the disk' : 'Start fresh', gone ? 'The disk of this VM is deleted with everything on it.' : `Everything that was changed or saved on this disk of ${k.name} is lost. At its next start, the VM gets a new copy of the newest version.`, gone ? 'Delete' : 'Start fresh', call('POST', '/copies/delete', { ids: [k.id] })), 'danger', { disabled: !!runs, title: runs ? 'Shut down the VM first' : null }))));
