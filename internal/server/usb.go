@@ -271,6 +271,10 @@ func (s *Server) syncUSB() {
 					continue
 				}
 				w.at, w.from = usbPort{ref.From, d.ID}, from
+				if x := s.sensorAt(st, w.at); x != nil {
+					missing[w.key] = "it is used as the sensor " + x.Name
+					continue
+				}
 				if p := s.printerAt(st, w.at); p != nil {
 					missing[w.key] = "it is shared as the printer " + p.Name
 					continue
@@ -634,6 +638,7 @@ type usbView struct {
 	User    string `json:"user,omitempty"`   // the ID of the VM, or "ct:" and that of the container
 	Up      bool   `json:"up"`
 	Printer string `json:"printer,omitempty"` // the ID of the shared printer
+	Sensor  string `json:"sensor,omitempty"`  // the name of the sensor that it is
 }
 
 // usbNote says why a running VM doesn't have a device of its settings.
@@ -687,6 +692,9 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 			if p := s.printerAt(st, at); p != nil {
 				x.Printer = p.ID
 			}
+			if y := s.sensorAt(st, at); y != nil {
+				x.Sensor = y.Name
+			}
 			out = append(out, x)
 		}
 	}
@@ -728,7 +736,10 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 }
 
 // usbTaken says who uses a device, for somebody else who wants it.
-func (s *Server) usbTaken(st *State, at usbPort) error {
+func (s *Server) usbTaken(st *State, at usbPort) error { return s.usbTakenBy(st, at, true) }
+
+// usbTakenBy leaves out the sensors when it is one that asks.
+func (s *Server) usbTakenBy(st *State, at usbPort, sensors bool) error {
 	s.usb.mu.Lock()
 	l := s.usb.links[at]
 	s.usb.mu.Unlock()
@@ -736,11 +747,19 @@ func (s *Server) usbTaken(st *State, at usbPort) error {
 		return fmt.Errorf("%s has this device", st.usbUser(l.client, l.vm))
 	}
 	if a := s.hub.get(at.From); a != nil {
+		for _, x := range a.running() {
+			if !sensors && slices.Contains(x.USB, at.Port) {
+				return fmt.Errorf("%s has this device", st.usbUser(at.From, x.VMID))
+			}
+		}
 		for _, x := range a.containers() {
 			if slices.ContainsFunc(x.USB, func(p proto.USBPort) bool { return p.Port == at.Port }) {
 				return fmt.Errorf("%s has this device", st.usbUser(at.From, ctOwner(x.ID)))
 			}
 		}
+	}
+	if x := s.sensorAt(st, at); x != nil && sensors {
+		return fmt.Errorf("this device is the sensor %s. Remove that under Monitoring, Sensors first", x.Name)
 	}
 	if p := s.printerAt(st, at); p != nil {
 		return fmt.Errorf("this device is shared as the printer %s", p.Name)

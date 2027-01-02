@@ -184,6 +184,8 @@ func (s *Server) connectUSB(ctx context.Context, in *usbChange) error {
 	switch {
 	case d.Printer != "":
 		return fmt.Errorf("this device is shared as the printer %s. Stop sharing it first", st.printer(d.Printer).Name)
+	case d.Sensor != "":
+		return fmt.Errorf("this device is the sensor %s. Remove that under Monitoring, Sensors first", d.Sensor)
 	case in.User == ownUser && !drive:
 		return errors.New("only drives can be used by the machine itself. Give this device to a VM or a container")
 	case in.User == ownUser && (ref.From == in.Client || ref.From == 0 && in.Client == hostID):

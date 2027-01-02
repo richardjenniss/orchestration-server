@@ -5,6 +5,9 @@ import "errors"
 // CmdSensors sets which USB devices of a client are sensors. It gets a list of USBSensor.
 const CmdSensors = "sensor.set"
 
+// CmdChime lets a client play a sound.
+const CmdChime = "sound.chime"
+
 // MsgSensor goes from the agent to the server when a sensor has noticed something (SensorEvent).
 const MsgSensor = "sensor"
 

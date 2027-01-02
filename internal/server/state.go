@@ -63,6 +63,11 @@ type State struct {
 	Switches   []*SwitchLogin `json:"switches,omitempty"`  // whose ports this server may change, see switches.go
 	PortVLANs  []*PortVLAN    `json:"portVlans,omitempty"` // that it has set on them
 
+	Rooms    []*Room        `json:"rooms,omitempty"`
+	Sensors  []*Sensor      `json:"sensors,omitempty"` // see sensors.go
+	Members  []*Member      `json:"members,omitempty"` // people with a badge or tag, see presence.go
+	Presence *PresenceRules `json:"presence,omitempty"`
+
 	Reservations []*Reservation `json:"reservations,omitempty"` // addresses, see leases.go
 
 	Mail      *MailSettings        `json:"mail,omitempty"`

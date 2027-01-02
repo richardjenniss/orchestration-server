@@ -59,9 +59,11 @@ type agentConn struct {
 
 	counted atomic.Bool // the menu on its monitor counts down, and nothing was started yet
 
-	homeMu sync.Mutex
-	home   []byte // the remote desktop that it was told to show, see sendDesktops
-	guard  []byte // what it was told to do when this server is gone, see guard.go
+	homeMu      sync.Mutex
+	home        []byte // the remote desktop that it was told to show, see sendDesktops
+	sensors     string // the list that it has, see followSensors
+	sensorsBusy bool
+	guard       []byte // what it was told to do when this server is gone, see guard.go
 }
 
 // gone tells that the client is not connected any more.
@@ -419,6 +421,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 				if before == nil { // the first one
 					s.oldShares(cl.ID, st.Shares)
 				}
+			}
+		case proto.MsgSensor:
+			var e proto.SensorEvent
+			if json.Unmarshal(in.Data, &e) == nil {
+				s.usbSensed(cl.ID, &e)
 			}
 		case proto.MsgInventory:
 			var inv proto.Inventory

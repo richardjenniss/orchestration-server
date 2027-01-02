@@ -646,6 +646,11 @@ var alarmTexts = map[string][2]string{ // one and several
 	AlertVirus:    {"A virus scan found something or failed", "%d virus scans found something or failed"},
 	AlertFirmware: {"The firmware or hardware of a machine needs attention", "The firmware or hardware of %d machines needs attention"},
 	AlertInternet: {"The internet or DNS stopped working", "The internet and DNS stopped working"},
+	AlertDoor:     {"A door or window was opened or closed", "%d doors or windows were opened or closed"},
+	AlertMotion:   {"A sensor noticed somebody", "Sensors noticed somebody %d times"},
+	AlertButton:   {"A button was pressed", "Buttons were pressed %d times"},
+	AlertBadge:    {"A badge was read", "%d badges were read"},
+	AlertSensor:   {"A sensor needs attention", "%d sensors need attention"},
 }
 
 // summary describes the problems. Without names it has only the numbers of clients.

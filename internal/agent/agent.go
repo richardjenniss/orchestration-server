@@ -1024,6 +1024,8 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		}
 		a.flows.Set(in)
 		return nil
+	case proto.CmdChime:
+		return playChime(ctx)
 	case proto.CmdSensors:
 		var in []proto.USBSensor
 		if err := json.Unmarshal(m.Data, &in); err != nil {

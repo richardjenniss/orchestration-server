@@ -31,9 +31,15 @@ const (
 	AlertVirus    = "virus"    // a scan found something
 	AlertFirmware = "firmware" // the firmware or hardware of a machine needs attention
 	AlertInternet = "internet" // the internet or DNS stopped working, see reach.go
+	// What the rules of sensors report, see sensorrules.go.
+	AlertDoor   = "door"
+	AlertMotion = "motion"
+	AlertButton = "button"
+	AlertBadge  = "badge"
+	AlertSensor = "sensor" // a sensor is silent, or its battery is nearly empty
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertDoor, AlertMotion, AlertButton, AlertBadge, AlertSensor}
 
 // How the connection to the mail server is protected.
 const (
