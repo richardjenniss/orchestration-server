@@ -808,6 +808,44 @@ problem, add it to `alertKinds`, to `alarmTexts` and to `kinds` in `notify.js`, 
 - `ORCH_MODEM=+16045550123 go test -v -run RealModem ./internal/alerts` tries a real modem. Without one, `dummy_hcd` with two `acm` functions
   and Quectel's USB ID (2c7c:0125) is a modem for ModemManager, if a program answers its AT commands.
 
+## Sensors and who is in a room
+
+`sensors.go` has the sensors and what they say, `sensormqtt.go` the way over MQTT, `sensorrules.go` what follows, `presence.go` the rooms and
+people, and `sensorapi.go` the addresses. The pages are in `web/static/sensors.js`, and `internal/mqtt` is the MQTT 3.1.1 client.
+
+**Where a sensor is connected.** Each has one source:
+
+- **Found over MQTT.** The server reads `zigbee2mqtt/bridge/devices` and the announcements for Home Assistant below `homeassistant/`. Of Home
+  Assistant's templates it understands only plain ones, such as `{{ value_json.a.b }}`. A device with another one has to be entered by hand.
+- **An MQTT topic** that was entered, with a field in JSON and the texts for on and off.
+- **A USB device** of the server or a client that runs our hypervisor (`internal/agent/sensor.go`). Readers and buttons that act as a keyboard are taken with EVIOCGRAB, so
+  that nothing they type reaches a VM or the screen. Serial devices send lines. A plain switch can sit between DTR and CTS or DSR of a serial
+  adapter. While it is a sensor, the device can't go to a VM. What happens while the server is away is kept, and sent later with its age, as the clock of a client can be wrong.
+  Readers that need a PC/SC driver, such as the ACR122U, don't work.
+
+The connection to the broker asks `mqttBroker` for the address and account before each attempt.
+
+**Rules** belong to a sensor. A notice goes through the alerts of the kinds `door`, `motion`, `button` and `badge`, and is over when the door
+closes. `sensor` is for a sensor that is gone or has a weak battery. A rule can also turn on PCs, play a sound on clients, open a GLPI ticket and send an MQTT message.
+Times are in the server's time zone. For a time over midnight, the day on which it began counts.
+
+**Who is there.** A badge at a reader means in, out, or both in turn. Of Bluetooth tags (`espresense/devices/<tag>/<room>`), the nearest receiver wins, and a
+new one has to be clearly nearer. A room is occupied while one of these people is there, while a sensor notices somebody, and for some minutes after the last
+motion. Somebody who leaves without the badge is gone after 12 hours. This is kept in `presence.json` over a restart.
+
+**Names** are only in the timeline's field `Person`, which is deleted after 30 days, and on the page Rooms. Texts, alerts, the task list and MQTT never have them. Who is where is at
+`/api/presence`, which the group Read only can't open. `/api/sensors` has no names.
+
+**What the server publishes**, retained unless noted. It takes no commands over MQTT.
+
+| Topic | Content |
+| --- | --- |
+| `orchestration/status` | `online` or `offline` |
+| `orchestration/sensors/<ID>` | a USB sensor, and below it `/event` for a press or a badge, not retained and without its number |
+| `orchestration/rooms/<name>` | `occupied` or `empty`, and how many known people |
+| `orchestration/clients/<number>` | whether a PC is on, and its VM |
+| `homeassistant/binary_sensor/orchestration/...` | announces all of these to Home Assistant |
+
 ## Power, measured values and the timeline
 
 These parts answer later why something went wrong. They are under **Monitoring** on the server.
@@ -1663,3 +1701,7 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
   readable in the save area and in backups without a password. Use a GLPI account that may only add and change
   assets, and SNMP access that may only read. The GLPI password is sent without encryption only after you agree to
   it. BitLocker recovery keys are never sent to GLPI.
+- Sensors are not a burglar or fire alarm: radio can be jammed, batteries run out, and the server or its network can be off.
+- The number of a badge is all that a reader sees, and simple cards can be copied, so a badge shows who probably came and must not open anything important. The numbers
+  are stored readable in the save area. A settings backup without a password leaves them out.
+- Whoever has an account at the MQTT broker for all topics can see which rooms are occupied, and can send false messages of sensors. Give each device its own account and topics.

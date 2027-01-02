@@ -508,6 +508,7 @@ type Status struct {
 	Containers []CTStatus     `json:"containers,omitempty"`
 	NetTest    *NetTestStatus `json:"netTest,omitempty"`
 	NetFlow    *FlowStatus    `json:"netFlow,omitempty"`
+	Sensors    []SensorStatus `json:"sensors,omitempty"`
 }
 
 // Running lists the VMs that run.

@@ -202,6 +202,7 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | Windows updates | From the server, with optional updates and drivers if you want them, and a choice of when to restart. |
 | GLPI | Sends a client's hardware, Windows details, product key and software to your GLPI server, after a preview. VMs and Linux containers become computers of their own and are listed at their client. The key built into the PC comes first, then the one of the installed Windows. Scans switches and routers over SNMP with their ports, sockets and VLANs, and adds patch panel templates. |
 | Notifications | A text message, Telegram, Teams, a webhook, email or a printed page about failed scheduled backups, virus findings, failing drives, firmware problems, full storages, overloaded network links, and the internet or DNS being down. You choose which goes where, who is told first and who next, and quiet hours. Text messages go through a USB modem with a SIM card, which needs no internet, or Twilio. A client can tell you when the server itself is down. |
+| Sensors and rooms | Doors, windows, motion, buttons and readers for badges, by Zigbee, WiFi or Bluetooth over the MQTT broker, or by USB on any client. They send a notice, turn on PCs, play a sound or open a GLPI ticket, only at certain times if you want. The page **Rooms** shows which room is occupied and, by badge or Bluetooth tag, who is there. Names are deleted after 30 days, and only administrators see them. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
 | VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
@@ -628,6 +629,15 @@ too. If a template is lost, press **Put back** beside it under **Server**, **LXC
 PCs are restarted only while nobody is signed in. Waking a client needs Wake-on-LAN in its BIOS setup. Choose your time
 zone at the bottom of the page first. Under **Notifications** the server can email you when a backup fails. **Run now** starts a
 schedule right away.
+
+## Sensors and who is in a room
+
+1. For Zigbee, WiFi or Bluetooth sensors, deploy the MQTT broker under **Server services**. Zigbee also needs a Zigbee stick with Zigbee2MQTT, and Bluetooth tags need receivers with ESPresense. USB sensors need none of this.
+2. Under **Monitoring**, **Sensors**, press **Add** beside a device that was found, or **Use a USB device** for a card reader, a button or a serial device that is plugged into the server or a client.
+3. Choose its room, and under **What happens** when you want a notice. Who gets notices is set under **Notifications**.
+4. For badges, open **Rooms**, hold a new badge to the reader, and press **Give to a person**.
+
+Tell people before you record where they are. Don't use this as your only burglar or fire alarm.
 
 ## Alerts by text message and chat
 

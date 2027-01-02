@@ -90,6 +90,7 @@ func (s *Server) settingsBackup(password string) ([]byte, error) {
 		st.Switches = withoutSwitchSecrets(st.Switches)
 		st.UPS, st.Probes = withoutUPSSecrets(st.UPS), withoutProbeSecrets(st.Probes)
 		st.Notify = st.Notify.withoutSecrets()
+		st.Members = withoutBadges(st.Members)
 		for i, c := range st.Clients {
 			if c.Inventory != nil { // the clients send their product keys again
 				x := *c

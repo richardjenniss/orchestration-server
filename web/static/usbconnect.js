@@ -23,6 +23,7 @@ export const targetsOf = c => [{ client: c.id, user: OWN, name: 'The client\'s o
 // whyNot says why a device can't go to somebody.
 function whyNot(s, t, d) {
   if (d.printer) return `It is shared as the printer ${s.printers.find(p => p.id === d.printer)?.name || ''}. Stop sharing it first`;
+  if (d.sensor) return `It is the sensor ${d.sensor}. Remove that under Monitoring, Sensors first`;
   if (t.user === OWN && !isDrive(d)) return t.client === -1 ? 'The server itself can use only drives. Printers are set up under Settings, Printer' : 'The client itself can use only drives. Choose a VM or container';
   if (t.user === OWN && (d.from || -1) === t.client) return 'It is plugged into this machine already';
   if (t.user.startsWith('ct:') && isDrive(d)) return 'Drives work only in VMs';

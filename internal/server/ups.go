@@ -807,7 +807,7 @@ func (s *State) tellAbout(kind string) {
 	}
 	if n := s.Notify; n != nil {
 		if _, ok := n.Rules[kind]; !ok {
-			r := AlertRule{Urgent: kind != AlertClimate, Ways: []string{}}
+			r := AlertRule{Urgent: kind != AlertClimate && kind != AlertButton && kind != AlertSensor, Ways: []string{}}
 			for _, w := range alertWays {
 				if n.on(w) {
 					r.Ways = append(r.Ways, w)

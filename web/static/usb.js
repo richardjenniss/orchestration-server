@@ -2,6 +2,7 @@
 import { h, api, toast, sentence, bytes, when, button, panel, field, text, select, form, modal, table, confirmBox } from './ui.js';
 import { runningVM } from './client.js';
 import { openShare, shareRows, shareHeads } from './drives.js';
+import { senseUSB, sensable } from './sensors.js';
 import { connectUSB, targetsOf, takeAway, OWN } from './usbconnect.js';
 
 export const nameOf = (s, id) => id === 0 || id === -1 ? 'The server' : s.clients.find(c => c.id === id)?.name || 'A deleted client';
@@ -15,7 +16,7 @@ export const line = (s, d) => `${d.name}, ${d.from === 0 ? 'on the server' : `on
 function pickUSB(s, used, what) {
   return new Promise(resolve => {
     let out = null;
-    const free = s.usb.filter(d => !d.printer && !used.some(u => same(u, d)));
+    const free = s.usb.filter(d => !d.printer && !d.sensor && !used.some(u => same(u, d)));
     const pick = select('', free.map((d, i) => [String(i), `${line(s, d)}${d.client ? `, used on ${nameOf(s, d.client)} now` : ''}`]), { class: 'wide' });
     const d = modal('Connect shared USB', free.length ? form([h('p', { class: 'lead' }, `The ${what} gets the device whenever it runs and the device is plugged in, on this client, another one or the server. One VM or container can use it at a time.${what === 'container' ? ' Drives and network adapters work only in VMs.' : ''}`), field('Device', pick)], async () => {
       out = ref(free[Number(pick.value)]); d.close();
@@ -72,6 +73,7 @@ const saveUSB = (c, v, usb) => v.ct ? api('PUT', `/clients/${c.id}/containers/${
 // usedBy names what has a device now, with a link to the place where it is set up.
 export function usedBy(s, d) {
   if (d.printer) return h('a', { href: '#server/usb' }, `Everybody, as ${s.printers.find(p => p.id === d.printer)?.name || 'a printer'}`);
+  if (d.sensor) return h('a', { href: '#server/sensors' }, `The sensor ${d.sensor}`);
   const link = (c, v) => h('a', { href: `#client/${c.id}/${v.ct ? `containers/${v.id}` : `vm/${v.id || 'first'}/hardware`}` }, `${c.name}, ${v.name}`);
   if (!d.client) {
     const l = s.clients.flatMap(c => usersOf(c).filter(v => v.config.usb?.some(x => same(x, d))).map(v => h('div', {}, link(c, v), ' (not connected now)')));
@@ -91,8 +93,8 @@ export function machineUSB(from, inv, state, refresh, why) {
   return panel('USB devices', h('div', {}, table(['Device', 'Kind', 'Driver', 'Position', 'Used by', ''], inv.devices.filter(x => x.bus === 'usb').map(x => {
     const d = s.usb.find(y => y.from === from && y.port === x.id), key = k => ({ 'data-k': `${k}-${x.id}` }), p = d?.printer && s.printers.find(y => y.id === d.printer);
     return h('tr', {}, h('td', {}, x.name || 'Unknown'), h('td', {}, x.class || 'Other'), h('td', {}, x.driver || h('span', { class: 'muted' }, 'None')), h('td', { class: 'mono' }, x.id), h('td', {}, d ? usedBy(s, d) : ''),
-      h('td', {}, h('div', { class: 'actions tight' }, !d ? null : p ? [button('How to print', () => howTo(p), '', key('uh')), button('Stop sharing', () => unshare(p, refresh), 'danger', key('us'))] : d.client ? button('Take away', dev(x.id, y => takeOff(state(), y, refresh)), 'danger', key('ut'))
-        : [button('Share', dev(x.id, y => shareDevice(state(), y, refresh)), '', { ...key('uu'), title: 'Use it on another machine' }), isPrinter(d) ? button('Share this printer', dev(x.id, y => sharePrinter(state(), y, null, refresh)), '', { ...key('up'), title: 'Everybody on the client network can print on it' }) : null])));
+      h('td', {}, h('div', { class: 'actions tight' }, !d ? null : p ? [button('How to print', () => howTo(p), '', key('uh')), button('Stop sharing', () => unshare(p, refresh), 'danger', key('us'))] : d.sensor ? null : d.client ? button('Take away', dev(x.id, y => takeOff(state(), y, refresh)), 'danger', key('ut'))
+        : [button('Share', dev(x.id, y => shareDevice(state(), y, refresh)), '', { ...key('uu'), title: 'Use it on another machine' }), sensable(d) && !isPrinter(d) ? button('Use as a sensor', dev(x.id, y => senseUSB(state(), y, refresh)), '', { ...key('un'), title: 'A reader for cards, a button or a serial device' }) : null, isPrinter(d) ? button('Share this printer', dev(x.id, y => sharePrinter(state(), y, null, refresh)), '', { ...key('up'), title: 'Everybody on the client network can print on it' }) : null])));
   }), 'No USB devices found.'), why ? h('p', { class: 'muted', style: 'padding:0 14px' }, why) : null,
     me?.usb?.length ? h('div', { class: 'in' }, h('h3', { style: 'margin:0 0 6px' }, 'Drives of other machines'), h('div', { class: 'disks' }, me.usb.map((d, i) => h('div', { class: 'disk' }, h('div', { class: 'what' }, h('div', {}, line(s, d)), h('div', { class: 'muted' }, ownText(s, me, d))), button('Disconnect', async () => { if (await takeAway(state(), d, t)) refresh(); }, 'danger', { 'data-k': 'own-' + i }))))) : null),
   button('Connect shared USB', () => connectUSB({ state, refresh, targets: from === 0 ? [{ ...t, name: 'The server' }] : targetsOf(state().clients.find(c => c.id === from)) }), '', { 'data-k': 'uc', disabled: !!why, title: why || 'Use a USB device of another machine here' }));
@@ -205,7 +207,7 @@ export const usbPage = {
           panel('USB devices', table(['Device', 'Kind', 'Plugged into', 'Used by', ''], s.usb.map(d => h('tr', {},
             h('td', {}, h('strong', {}, d.name), h('div', { class: 'muted' }, d.serial ? `Serial number ${d.serial}` : `Port ${d.port}`)), h('td', {}, d.class || 'Other'), h('td', {}, nameOf(s, d.from)),
             h('td', {}, usedBy(s, d)),
-            h('td', {}, h('div', { class: 'actions tight' }, d.printer ? null : d.client ? button('Take away', dev(d, x => takeOff(last, x, refresh)), 'danger', { 'data-k': `ut-${d.from}-${d.port}` }) : [button('Use in a VM or container', dev(d, x => useIn(last, x, refresh)), '', { 'data-k': `uu-${d.from}-${d.port}` }),
+            h('td', {}, h('div', { class: 'actions tight' }, d.printer || d.sensor ? null : d.client ? button('Take away', dev(d, x => takeOff(last, x, refresh)), 'danger', { 'data-k': `ut-${d.from}-${d.port}` }) : [button('Use in a VM or container', dev(d, x => useIn(last, x, refresh)), '', { 'data-k': `uu-${d.from}-${d.port}` }), sensable(d) && !isPrinter(d) ? button('Use as a sensor', dev(d, x => senseUSB(last, x, refresh)), '', { 'data-k': `un-${d.from}-${d.port}` }) : null,
               isPrinter(d) ? button('Share this printer', dev(d, x => sharePrinter(last, x, null, refresh)), 'primary', { 'data-k': `up-${d.from}-${d.port}` }) : null])))), 'No USB devices are plugged in.'),
             button('Refresh', async () => { await api('POST', '/server/refresh').catch(() => {}); refresh(); }, '', { 'data-k': 'usb-refresh' })),
           off.length ? h('p', { class: 'muted' }, `Not listed, because they are off or run their own system: ${off.map(c => c.name).join(', ')}.`) : null,

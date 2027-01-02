@@ -757,6 +757,7 @@ func (s *Server) api() http.Handler {
 	s.scanRoutes(mux)
 	s.healthRoutes(mux)
 	s.netTestRoutes(mux)
+	s.sensorRoutes(mux)
 	s.powerRoutes(mux)
 	s.probeRoutes(mux)
 	s.measureRoutes(mux)
@@ -1189,6 +1190,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		in.forgetRuns()
 		in.keepBitLockerKeys(st)
 		in.keepTPMs(st)
+		in.keepBadges(st)
 		in.keepDesktopPasswords(st)
 		in.forgetServices(st)
 		in.forgetAlarms(st)
@@ -1303,6 +1305,9 @@ func checkBackup(s *State) error {
 		return err
 	}
 	if err := s.checkSwitches(); err != nil {
+		return err
+	}
+	if err := s.checkSensors(); err != nil {
 		return err
 	}
 	if err := s.checkGroups(); err != nil {
