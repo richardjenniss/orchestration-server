@@ -27,6 +27,7 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/netflow"
 	"github.com/richardjenniss/orchestration-server/internal/proto"
 	"github.com/richardjenniss/orchestration-server/internal/trace"
+	"github.com/richardjenniss/orchestration-server/internal/ups"
 )
 
 // Version is set at build time.
@@ -67,6 +68,7 @@ type Agent struct {
 	jobs   *jobManager
 	nets   *netTests
 	flows  *netflow.Watcher
+	ups    *ups.Reader
 	san    *sanManager
 	shares *shareManager
 	lends  *lendManager
@@ -79,8 +81,9 @@ type Agent struct {
 	local  *Local      // set when this is the server itself
 	rdp    *rdpManager
 	net    *ownNet
-	watch  watch // of the server
 	sense  *Sensors
+	life   context.Context // of this program, longer than a connection to the server
+	watch  watch           // of the server
 
 	graphicsOnce sync.Once
 	graphicsDone chan struct{} // closed when the drivers are loaded
@@ -118,6 +121,7 @@ func newAgent(b Boot, runDir, screen string, client *http.Client) *Agent {
 		shares: newShares(filepath.Join(runDir, "share"), vm.notify), http: client}
 	a.flows = netflow.New(a.flowSource)
 	a.sense = NewSensors(vm.notify)
+	a.ups = ups.New("/run/orch-ups")
 	vm.monitorSize = func() string { a.awaitGraphics(); return monitorSize() }
 	vm.cardMoved = func() {
 		select { // the server learns whether the card still answers
@@ -217,6 +221,7 @@ func (a *Agent) pick(id string) bool {
 }
 
 func (a *Agent) Run(ctx context.Context) error {
+	a.life = ctx
 	switchOnNICs(ctx)
 	allowWake(ctx)
 	trace.Plain(ctx, "modprobe", "edd").Run() // knows how the BIOS numbered the drives
@@ -387,6 +392,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		return wsjson.Write(wctx, ws, proto.Message{Type: proto.MsgTrace, Data: b})
 	}
 	go reports.Run(ctx, sendTrace)
+	go a.sendUPS(ctx, ws)
 
 	sendInventory := func(ctx context.Context) error {
 		next := CollectInventory(a.boot.MAC)
@@ -540,7 +546,7 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 }
 
 // quietCmds are asked all the time, or carry what somebody types.
-var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true, proto.CmdNetFlow: true, proto.CmdSensors: true}
+var quietCmds = map[string]bool{proto.CmdLayout: true, proto.CmdScreen: true, proto.CmdType: true, proto.CmdTypeCancel: true, proto.CmdUnlock: true, proto.CmdVNCOpen: true, proto.CmdCTOpen: true, proto.CmdTransfer: true, proto.CmdMenu: true, proto.CmdConsole: true, proto.CmdNetDone: true, proto.CmdNetFlow: true, proto.CmdSensors: true, proto.CmdUPS: true}
 
 func (a *Agent) status() proto.Status {
 	st := proto.Status{Host: a.stats.host(), Job: a.jobs.status(), Install: a.vm.installStatus(), SAN: a.san.status(), Shares: a.shares.status(), Lends: a.lends.status(), RDP: a.rdp.status(), NetTest: a.nets.status(), NetFlow: a.flows.Status(), Sensors: a.sense.Status(), Containers: a.ct.status(), Net: a.net.status()}
@@ -1032,6 +1038,24 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 			return err
 		}
 		return a.sense.Set(in)
+	case proto.CmdUPS:
+		var in []proto.UPSConfig
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		for i := range in {
+			if err := in[i].Check(); err != nil {
+				return err
+			}
+		}
+		a.ups.Set(a.life, in)
+		return nil
+	case proto.CmdUPSDo:
+		var in proto.UPSDo
+		if err := json.Unmarshal(m.Data, &in); err != nil {
+			return err
+		}
+		return a.ups.Do(ctx, in)
 	case proto.CmdNetFlowTry:
 		var bad []string
 		for _, t := range a.flows.Try() {

@@ -75,6 +75,7 @@ const (
 	doAgents    = "Get the Wazuh agents for Windows and Linux"
 	doTryFlow   = "Test the sign-in and the collector"
 	doTryWiki   = "Test the sign-in and write a test page"
+	doTryMQTT   = "Send a test message"
 )
 
 func partStep(key string) string {
@@ -105,7 +106,7 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 			steps = append(steps, partStep("app"))
 		}
 		steps = append(steps, doSeal, doRestart)
-		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh}[v.Kind])
+		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh, svcMQTT: doTryMQTT}[v.Kind])
 		t.plan(steps...)
 		err := s.deploySteps(ctx, id)
 		if err != nil {
@@ -266,6 +267,8 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		return do(doTryWazuh, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcFlow:
 		return do(doTryFlow, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
+	case svcMQTT:
+		return do(doTryMQTT, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcWiki:
 		return do(doTryWiki, func(ctx context.Context, t *work) error { return s.tryWiki(ctx, id) })
 	}
@@ -540,6 +543,8 @@ func (s *Server) installProgram(ctx context.Context, st *State, v *Service, arch
 			}
 		}
 		return s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "ARCHIVE": at, "PROXY": s.proxyURL(st)}, "glpi")
+	case svcMQTT:
+		return s.inService(ctx, v, svc.Vars{"PROXY": s.proxyURL(st)}, "mqtt")
 	case svcWazuh:
 		vars, err := s.wazuhVars(ctx, st, v)
 		if err != nil {
@@ -619,6 +624,9 @@ func (s *Server) ping(ctx context.Context, id string) error {
 	}
 	if v.Kind == svcFlow {
 		return s.pingFlow(ctx, st, v)
+	}
+	if v.Kind == svcMQTT {
+		return s.pingMQTT(ctx, st, v)
 	}
 	l, err := st.glpiLogin(v)
 	if err != nil {
@@ -781,7 +789,7 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 		}); err != nil {
 			return err
 		}
-		if v.Kind == svcWiki { // MediaWiki is one of these packages, and its database may have to follow
+		if v.Kind == svcWiki || v.Kind == svcMQTT { // the program is one of these packages, and the database of the wiki may have to follow
 			if err := do(doProgram, func(ctx context.Context, t *work) error { return s.installProgram(ctx, st, v, nil) }); err != nil {
 				return err
 			}
@@ -798,7 +806,7 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 				return err
 			}
 		}
-		if v.Kind == svcWiki || v.Kind == svcWazuh || v.Kind == svcFlow {
+		if v.Kind != svcLDAP && v.Kind != svcGLPI {
 			if err := s.applyPart(ctx, id, "app"); err != nil {
 				return err
 			}

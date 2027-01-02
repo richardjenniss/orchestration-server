@@ -149,7 +149,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	sys := &System{Root: cfg.Root, Dev: cfg.Dev}
 	s := &Server{cfg: cfg, ctx: context.Background(), store: store, hub: newHub(), sys: sys,
-		storage: newStorageManager(cfg.StorageDir, sys), events: newEventLog(filepath.Join(cfg.DataDir, "tasks")), timeline: newTimeline(filepath.Join(cfg.DataDir, "timeline")), auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
+		storage: newStorageManager(cfg.StorageDir, sys), events: newEventLog(filepath.Join(cfg.DataDir, "tasks")), timeline: newTimeline(filepath.Join(cfg.DataDir, "timeline")), readings: readings{dir: filepath.Join(cfg.DataDir, "readings")}, auth: newSessions(), shares: smbShares{open: map[shareKey]shareUse{}},
 		applyKick: make(chan struct{}, 1), images: map[string][]unattend.Image{}, winFile: map[bool]agentFile{}, startingVM: map[int]int{}, lends: lends{waking: map[string]bool{}, apply: map[int]*sync.Mutex{}}, startingCT: map[string]int{}, mountISO: mountISO, waits: defaultBulkWaits,
 		pools: map[string]poolLive{}, exports: kernelExports{root: "/sys/kernel/config", load: func(modules ...string) error {
 			for _, m := range modules {

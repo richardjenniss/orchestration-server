@@ -48,6 +48,7 @@ type serviceView struct {
 	Rights   []groupRight `json:"rights,omitempty"`
 	Wiki     *wikiService `json:"wiki,omitempty"`
 	Flow     *flowView    `json:"netflow,omitempty"`
+	MQTT     *mqttView    `json:"mqtt,omitempty"`
 	LDAP     bool         `json:"ldap"` // people from the LDAP server sign in
 	OwnCert  bool         `json:"ownCert"`
 	// Agents is for Wazuh.
@@ -139,7 +140,7 @@ func (s *Server) servicesView() servicesView {
 	}
 	for k, x := range serviceKinds {
 		out.Hosts[k], out.Sizes[k] = x.Host, map[string]int{"cores": x.Cores, "memoryMb": x.MemoryMB, "diskGb": x.DiskGB}
-		if x.LDAP {
+		if len(x.Profiles) > 0 {
 			out.Profiles[k], out.Rights[k] = x.Profiles, x.Rights
 		}
 	}
@@ -162,6 +163,9 @@ func (s *Server) servicesView() servicesView {
 		x.Wiki = v.Wiki
 		if v.Flow != nil {
 			x.Flow = st.flowView(v)
+		}
+		if v.MQTT != nil {
+			x.MQTT = st.mqttView(v)
 		}
 		for _, c := range status {
 			if c.ID == v.ID {
@@ -195,6 +199,8 @@ func newService(kind string) *Service {
 		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	case svcFlow:
 		v.Flow = &flowService{Days: 30, GB: 20, Rights: slices.Clone(k.Rights)}
+	case svcMQTT:
+		v.MQTT = &mqttService{Plain: true, Devices: []mqttDevice{}}
 	}
 	return v
 }
@@ -287,6 +293,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services                     *bool // Wazuh: the other services get its agent
 			Wiki                         *wikiService
 			NetFlow                      *flowService
+			MQTT                         *struct{ Plain bool }
 			First                        *struct{ User, First, Last, Mail, Password string }
 		}
 		if !readJSON(w, r, &in) {
@@ -315,6 +322,9 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if err == nil && in.NetFlow != nil && v.Flow != nil {
 			v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
 			err = v.Flow.check(v.DiskGB)
+		}
+		if in.MQTT != nil && v.MQTT != nil {
+			v.MQTT.Plain = in.MQTT.Plain
 		}
 		if err == nil && in.Archive != nil {
 			if err = checkFilePath(in.Archive.File); err == nil && s.store.Get().storage(in.Archive.Storage) == nil {
@@ -376,6 +386,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services        *bool
 			Wiki            *wikiService
 			NetFlow         *flowService
+			MQTT            *struct{ Plain bool }
 		}
 		if v == nil || !readJSON(w, r, &in) {
 			return
@@ -423,6 +434,11 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 				if err := v.Flow.check(v.DiskGB); err != nil {
 					return err
 				}
+			}
+			if v.MQTT != nil && in.MQTT != nil {
+				q := *v.MQTT
+				q.Plain = in.MQTT.Plain
+				v.MQTT = &q
 			}
 			if err := v.checkSize(); err != nil {
 				return err

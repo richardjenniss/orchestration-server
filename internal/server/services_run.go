@@ -402,7 +402,7 @@ func (s *State) wanted(v *Service) map[string]string {
 	out := map[string]string{
 		"net":    sum(v.Address, prefixBits(c.Address), c.Router, c.IP(), c.Domain, v.Host),
 		"zone":   sum(s.zone().String()),
-		"access": sum(v.Linux.User, open(v.Linux.Password), v.kind().Ports),
+		"access": sum(v.Linux.User, open(v.Linux.Password), v.ports()),
 		"cert":   sum(v.Cert, open(v.CertKey), ca),
 	}
 	var conn any
@@ -424,6 +424,10 @@ func (s *State) wanted(v *Service) map[string]string {
 	}
 	if v.Kind == svcFlow {
 		out["app"] = sum(s.fqdn(v), open(v.App.Password), v.Flow.Days, v.Flow.GB, v.Flow.Rights, s.flowNames(), conn)
+	}
+	if v.Kind == svcMQTT {
+		in, err := s.mqttSetup(v)
+		out["app"] = sum(in, err != nil)
 	}
 	if v.Kind != svcWazuh {
 		out["wazuh"] = "" // not there, which is how a service begins
@@ -501,7 +505,7 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 	case "zone":
 		err = s.inService(ctx, v, svc.Vars{"ZONE": st.zone().String()}, "zone")
 	case "access":
-		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": v.kind().Ports}); err == nil {
+		if vars := (svc.Vars{"USER": v.Linux.User, "PASSWORD": open(v.Linux.Password), "PORTS": v.ports()}); err == nil {
 			err = s.inService(ctx, v, vars, "access")
 		}
 	case "cert":
@@ -551,6 +555,14 @@ func (s *Server) applyPart(ctx context.Context, id, key string) (err error) {
 				err = e
 			} else {
 				err = s.inService(ctx, v, in, "netflow-setup")
+			}
+			break
+		}
+		if v.Kind == svcMQTT {
+			if in, e := st.mqttSetup(v); e != nil {
+				err = e
+			} else {
+				err = s.inService(ctx, v, in, "mqtt-setup")
 			}
 			break
 		}

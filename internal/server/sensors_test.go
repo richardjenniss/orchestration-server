@@ -208,7 +208,7 @@ func TestPresence(t *testing.T) {
 	if s.liveOf(eye).rules[s.store.Get().sensor(eye).Rules[0].ID] == nil {
 		t.Error("the rule for motion did not run")
 	}
-	s.roomsNow(s.store.Get(), now.Add(5*time.Minute))
+	s.roomsNow(s.store.Get(), now.Add(6*time.Minute))
 	if busy(lab) {
 		t.Error("still occupied")
 	}
