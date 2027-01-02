@@ -128,6 +128,21 @@ The agent listens to the kernel's device events and sends a new inventory a mome
 in or pulled. The refresh button also makes the SATA and PCI controllers look again, for devices that don't
 announce themselves.
 
+### Search for drivers
+
+The button on the Hardware page (`web/static/driversearch.js`, `internal/server/driversearch.go`, `internal/agent/driversearch.go`)
+goes through the devices that have no driver. For each one the client
+
+1. loads the modules of its own system that name the device, and looks if one of them took it,
+2. gets the graphics drivers of the maker from the server, if it is a graphics chip. Not while a VM runs or its picture is on the
+   monitor, and not with **Simple picture**, because the screen changes with the driver,
+3. otherwise looks into `left-out-drivers`. `image/left-out-drivers.sh` writes this list while the image is built: the devices whose
+   drivers Debian has, but our image leaves out to stay small, such as Wi-Fi. So the answer is "left out" and not "none".
+
+Bridges and other parts that work without a driver are not listed. Nothing is downloaded from the internet, and a loaded module
+stays until the client restarts. Windows has drivers of its own: the window links to Microsoft's Update Catalog with the device's
+ID, and can ask Windows Update for drivers through the Windows agent without installing any.
+
 ## Hardware tests
 
 Tests and VMs exclude each other, except that a drive can be tested, scanned or backed up beside a VM that uses other drives. The processor and memory tests use stress-ng, or memtester for the thorough
@@ -612,6 +627,26 @@ searches again after each round, up to eight times, and restarts without asking.
 and the next step still runs. An agent of another version first replaces itself, before it gets any of this.
 
 Commands run in Windows PowerShell as the system account.
+
+### The icon near the clock
+
+The Windows and the Linux agent show an icon to people who are signed in at the machine (`internal/winagent/tray*.go`). Its
+menu has the state, **Diagnostics...**, and **Help**, **About** with the versions of the agent and the server. The dot is green
+while the agent is connected.
+
+The icon is the same program, started a second time with the rights of the person. It asks the service through a pipe
+(Windows) or the socket `/run/orch-linux-agent/desktop.sock` (Linux), in lines of JSON. The service can only be asked for the
+state and for the diagnostics, never to do something. It looks at who asks: an administrator gets the text that the service
+can read, everybody else only what their own account can read, and the text says so. One diagnosis runs at a time.
+
+- **Windows:** the service starts one icon in each session where somebody is signed in, and again if it ends. **Hide this icon**
+  lasts until the next sign-in. Windows 11 puts new icons behind the arrow until somebody drags them out.
+- **Linux:** the icon uses StatusNotifierItem over D-Bus, so it needs no graphics library. Autostart starts it. Its windows are
+  zenity's or kdialog's, and without both the text opens as a file. GNOME shows such icons only with an extension,
+  so there is also an entry among the programs. `orch-linux-agent about` and `diagnostics` print the same in a terminal. A Linux
+  without a desktop gets none of this.
+
+The server collects the same text with **Diagnostics** on the machine's page.
 
 ### Hardening
 
@@ -1710,7 +1745,7 @@ command has a time limit, and a part that fails says so without stopping the res
 failed jobs, also for machines that are off. Everything then goes through the same filter:
 
 1. `trace.Mask` takes out the secrets of the settings and everything that looks like one.
-2. `hideSerials` takes out the serial numbers and UUIDs from all inventories, and patterns such as Windows' names of USB devices.
+2. `diag.HideSerials` takes out the serial numbers and UUIDs from all inventories, and patterns such as Windows' names of USB devices.
 3. On request, `nameless` replaces names and addresses with numbers, the same one for the same name. It knows the names in
    the settings and in paths such as `C:\Users\name`. A name that only appears in some log line can remain, and the window says so.
 

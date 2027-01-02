@@ -451,7 +451,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		if !id.inVM() {
 			c.LastIP = ip // its DNS name follows
 		}
-		wel = proto.WinWelcome{ClientID: c.ID, Name: c.Name, Domain: st.Settings.Domain}
+		wel = proto.WinWelcome{ClientID: c.ID, Name: c.Name, Domain: st.Settings.Domain, Version: Version}
 		if w := c.win(id.VM); w.Token != token {
 			wel.Token = w.Token
 		}

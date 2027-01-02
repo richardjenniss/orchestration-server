@@ -97,6 +97,7 @@ func (s *Server) diagRoutes(mux *http.ServeMux) {
 		wg.Wait()
 		writeJSON(w, map[string]any{"parts": in.Parts, "texts": s.diagTexts(st, in.Parts)})
 	})
+	mux.HandleFunc("POST /api/clients/{id}/drivers", s.handleDrivers)
 	mux.HandleFunc("GET /api/diagnostics/commands", func(w http.ResponseWriter, r *http.Request) {
 		base := "http://" + s.store.Get().Settings.IP() + "/diagnostics/"
 		writeJSON(w, map[string]string{"linux": diagLinuxCommand(base + "linux.sh"), "windows": diagWindowsCommand(base + "windows.ps1")})
@@ -444,7 +445,7 @@ func (s *Server) diagTexts(st *State, parts []*diagPart) diagTexts {
 	facts := []map[string]any{generic(st), generic(inv)}
 	secrets := append(slices.Clone((&secretCache{}).get(st)), sysfs("/sys/class/dmi/id/product_uuid"))
 	serials := collect(facts, func(k string) bool { return k == "serial" || k == "windowsKey" || k == "uuid" })
-	hide := func(t string) string { return hideSerials(trace.Mask(t, secrets), serials) }
+	hide := func(t string) string { return diag.HideSerials(trace.Mask(t, secrets), serials) }
 	var l []string
 	for _, p := range parts {
 		for _, x := range p.sections {
@@ -487,33 +488,6 @@ func collect(facts []map[string]any, want func(key string) bool) []string {
 	// The longest first, because one can be part of another.
 	slices.SortFunc(out, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
 	return out
-}
-
-const noSerial = "(serial)"
-
-var serialREs = []struct {
-	re *regexp.Regexp
-	to string
-}{
-	{regexp.MustCompile(`(?i)(\bserial ?(?:number|no\.?|num)?["']?\s*[:=]\s*)["']?[^\s,;"']*\d[^\s,;"']*["']?`), "${1}" + noSerial},
-	{regexp.MustCompile(`(?i)(\bUSB(?:STOR)?\\[^\\\s]+\\)[^\s\\,;)'"]+`), "${1}" + noSerial}, // how Windows names a device
-	{regexp.MustCompile(`(?i)\b(wwn-0x|eui\.|naa\.|nvme\.)[0-9a-f-]{12,}`), "${1}" + noSerial},
-	{regexp.MustCompile(`(/dev/disk/by-id/|\b)((?:ata|usb|scsi-S[A-Za-z]+|nvme)-[^\s/]*_)[A-Za-z0-9.:-]{5,}`), "${1}${2}" + noSerial},
-}
-
-func hideSerials(t string, serials []string) string {
-	for _, x := range serials {
-		if len(x) < 5 || !strings.ContainsAny(x, "0123456789") {
-			continue // "None", "To be filled by O.E.M."
-		}
-		for _, y := range []string{x, strings.ReplaceAll(x, " ", "_"), strings.ToUpper(x), strings.ToLower(x)} {
-			t = strings.ReplaceAll(t, y, noSerial)
-		}
-	}
-	for _, x := range serialREs {
-		t = x.re.ReplaceAllString(t, x.to)
-	}
-	return t
 }
 
 // nameless replaces names and addresses. The same name gets the same number

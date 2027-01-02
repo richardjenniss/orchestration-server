@@ -274,6 +274,8 @@ GLPI then has **Take picture** under **Links**, also those that this server does
 | Time | The server gives the time to the clients' network, so that all logs agree. |
 | Memory | A new VM gets about half of the client's memory. A VM that leaves too little for the client itself gets a warning with a button that corrects it. |
 | Diagnostics | Text about the server, clients, Windows and Linux machines, to copy or save when something doesn't work. |
+| Icon near the clock | The Windows and Linux agents show one, with **Help**, **About** for the versions, and the diagnostics of that machine. |
+| Search for drivers | On a client's Hardware page: loads drivers for devices that have none, or says why there is none. |
 | Saved data | On the server's boot USB or local drive, with download and restore under **Administration**. |
 
 A paused VM's memory is not saved to disk. See
@@ -788,6 +790,13 @@ fault: versions, hardware, memory by program, drives, network, VM settings, erro
 addresses can be left out. Passwords, keys and serial numbers are always left out.
 
 For a Windows or Linux machine without our agent, the same window has one command to run on that machine.
+
+At a Windows or Linux machine with our agent, use the icon near the clock. **Help**, **About** shows the versions, and **Diagnostics...** collects
+the same text there, to copy or save. Windows 11 may hide the icon behind the arrow. On GNOME, which shows no such icons without an
+extension, open **Orchestration Agent** among the programs.
+
+**Search for drivers** on a client's Hardware page looks for a driver for each device that has none, loads what it finds, and says why not
+for the rest. For Windows it links to Microsoft's catalog and can ask Windows Update.
 
 ## The server's own screen
 

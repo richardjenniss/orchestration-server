@@ -24,6 +24,7 @@ import { clientUSB } from './usb.js';
 import { consolePane, consolePreview } from './console.js';
 import { taskHistory } from './tasks.js';
 import { reportButtons } from './paper.js';
+import { driverButton } from './driversearch.js';
 import { diagButton } from './diag.js';
 import { clientNetwork } from './clientnet.js';
 import { networkTests } from './nettest.js';
@@ -246,7 +247,7 @@ const hardware = {
         const i = c.inventory;
         state = s;
         if (!i) { swap(el, h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
-        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}${c.online ? `. The client runs ${c.version}` : ''}`), h('span', { class: 'sp' }), reportButtons('hardware', c.id), refreshButton(c, refresh)), jobsPanel(c, refresh),
+        swap(el, h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, 'Hardware of this client'), h('span', { class: 'muted' }, `Updated ${when(c.inventoryAt)}${c.online ? `. The client runs ${c.version}` : ''}`), h('span', { class: 'sp' }), reportButtons('hardware', c.id), driverButton(s, c, refresh), refreshButton(c, refresh)), jobsPanel(c, refresh),
           h('p', { class: 'muted', style: 'margin-top:0' }, 'Devices that are plugged in or pulled show up here by themselves. VMs can use the drives, the wired network adapters and the USB devices. Follow a link under Used by to change that.'),
           h('div', { class: 'cols' }, machinePanel(i, [['UUID', h('span', { class: 'mono' }, c.uuid || 'None')]]), processorPanel(i, [['Virtualization', i.kvm ? 'Available' : 'Not available. Check the BIOS setup.']])),
           drivesPanel(s, c, () => [state, state.clients.find(x => x.id === c.id)], refresh, d => usedBy(c, d.bootDrive ? 'iPXE start' : c.san?.drives.includes(d.path) ? h('a', { href: `#client/${c.id}/boot/iscsi` }, 'iSCSI storage') : null, v => hasDrive(v, d))),

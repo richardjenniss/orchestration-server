@@ -91,6 +91,9 @@ func TestUpdateCriteria(t *testing.T) {
 	if c := updateCriteria(proto.WinUpdateOptions{}); strings.Contains(c, "Driver") || strings.Contains(c, " or ") {
 		t.Error(c)
 	}
+	if c := updateCriteria(proto.WinUpdateOptions{OnlyDrivers: true, Optional: true}); strings.Contains(c, "Software") || !strings.Contains(c, "Driver") {
+		t.Error(c)
+	}
 	c := updateCriteria(proto.WinUpdateOptions{Optional: true, Drivers: true})
 	if strings.Count(c, " or ") != 2 || strings.Count(c, "IsInstalled=0") != 3 || strings.Count(c, "(") != 3 {
 		t.Error(c)

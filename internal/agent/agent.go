@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -87,6 +88,8 @@ type Agent struct {
 
 	graphicsOnce sync.Once
 	graphicsDone chan struct{} // closed when the drivers are loaded
+	simple       atomic.Bool   // the administrator doesn't want them
+	searching    sync.Mutex    // for drivers
 }
 
 func New(b Boot, runDir, screen string) (*Agent, error) {
@@ -348,6 +351,7 @@ func (a *Agent) session(ctx context.Context, first bool) (bool, error) {
 		log.Print("dns: ", err)
 	}
 	if a.boot.Mode == proto.ModeHypervisor {
+		a.simple.Store(w.Display.Simple)
 		a.prepareGraphics(w.Display.Simple, w.Cards)
 	}
 	what := "Hardware inventory sent. This client has no orchestration, so it waits."
@@ -555,6 +559,8 @@ func (a *Agent) answer(ctx context.Context, m proto.Message) (data json.RawMessa
 		data, err = a.readFolders(ctx, m.Data)
 	} else if m.Name == proto.CmdDiagnose {
 		data, err = a.diagnose(ctx)
+	} else if m.Name == proto.CmdDrivers {
+		data, err = a.searchDrivers(ctx)
 	} else if m.Name == proto.CmdGuard {
 		err = a.watch.set(m.Data)
 	} else if m.Name == proto.CmdUSBShare {
@@ -760,6 +766,9 @@ func (a *Agent) handle(ctx context.Context, m proto.Message) error {
 		var in *proto.Terminal
 		if err := json.Unmarshal(m.Data, &in); err != nil {
 			return err
+		}
+		if in != nil {
+			a.simple.Store(in.Display.Simple)
 		}
 		a.term.setHome(in)
 		return nil

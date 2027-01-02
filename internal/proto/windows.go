@@ -42,7 +42,8 @@ type WinWelcome struct {
 	Domain   string `json:"domain"`          // the server is also found as server.<domain>
 	SHA256   string `json:"sha256"`          // of the agent that the server has. The PC updates itself to it
 	// Screen is the size of the VM's monitor when Windows runs in our VM, such as 1920x1080.
-	Screen string `json:"screen,omitempty"`
+	Screen  string `json:"screen,omitempty"`
+	Version string `json:"version,omitempty"` // of the server
 }
 
 type WinStatus struct {
@@ -153,11 +154,13 @@ const (
 )
 
 type WinUpdateOptions struct {
-	CheckOnly bool   `json:"checkOnly,omitempty"`
-	Optional  bool   `json:"optional"`
-	Drivers   bool   `json:"drivers"`
-	Restart   string `json:"restart"`
-	At        string `json:"at,omitempty"` // 03:00, by the PC's clock
+	CheckOnly bool `json:"checkOnly,omitempty"`
+	Optional  bool `json:"optional"`
+	Drivers   bool `json:"drivers"`
+	// OnlyDrivers leaves everything else out. Older agents don't know it.
+	OnlyDrivers bool   `json:"onlyDrivers,omitempty"`
+	Restart     string `json:"restart"`
+	At          string `json:"at,omitempty"` // 03:00, by the PC's clock
 }
 
 // What happened about a restart after updates.

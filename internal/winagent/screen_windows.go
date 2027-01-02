@@ -111,23 +111,6 @@ func (h *screenHelper) ask(ctx context.Context, token windows.Token, id uint32, 
 	return &p, nil
 }
 
-// readLine is for what comes from a program that a person controls.
-func readLine(r *bufio.Reader, limit int) ([]byte, error) {
-	var out []byte
-	for {
-		b, err := r.ReadSlice('\n')
-		if out = append(out, b...); err == nil {
-			return out, nil
-		}
-		if !errors.Is(err, bufio.ErrBufferFull) {
-			return nil, err
-		}
-		if len(out) > limit {
-			return nil, errors.New("the answer is too long")
-		}
-	}
-}
-
 // startCopy runs the copy in the person's session, with nothing of the service's
 // own rights: only the two ends of the pipes are handed over.
 func startCopy(token windows.Token, what string) (proc windows.Handle, in, out *os.File, err error) {

@@ -55,6 +55,7 @@ type Agent struct {
 	m    machine
 	jobs *jobRunner
 	http *http.Client
+	desk desk
 }
 
 func newAgent(dir, exe string, m machine) (*Agent, error) {
@@ -179,6 +180,9 @@ func (a *Agent) session(ctx context.Context, addr string) error {
 		a.cfg = next
 	}
 	log.Printf("connected to %s as client %d (%s)", addr, w.ClientID, w.Name)
+
+	a.desk.set(&w, addr)
+	defer a.desk.lost()
 
 	sendTrace := func(t *proto.Trace) error {
 		b, _ := json.Marshal(t)

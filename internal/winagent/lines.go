@@ -1,6 +1,10 @@
 package winagent
 
-import "bytes"
+import (
+	"bufio"
+	"bytes"
+	"errors"
+)
 
 // splitLines also ends a line at a carriage return, which programs use to
 // draw a progress bar over itself. Windows ends lines with both characters.
@@ -17,4 +21,21 @@ func splitLines(b []byte, eof bool) (int, []byte, error) {
 		return len(b), b, nil
 	}
 	return 0, nil, nil
+}
+
+// readLine is for what comes from a program that a person controls.
+func readLine(r *bufio.Reader, limit int) ([]byte, error) {
+	var out []byte
+	for {
+		b, err := r.ReadSlice('\n')
+		if out = append(out, b...); err == nil {
+			return out, nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, err
+		}
+		if len(out) > limit {
+			return nil, errors.New("the answer is too long")
+		}
+	}
 }

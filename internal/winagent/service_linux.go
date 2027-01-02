@@ -60,10 +60,16 @@ func Main() {
 		}
 	case filesArg: // started by the service, see transfer_linux.go
 		err = serveFiles(os.Args[2:])
+	case trayArg: // started by the desktop, see tray_linux.go
+		err = showTray()
+	case "about":
+		aboutCommand()
+	case "diagnostics":
+		err = diagCommand()
 	case "version":
 		fmt.Println(Version)
 	default:
-		fmt.Fprintf(os.Stderr, "Orchestration Agent %s\n\n  %[2]s install     set it up, with a program from your server\n  %[2]s uninstall   remove it from this computer\n", Version, proto.LinuxAgentFile)
+		fmt.Fprintf(os.Stderr, "Orchestration Agent %s\n\n  %[2]s install       set it up, with a program from your server\n  %[2]s uninstall     remove it from this computer\n  %[2]s about         show its version and its server\n  %[2]s diagnostics   show the state of this computer, for finding faults\n", Version, proto.LinuxAgentFile)
 		os.Exit(2)
 	}
 	if err != nil {
@@ -81,6 +87,14 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	if err := setupDesktop("/"); err != nil {
+		log.Print("desktop: ", err)
+	}
+	go func() {
+		if err := a.serveDesktops(ctx); err != nil {
+			log.Print("desktop: ", err)
+		}
+	}()
 	if err = a.Run(ctx); errors.Is(err, errUpdated) {
 		log.Print(err) // systemd starts the new one
 		return nil
@@ -103,7 +117,7 @@ func InstallInto(root string, program []byte, c *proto.WinAgentConfig) error {
 	if err := os.MkdirAll(filepath.Dir(in(linuxProgram)), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(in(linuxProgram), program, 0o750); err != nil {
+	if err := os.WriteFile(in(linuxProgram), program, 0o755); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(in(linuxWants)), 0o755); err != nil {
@@ -113,7 +127,7 @@ func InstallInto(root string, program []byte, c *proto.WinAgentConfig) error {
 		return err
 	}
 	// The installer's own umask must not take away what the service needs.
-	err := errors.Join(os.Chmod(in(linuxProgram), 0o750), os.Chmod(in(linuxUnit), 0o644), os.Chmod(in(linuxDir), 0o700))
+	err := errors.Join(os.Chmod(in(linuxProgram), 0o755), os.Chmod(in(linuxUnit), 0o644), os.Chmod(in(linuxDir), 0o700))
 	os.Remove(in(linuxWants))
 	return errors.Join(err, os.Symlink(linuxUnit, in(linuxWants)))
 }
@@ -161,6 +175,7 @@ func uninstall() error {
 		return fmt.Errorf("%w: %s", err, out)
 	}
 	err := errors.Join(os.Remove(linuxUnit), os.RemoveAll(linuxDir), os.Remove(linuxProgram))
+	removeDesktop()
 	exec.Command("systemctl", "daemon-reload").Run()
 	return err
 }
