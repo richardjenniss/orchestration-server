@@ -561,7 +561,8 @@ links together and keeps an hour of them in memory.
 
 - The numbers come from the machine itself where possible: our Linux on the client, the agent in Windows or Linux, and this
   server. Only without these does the port of the switch count. Each link says its source.
-- Devices on the map are those of the GLPI page with `onMap`. Reading uses IF-MIB, and BRIDGE-MIB or Q-BRIDGE-MIB for the
+- Devices on the map are those of the GLPI page with `onMap`, and the switches of a UniFi controller or MikroTik that was added there
+  (`SwitchLogin.Found`), which are read through their own API. Reading uses IF-MIB, and BRIDGE-MIB or Q-BRIDGE-MIB for the
   addresses behind each port. A machine is on the port with the fewest other addresses, because all switches on the way know it.
   Two switches are connected if they see each other and no third one is between them.
 - RouterOS may count what the switch chip moves only in `mtxrInterfaceStatsTable`. For each port the larger number is used.
@@ -730,6 +731,38 @@ script for each adapter, written anew at each change.
 
 The client counts the packets of each adapter in a VLAN. When it sent at least five within 30 seconds and none came back, the web interface asks to
 check the switch port. Names of VLANs exist only on the server (`State.VLANs`).
+
+### VLANs on the switch
+
+`internal/server/switches.go` (what to do), `switchesapi.go`, `internal/switches` (how each kind of switch is changed), `web/static/switchports.js`.
+
+An adapter of a VM or container with `switch: "port"` wants its VLAN, tagged, on the switch port of its client. With `"router"` it also wants it on
+both ends of every cable up to the device whose port to the internet is set on the map, and on that port, or on the router itself when that is the
+device. The server compares what is wanted with what the switches say: after each change of settings, and every ten seconds. So a client that
+moves to another port, a new client of a profile and a switch that forgot its settings are all handled by the same code.
+
+- **Finding the port**: the network map's own rule (`where`), first with the address of the client's adapter, then with that of the VM. A client that
+  is off keeps the port it had.
+- **One change** is a task: read, change, read again, watch for a minute, and undo if the client (25 seconds) or the switch stops answering.
+  Ports that carry the VLAN already are left alone, without a task. What failed waits for **Try again**, a new access, or the switch coming back.
+- **Undo** takes back only what was really done (`switches.Done`). `State.PortVLANs` keeps it, so that the web interface can offer to take a VLAN
+  off when nothing needs it any more. This never happens by itself.
+- The network without a tag of a port is never changed. A VLAN that is that network is refused.
+
+How each kind is changed:
+
+- **SNMP**: the standard table of Q-BRIDGE-MIB. There is no standard way to save the running configuration, so a switch may forget the change at its
+  restart. The server sees that and sets it again. The test writes one value that is there already. Many Cisco models don't have that table.
+- **MikroTik**: RouterOS can't change VLANs over SNMP (only the name, scripts and a restart), so the server speaks its API. Entries that we add under
+  Bridge > VLANs have the comment "Orchestration Server". An entry for several VLANs is not touched, because the port would get all of them. A bridge
+  without `vlan-filtering` passes every tag, so there is nothing to change, and the server never turns the filter on. VLANs in the old menu of the
+  switch chip are reported, not changed.
+- **UniFi**: the official API (as of 10.3) has no VLANs of ports. The server uses the same addresses as UniFi's web page. A new VLAN becomes a
+  network "VLAN only". Ports that allow all VLANs get it at once. The controller adds it to the exceptions of the other ports a moment later,
+  so the driver waits two seconds before it changes a port. A port with a port profile is not changed, because others may share the profile. UniFi
+  allows VLANs up to 4018.
+
+`TestLive` in `internal/switches` changes a real switch and changes it back. Its comment says how to run it.
 
 ## TPM and Secure Boot of a VM
 
@@ -1122,6 +1155,9 @@ them, `internal/trace` records commands, and `web/static/tasks.js` shows them.
 - While a VM has a disk on a storage of the server, its client can write to that whole storage. NFS recognizes the
   client only by its address. Keep files that matter to others, such as ISO files, on another one.
 - A VM with an adapter on the client network is on that network too.
+- The access to change switches is stored readable in the save area. Whoever has it can change the network, so give this server a user of its own with no
+  more rights than needed. A settings backup without a password leaves it out. SNMP v1 and v2c and the API of a MikroTik without TLS
+  send it in the clear. The certificate of a UniFi controller or router is trusted when it is first seen, and another one is refused later.
 - Containers share the kernel of the client. A flaw in it can let a container out. A **privileged** container can take over the client, so leave
   that off for anything you don't trust. Templates from elsewhere are programs of others: use sources that you trust.
 - Everybody who is signed in to the web interface is root in every container. The passwords of containers are saved as bcrypt hashes.
