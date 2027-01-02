@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -699,6 +701,9 @@ func (s *Server) correct(x *LogEntry, why, by string) (*LogEntry, error) {
 	if y.Kind == EntryNote && y.Note == "" {
 		return nil, errors.New("write something")
 	}
+	if n := len(old.Was); n > 0 && old.Was[n-1].Why == why && y.sameAs(old) {
+		return old, nil // a phone that got no answer sends it again
+	}
 	if err := s.maint.log.put(&y); err != nil {
 		return nil, err
 	}
@@ -757,6 +762,12 @@ func (s *Server) correct(x *LogEntry, why, by string) (*LogEntry, error) {
 	}
 	s.kickMaintenance()
 	return &y, nil
+}
+
+func (x *LogEntry) sameAs(y *LogEntry) bool {
+	a, err1 := json.Marshal([]any{x.At, x.Note, x.Values, x.Strings})
+	b, err2 := json.Marshal([]any{y.At, y.Note, y.Values, y.Strings})
+	return err1 == nil && err2 == nil && bytes.Equal(a, b)
 }
 
 func cloneStrings(l []LogString) []LogString {

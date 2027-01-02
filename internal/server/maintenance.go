@@ -478,7 +478,7 @@ func (s *State) putRoutine(x *Routine) error {
 		if old.Equipment != x.Equipment || old.Kind != x.Kind {
 			return errors.New("a routine stays with its equipment. Make a new one")
 		}
-		x.Job, x.LastLevel, x.Left = old.Job, old.LastLevel, old.Left
+		x.Job, x.LastLevel, x.Left, x.LastDone = old.Job, old.LastLevel, old.Left, old.LastDone
 		if x.First == old.First && x.Every == old.Every && x.Unit == old.Unit {
 			x.DoneFor = old.DoneFor
 		}

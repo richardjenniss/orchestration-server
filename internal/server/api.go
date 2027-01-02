@@ -578,7 +578,7 @@ func (s *Server) api() http.Handler {
 		st, who := s.store.Get(), s.auth.account(r)
 		v := map[string]any{"signedIn": isLocal(r) || s.auth.valid(r), "setupDone": st.AdminHash != "", "onServer": onServer(r), "ldap": st.LDAPSignIn && !onServer(r)}
 		if v["signedIn"] == true {
-			v["user"], v["readOnly"], v["technician"] = cmp.Or(who.User, userLocal), who.ReadOnly, who.Technician
+			v["user"], v["name"], v["readOnly"], v["technician"] = cmp.Or(who.User, userLocal), who.Name, who.ReadOnly, who.Technician
 		} else if v["ldap"] == true {
 			v["ldapDown"] = s.ldapDown()
 		}

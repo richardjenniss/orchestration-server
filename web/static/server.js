@@ -30,6 +30,7 @@ import { subnetsPanel } from './subnets.js';
 import { powerPage } from './ups.js';
 import { readingsPage } from './readings.js';
 import { timelinePage, incidentsPage } from './timeline.js';
+import { maintenancePage } from './maintain.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
 
 const nicText = n => `${n.name}, ${n.mac}${n.driver ? `, ${n.driver}` : ''}${n.carrier ? '' : ' (no cable)'}`;
@@ -186,6 +187,7 @@ export const serverMenu = () => [
     { id: 'values', name: 'Measured values', ...readingsPage },
     { id: 'sensors', name: 'Sensors', ...sensorsPage },
     { id: 'rooms', name: 'Rooms', ...roomsPage }] },
+  { id: 'maintenance', name: 'Maintenance', ...maintenancePage },
   { id: 'protection', name: 'Protection', kids: [
     { id: 'schedules', name: 'Schedules', ...schedulePage },
     { id: 'virus', name: 'Virus scan', ...virusPage },

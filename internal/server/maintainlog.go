@@ -422,18 +422,18 @@ func judgeBatteries(e *Equipment, c *BatteryCheck, in []LogString, before []*Log
 		s.Cells = cells
 		say := func(l []string, text, lev string) {
 			if len(l) > 0 {
-				found = append(found, fmt.Sprintf("%s: %s: %s", b.Name, text, strings.Join(l, ", ")))
+				found = append(found, fmt.Sprintf("%s: %s %s", b.Name, text, strings.Join(l, ", ")))
 				worse(lev)
 			}
 		}
 		if rising {
-			say(hot, fmt.Sprintf("much warmer than the room while the float current rose to %s A, which can be the start of thermal runaway. Stop charging and call somebody who knows batteries. Battery", trim(*s.Amps)), levelBad)
+			say(hot, fmt.Sprintf("much warmer than the room while the float current rose to %s A, which can be the start of thermal runaway. Stop charging and call somebody who knows batteries: battery", trim(*s.Amps)), levelBad)
 		} else {
-			say(hot, "much warmer than the room. Battery", levelWarn)
+			say(hot, "much warmer than the room: battery", levelWarn)
 		}
-		say(weak, "replace soon. Battery", levelBad)
-		say(volts, "voltage outside its limits. Battery", levelBad)
-		say(watch, "getting weaker. Battery", levelWarn)
+		say(weak, "replace soon: battery", levelBad)
+		say(volts, "voltage outside its limits: battery", levelBad)
+		say(watch, "getting weaker: battery", levelWarn)
 		out = append(out, s)
 	}
 	if !any {

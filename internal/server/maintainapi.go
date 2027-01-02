@@ -22,15 +22,14 @@ import (
 // equipmentView is a piece of equipment with the last values of its forms.
 type equipmentView struct {
 	*Equipment
-	Place   string         `json:"place"`
-	Level   string         `json:"level"` // the worst of its routines
-	Found   []string       `json:"found"`
-	Last    time.Time      `json:"last,omitzero"`
-	Hours   *float64       `json:"hours,omitempty"`
-	Values  []valueView    `json:"values"`
-	Weakest []weakestView  `json:"weakest"`
-	Entries int            `json:"entries"`
-	Cells   map[string]any `json:"cells,omitempty"` // the last measured batteries, by string
+	Place   string        `json:"place"`
+	Level   string        `json:"level"` // the worst of its routines
+	Found   []string      `json:"found"`
+	Last    time.Time     `json:"last,omitzero"`
+	Hours   *float64      `json:"hours,omitempty"`
+	Values  []valueView   `json:"values"`
+	Weakest []weakestView `json:"weakest"`
+	Entries int           `json:"entries"`
 }
 
 type valueView struct {

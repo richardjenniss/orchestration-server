@@ -6,6 +6,7 @@ import { reportButtons } from './paper.js';
 // Kinds as in timeline.go.
 const kinds = {
   power: ['Power', ['M13 3l-8 11h6l-1 7l8 -11h-6z']], climate: ['Measured values', ['M10 13.500v-8.500a2 2 0 1 1 4 0v8.500a4 4 0 1 1 -4 0z', 'M12 9v7']], smoke: ['Smoke, gas, water', ['M12 3c1 3 5 5 5 10a5 5 0 0 1 -10 0c0 -2 1 -3 2 -4c0 2 1 3 2 3c1 -3 -1 -5 1 -9z']],
+  maintenance: ['Maintenance', ['M14.500 6.500a4 4 0 0 1 5 -5l-2.500 2.500l.500 2l2 .500l2.500 -2.500a4 4 0 0 1 -5 5l-9.500 9.500a2 2 0 0 1 -3 -3z']],
   door: ['Doors', ['M6 21v-17l10 -1.500v18.500', 'M4 21h16', 'M13 12h.01']], presence: ['People', ['M12 4a3.500 3.500 0 1 0 0 7a3.500 3.500 0 1 0 0 -7', 'M5 20c0 -4 3 -6 7 -6s7 2 7 6']], pc: ['PCs', ['M3 5h18v11.500h-18z', 'M8 20h8', 'M12 16.500v3.500']],
   server: ['This server', ['M4 4h16v7h-16z', 'M4 13h16v7h-16z', 'M7.500 7.500h.01', 'M7.500 16.500h.01']], alert: ['Problems', ['M12 4l9 16h-18z', 'M12 10v4', 'M12 17h.01']], note: ['Notes', ['M4 20l1 -4l11 -11l3 3l-11 11z', 'M14 7l3 3']], task: ['Tasks', ['M5 12l4.500 4.500l9.500 -10']],
 };

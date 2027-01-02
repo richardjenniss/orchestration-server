@@ -17,7 +17,7 @@ function editPerson(d, p, done) {
   const w = modal(isNew ? 'Add a user' : `User ${p.user}`, form([
     field('User name', user, isNew ? 'Small letters, digits, dots and dashes. It can\'t be changed later.' : ''), field('First name', first), field('Last name', last), field('Email', mail, 'Optional. GLPI uses it for its notifications.'),
     field(isNew ? 'Password' : 'New password', pw, `At least ${d.minPassword} characters, with letters and digits or signs.${isNew ? '' : ' Leave it empty to keep the old one.'}`), field('Password again', pw2),
-    field('Groups', groups.el, 'Administrators can do everything, on this server and with sudo in the containers. Read only can look at this server.')], async () => {
+    field('Groups', groups.el, 'Administrators can do everything, on this server and with sudo in the containers. Technicians can only fill in the forms of the maintenance here. Read only can look at this server.')], async () => {
     if (pw.value !== pw2.value) throw new Error('the two passwords are different');
     await api('PUT', `/directory/people/${encodeURIComponent(user.value.trim().toLowerCase())}`, { first: first.value, last: last.value, mail: mail.value, password: pw.value, groups: groups.value, new: isNew });
     w.close(); toast('User saved'); done();
@@ -67,7 +67,7 @@ export const directoryPage = {
           h('td', { class: 'num' }, h('div', { class: 'chips', style: 'justify-content:flex-end' }, button('Edit', () => editGroup(d, d.groups.find(x => x.name === g.name), again), '', { 'data-k': 'ge' + g.name }),
             g.fixed ? null : button('Delete', async () => { if (await confirmBox(`Delete the group ${g.name}`, 'Its members stay. Rights that were given to this group are lost.', 'Delete group', true)) act(() => api('DELETE', `/directory/groups/${g.name}`), 'Group deleted')(); }, 'danger', { 'data-k': 'gd' + g.name }))))), 'There are no groups.'),
         button('Add a group', () => editGroup(d, null, again), '', { disabled: !!d.error, 'data-k': 'addgroup' })),
-        panel('Sign-in to this server', h('div', { class: 'in' }, h('p', { class: 'lead' }, d.signIn ? 'People sign in here with their LDAP accounts. Members of Administrators can change everything, and those of Read only can only look. Others don\'t get in. With the box "Local login", the first administrator signs in with the password of this server, also while LDAP is down.'
+        panel('Sign-in to this server', h('div', { class: 'in' }, h('p', { class: 'lead' }, d.signIn ? 'People sign in here with their LDAP accounts. Members of Administrators can change everything, those of Technicians only see the maintenance and fill in its forms, and those of Read only can only look. Others don\'t get in. With the box "Local login", the first administrator signs in with the password of this server, also while LDAP is down.'
           : 'Everybody signs in with the one password of this server.')),
         d.signIn ? button('Use only the local login', async () => { if (await confirmBox('Use only the local login', 'People with LDAP accounts can\'t sign in to this server any more. GLPI and the containers are not affected.', 'Use only the local login', true)) act(() => api('PUT', '/directory/sign-in', { on: false }), 'Only the local login works now')(); }, '', { 'data-k': 'off' })
           : button('Sign in with LDAP', () => signInWindow(again), 'primary', { 'data-k': 'on' })),
