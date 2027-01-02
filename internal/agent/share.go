@@ -186,7 +186,13 @@ func isAllowed(l []string, addr string) bool {
 	})
 }
 
-func (m *shareManager) isPaused(drive string) bool { return slices.Contains(m.paused, drive) }
+// isPaused is also true for a share that arrives while the job runs, such as
+// after a restart of the server.
+func (m *shareManager) isPaused(drive string) bool {
+	return slices.ContainsFunc(m.paused, func(p string) bool { return p == allDrives || sameDrive(p, drive) })
+}
+
+const allDrives = "*"
 
 // sync opens and closes shares until they are as wanted. The caller holds op.
 func (m *shareManager) sync() map[string]error {
@@ -317,10 +323,9 @@ func (m *shareManager) hold(drives []string) (func(), error) {
 			mine = append(mine, s.Drive)
 		}
 	}
-	if len(mine) == 0 {
-		return func() {}, nil
+	if len(mine) > 0 {
+		m.sync()
 	}
-	m.sync()
 	for _, st := range m.status() {
 		i := slices.IndexFunc(m.want, func(s proto.Share) bool { return s.ID == st.ID })
 		if i >= 0 && slices.Contains(mine, m.want[i].Drive) && len(st.Users) > 0 {
@@ -332,17 +337,24 @@ func (m *shareManager) hold(drives []string) (func(), error) {
 			return nil, fmt.Errorf("the drive is shared, and %s is connected to it. Stop sharing first", who)
 		}
 	}
-	m.paused = append(m.paused, mine...)
-	m.sync()
+	if drives = slices.Clone(drives); len(drives) == 0 {
+		drives = []string{allDrives}
+	}
+	m.paused = append(m.paused, drives...)
+	if len(mine) > 0 {
+		m.sync()
+	}
 	return func() {
 		m.op.Lock()
 		defer m.op.Unlock()
-		for _, d := range mine {
+		for _, d := range drives {
 			if i := slices.Index(m.paused, d); i >= 0 {
 				m.paused = slices.Delete(m.paused, i, i+1)
 			}
 		}
-		m.sync()
+		if len(m.want)+len(m.on) > 0 {
+			m.sync()
+		}
 	}, nil
 }
 
@@ -1038,9 +1050,8 @@ func (m *shareManager) users() map[string][]proto.ShareUser {
 func smbUsers(b []byte) map[string][]proto.ShareUser {
 	var in struct {
 		Sessions map[string]struct {
-			Username string `json:"username"`
-			Machine  string `json:"remote_machine"`
-			Host     string `json:"hostname"`
+			Machine string `json:"remote_machine"`
+			Host    string `json:"hostname"`
 		} `json:"sessions"`
 		Tcons map[string]struct {
 			Service string `json:"service"`

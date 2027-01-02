@@ -1,7 +1,7 @@
 // The drives of a machine on its Hardware page, with what can be done with each: back up, restore, scan, test, share
 // and BitLocker. The server itself is a client here too, with the number -1, see internal/server/hostdrives.go.
 import { h, api, toast, sentence, bytes, duration, when, button, panel, table, meter, field, text, select, check, form, modal, confirmBox } from './ui.js';
-import { jobOf, runningVMs, runningVM, nameOfVM, testPanel, cancelButton, lost, result } from './client.js';
+import { jobOf, runsOn, hasDrive, runningVM, nameOfVM, testPanel, cancelButton, lost, result } from './client.js';
 import { driveType, partitionText } from './machine.js';
 import { winOnly } from './winagent.js';
 import { jobPanel, saveForm, restoreForm, vmDrives, driveLabel } from './backup.js';
@@ -12,7 +12,6 @@ export const isHost = c => c.id === -1;
 const nameOf = c => isHost(c) ? 'this server' : c.name;
 const shareFS = ['ntfs', 'vfat', 'exfat', 'ext2', 'ext3', 'ext4', 'xfs', 'btrfs', 'BitLocker'];
 const viaName = { iscsi: 'iSCSI', nvme: 'NVMe over TCP', nbd: 'NBD' };
-const hasDrive = (v, d) => v.config.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
 const copy = t => navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast('The browser did not allow copying', true));
 const copyLine = t => h('div', { class: 'line', style: 'margin:0;align-items:center' }, h('code', { class: 'mono', style: 'overflow-wrap:anywhere' }, t), button('Copy', () => copy(t)));
 
@@ -24,7 +23,7 @@ const thinOn = (s, d) => (own(s, d)?.parts || []).some(p => p.poolId);
 // whyNot says for each action why it is not possible now: [text, link]. An empty answer means it is possible.
 function whyNot(s, c, d) {
   const host = isHost(c), why = {}, set = (l, t, to) => l.forEach(k => { why[k] ||= [t, to]; }), all = ['backup', 'restore', 'scan', 'test', 'share'];
-  const on = runningVMs(c).find(v => { const x = c.vms.find(y => y.id === (v.vmId || '')); return hasDrive({ config: v.config || x?.config || { disks: [] } }, d); });
+  const on = runsOn(c, d);
   if (!host && d.bootDrive) set(all, 'This client starts from it');
   if (host && thinOn(s, d)) set(['backup', 'restore'], 'A thin storage is on it', '#server/storage');
   if (host && d.bootDrive) {
@@ -183,7 +182,7 @@ function howTo(s, c, x) {
   const login = x.password && x.via !== 'nvme' ? [h('h3', {}, 'Sign-in'), h('dl', {}, h('dt', {}, 'User'), h('dd', {}, copyLine(x.user)), h('dt', {}, 'Password'), h('dd', {}, copyLine(x.password)))] : null;
   const body = x.what === 'files' ? [
     x.smb ? [row('In Windows, in the address bar of the File Explorer', [`\\\\${a}\\${x.name}`]), row('In Linux and macOS, in the file manager', [`smb://${a}/${x.name}`])] : null,
-    x.nfs ? row('NFS', [`mount -t nfs -o ${rw} ${a}:/share/${x.name} /mnt`]) : null]
+    x.nfs ? row('NFS version 3, in Linux', [`mount -t nfs -o ${rw},vers=3 ${a}:/share/${x.name} /mnt`]) : null]
     : x.via === 'iscsi' ? [row('Address of the portal', [`${a}:3260`]), row('Name of the target', [x.target]), h('p', { class: 'muted' }, 'In Windows, open iSCSI Initiator, enter the address on the page Discovery and connect to the target on the page Targets. Under Advanced, turn on CHAP log on and enter the user and the password.'),
       row('In Linux', [`iscsiadm -m discovery -t sendtargets -p ${a}`, ...(x.password ? [`iscsiadm -m node -T ${x.target} -o update -n node.session.auth.authmethod -v CHAP -n node.session.auth.username -v ${x.user} -n node.session.auth.password -v ${q(x.password)}`] : []), `iscsiadm -m node -T ${x.target} -p ${a} --login`])]
       : x.via === 'nvme' ? row('In Linux', [`nvme connect -t tcp -a ${a} -s ${x.port} -n ${x.target}${x.password ? ` -q ${x.login} -S ${q(x.password)}` : ''}`])

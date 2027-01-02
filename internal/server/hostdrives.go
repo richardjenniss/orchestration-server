@@ -37,7 +37,7 @@ func newHost() *Client { return &Client{ID: hostID, Name: "server"} }
 
 // startLocal connects the server with its own drives.
 func (s *Server) startLocal() error {
-	l, err := agent.NewLocal(filepath.Join(s.cfg.Root, "/run/orch-local"), agent.LocalHooks{Definitions: s.copyDefinitions, Mount: s.storageFolder, Samba: s.hostSamba})
+	l, err := agent.NewLocal(filepath.Join(s.cfg.Root, localDir), agent.LocalHooks{Definitions: s.copyDefinitions, Mount: s.storageFolder, Samba: s.hostSamba})
 	if err != nil {
 		return err
 	}

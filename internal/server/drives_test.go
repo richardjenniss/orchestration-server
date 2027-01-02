@@ -10,7 +10,7 @@ const lsblk = `{"blockdevices":[
  {"name":"sdb","type":"disk","size":1000204886016,"model":"Disk ","serial":"S1","tran":"sata","pttype":"gpt","mountpoints":[null],"children":[
   {"name":"sdb1","type":"part","size":104857600,"fstype":"vfat","uuid":"AAAA-0001","partn":1,"start":2048,"mountpoints":["/srv/storage/s00000001"]},
   {"name":"sdb2","type":"part","size":1073741824,"fstype":"ntfs","label":"DATA","uuid":"4498EF231050A4CC","partn":2,"start":4196352,"mountpoints":[null]}]},
- {"name":"sdc","type":"disk","size":4000000000,"model":"Empty","serial":"S2","mountpoints":[null]},
+ {"name":"sdc","type":"disk","size":4000000000,"model":"Empty","serial":"S2","mountpoints":["/share/films"]},
  {"name":"sdd","type":"disk","size":4000000000,"model":"Raid","mountpoints":[null],"children":[{"name":"md0","type":"raid1","size":4000000000,"mountpoints":[null]}]},
  {"name":"sde","type":"disk","size":4000000000,"model":"Old","pttype":"dos","mountpoints":[null],"children":[{"name":"sde1","type":"part","size":1048576000,"fstype":"ext4","uuid":"1111-2222","partn":1,"start":2048,"mountpoints":["/home"]}]},
  {"name":"sdf","type":"disk","size":0,"model":"Card reader","mountpoints":[null]},

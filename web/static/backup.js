@@ -1,6 +1,6 @@
 // Windows to copy a drive, and to write a copy back. drives.js opens them from the Hardware pages.
 import { h, api, toast, sentence, bytes, speed, duration, when, button, panel, list, meter, field, text, select, form, confirmBox } from './ui.js';
-import { jobOf, vmBusy, runningVMs, result, lost, cancelButton } from './client.js';
+import { jobOf, runsOn, result, lost, cancelButton } from './client.js';
 import { ctRunning } from './containers.js';
 import { osOf, winOnly, usersOf } from './winagent.js';
 
@@ -79,8 +79,8 @@ function restartText(c, what) {
 
 // The disk of a container only needs that container to be stopped.
 const blockedCT = (c, job, d) => !c.online ? 'The client is offline.' : job ? '' : ctRunning(c).some(x => x.id === d.ct) ? 'Stop this container first, and start it again afterwards.' : '';
-// A VM disk needs only its own VM to be off, a drive of the client all of them.
-const blocked = (c, job, d, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : (d?.vm ? d.live : vmBusy(c)) ? `Shut ${!d?.vm && runningVMs(c).length > 1 ? 'the VMs' : 'the VM'} down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
+// Only what uses the drive has to be off.
+const blocked = (c, job, d, verb) => winOnly(c) ? '' : !c.online ? 'The client is offline.' : (d?.vm ? d.live : d && runsOn(c, d)) ? `Shut the VM down first. ${verb}` : job && job.kind === 'test' ? 'A hardware test is running on this client.' : '';
 
 export function saveForm(c, job, drives, refresh, done) {
   const plan = c.backupPlan || {}, now = new Date(), two = n => String(n).padStart(2, '0');

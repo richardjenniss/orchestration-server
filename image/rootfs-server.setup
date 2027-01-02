@@ -12,7 +12,7 @@ chroot "$r" systemctl --quiet disable smbd nmbd 2>/dev/null || true
 chroot "$r" systemctl --quiet disable kea-dhcp4-server named 2>/dev/null || true
 chroot "$r" systemctl --quiet mask systemd-networkd-wait-online.service getty@tty1.service nfs-blkmap.service nmbd.service named-resolvconf.service
 # The orchestration server runs these itself.
-chroot "$r" systemctl --quiet mask clamav-freshclam.service clamav-freshclam-once.timer clamav-daemon.service clamav-daemon.socket clamav-clamonacc.service fwupd-refresh.timer
+chroot "$r" systemctl --quiet mask clamav-freshclam.service clamav-freshclam-once.timer clamav-freshclam-once.service clamav-daemon.service clamav-daemon.socket clamav-clamonacc.service fwupd-refresh.timer
 chroot "$r" systemctl --quiet enable systemd-networkd systemd-resolved orch-setup orchd orch-console orch-fallback.timer tftpd-hpa nfs-server
 chroot "$r" systemctl --quiet disable cups.service cups.socket cups.path 2>/dev/null || true
 ln -sf orchd "$r/usr/local/bin/drive-image" # what the partclone commands call, for the server's own drives

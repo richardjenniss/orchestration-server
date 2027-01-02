@@ -115,6 +115,9 @@ func volumeNames(p blockDev) string {
 	return ""
 }
 
+// localDir is where this server works with its own drives, like a client.
+const localDir = "/run/orch-local"
+
 var notADrive = regexp.MustCompile(`^(zram|ram|loop|fd|sr)\d`)
 
 func parseDrives(b []byte, base string, storages []*Storage) ([]ServerDrive, error) {
@@ -138,7 +141,8 @@ func parseDrives(b []byte, base string, storages []*Storage) ([]ServerDrive, err
 		for i, p := range append([]blockDev{x}, x.Children...) {
 			mounted := false
 			for _, m := range p.Mounts {
-				mounted = mounted || m != "" && !strings.HasPrefix(m, base+"/")
+				// Storages, shares and jobs mount drives for a while.
+				mounted = mounted || m != "" && !slices.ContainsFunc([]string{base + "/", localDir + "/", "/share/", "/mnt/"}, func(d string) bool { return strings.HasPrefix(m, d) })
 			}
 			system := i > 0 && installedPart(x.Table, p)
 			pool := ""

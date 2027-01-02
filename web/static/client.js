@@ -201,7 +201,9 @@ const usedBy = (c, other, has) => {
   const l = [other, ...c.vms.filter(has).map(v => h('a', { href: `#client/${c.id}/${vmAddress(v)}/hardware` }, v.name))].filter(Boolean);
   return l.length ? l.map(x => h('div', {}, x)) : h('span', { class: 'muted' }, 'Nothing');
 };
-const hasDrive = (v, d) => v.config.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
+// runsOn finds the running VM that has a drive of the client, or a file on it.
+export const runsOn = (c, d) => runningVMs(c).find(v => hasDrive({ config: v.config || c.vms.find(x => x.id === (v.vmId || ''))?.config || { disks: [] } }, d));
+export const hasDrive = (v, d) => v.config.disks.some(x => x.path && (x.path === d.path || d.partitions.some(p => p.path === x.path)));
 
 // hardware is the real machine: everything Linux sees on the client, usable by a VM or not.
 const hardware = {
