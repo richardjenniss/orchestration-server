@@ -40,6 +40,9 @@ system is copied, the boot file leads to the installation and the choice can't b
 the server makes that drive the choice by itself (`installReport`, `linuxDone`), so that the installation goes on after each
 restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` follow this from the request to the end.
 
+The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
+allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
+
 ## iSCSI storage
 
 The kernel's own target (LIO) exports the drives, and the agent sets it up through configfs. The server sends the

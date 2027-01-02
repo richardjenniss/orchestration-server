@@ -919,7 +919,9 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		"rdp-end":  {"Disconnect remote desktop", proto.CmdRDPEnd},
 	}
 	var err error
-	if in.Action == "start" {
+	if in.Action == "rdp-retry" {
+		err = s.retryDesktop(r.Context(), id)
+	} else if in.Action == "start" {
 		if in.VM == nil {
 			vm := s.store.Get().client(id).usualVM().ID
 			in.VM = &vm
