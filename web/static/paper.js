@@ -149,7 +149,7 @@ export const printerPage = {
           button('Add printer', () => editPrinter(now, null, null, refresh), 'primary', { 'data-k': 'add' })),
           panel('Printed automatically', h('div', { class: 'in' },
             h('p', { class: 'plain' }, h('strong', {}, 'Regular summary: '), rules.summary ? `${often(rules.summary)}${rules.next ? `, next time ${when(rules.next)}` : ''}` : 'off'),
-            h('p', { class: 'plain' }, h('strong', {}, 'Problems: '), rules.events.length ? `${rules.events.length} kinds are printed. ` : 'none are printed. ', h('a', { href: '#server/mail' }, 'Choose them under Notifications'), '. Problems that come within two minutes share a page.')),
+            h('p', { class: 'plain' }, h('strong', {}, 'Problems: '), rules.events.length ? rules.events.length === 1 ? 'one kind is printed. ' : `${rules.events.length} kinds are printed. ` : 'none are printed. ', h('a', { href: '#server/mail' }, 'Choose them under Notifications'), '. Problems that come within two minutes share a page.')),
           ...reportButtons('summary'), button('Change summary', () => editSummary(now, refresh), '', { disabled: !printers.length, 'data-k': 'summary' })),
           panel('Documents', table(['Document', 'Printer', 'From', 'Time', 'State', ''], jobs.map(j => h('tr', {},
             h('td', {}, j.title), h('td', {}, printer(j.printer)?.name || 'A removed printer'), h('td', {}, j.by), h('td', {}, when(j.at)),
