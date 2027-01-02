@@ -72,7 +72,7 @@ func TestConnectUSBForNow(t *testing.T) {
 	a.expect("usb.share 1-1")
 	b.expect("vm.usb.use", "data device")
 	until(t, "not connected", func() bool { return usedOn(s, "1-1") == "101|" })
-	if len(s.store.Get().client(101).VM.USB) != 0 {
+	if len(s.store.Get().client(101).first().Config.USB) != 0 {
 		t.Error("it was saved")
 	}
 
@@ -84,7 +84,7 @@ func TestConnectUSBForNow(t *testing.T) {
 	a.expect("usb.share 1-1")
 	c.expect("vm.usb.use", "data device")
 	until(t, "not taken over", func() bool { return usedOn(s, "1-1") == "102|" })
-	if len(s.store.Get().client(102).VM.USB) != 1 {
+	if len(s.store.Get().client(102).first().Config.USB) != 1 {
 		t.Error("it was not saved")
 	}
 	b.quiet()
@@ -92,7 +92,7 @@ func TestConnectUSBForNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	until(t, "still connected", func() bool { return usedOn(s, "1-1") == "" })
-	if len(s.store.Get().client(102).VM.USB) != 0 {
+	if len(s.store.Get().client(102).first().Config.USB) != 0 {
 		t.Error("it comes back at the next start")
 	}
 
@@ -208,11 +208,11 @@ func TestConnectUSBProfile(t *testing.T) {
 	ref := refTo(100, serialPort)
 	s.store.Update(func(st *State) error {
 		c := st.client(101)
-		c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: "p1", Name: "Lab", Profile: true})
+		c.VMs = append(c.VMs, &ClientVM{ID: "p1", Name: "Lab", Profile: true})
 		return nil
 	})
 	refused(t, usbAsk(t, s, "connect", 101, "p1", ref, `,"keep":true`), "profile")
-	s.store.Update(func(st *State) error { st.client(101).MoreVMs[0].Config.USB = []proto.USBRef{ref}; return nil })
+	s.store.Update(func(st *State) error { st.client(101).others()[0].Config.USB = []proto.USBRef{ref}; return nil })
 	refused(t, usbAsk(t, s, "disconnect", 101, "p1", ref, ""), "Remove it there")
 	b.quiet()
 }

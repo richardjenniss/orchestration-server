@@ -43,7 +43,7 @@ func (p *fakePC) report(j proto.JobStatus) {
 
 func (p *fakePC) quit(s *Server) {
 	p.ws.CloseNow()
-	until(p.t, "still connected", func() bool { return s.hub.get(100) == nil && s.win.get(100) == nil })
+	until(p.t, "still connected", func() bool { return s.hub.get(100) == nil && s.win.pc(100) == nil })
 }
 
 // restartServer has a client that starts Windows from its own drive, which is running.
@@ -53,7 +53,7 @@ func restartServer(t *testing.T) (*Server, string, *fakePC, driveRequest, driveR
 		reg(t, st, hello(uuidA, proto.ModeHypervisor, macA), "")
 		c := st.client(100)
 		c.Orchestration = choiceDrive + c.Inventory.Disks[0].Path
-		c.VM.AutoStart = true
+		c.first().Config.AutoStart = true
 		st.Storages = []*Storage{{ID: "nas", Name: "nas", Kind: "cifs", Server: "10.0.0.5", Share: "b"}}
 		return nil
 	})
@@ -67,7 +67,7 @@ func startWindows(t *testing.T, s *Server, url string) *fakePC {
 	key := s.store.Get().WinKey
 	p := connectPC(t, s, url, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
 	p.status(proto.WinStatus{UptimeSec: 3600, Users: []string{"Ann"}})
-	until(t, "no status", func() bool { w := s.win.get(100); return w != nil && w.last() != nil })
+	until(t, "no status", func() bool { w := s.win.pc(100); return w != nil && w.last() != nil })
 	return p
 }
 
@@ -217,7 +217,7 @@ func TestRestartGoesWrong(t *testing.T) {
 	// The PC crashes during the restore and its drive starts nothing any more.
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart = false
+		c.first().Config.AutoStart = false
 		c.Restore = &JobRecord{JobStatus: proto.JobStatus{ID: "j", Kind: proto.JobRestore, State: proto.JobRunning, Untouched: true}, At: time.Now().Add(-time.Minute)}
 		c.Back = &WayBack{Choice: c.Orchestration}
 		return nil

@@ -49,7 +49,7 @@ func schedServer(t *testing.T) (s *Server, url, dir string, id string) {
 	s.store.Update(func(st *State) error {
 		reg(t, st, hello(uuidA, proto.ModeHypervisor, macA), "")
 		c := st.client(100)
-		c.VM.AutoStart, c.VM.Disks = true, []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path}}
+		c.first().Config.AutoStart, c.first().Config.Disks = true, []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path}}
 		for i := range c.Inventory.Disks {
 			c.Inventory.Disks[i].Partitions = []proto.Partition{{Name: "p1", FSType: "ntfs", SizeBytes: 1 << 30}}
 		}
@@ -242,8 +242,8 @@ func TestScheduledVMDisks(t *testing.T) {
 	disk := proto.VMDisk{ID: "disk1", Kind: proto.DiskLocal, Bus: "sata", Path: "/dev/sdx1", File: "a.qcow2", Format: "qcow2"}
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart = false
-		c.VM.Disks = append(c.VM.Disks, disk, proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskLocal, File: "x.iso"})
+		c.first().Config.AutoStart = false
+		c.first().Config.Disks = append(c.first().Config.Disks, disk, proto.VMDisk{ID: "cd0", CDROM: true, Kind: proto.DiskLocal, File: "x.iso"})
 		st.schedule(id).VMDisks, st.schedule(id).Method = true, image.DD
 		return nil
 	})
@@ -255,7 +255,7 @@ func TestScheduledVMDisks(t *testing.T) {
 		t.Errorf("drives of a schedule for VM disks only: %v", l)
 	}
 	pc := connectClient(t, s, url, false, false)
-	cfg := s.store.Get().client(100).VM
+	cfg := s.store.Get().client(100).first().Config
 	report := func(state string, j *proto.JobStatus) {
 		b, _ := json.Marshal(proto.Status{VM: proto.VMStatus{State: state, Config: &cfg}, Job: j})
 		wsjson.Write(t.Context(), pc.ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -284,7 +284,11 @@ func TestScheduledVMDisks(t *testing.T) {
 	}
 	until(t, "not started", func() bool { return s.store.Get().client(100).Backup.ID == in2.ID })
 	writeBackup(t, dir, in2.File, image.Info{Format: 1, Method: in2.Method, Made: time.Now(), Schedule: id, ClientID: 100, Source: in2.Source})
-	s.store.Update(func(st *State) error { c := st.client(100); c.VM.Disks = c.VM.Disks[:1]; return nil }) // the made-up one can't start
+	s.store.Update(func(st *State) error {
+		c := st.client(100)
+		c.first().Config.Disks = c.first().Config.Disks[:1]
+		return nil
+	}) // the made-up one can't start
 	report(proto.VMStopped, &proto.JobStatus{ID: in2.ID, Kind: proto.JobBackup, State: proto.JobPassed, Bytes: 5})
 	if n := pc.command(&struct{}{}); n != proto.CmdVMStart {
 		t.Fatal(n)
@@ -297,8 +301,8 @@ func TestScheduledVMDisks(t *testing.T) {
 func TestVMDiskReserved(t *testing.T) {
 	s, url, _, _ := schedServer(t)
 	s.store.Update(func(st *State) error {
-		st.client(100).VM.AutoStart = false
-		st.client(100).VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s00000001", File: "a.qcow2", Format: "qcow2"}}
+		st.client(100).first().Config.AutoStart = false
+		st.client(100).first().Config.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskFile, Bus: "sata", Storage: "s00000001", File: "a.qcow2", Format: "qcow2"}}
 		return nil
 	})
 	pc := connectClient(t, s, url, false, false)
@@ -341,12 +345,12 @@ func TestBackupOfOtherVM(t *testing.T) {
 	}
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart, c.VM.Disks = false, disk("a.qcow2")
-		c.MoreVMs = []*ClientVM{{ID: "p00000001", Name: "Class", Config: proto.VMConfig{UUID: "x", Disks: disk("b.qcow2")}}}
+		c.first().Config.AutoStart, c.first().Config.Disks = false, disk("a.qcow2")
+		c.VMs = append([]*ClientVM{c.first()}, []*ClientVM{{ID: "p00000001", Name: "Class", Config: proto.VMConfig{UUID: "x", Disks: disk("b.qcow2")}}}...)
 		return nil
 	})
 	pc := connectClient(t, s, url, false, false)
-	cfg := s.store.Get().client(100).MoreVMs[0].Config
+	cfg := s.store.Get().client(100).others()[0].Config
 	report := func(state string) {
 		b, _ := json.Marshal(proto.Status{VM: proto.VMStatus{State: state, VMID: "p00000001", Config: &cfg}, Job: &proto.JobStatus{}})
 		wsjson.Write(t.Context(), pc.ws, proto.Message{Type: proto.MsgStatus, Data: b})
@@ -396,14 +400,14 @@ func TestScheduleOfManyVMs(t *testing.T) {
 	}
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart, c.VM.Disks = false, vm("", "a.qcow2").Config.Disks
-		c.MoreVMs = []*ClientVM{vm("p00000001", "b.qcow2"), vm("p00000002", "new-{client}.qcow2")}
+		c.first().Config.AutoStart, c.first().Config.Disks = false, vm("", "a.qcow2").Config.Disks
+		c.VMs = append([]*ClientVM{c.first()}, []*ClientVM{vm("p00000001", "b.qcow2"), vm("p00000002", "new-{client}.qcow2")}...)
 		x := st.schedule(id)
 		x.Drives, x.VMDisks, x.Method = DrivesNone, true, image.DD
 		return nil
 	})
 	pc := connectClient(t, s, url, false, false)
-	cfg := s.store.Get().client(100).MoreVMs[0].Config
+	cfg := s.store.Get().client(100).others()[0].Config
 	report := func(state string, j *proto.JobStatus) {
 		b, _ := json.Marshal(proto.Status{VM: proto.VMStatus{State: state, VMID: "p00000001", Config: &cfg}, Job: j})
 		wsjson.Write(t.Context(), pc.ws, proto.Message{Type: proto.MsgStatus, Data: b})

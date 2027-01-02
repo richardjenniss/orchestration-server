@@ -2,6 +2,7 @@
 import { h, api, toast, when, button, panel, table, field, text, select, check, form, modal, confirmBox } from './ui.js';
 import { count } from './groups.js';
 import { domainFields, secretFields } from './winserver.js';
+import { systemsOf, systemName, systemPage, ofVM } from './winagent.js';
 
 const order = ['windows', 'features', 'domain', 'accounts', 'shares', 'dns', 'dhcp', 'web', 'tasks', 'firewall', 'print', 'radius', 'programs'];
 const names = { windows: 'Windows', features: 'Roles and features', domain: 'Active Directory', accounts: 'Accounts', shares: 'Shared folders', dns: 'DNS', dhcp: 'DHCP', web: 'Websites', tasks: 'Tasks', firewall: 'Firewall rules', print: 'Printers', radius: 'RADIUS clients', programs: 'Programs' };
@@ -9,6 +10,9 @@ const what = t => order.filter(p => t.counts[p] && p !== 'programs').map(p => `$
 const run = (f, done, refresh) => async () => { try { await f(); toast(done); } catch (e) { toast(e.message, true); } refresh(); };
 const note = (...x) => h('div', { class: 'note' }, h('span', {}, ...x));
 const warn = (...x) => h('div', { class: 'note warn' }, h('span', {}, ...x));
+// where names a server: its PC, or its VM and the PC.
+const where = c => c.inVM ? `${c.inVM.name} on ${c.name}` : c.name;
+const from = (t, c) => t.system === c.windows.id;
 const left = 'Passwords, private keys, the files in shared folders and websites, and most settings of installed programs are not in a template.';
 
 // ---- looking at a template ----
@@ -60,13 +64,13 @@ export function differences(x, same) {
 }
 
 async function compare(s, c, id, refresh) {
-  const pick = select(id || c.windows.from?.id || s.serverTemplates.find(t => t.client === c.id)?.id || s.serverTemplates[0]?.id, s.serverTemplates.map(t => [t.id, t.name])), box = h('div');
+  const pick = select(id || c.windows.from?.id || s.serverTemplates.find(t => from(t, c))?.id || s.serverTemplates[0]?.id, s.serverTemplates.map(t => [t.id, t.name])), box = h('div');
   const draw = async () => {
-    try { const x = await api('GET', `/clients/${c.id}/windows/template/${pick.value}`); box.replaceChildren(...differences(x, s.serverTemplates.find(t => t.id === pick.value)?.client === c.id).flat(9).filter(Boolean)); }
+    try { const x = await api('GET', `/clients/${c.id}/windows/template/${pick.value}${ofVM(c)}`); box.replaceChildren(...differences(x, from(s.serverTemplates.find(t => t.id === pick.value), c)).flat(9).filter(Boolean)); }
     catch (e) { box.replaceChildren(h('p', { class: 'fail' }, e.message)); }
   };
   pick.addEventListener('change', draw);
-  const d = modal(`Compare ${c.name} with a template`, [field('Template', pick), box]);
+  const d = modal(`Compare ${where(c)} with a template`, [field('Template', pick), box]);
   d.classList.add('wide');
   await draw();
 }
@@ -94,7 +98,7 @@ export function useFields(s, c, options = null) {
     const ad = h('div'), asked = h('div'), addr = text('', { placeholder: 'As it is now' });
     let secrets = { get: () => ({}) };
     const ask = () => { secrets = secretFields(o); asked.replaceChildren(...secrets.el); };
-    const draw = () => { ad.replaceChildren(...[domainFields(o, draw, { domain: s.settings.domain, now, dc: c.windows?.features?.includes('AD-Domain-Services') })].flat(9).filter(Boolean)); ask(); };
+    const draw = () => { ad.replaceChildren(...[domainFields(o, draw, { domain: s.settings.domain, now, dc: running && c.windows.features?.includes('AD-Domain-Services') })].flat(9).filter(Boolean)); ask(); };
     ad.addEventListener('change', ask); // the name of the account is part of a label
     if (options?.ad) ask(); else draw();
     const nets = Object.values(d.networks), nics = running ? (c.windows.status?.nics || []).filter(n => !n.main).map(n => [n.mac, `${n.name}, ${n.mac}`]) : (c.inventory?.nics || []).filter(n => n.mac !== c.bootMac && !n.boot).map(n => [n.mac, `${n.name}: ${n.model || n.mac}`]);
@@ -119,9 +123,9 @@ export const merge = (a, b) => b.template ? { ...a, template: b.template, adapte
 
 function setUp(s, c, refresh, id) {
   const u = useFields(s, c);
-  const d = modal(`Set up ${c.name} from a template`, form([u.el,
+  const d = modal(`Set up ${where(c)} from a template`, form([u.el,
     warn('What is on this server already stays as it is, also where it differs from the template. Only single values are changed, such as the time zone, the firewall profiles and the DNS forwarders. New accounts are turned off until you give them a password. The server can restart several times.')], async () => {
-    await api('POST', `/clients/${c.id}/windows/roles`, { options: { features: [] }, ...u.get() });
+    await api('POST', `/clients/${c.id}/windows/roles${ofVM(c)}`, { options: { features: [] }, ...u.get() });
     d.close(); toast('Requested'); refresh();
   }, 'Set up this server', [button('Cancel', () => d.close())]));
   d.classList.add('wide');
@@ -130,10 +134,10 @@ function setUp(s, c, refresh, id) {
 
 export function saveAs(s, c, refresh) {
   const name = text(c.windows.hostname, { required: true, maxlength: 60 }), about = h('textarea', { rows: 2, maxlength: 2000, placeholder: 'What this server does' });
-  const d = modal(`Save ${c.name} as a template`, form([
+  const d = modal(`Save ${where(c)} as a template`, form([
     h('p', {}, 'The agent reads the settings of this server. It changes nothing and restarts nothing. That usually takes a few minutes, and you can look at everything afterwards.'), h('p', { class: 'muted' }, left),
     field('Name', name), field('Note', about)], async () => {
-    await api('POST', `/clients/${c.id}/windows/template`, { name: name.value, note: about.value });
+    await api('POST', `/clients/${c.id}/windows/template${ofVM(c)}`, { name: name.value, note: about.value });
     d.close(); toast('The settings are being read. See Jobs'); refresh();
   }, 'Save as template', [button('Cancel', () => d.close())]));
 }
@@ -142,13 +146,13 @@ export function saveAs(s, c, refresh) {
 export function templatePanel(s, c, refresh) {
   const w = c.windows;
   if (!w?.server) return null;
-  const l = s.serverTemplates, mine = l.filter(t => t.client === c.id), read = w.readAt && !w.readAt.startsWith('0001');
+  const l = s.serverTemplates, mine = l.filter(t => from(t, c)), read = w.readAt && !w.readAt.startsWith('0001');
   return panel('Template', h('div', { class: 'in' },
     h('p', {}, mine.length ? `Saved as ${mine.map(t => t.name).join(', ')}. ` : '', w.from ? `Set up from ${w.from.name}. ` : '', !mine.length && !w.from ? 'Save what this server is set up to do, and set up another server the same way.' : ''),
     read ? h('p', { class: 'muted' }, `Its settings were read ${when(w.readAt)}.`) : null),
   button('Save as template', () => saveAs(s, c, refresh), 'primary', { 'data-k': 'tpl-save', disabled: w.setup }),
   button('Set up from a template', () => setUp(s, c, refresh), '', { 'data-k': 'tpl-use', disabled: w.setup || !l.length }),
-  button('Read the settings now', run(() => api('POST', `/clients/${c.id}/windows/template`, {}), 'Requested. See Jobs', refresh), '', { 'data-k': 'tpl-read', disabled: w.setup || !w.online }),
+  button('Read the settings now', run(() => api('POST', `/clients/${c.id}/windows/template${ofVM(c)}`, {}), 'Requested. See Jobs', refresh), '', { 'data-k': 'tpl-read', disabled: w.setup || !w.online }),
   button('Compare', () => compare(s, c, '', refresh), '', { 'data-k': 'tpl-compare', disabled: !l.length || !read }));
 }
 
@@ -164,10 +168,10 @@ function upload(refresh) {
 }
 
 function choose(s, refresh) {
-  const l = s.clients.filter(c => c.windows?.server);
+  const l = systemsOf(s).filter(c => c.windows.server);
   if (!l.length) return modal('New template', h('p', {}, 'No Windows Server is connected yet. Install one, or set up the agent on a server that you have: the line for that is under Deployments, Windows.'));
-  const pick = select(l[0].id, l.map(c => [c.id, `${c.id} (${c.name}), ${c.windows.os}`]));
-  const d = modal('New template', form([field('Server', pick, 'A server that has our agent.')], async () => { d.close(); saveAs(s, l.find(c => c.id === Number(pick.value)), refresh); }, 'Next', [button('Cancel', () => d.close())]));
+  const pick = select(l[0].windows.id, l.map(c => [c.windows.id, `${systemName(c)}, ${c.windows.os}`]));
+  const d = modal('New template', form([field('Server', pick, 'A server that has our agent.')], async () => { d.close(); saveAs(s, l.find(c => String(c.windows.id) === pick.value), refresh); }, 'Next', [button('Cancel', () => d.close())]));
 }
 
 export const serverTemplatesPage = {
@@ -179,11 +183,11 @@ export const serverTemplatesPage = {
         const find = id => now.serverTemplates.find(t => t.id === id), plan = s.schedules.find(x => x.kind === 'servers');
         swap(el, h('p', { class: 'lead' }, 'Save the settings of a Windows Server and give them to a new one: roles, shared folders, DHCP, DNS, websites, Active Directory, tasks and firewall rules. It reads Windows Server 2016 and newer, and sets up Windows Server 2025.'),
           panel('Templates', table(['Name', 'From', 'What a new server gets', 'Read', ''], s.serverTemplates.map(t => {
-            const src = s.clients.find(c => c.id === t.client && c.windows?.server), users = s.clients.filter(c => c.windows?.from?.id === t.id);
-            return h('tr', {}, h('td', {}, h('b', {}, t.name), t.note ? h('div', { class: 'muted' }, t.note) : null), h('td', {}, src ? h('a', { href: `#client/${src.id}` }, src.name) : t.source.host, h('div', { class: 'muted' }, t.source.os)),
-              h('td', {}, what(t), users.length ? h('div', { class: 'muted' }, 'Set up from it: ', users.map((c, i) => [i ? ', ' : '', h('a', { href: `#client/${c.id}` }, c.name)])) : null), h('td', {}, when(t.updated)),
+            const src = systemsOf(s).find(c => from(t, c) && c.windows.server), users = systemsOf(s).filter(c => c.windows.from?.id === t.id);
+            return h('tr', {}, h('td', {}, h('b', {}, t.name), t.note ? h('div', { class: 'muted' }, t.note) : null), h('td', {}, src ? h('a', { href: '#' + systemPage(src) }, where(src)) : t.source.host, h('div', { class: 'muted' }, t.source.os)),
+              h('td', {}, what(t), users.length ? h('div', { class: 'muted' }, 'Set up from it: ', users.map((c, i) => [i ? ', ' : '', h('a', { href: '#' + systemPage(c) }, where(c))])) : null), h('td', {}, when(t.updated)),
               h('td', {}, h('div', { class: 'chips' }, button('Open', () => review(now, find(t.id), refresh), '', { 'data-k': 'open' + t.id }),
-                src ? button('Read again', async () => { if (await confirmBox(`Read ${t.name} again`, `The template then has the settings that ${src.name} has now. What you unticked stays unticked.`, 'Read again')) run(() => api('POST', `/clients/${src.id}/windows/template`, { update: t.id }), 'Requested', refresh)(); }, '', { 'data-k': 'again' + t.id, disabled: !src.windows.online }) : null,
+                src ? button('Read again', async () => { if (await confirmBox(`Read ${t.name} again`, `The template then has the settings that ${where(src)} has now. What you unticked stays unticked.`, 'Read again')) run(() => api('POST', `/clients/${src.id}/windows/template${ofVM(src)}`, { update: t.id }), 'Requested', refresh)(); }, '', { 'data-k': 'again' + t.id, disabled: !src.windows.online }) : null,
                 h('a', { class: 'btn', href: `/api/windows/templates/${t.id}/file`, download: '' }, 'Download'),
                 button('Delete', async () => { if (await confirmBox(`Delete the template ${t.name}`, 'Servers that were set up from it stay as they are.', 'Delete template', true)) run(() => api('DELETE', `/windows/templates/${t.id}`), 'Template deleted', refresh)(); }, 'danger', { 'data-k': 'del' + t.id }))));
           }), 'There is no template yet.'), button('New template', () => choose(now, refresh), 'primary', { 'data-k': 'new' }), button('Add from a file', () => upload(refresh), '', { 'data-k': 'file' })),

@@ -91,13 +91,13 @@ func twoClients(t *testing.T) (*Server, string) {
 			x.Inventory.Disks = []proto.Disk{{Path: "/dev/a", Name: "sda", Model: "A", SizeBytes: 1 << 30, Partitions: []proto.Partition{{Path: "/dev/a1", Name: "sda1", FSType: "ext4"}}}, {Path: "/dev/b", Name: "sdb", Model: "B", SizeBytes: 1 << 30}}
 		}
 		d.Inventory.MemoryBytes = 4096 << 20
-		c.VM = proto.VMConfig{UUID: "uuid-main", Cores: 2, MemoryMB: 4096, Firmware: "uefi", TPM: proto.TPMVirtual, AutoStart: true,
+		c.first().Config = proto.VMConfig{UUID: "uuid-main", Cores: 2, MemoryMB: 4096, Firmware: "uefi", TPM: proto.TPMVirtual, AutoStart: true,
 			NICs: []proto.VMNIC{{Adapter: c.BootMAC, Model: "e1000e", MAC: "52:54:00:aa:aa:01"}, {Adapter: "02:00:00:00:00:09", Model: "e1000e", MAC: "52:54:00:aa:aa:02"}},
 			Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskLocal, Bus: "sata", Path: "/dev/a1", File: "vm-{client}.qcow2", Format: "qcow2"}, {ID: "disk1", Kind: proto.DiskDrive, Bus: "virtio", Path: "/dev/b"},
 				{ID: "disk2", Kind: proto.DiskFile, Bus: "sata", Storage: "s00000001", File: "data-{client}.qcow2", Format: "qcow2"}, {ID: "cd0", CDROM: true}}}
 		c.MadeDisks = []string{"/dev/a1|vm-100.qcow2", "s00000001|data-100.qcow2"}
-		c.NVRAM = []byte("firmware")
-		c.TPM, _ = st.sealTPM([]byte("keys"))
+		c.first().NVRAM = []byte("firmware")
+		c.first().TPM, _ = st.sealTPM([]byte("keys"))
 		return nil
 	})
 	return s, url
@@ -126,7 +126,7 @@ func TestStartOnAnotherClient(t *testing.T) {
 		t.Fatal(b)
 	}
 	st := s.store.Get()
-	g := st.client(101).more(in.ID)
+	g := st.client(101).vm(in.ID)
 	if g.Name != "VM of client-100" || g.Config.UUID != "uuid-main" || g.Config.AutoStart || g.Config.MemoryMB != 2560 || len(g.Config.NICs) != 1 || g.Config.NICs[0].Adapter != macB || g.Config.NICs[0].MAC != "52:54:00:aa:aa:01" {
 		t.Fatalf("%+v", g)
 	}
@@ -134,8 +134,8 @@ func TestStartOnAnotherClient(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	// Changes at home go along, and the guest can't be changed.
-	s.store.Update(func(st *State) error { st.client(100).VM.Cores = 1; return nil })
-	if n := s.store.Get().client(101).more(in.ID).Config.Cores; n != 1 {
+	s.store.Update(func(st *State) error { st.client(100).first().Config.Cores = 1; return nil })
+	if n := s.store.Get().client(101).vm(in.ID).Config.Cores; n != 1 {
 		t.Error("not followed: ", n)
 	}
 	cfg, _ := json.Marshal(g.Config)
@@ -171,7 +171,7 @@ func TestStartOnAnotherClient(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	run := *s.store.Get().client(101).vm(in.ID).Config
+	run := s.store.Get().client(101).vm(in.ID).Config
 	on := proto.VMStatus{State: proto.VMRunning, VMID: in.ID, Config: &run}
 	pc.tells(s, 101, proto.Status{VM: on, VMs: []proto.VMStatus{on}})
 
@@ -184,7 +184,7 @@ func TestStartOnAnotherClient(t *testing.T) {
 	}
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: "v00000009", Name: "Other", Config: proto.VMConfig{UUID: "uuid-other", MemoryMB: 512, Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Bus: "sata", Path: "/dev/b"}}}})
+		c.VMs = append(c.VMs, &ClientVM{ID: "v00000009", Name: "Other", Config: proto.VMConfig{UUID: "uuid-other", MemoryMB: 512, Disks: []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Bus: "sata", Path: "/dev/b"}}}})
 		return nil
 	})
 	if err := s.startVMByID(t.Context(), 100, "v00000009"); err == nil || !strings.Contains(err.Error(), "in use by the VM VM") {
@@ -210,7 +210,7 @@ func TestStartOnAnotherClient(t *testing.T) {
 	pc.stores(proto.VMStore{VM: in.ID, TPM: []byte("new keys")})
 	until(t, "the TPM was not saved", func() bool {
 		st := s.store.Get()
-		b, _ := st.openTPM(st.client(101).more(in.ID).TPM)
+		b, _ := st.openTPM(st.client(101).vm(in.ID).TPM)
 		return string(b) == "new keys"
 	})
 	pc.tells(s, 101, proto.Status{})
@@ -222,7 +222,7 @@ func TestStartOnAnotherClient(t *testing.T) {
 		t.Fatal(b)
 	}
 	st = s.store.Get()
-	if b, _ := st.openTPM(st.client(100).TPM); string(b) != "new keys" || len(st.client(101).MoreVMs) != 0 {
+	if b, _ := st.openTPM(st.client(100).first().TPM); string(b) != "new keys" || len(st.client(101).others()) != 0 {
 		t.Error("the VM did not come back whole")
 	}
 	go s.startVMByID(t.Context(), 100, "")
@@ -238,10 +238,10 @@ func TestMoveToAnotherClient(t *testing.T) {
 	h := s.localOnly(s.api())
 	home, pc := connectAs(t, s, url, 100, uuidA, macA), connectAs(t, s, url, 101, uuidB, macB)
 	s.store.Update(func(st *State) error {
-		st.client(100).Windows = &WinPC{VM: "uuid-main", Hostname: "PC"}
+		st.client(100).first().Windows = &WinPC{Hostname: "PC"}
 		x := &Connection{ID: "c00000001", Name: "SAN", Kind: proto.SANiSCSI, Hosts: "10.0.0.9", Target: "iqn.2005-10.org.x:{client}", Initiator: "iqn.2005-10.org.x:host-{client}"}
 		st.Connections = append(st.Connections, x)
-		st.client(100).VM.Disks = append(st.client(100).VM.Disks, proto.VMDisk{ID: "disk3", Kind: proto.DiskSAN, Bus: "sata", Connection: x.ID})
+		st.client(100).first().Config.Disks = append(st.client(100).first().Config.Disks, proto.VMDisk{ID: "disk3", Kind: proto.DiskSAN, Bus: "sata", Connection: x.ID})
 		return nil
 	})
 	away := func(place string) (out string) {
@@ -256,7 +256,7 @@ func TestMoveToAnotherClient(t *testing.T) {
 		}
 		return out
 	}
-	if b := away(`{}`); !strings.Contains(b, "choose where") || len(s.store.Get().client(101).MoreVMs) != 0 {
+	if b := away(`{}`); !strings.Contains(b, "choose where") || len(s.store.Get().client(101).others()) != 0 {
 		t.Fatal(b)
 	}
 	copies := func(ok bool) (job proto.CopyDisk) {
@@ -295,12 +295,12 @@ func TestMoveToAnotherClient(t *testing.T) {
 	// A copy that fails leaves the VM where it was.
 	go away(`{"path":"/dev/a1"}`)
 	copies(false)
-	until(t, "the VM is still a guest", func() bool { return len(s.store.Get().client(101).MoreVMs) == 0 })
+	until(t, "the VM is still a guest", func() bool { return len(s.store.Get().client(101).others()) == 0 })
 	home.tells(s, 100, proto.Status{})
 
 	// Two disks are copied, one after the other. Both lists of lent disks can come in between.
 	s.store.Update(func(st *State) error { // one is enough to see the end
-		st.client(100).VM.Disks = slices.Delete(st.client(100).VM.Disks, 1, 2)
+		st.client(100).first().Config.Disks = slices.Delete(st.client(100).first().Config.Disks, 1, 2)
 		return nil
 	})
 	go away(`{"path":"/dev/a1"}`)
@@ -314,8 +314,8 @@ func TestMoveToAnotherClient(t *testing.T) {
 	}
 	st := s.store.Get()
 	a, b := st.client(100), st.client(101)
-	if a.VM.UUID == "uuid-main" || len(a.NVRAM)+len(a.TPM) != 0 || a.Windows != nil || b.Windows == nil || len(b.MoreVMs) != 1 || b.MoreVMs[0].Home != nil || b.MoreVMs[0].Config.UUID != "uuid-main" || string(b.MoreVMs[0].NVRAM) != "firmware" {
-		t.Errorf("%+v\n%+v", a.VM, b.MoreVMs[0])
+	if a.first().Config.UUID == "uuid-main" || len(a.first().NVRAM)+len(a.first().TPM) != 0 || a.first().Windows != nil || b.others()[0].Windows == nil || len(b.others()) != 1 || b.others()[0].Home != nil || b.others()[0].Config.UUID != "uuid-main" || string(b.others()[0].NVRAM) != "firmware" {
+		t.Errorf("%+v\n%+v", a.first().Config, b.others()[0])
 	}
 	until(t, "still starting", func() bool { return !s.isStarting(101) })
 }
@@ -323,15 +323,15 @@ func TestMoveToAnotherClient(t *testing.T) {
 func TestGuestInBackup(t *testing.T) {
 	s, _ := twoClients(t)
 	st := s.store.Get()
-	st.client(101).MoreVMs = []*ClientVM{{ID: "v00000001", Home: &VMHome{Client: 100}}}
+	st.client(101).VMs = []*ClientVM{{ID: "v00000001", Home: &VMHome{Client: 100}}}
 	if err := st.checkVMs(); err != nil {
 		t.Error(err)
 	}
-	st.client(101).MoreVMs[0].Home.Client = 105
+	st.client(101).others()[0].Home.Client = 105
 	if st.checkVMs() == nil {
 		t.Error("a guest without a home was accepted")
 	}
-	st.client(101).MoreVMs[0].Home.Client = 101
+	st.client(101).others()[0].Home.Client = 101
 	if st.checkVMs() == nil {
 		t.Error("a guest at home was accepted")
 	}

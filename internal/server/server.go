@@ -201,7 +201,7 @@ func New(cfg Config) (*Server, error) {
 	})
 	s.svc = newServiceHub()
 	s.loadUsage()
-	s.win.m = map[int]*winConn{}
+	s.win.m = map[sysID]*winConn{}
 	s.online.kick, s.online.probes = make(chan struct{}, 1), realProbes
 	s.usb, s.printers.m = newUSBManager(), map[string]*printerPort{}
 	s.host, s.install = newHostMonitor(sys), &progress{log: s.events}

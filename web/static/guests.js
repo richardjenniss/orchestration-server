@@ -1,5 +1,5 @@
 // The VMs and containers on a client's Overview, each with buttons to control it.
-import { h, bytes, pct, duration, panel, iconButton, confirmBox } from './ui.js';
+import { h, bytes, pct, duration, panel, button, iconButton, confirmBox } from './ui.js';
 import { icons } from './icons.js';
 import { vmOf, vmActions } from './client.js';
 import { setupRuns } from './deploy.js';
@@ -20,7 +20,6 @@ export function guestsPanel(c, latest, refresh) {
   const can = c.online && c.mode === 'hypervisor', off = can ? 'Stopped' : c.online ? 'Not available in this mode' : 'Unknown';
   const setup = setupRuns(c), none = Object.fromEntries(acts.map(k => [k, false]));
   const vms = c.vms.map(v => {
-    // The VM that runs then belongs to the installer, and none of these.
     if (setup) return row('vm-' + v.id, '', `#client/${c.id}/${vmAddress(v)}/summary`, v.name, c.deploy.vm?.id === v.id ? `${c.deploy.linux ? 'Linux' : 'Windows'} is being installed` : 'Stopped', '', {}, none, 'An installation is running on this client', 'Reset');
     const a = vmActions(c, v.id, refresh), r = a.vm, now = k => () => { if (latest().vms.some(x => x.id === v.id)) vmActions(latest(), v.id, refresh)[k](); };
     return row('vm-' + v.id, r ? r.state === 'paused' ? 'pause' : 'run' : '', `#client/${c.id}/${vmAddress(v)}/summary`, v.name, r ? r.state === 'paused' ? 'Paused' : `Running for ${duration(r.uptimeSec)}` : vmOf(c) ? 'Stopped' : off,
@@ -36,5 +35,5 @@ export function guestsPanel(c, latest, refresh) {
         stop: ask('kill', `Stop ${x.name}`, 'This is like pulling the power plug. Unsaved work in the container is lost.', 'Stop'),
       }, { start: can && !on, shutdown: run, reset: run, stop: on }, null, 'Restart');
   });
-  return panel('Virtual machines and containers', h('div', { class: 'in guests' }, vms, cts));
+  return panel('Virtual machines and containers', h('div', { class: 'in guests' }, vms, cts, vms.length + cts.length ? null : h('div', { class: 'muted plain' }, 'None yet.')), vms.length ? null : button('Deploy new VM', () => { location.hash = `client/${c.id}/new-vm`; }, 'primary', { 'data-k': 'new-vm' }));
 }

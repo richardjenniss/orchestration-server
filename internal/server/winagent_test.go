@@ -33,7 +33,7 @@ func connectPC(t *testing.T, s *Server, url, token string, h proto.WinHello) *fa
 	}
 	t.Cleanup(func() {
 		ws.CloseNow()
-		until(t, "still connected", func() bool { return s.win.get(100) == nil })
+		until(t, "still connected", func() bool { return s.win.pc(100) == nil })
 		time.Sleep(20 * time.Millisecond) // a job may still be on its way
 	})
 	ws.SetReadLimit(16 << 20) // as the agent
@@ -103,12 +103,12 @@ func TestWindowsAgentEnrolls(t *testing.T) {
 		r, err = register(st, hello(uuidA, proto.ModeHypervisor, macA, macA2), st.client(100).Token, "10.77.0.100", time.Now())
 		return err
 	})
-	if c := s.store.Get().client(100); r.id != 100 || r.created || c.Windows.Hostname != "PC1" || c.VM.UUID == "" || len(c.VM.NICs) != 1 {
+	if c := s.store.Get().client(100); r.id != 100 || r.created || c.Windows.Hostname != "PC1" || c.first().Config.UUID == "" || len(c.first().Config.NICs) != 1 {
 		t.Errorf("%+v %+v", r, c)
 	}
 	// So is a Windows that was installed by hand in its VM.
 	in := h
-	in.UUID, in.MACs, in.Hostname = strings.ToUpper(s.store.Get().client(100).VM.UUID), []string{s.store.Get().client(100).VM.NICs[0].MAC}, "PC1"
+	in.UUID, in.MACs, in.Hostname = strings.ToUpper(s.store.Get().client(100).first().Config.UUID), []string{s.store.Get().client(100).first().Config.NICs[0].MAC}, "PC1"
 	if q := connectPC(t, s, ts.URL, key, in); q.wel.ClientID != 100 {
 		t.Errorf("%+v", q.wel)
 	}
@@ -160,11 +160,14 @@ func TestWindowsJobs(t *testing.T) {
 	if n := p.command(&j); n != proto.CmdWinJob || len(j.Packages) != 2 || j.Packages[0].Name != "7zip.7zip" {
 		t.Fatalf("%s %+v", n, j)
 	}
-	if err := s.windowsPower(t.Context(), 100, true, false); err == nil {
+	if err := s.windowsPower(t.Context(), pcOf(100), true, false); err == nil {
 		t.Error("restarted in the middle of a job")
 	}
 	p.status(proto.WinStatus{UptimeSec: 100, Job: &proto.WinJobStatus{ID: j.ID, Kind: j.Kind, State: "running", Step: "Installing 7-Zip"}})
-	until(t, "no live state", func() bool { v := s.winView(s.store.Get().client(100)); return v.Jobs[1].Step == "Installing 7-Zip" })
+	until(t, "no live state", func() bool {
+		v := s.winView(pcOf(100), s.store.Get().client(100).Windows)
+		return v.Jobs[1].Step == "Installing 7-Zip"
+	})
 	done := &proto.WinJobStatus{ID: j.ID, Kind: j.Kind, State: "passed", Items: []proto.WinItem{{ID: "7zip.7zip", State: "passed", Output: "x"}}}
 	p.status(proto.WinStatus{UptimeSec: 100, Job: done})
 	var u proto.WinJob
@@ -207,10 +210,10 @@ func TestLostHandoverIsRepeated(t *testing.T) {
 	s, ts := testServer(t)
 	key := s.store.Get().WinKey
 	p := connectPC(t, s, ts.URL, key, proto.WinHello{EnrollKey: key, MACs: []string{macA}, UUID: uuidA})
-	s.queueWindows(t.Context(), []int{100}, "x", proto.WinJob{Kind: proto.WinCommand, Script: "x"})
+	s.queueWindows(t.Context(), []sysID{pcOf(100)}, "x", proto.WinJob{Kind: proto.WinCommand, Script: "x"})
 	id := s.store.Get().client(100).Windows.Jobs[0].Job.ID
 	// The server stopped after it noted the start, and before the PC heard of it.
-	s.updateWinJob(100, id, func(_ *WinPC, r *WinRecord) error {
+	s.updateWinJob(pcOf(100), id, func(_ *WinPC, r *WinRecord) error {
 		r.Status.State, r.Started = "running", time.Now().Add(-time.Minute)
 		return nil
 	})
@@ -237,7 +240,7 @@ func TestWindowsInstallBringsAgentAndSoftware(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	c := s.store.Get().client(100)
-	if c.Deploy.Software != list || !c.Deploy.SignsIn || !tokenRE.MatchString(c.Windows.Token) || s.winView(c) != nil {
+	if c.Deploy.Software != list || !c.Deploy.SignsIn || !tokenRE.MatchString(c.Windows.Token) || s.winView(pcOf(100), c.Windows) != nil {
 		t.Fatalf("%+v", c.Deploy)
 	}
 	s.updateDeploy(100, c.Deploy.ID, func(_ *Client, d *Deploy) error { d.stage(DeployStarting); return nil })
@@ -363,8 +366,8 @@ func TestInstallOrder(t *testing.T) {
 	// noted, and the rest still comes.
 	end := func(r *WinRecord, st proto.WinJobStatus) {
 		st.ID, st.Kind = r.Job.ID, r.Job.Kind
-		s.updateWinJob(100, r.Job.ID, func(_ *WinPC, r *WinRecord) error { r.Status.State, r.Started = "running", time.Now(); return nil })
-		s.trackWinJob(100, nil, &st)
+		s.updateWinJob(pcOf(100), r.Job.ID, func(_ *WinPC, r *WinRecord) error { r.Status.State, r.Started = "running", time.Now(); return nil })
+		s.trackWinJob(pcOf(100), nil, &st)
 	}
 	end(l[0], proto.WinJobStatus{State: "failed", Error: "1 package failed", Items: []proto.WinItem{{ID: "x", Name: "KB1", State: "failed", Detail: "does not fit"}}})
 	end(l[1], proto.WinJobStatus{State: "passed", Restart: proto.RestartStarted, Items: []proto.WinItem{{ID: "1", State: "passed"}}})

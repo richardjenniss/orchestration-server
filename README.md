@@ -24,8 +24,8 @@ iSCSI storage, all controlled from one web interface.
    order. Or put the USB drive first. Start the client. It appears in the list with its hardware and runs the QEMU hypervisor.
 6. Under **Storage**, format a drive in the server, or add a drive, NAS or Windows share that already holds your ISO files.
    **Upload** copies ISO files there from your browser.
-7. Open the client on the left. It shows its main VM. Open **Hardware** there and insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then
-   **Console**. It opens in a window of its own.
+7. Open the client on the left and choose **Deploy new VM** under **Hypervisor**. The new VM is
+   then below its client. Open its **Hardware** to insert a disc into the CD/DVD drive or add a hard disk. Press **Start**, then **Console**. It opens in a window of its own.
 
 To install Windows on a client's own drive instead:
 
@@ -41,8 +41,8 @@ that you choose them then. A client with an Intel RST or VMD storage controller 
 **Windows Server 2025** has a wizard of its own, under **Deployments**, **Windows**, **Server**: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
 Active Directory (a new domain, an extra domain controller, or a member), and roles with their settings: certificate
 authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Remote Desktop. Every other role and feature
-can be ticked in a list. You can add and remove roles later on the client's page **Manage Windows** or, for a VM, **OS in the main VM** under **Summary**. An installation can run on
-the machine itself or in the client's VM.
+can be ticked in a list. You can add and remove roles later on the client's page **Manage Windows** or, for a VM, **OS in this VM** under its **Summary**. An installation can run on
+the machine itself or in a VM of the client.
 
 **A server as a template.** On the Windows page of a server with our agent, **Save as template** reads what it is set up to do:
 roles and features, Active Directory, accounts, shared folders, DNS, DHCP, websites, scheduled tasks, firewall rules, printers
@@ -51,8 +51,8 @@ and RADIUS clients. That changes nothing on the server, which can be Windows Ser
 Windows Server 2025, or on the Windows page of a server that runs. Afterwards **Compare** shows what is different. A schedule can do that
 regularly and tell you what somebody changed. Passwords, private keys, files and the settings of programs are not in a template.
 
-To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's page
-**OS in the main VM**. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
+To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the VM's page
+**OS in this VM**. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
 hand in the VM, add a second CD/DVD drive with the `virtio-win` ISO and use **Load driver** in Windows Setup.
 
 The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
@@ -221,10 +221,10 @@ GLPI then has **Take picture** under **Links**, also those that this server does
 | Sensors and rooms | Doors, windows, motion, buttons and readers for badges, by Zigbee, WiFi or Bluetooth over the MQTT broker, or by USB on any client. They send a notice, turn on PCs, play a sound or open a GLPI ticket, only at certain times if you want. The page **Rooms** shows which room is occupied and, by badge or Bluetooth tag, who is there. Names are deleted after 30 days, and only administrators see them. |
 | Starting over | Delete a client, and it comes back as a new one the next time it starts. |
 | QEMU hypervisor | Debian 13 with the version 7 kernel from backports, running from memory. |
-| VM control | Start, shut down, pause, resume, reset, stop, start with the client. VNC console in the browser. |
+| VM control | Start, shut down, pause, resume, reset, stop, start with the PC. VNC console in the browser. |
 | Start on another client | Under **More** of a VM that is off. It keeps its name, network addresses and virtual TPM. Drives on a storage, NAS or SAN connect by themselves. A drive inside the PC is shared with the other client over an encrypted connection, or copied there for good. **Return to its own client** brings the VM back, **Keep it here** makes it a VM of the other one. |
 | Console | Scaled to fit the page, or in actual size. On-screen keyboard with Ctrl+Alt+Del and other combinations, also for tablets and phones. Pasted text is typed into the VM, in 16 keyboard layouts. |
-| Console window | A live picture on the client's **Summary** page. A click opens it in a window without the browser's tabs and menus, which can fill the whole screen. The buttons are in a drawer that stays out of the way. It shows the main VM, and the client's own screen while that is off. |
+| Console window | A live picture on the client's **Summary** page. A click opens it in a window without the browser's tabs and menus, which can fill the whole screen. The buttons are in a drawer that stays out of the way. For the PC it shows the same as its monitor: the VM that is displayed locally, or the client's own screen. |
 | Files | Drop files or folders on the screen of a client, and **Get file** brings some back. With our agent in Windows they go into the folder below the pointer. A VM without the agent gets them on a small extra drive, also during an installation. |
 | At the client | The VM's screen on the client's own monitor, with its keyboard, mouse and sound. **Ctrl+Alt+F12** switches to the status screen and back. Can be turned off per client. |
 | Hidden start | The client's monitor stays black, or shows your own picture, until the VM starts, so that it looks like an ordinary PC. **F12** shows the client's text and menu while no VM runs. As an option, the PC turns off when Windows in its VM is shut down. |
@@ -244,9 +244,10 @@ GLPI then has **Take picture** under **Links**, also those that this server does
 | Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
 | Remote desktop | A client shows the desktop of a Windows computer on its own monitor, as a thin client, with sound, microphone, several monitors, USB drives and printers. Also through a Remote Desktop Gateway. The password is asked each time or saved. |
 | Tree of machines | The server with its services, and each client with its VMs and containers, on the left with their state. A right click starts, restarts or shuts one down. The left side and the task list are drawers that can be closed and resized. |
-| Power of the PC | The top bar starts, restarts and shuts down the PC itself. Its VMs and containers are shut down properly first. |
+| Power of the PC | A right click on a client or the server starts, restarts or shuts it down, on a touch screen a long press. VMs and containers have the same menu. Its VMs and containers are shut down properly first. |
 | Buttons on the Summary | Start, shut down, reset and stop each VM and container from the client's **Summary** page. |
-| Boot menu of the main VM | Switch to another VM or a VM profile, set up a new one, or install Windows or Linux on the VM's own virtual drive. The VM from before keeps its drives. |
+| VMs below their client | Every VM and container has its own pages, settings and agent. **Display locally** puts one VM on the PC's own monitor, **Start with the PC** starts it by itself. |
+| Windows or Linux in a VM | Each installation asks whether it goes on the PC itself or in a VM. A new VM can be set up on the way, without losing what was entered. |
 | Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
 | Linux containers | Small Linux systems (LXC) on a client, several at the same time and also beside the VM. Each starts and stops on its own, with a terminal in the browser. Templates are downloaded from linuxcontainers.org or Proxmox, uploaded, or made from a container. |
 | Containers with a desktop | A light desktop (XFCE) in a container with Debian or Ubuntu: in the browser, on the **Screens** page and on the client's own monitor. |

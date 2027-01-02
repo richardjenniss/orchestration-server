@@ -203,7 +203,7 @@ func (s *Server) planBackup(id int, in *backupRequest) (*driveJob, error) {
 		req.VMDisk = &proto.VMDiskJob{Drive: in.Drive, Disk: *vd, Container: ctOfDrive(in.Drive)}
 	}
 	if r := c.tpmVM(in.Drive); r != nil {
-		req.TPM = *r.TPM
+		req.TPM = r.TPM
 	}
 	return &driveJob{cmd: proto.CmdBackup, vmDisk: req.VMDisk, what: "Backup of " + name, storage: t.storage, write: true, drives: jobDrives(in.Drive, vd != nil, t.Drive),
 		rec:  &JobRecord{JobStatus: proto.JobStatus{ID: req.ID, Kind: proto.JobBackup}, VMDisk: vd != nil && ctOfDrive(in.Drive) == "", Container: ctOfDrive(in.Drive), Drive: name, Path: in.Drive, Target: t.Name, File: in.File, Method: in.Method},

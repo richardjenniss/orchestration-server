@@ -176,7 +176,7 @@ func (s *Server) machineNames(st *State) map[string]leaseView {
 	}
 	n.mu.Unlock()
 	for _, c := range st.Clients {
-		for _, r := range c.vms() {
+		for _, r := range c.VMs {
 			if g, _ := st.guestOf(c.ID, r.ID); g != nil {
 				continue // the guest stands for it
 			}
@@ -189,7 +189,7 @@ func (s *Server) machineNames(st *State) map[string]leaseView {
 				known[strings.ToLower(x.MAC)] = leaseView{Kind: "container", Client: c.ID, Name: r.Name}
 			}
 		}
-		on := s.hub.get(c.ID) != nil || s.win.get(c.ID) != nil
+		on := s.hub.get(c.ID) != nil || s.win.pc(c.ID) != nil
 		for _, x := range append([]string{c.BootMAC}, c.MACs...) {
 			known[strings.ToLower(x)] = leaseView{Kind: "client", Client: c.ID, Name: c.Name, InUse: on}
 		}

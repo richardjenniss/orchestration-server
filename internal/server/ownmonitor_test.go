@@ -47,7 +47,7 @@ func TestOwnMonitor(t *testing.T) {
 	c := func() *Client { return s.store.Get().client(100) }
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart, c.MoreVMs[0].Config.AutoStart = false, false
+		c.first().Config.AutoStart, c.others()[0].Config.AutoStart = false, false
 		return nil
 	})
 	pc := connectClient(t, s, url, false, false)
@@ -106,12 +106,12 @@ func TestVMScreen(t *testing.T) {
 	s, url := severalVMs(t, true)
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.AutoStart, c.MoreVMs[0].Config.AutoStart = false, false
+		c.first().Config.AutoStart, c.others()[0].Config.AutoStart = false, false
 		return nil
 	})
 	pc := connectClient(t, s, url, false, false)
 	id := "4c4c4544-0042-3510-8052-b4c04f4d5232"
-	s.store.Update(func(st *State) error { st.client(100).VM.UUID = id; return nil })
+	s.store.Update(func(st *State) error { st.client(100).first().Config.UUID = id; return nil })
 	if x := s.vmScreen(100, id); x != "" {
 		t.Error(x)
 	}

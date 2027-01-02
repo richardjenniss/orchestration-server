@@ -241,6 +241,7 @@ func TestRecordWithoutNulls(t *testing.T) {
 	fakeClient(t, ts.URL, hello(uuidA, proto.ModeHypervisor, macA), func(proto.Message) (any, string) {
 		return proto.Record{DrivesRead: true, Hardware: proto.Hardware{Serial: "S1", Ports: []proto.HWPort{{Name: "eno1", IPs: []string{"10.77.0.100"}}, {Name: "enp4s0"}}}, Windows: []proto.Windows{{Hostname: "PC1"}}}, ""
 	})
+	until(t, "not connected", func() bool { return s.hub.get(100) != nil })
 	w := do(t, h, "POST", "/api/clients/100/record", "{}")
 	var out struct{ Record map[string]any }
 	json.Unmarshal(w.Body.Bytes(), &out)

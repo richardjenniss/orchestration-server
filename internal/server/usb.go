@@ -712,7 +712,7 @@ func (s *Server) usbViews(st *State) ([]usbView, []usbNote) {
 		if c.ID == hostID {
 			continue
 		}
-		for _, r := range c.vms() {
+		for _, r := range c.VMs {
 			add(r.ID, r.Config.USB)
 		}
 		var has []proto.CTStatus

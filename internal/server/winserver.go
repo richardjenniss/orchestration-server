@@ -77,8 +77,8 @@ func forwardZones(l []domainServer) string {
 
 // checkServer makes sure that the options fit this network and this client.
 // nics are the adapters as a Windows that runs already sees them, or nil.
-// domain is the one that this Windows is in.
-func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, nics []proto.NetRate, domain string) (*ServerSetup, error) {
+// domain is the one that this Windows is in. sys is nil for a new one.
+func checkServer(st *State, c *Client, sys *WinPC, o *winserver.Options, in *serverInput, nics []proto.NetRate, domain string) (*ServerSetup, error) {
 	if o == nil && in.Template != nil {
 		o = &winserver.Options{}
 	}
@@ -93,7 +93,7 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 	if in.Address != "" {
 		o.Address = in.Address
 	}
-	use, err := in.Template.plan(st, c, o, domain)
+	use, err := in.Template.plan(st, sys, o, domain)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func checkServer(st *State, c *Client, o *winserver.Options, in *serverInput, ni
 			return nil, fmt.Errorf("the address %s is taken by %s", a, who)
 		}
 		for _, x := range st.Clients {
-			if x.ID != c.ID && (x.LastIP == o.Address || x.hasStatic(o.Address) || x.Windows != nil && x.Windows.Setup != nil && x.Windows.Setup.Options.Address == o.Address ||
+			if x.ID != c.ID && (x.LastIP == o.Address || x.hasStatic(o.Address) || slices.ContainsFunc(x.systems(), func(y sysID) bool { w := x.win(y.VM); return w.Setup != nil && w.Setup.Options.Address == o.Address }) ||
 				x.Deploy.active() && x.Deploy.Server != nil && x.Deploy.Server.Options.Address == o.Address) {
 				return nil, fmt.Errorf("the address %s already belongs to %s", a, x.Name)
 			}
@@ -182,13 +182,13 @@ func (x *ServerSetup) jobs() (features, rest []*WinRecord) {
 }
 
 // serverScript fills in a step when the server is about to get it.
-func (s *Server) serverScript(id int, job *proto.WinJob) error {
+func (s *Server) serverScript(id sysID, job *proto.WinJob) error {
 	st := s.store.Get()
-	c := st.client(id)
-	if c == nil || c.Windows == nil || c.Windows.Setup == nil {
+	c, sys := st.client(id.Client), st.win(id)
+	if sys == nil || sys.Setup == nil {
 		return errors.New("the settings for this server are gone")
 	}
-	x, step := c.Windows.Setup, strings.TrimPrefix(job.Builtin, serverJob)
+	x, step := sys.Setup, strings.TrimPrefix(job.Builtin, serverJob)
 	here := st.Settings.lanFor(c)
 	if l := st.Settings.lanOf(x.Options.Address); l != nil {
 		here = *l
@@ -203,8 +203,8 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 		time.Sleep(3 * time.Second) // BIND takes the new zone
 	}
 	adapter := x.Adapter
-	if s.hub.get(id) != nil { // it runs in the client's VM, whose adapters have addresses of their own
-		for _, n := range c.windowsVM().Config.NICs {
+	if id.inVM() { // its adapters have addresses of their own
+		for _, n := range c.vm(id.VM).Config.NICs {
 			if n.Adapter == x.Adapter {
 				adapter = n.MAC
 			}
@@ -230,42 +230,15 @@ func (s *Server) serverScript(id int, job *proto.WinJob) error {
 	return nil
 }
 
-// installedVM is the VM for a Windows that was just put on one of the
-// client's drives. Other drives stay as they are, behind the new one.
-func installedVM(c *Client, d *Deploy) proto.VMConfig {
-	v := defaultVM(c)
-	v.UUID, v.Screen, v.AutoStart, v.LocalTime = c.VM.UUID, c.VM.Screen, true, true
-	if v.Firmware == "uefi" {
-		v.TPM, v.SecureBoot = proto.TPMVirtual, true
-	}
-	bus, model := "sata", "e1000e"
-	if d.VirtIO && d.Drivers > 0 {
-		bus, model = "virtio", "virtio"
-	}
-	v.Disks = []proto.VMDisk{{Kind: proto.DiskDrive, Path: d.Disk, Bus: bus}}
-	for _, x := range c.VM.Disks {
-		if x.Kind != proto.DiskDrive || x.Path != d.Disk {
-			v.Disks = append(v.Disks, x)
-		}
-	}
-	v.SetIDs()
-	v.NICs[0].Model = model
-	if d.Server != nil && d.Server.Adapter != "" {
-		v.NICs = append(v.NICs, proto.VMNIC{Adapter: d.Server.Adapter, Model: model, MAC: newMAC()})
-	}
-	return v
-}
-
 var installedRE = regexp.MustCompile(`(?m)^Installed: ([A-Za-z0-9_,.-]+)\r?$`)
 
 // serverStepDone runs in the update that saves the outcome of a job.
-func serverStepDone(st *State, c *Client, r *WinRecord, j *proto.WinJobStatus) {
-	w := c.Windows
+func serverStepDone(st *State, id sysID, w *WinPC, r *WinRecord, j *proto.WinJobStatus) {
 	if m := installedRE.FindStringSubmatch(j.Output); m != nil {
 		w.Features = strings.Split(m[1], ",")
 	}
 	if x := w.Setup; x != nil && x.Options.AD != nil && r.Job.Builtin == serverJob+winserver.StepDomain && j.State == proto.JobPassed && x.Options.AD.Mode != "join" {
-		st.addDomain(domainServer{Domain: x.Options.AD.Domain, Address: x.Options.Address, Client: c.ID})
+		st.addDomain(domainServer{Domain: x.Options.AD.Domain, Address: x.Options.Address, Client: id.Client})
 	}
 	if x := w.Setup; x != nil && r.Job.Builtin == serverJob+winserver.StepTemplate {
 		w.From = x.Template
@@ -285,7 +258,7 @@ func (p *WinPC) isServer() bool { return p != nil && !p.Linux && strings.Contain
 // handleRoles adds or removes roles of a server that runs. Without any it
 // only asks which ones the server has.
 func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
-	id, found := s.pathClient(w, r)
+	id, found := s.pathSystem(w, r)
 	if !found {
 		return
 	}
@@ -306,11 +279,11 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 	}
 	var added []*WinRecord
 	if !s.save(w, func(st *State) error {
-		c := st.client(id)
-		if c == nil || !c.Windows.isServer() {
-			return errors.New("this client has no Windows Server with our agent")
+		c, sys := st.client(id.Client), st.win(id)
+		if !sys.isServer() {
+			return errors.New("there is no Windows Server with our agent")
 		}
-		if c.Windows.Setup != nil {
+		if sys.Setup != nil {
 			return errors.New("this server is still being set up. Wait until that has finished")
 		}
 		for _, f := range in.Remove {
@@ -318,13 +291,13 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 				return fmt.Errorf("the feature %q is not known", f)
 			}
 		}
-		x, err := checkServer(st, c, &in.Options, &in.serverInput, nics, domain)
+		x, err := checkServer(st, c, sys, &in.Options, &in.serverInput, nics, domain)
 		if err != nil {
 			return err
 		}
 		x.Remove = in.Remove
 		if x.Template != nil {
-			for _, r := range c.Windows.Jobs {
+			for _, r := range sys.Jobs {
 				if r.Status.State == proto.JobWaiting {
 					return errors.New("this server still has other jobs. Wait until those have finished")
 				}
@@ -337,9 +310,9 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 			name = "Look which roles are installed"
 		}
 		first[0].Name = name
-		c.Windows.Setup = x
+		sys.Setup = x
 		for _, j := range append(first, rest...) {
-			c.Windows.add(j)
+			sys.add(j)
 			added = append(added, j)
 		}
 		return nil

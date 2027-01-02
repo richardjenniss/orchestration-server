@@ -23,8 +23,9 @@ import (
 //	efi:<partition>:<file>       one entry of the UEFI boot list
 //	usb                          the USB drive that is plugged in
 //
-// or vm:<ID>, which starts the hypervisor for one of several VMs (profiles.go),
-// rdp:<ID>, which shows a remote desktop instead of a VM (rdp.go),
+// or vm:<ID>, which starts the hypervisor and one of its VMs (profiles.go). That
+// is for one start. For every start, the VM itself is set to start with the client.
+// Others are rdp:<ID>, which shows a remote desktop instead of a VM (rdp.go),
 // or ct:<ID>, which does so for a container (containers.go).
 const (
 	choiceUSB   = "usb"
@@ -186,10 +187,10 @@ func (c *Client) choiceName(choice string) string {
 		}
 	case bootsVM(choice):
 		name = orchNames[OrchHypervisor]
-		if r := c.vmOf(choice); r == nil {
-			name += ", missing VM"
-		} else if len(c.MoreVMs) > 0 {
+		if r := c.vmOf(choice); r != nil {
 			name += ", " + r.Name
+		} else if choice != OrchHypervisor {
+			name += ", missing VM"
 		}
 	case showsDesktop(choice):
 		name = "Remote desktop"
@@ -234,7 +235,7 @@ func (c *Client) checkChoice(choice string) error {
 			return errors.New("that container does not exist any more")
 		}
 	case bootsVM(choice):
-		if c.vmOf(choice) == nil {
+		if choice != OrchHypervisor && c.vmOf(choice) == nil {
 			return errors.New("that VM does not exist any more")
 		}
 	case showsDesktop(choice):
@@ -278,18 +279,13 @@ type bootChoice struct {
 	Hint  string `json:"hint"`
 }
 
+// groupVMs has choices that only make sense for one start.
+const groupVMs = "VMs"
+
 func (c *Client) bootChoices() []bootChoice {
-	l := []bootChoice{}
-	if len(c.MoreVMs) == 0 {
-		l = append(l, bootChoice{OrchHypervisor, "Orchestrations", "QEMU hypervisor", "Debian 13 with kernel 7. The VM is controlled from here."})
-	} else {
-		for _, r := range c.vms() {
-			hint := ""
-			if r.Profile {
-				hint = "From a VM profile."
-			}
-			l = append(l, bootChoice{r.choice(), "QEMU hypervisor", r.Name, hint})
-		}
+	l := []bootChoice{{OrchHypervisor, "Orchestrations", "QEMU hypervisor", "Debian 13 with kernel 7. VMs and containers that are set to start with the PC start then."}}
+	for _, r := range c.VMs {
+		l = append(l, bootChoice{r.choice(), groupVMs, r.Name, "Starts this VM in the QEMU hypervisor."})
 	}
 	for _, d := range c.Desktops {
 		l = append(l, bootChoice{choiceRDP + d.ID, "Remote desktops", d.Name, "Shows the desktop of " + cmp.Or(d.Host, "another computer") + " on this client's monitor."})
@@ -602,6 +598,15 @@ func (s *Server) startFailed(id int) {
 
 // ---- changes ----
 
+// setEvery sets what a client boots from now on. The caller has checked it.
+func (c *Client) setEvery(choice string) {
+	if r := c.vmOf(choice); r != nil {
+		c.startWithPC(r, true)
+		choice = OrchHypervisor
+	}
+	c.Orchestration, c.Next = choice, nil
+}
+
 // setNext chooses what a client boots at its next start only.
 func (c *Client) setNext(choice string) error {
 	if err := c.checkChoice(choice); err != nil {
@@ -639,11 +644,6 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 		var in struct {
 			Choice string `json:"choice"`
 			Once   bool   `json:"once"`
-			// AutoStart is the same setting as in the VM's hardware. Left out, it stays.
-			// It belongs to the VM that is chosen, or to the usual one.
-			AutoStart *bool `json:"autoStart"`
-			// AutoStarts is the same for several VMs, by their boot choice.
-			AutoStarts map[string]bool `json:"autoStarts"`
 		}
 		if !readJSON(w, r, &in) {
 			return
@@ -660,19 +660,6 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 				}
 			}
 			name = c.choiceName(in.Choice)
-			onlyVM := false
-			if in.AutoStart != nil {
-				r := c.vmOf(in.Choice)
-				if r == nil {
-					r = c.usualVM()
-				}
-				in.AutoStarts = map[string]bool{r.choice(): *in.AutoStart}
-			}
-			for choice, on := range in.AutoStarts {
-				if r := c.vmOf(choice); r != nil && r.Config.AutoStart != on {
-					r.Config.AutoStart, onlyVM = on, in.Choice == c.Orchestration
-				}
-			}
 			if in.Once {
 				if err := c.setNext(in.Choice); err != nil {
 					return err
@@ -683,11 +670,8 @@ func (s *Server) bootRoutes(mux *http.ServeMux) {
 			if err := c.checkChoice(in.Choice); err != nil {
 				return err
 			}
-			c.Orchestration = in.Choice
+			c.setEvery(in.Choice)
 			st.keepDesktops(c)
-			if !onlyVM { // who only changes that box wants to keep the choice for the next start
-				c.Next = nil
-			}
 			return nil
 		}) {
 			return

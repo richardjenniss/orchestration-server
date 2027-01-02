@@ -18,6 +18,9 @@ func TestVMSet(t *testing.T) {
 	if err != nil || a.tap(3) != "otp0000000an3" || len(a.tap(7)) > 15 || a.unit() != "orch-vm-p0000000a" || s.first.unit() != "orch-vm" || s.first.tap(1) != "orchtap1" {
 		t.Fatal(err, a.tap(3), a.unit(), s.first.unit())
 	}
+	if x, _ := s.get(proto.InstallVM); x != s.first {
+		t.Error("an installation has no manager")
+	}
 	if x, _ := s.get("p0000000a"); x != a {
 		t.Error("a second manager for the same VM")
 	}
@@ -39,16 +42,16 @@ func TestVMSet(t *testing.T) {
 	if l := s.running(); len(l) != 2 || l[0] != b || s.off() == nil {
 		t.Error("the order of the running VMs")
 	}
-	if s.onMonitor() != b || !b.front() || a.front() {
-		t.Error("the one that runs longest is not on the monitor")
+	if s.onMonitor() != nil || b.front() {
+		t.Error("a VM that is not displayed locally is on the monitor")
 	}
 	s.setMonitor("p0000000a")
 	if s.onMonitor() != a || b.front() {
 		t.Error("the chosen one is not on the monitor")
 	}
 	s.setMonitor("v00000009")
-	if s.onMonitor() != b {
-		t.Error("a chosen one that does not run")
+	if s.onMonitor() != nil {
+		t.Error("another VM in place of one that does not run")
 	}
 	var st proto.Status
 	s.first.lastError = "no disk"

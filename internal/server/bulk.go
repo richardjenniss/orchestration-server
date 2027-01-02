@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,7 +39,7 @@ type bulkRequest struct {
 	Action  string `json:"action"`
 	Choice  string `json:"choice"`  // for boot a choice of the boot menu or choiceLocal, for vm-start a VM profile, a VM that the clients have or "" for the usual VM, for containers choiceCT and a profile
 	Every   bool   `json:"every"`   // boot only: for every start, not just the next one
-	StartVM bool   `json:"startVm"` // boot only: turn on "start the VM when the client starts"
+	StartVM bool   `json:"startVm"` // boot only, with the QEMU hypervisor: turn on "start with the PC" of the usual VM
 	Restart bool   `json:"restart"` // boot only: restart the clients now
 	Wake    bool   `json:"wake"`    // turn on clients that are off, when they have to start
 	Force   bool   `json:"force"`   // stop a VM that does not shut down in time
@@ -196,17 +197,22 @@ func (s *State) bulkChoice(c *Client, r *bulkRequest) error {
 	if err := c.checkChoice(choice); err != nil {
 		return err
 	}
-	if r.StartVM && !strings.HasPrefix(choice, choiceCT) {
-		r := c.vmOf(choice)
+	if r.StartVM && choice == OrchHypervisor { // a VM that was chosen itself starts anyway
+		r := c.usualVM()
 		if r == nil {
-			r = c.usualVM()
+			return errNoVM
 		}
-		r.Config.AutoStart = true
+		if !r.Config.AutoStart {
+			c.startWithPC(r, true)
+		}
 	}
 	if !r.Every {
 		return c.setNext(choice)
 	}
-	c.Orchestration, c.Next = choice, nil
+	c.setEvery(choice)
+	if x := c.vmOf(choice); r.Action == bulkDeploy && x != nil && c.localVM() == nil {
+		c.showLocally(x)
+	}
 	return nil
 }
 
@@ -315,7 +321,7 @@ func (a *agentConn) theirVM(one, many string) string {
 
 // bulkPlan tells before a command what it means for one client.
 func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, err error) {
-	a, win := s.hub.get(c.ID), s.win.get(c.ID)
+	a, win := s.hub.get(c.ID), s.win.pc(c.ID)
 	var parts []string
 	restart := r.Action == bulkRestart || r.Action == bulkBoot && r.Restart
 	if r.Action == bulkDeploy {
@@ -393,10 +399,15 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 		if err := a.occupied(); err != nil {
 			return "", err
 		}
-		what, want := "Starts its VM", c.usualVM().ID
+		what, want := "Starts its VM", noVM
+		if x := c.usualVM(); x != nil {
+			want = x.ID
+		} else if !strings.HasPrefix(r.Choice, choiceVM) {
+			return "", errNoVM
+		}
 		if id, ok := strings.CutPrefix(r.Choice, choiceVM); ok {
 			x := *c // what is added here goes nowhere
-			x.MoreVMs = slices.Clone(c.MoreVMs)
+			x.VMs = slices.Clone(c.VMs)
 			if x.vm(id) == nil {
 				if _, err := st.addProfile(&x, id); err != nil {
 					return "", err
@@ -648,7 +659,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 	if s.held(id) {
 		return errHeld
 	}
-	a, win := s.hub.get(id), s.win.get(id)
+	a, win := s.hub.get(id), s.win.pc(id)
 	needVM := func() error {
 		if a == nil {
 			return errOffline
@@ -667,7 +678,12 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 		if err := needVM(); err != nil {
 			return err
 		}
-		vm := c.usualVM().ID
+		vm := noVM
+		if x := c.usualVM(); x != nil {
+			vm = x.ID
+		} else if !strings.HasPrefix(r.Choice, choiceVM) {
+			return errNoVM
+		}
 		if p, ok := strings.CutPrefix(r.Choice, choiceVM); ok {
 			if c.vm(p) == nil {
 				err := s.store.Update(func(st *State) error {
@@ -768,7 +784,7 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 			return err
 		}
 		step("Turning off")
-		ok, err := s.until(ctx, s.waits.off, func() bool { return s.hub.get(id) == nil && s.win.get(id) == nil })
+		ok, err := s.until(ctx, s.waits.off, func() bool { return s.hub.get(id) == nil && s.win.pc(id) == nil })
 		if err == nil && !ok {
 			err = errors.New("it is still on")
 		}
@@ -806,14 +822,18 @@ func (s *Server) bulkOne(ctx context.Context, id int, r *bulkRequest, step func(
 	if err := s.awaitStart(ctx, id, began, want, a == nil && win == nil, step); err != nil {
 		return err
 	}
-	if vm := c.vmOf(want); (r.Action == bulkDeploy || r.Action == bulkBoot && r.StartVM) && vm != nil {
+	vm := cmp.Or(c.vmOf(want), c.vmOf(r.Choice))
+	if vm == nil && want == OrchHypervisor {
+		vm = c.usualVM()
+	}
+	if (r.Action == bulkDeploy || r.Action == bulkBoot && (r.StartVM || c.vmOf(r.Choice) != nil)) && vm != nil {
 		return s.awaitVM(ctx, c, vm, step)
 	}
 	return nil
 }
 
 // awaitVM waits for the VM that the client starts by itself after its start.
-func (s *Server) awaitVM(ctx context.Context, c *Client, vm *vmRef, step func(string)) error {
+func (s *Server) awaitVM(ctx context.Context, c *Client, vm *ClientVM, step func(string)) error {
 	step("Starting the VM " + vm.Name)
 	limit := s.waits.vm
 	if c.Menu.On {
@@ -846,7 +866,7 @@ func (s *Server) awaitVM(ctx context.Context, c *Client, vm *vmRef, step func(st
 func (s *Server) leave(ctx context.Context, id int, restart, force bool, step func(string)) error {
 	a := s.hub.get(id)
 	if a == nil {
-		return s.windowsPower(ctx, id, restart, false) // refuses while a job runs
+		return s.windowsPower(ctx, pcOf(id), restart, false) // refuses while a job runs
 	}
 	if err := a.occupied(); err != nil {
 		return err
@@ -886,7 +906,7 @@ func (s *Server) awaitStart(ctx context.Context, id int, began time.Time, want s
 			step(map[string]string{proto.ModeHypervisor: "Runs the QEMU hypervisor", proto.ModeStorage: "Runs iSCSI storage", proto.ModeInventory: "Started and waits"}[a.mode])
 			return true, nil
 		}
-		if w := s.win.get(id); w != nil && w.since.After(began) {
+		if w := s.win.pc(id); w != nil && w.since.After(began) {
 			step("Runs " + s.runs(id))
 			return true, nil
 		}

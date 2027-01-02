@@ -4,8 +4,7 @@ import { findPage, showPage, drawMenu } from './menu.js';
 import { serverMenu } from './server.js';
 import { clientMenu, clientAddress, partOf } from './client.js';
 import { servicePages } from './services.js';
-import { drawTree, partBar, servicePart } from './tree.js';
-import { powerGroup } from './power.js';
+import { drawTree, partBar, servicePart, serverPart } from './tree.js';
 import { drawer } from './drawers.js';
 import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
@@ -80,21 +79,20 @@ function drawFrame() {
   const r = route(), client = r.kind === 'client' ? state.clients.find(c => c.id === r.id) : null;
   if (r.kind === 'client' && !client) { go('server/clients'); return; }
   const whole = pages[r.kind], address = client ? clientAddress(client, r.page) : r.page;
-  // part is the VM, container, service or client that the page is about, and has the buttons above it. The server and pages like Screens have none.
-  const part = client ? partOf(client, address) : r.kind === 'server' && address.startsWith('services/') ? servicePart(state, address.split('/')[1]) : null;
-  const menu = whole ? [] : client ? clientMenu(state, part) : part ? servicePages(part.x) : serverMenu(state), menuKind = part ? part.kind : r.kind;
+  // part is the VM, container, service or client that the page is about, and has the buttons above it. Pages like Screens have none.
+  const part = client ? partOf(client, address) : r.kind === 'server' ? address.startsWith('services/') && servicePart(state, address.split('/')[1]) || serverPart(state) : null;
+  const menu = whole ? [] : client ? clientMenu(state, part) : part?.x ? servicePages(part.x) : serverMenu(state), menuKind = part ? part.kind : r.kind;
   const page = whole ? { node: whole, up: [], sub: r.sub } : findPage(menu, address), entry = page.node, sub = page.sub;
   const key = [r.kind, r.id, entry.id || '', entry.vm ?? '-', ...sub].join('/'), fresh = view?.key !== key;
   swap(shell.tree, drawTree(state, part?.key || r.kind, whole ? '' : [entry.id, ...sub].join('/'), pages, { go: to => { shell.root.classList.remove('open'); go(to); }, redraw: drawFrame, latest, refresh }));
   if (fresh && !whole) { showPage(menuKind, page); shell.closeMenu(); }
   shell.tabs.hidden = shell.where.hidden = !!whole;
   shell.where.textContent = [...page.up, entry].map(n => n.name).join(', ');
-  swap(shell.bar, part ? partBar(state, part, latest, refresh) : h('h2', {}, whole ? whole.name : 'Server ' + state.serverIp));
+  swap(shell.bar, part ? partBar(state, part, latest, refresh) : h('h2', {}, whole.name));
   swap(shell.tabs, drawMenu(menuKind, menu, page, goHere, drawFrame));
   swap(shell.warning, savingWarning(state, me, refresh));
   shell.tasks.update(state);
   shell.top.update(state);
-  swap(shell.top.power, powerGroup(state, client, latest, refresh));
 
   if (fresh) {
     view?.close?.();

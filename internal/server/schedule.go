@@ -144,6 +144,7 @@ type Run struct {
 // RunItem is one drive of one client, or the server's settings.
 type RunItem struct {
 	Client     int       `json:"client"`
+	VM         string    `json:"vm,omitempty"` // SchedServers: where the server is, as in a sysID
 	ClientName string    `json:"clientName"`
 	Drive      string    `json:"drive"` // its path, empty until the client's drives are known
 	Name       string    `json:"name"`

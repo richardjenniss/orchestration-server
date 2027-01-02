@@ -34,11 +34,15 @@ func newState() *State {
 	return &State{Version: stateVersion, Settings: defaultSettings(), NextID: 100}
 }
 
+// reg registers a PC. A new one gets a VM without an ID, which most tests use.
 func reg(t *testing.T, s *State, h *proto.Hello, token string) registration {
 	t.Helper()
 	r, err := register(s, h, token, "10.77.0.100", time.Now())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r.created {
+		s.client(r.id).first()
 	}
 	return r
 }
@@ -67,7 +71,7 @@ func TestRegisterAndBootFiles(t *testing.T) {
 			t.Errorf("boot file lacks %q:\n%s", w, body)
 		}
 	}
-	if len(c.VM.Disks) != 1 || !c.VM.Disks[0].Empty() {
+	if len(c.first().Config.Disks) != 1 || !c.first().Config.Disks[0].Empty() {
 		t.Error("a new VM must not get local drives by itself")
 	}
 }
@@ -137,11 +141,11 @@ func TestValidateVM(t *testing.T) {
 	s.Storages = []*Storage{{ID: "s1", Name: "one", Kind: "nfs"}}
 	c := s.client(100)
 	try := func(f func(*proto.VMConfig)) error {
-		b, _ := json.Marshal(c.VM)
+		b, _ := json.Marshal(c.first().Config)
 		var v proto.VMConfig
 		json.Unmarshal(b, &v)
 		f(&v)
-		return validateVM(s, c, &c.VM, &v)
+		return validateVM(s, c, &c.first().Config, &v)
 	}
 	if err := try(func(*proto.VMConfig) {}); err != nil {
 		t.Errorf("defaults rejected: %v", err)
@@ -223,7 +227,7 @@ func TestServiceConfig(t *testing.T) {
 	s.Settings.Router = "10.77.0.254"
 	c.DNS = proto.DNS{Search: "lab.example", Servers: []string{"9.9.9.9"}}
 	b, _ = keaConfig(s, "eth0")
-	for _, w := range []string{`"routers"`, "10.77.0.254", "9.9.9.9", c.VM.NICs[0].MAC, macA} {
+	for _, w := range []string{`"routers"`, "10.77.0.254", "9.9.9.9", c.first().Config.NICs[0].MAC, macA} {
 		if !strings.Contains(string(b), w) {
 			t.Errorf("DHCP configuration lacks %s", w)
 		}

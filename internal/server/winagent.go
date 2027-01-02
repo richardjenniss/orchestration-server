@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +23,124 @@ import (
 	"github.com/richardjenniss/orchestration-server/internal/wintemplate"
 )
 
-// WinPC is what the server knows about the Windows on a client that has our
-// agent. The client is the machine; Windows is one of the things it can run.
+// A sysID names a Windows or Linux with our agent: the one on a client itself,
+// which has sysPC in place of a VM, or the one in a VM of the client.
+type sysID struct {
+	Client int
+	VM     string
+}
+
+const sysPC = "pc"
+
+func pcOf(client int) sysID { return sysID{client, sysPC} }
+
+func (id sysID) inVM() bool { return id.VM != sysPC }
+
+// A system on a PC is the number of its client for the web interface. For one
+// in a VM, the ID of the VM follows after a colon.
+func (id sysID) MarshalJSON() ([]byte, error) {
+	if !id.inVM() {
+		return json.Marshal(id.Client)
+	}
+	return json.Marshal(id.String())
+}
+
+func (id *sysID) UnmarshalJSON(b []byte) error {
+	var n int
+	if json.Unmarshal(b, &n) == nil {
+		*id = pcOf(n)
+		return nil
+	}
+	var t string
+	if err := json.Unmarshal(b, &t); err != nil {
+		return err
+	}
+	x, err := parseSys(t)
+	*id = x
+	return err
+}
+
+func (id sysID) String() string {
+	if !id.inVM() {
+		return strconv.Itoa(id.Client)
+	}
+	return strconv.Itoa(id.Client) + ":" + id.VM
+}
+
+func parseSys(t string) (sysID, error) {
+	c, vm, inVM := strings.Cut(t, ":")
+	n, err := strconv.Atoi(c)
+	if err != nil {
+		return sysID{}, errors.New("unknown system")
+	}
+	if !inVM {
+		vm = sysPC
+	}
+	return sysID{n, vm}, nil
+}
+
+// about puts what happens in a VM on its pages too.
+func (id sysID) about(ctx context.Context) context.Context {
+	if !id.inVM() {
+		return ctx
+	}
+	return about(ctx, aboutVM(id.VM))
+}
+
+// system is where the client keeps what is known of one of its systems.
+func (c *Client) system(vm string) **WinPC {
+	if c != nil && vm == sysPC {
+		return &c.Windows
+	}
+	if c != nil {
+		if r := c.vm(vm); r != nil {
+			return &r.Windows
+		}
+	}
+	return new(*WinPC)
+}
+
+func (c *Client) win(vm string) *WinPC { return *c.system(vm) }
+
+func (s *State) win(id sysID) *WinPC { return s.client(id.Client).win(id.VM) }
+
+// systems are all of a client with our agent, its own first.
+func (c *Client) systems() (l []sysID) {
+	if c.Windows != nil {
+		l = append(l, pcOf(c.ID))
+	}
+	for _, r := range c.VMs {
+		if r.Windows != nil {
+			l = append(l, sysID{c.ID, r.ID})
+		}
+	}
+	return l
+}
+
+// systemName names a system for messages.
+func (c *Client) systemName(vm string) string {
+	if r := c.vm(vm); r != nil && vm != sysPC {
+		return "the VM " + r.Name + " of " + c.Name
+	}
+	return c.Name
+}
+
+// systemBy finds the system with this key.
+func (s *State) systemBy(token string) (sysID, *WinPC) {
+	if tokenRE.MatchString(token) {
+		for _, c := range s.Clients {
+			for _, id := range c.systems() {
+				if w := c.win(id.VM); w.Token == token {
+					return id, w
+				}
+			}
+		}
+	}
+	return sysID{}, nil
+}
+
+// WinPC is what the server knows about a Windows or Linux that has our agent.
+// The client is the machine; this is one of the things that it or a VM can run.
 type WinPC struct {
 	Token    string       `json:"token"`
 	Hostname string       `json:"hostname"`
@@ -33,7 +150,6 @@ type WinPC struct {
 	LastSeen time.Time    `json:"lastSeen"`
 	Linux    bool         `json:"linux,omitempty"`    // it is a Linux that this server installed
 	VirtIO   bool         `json:"virtio,omitempty"`   // it can start from a VirtIO drive
-	VM       string       `json:"vm,omitempty"`       // UUID of the client's VM that it ran in last
 	Features []string     `json:"features,omitempty"` // that a server had last
 	Setup    *ServerSetup `json:"setup,omitempty"`    // what a server still gets
 	From     *TemplateUse `json:"from,omitempty"`     // the template that a server was set up from
@@ -53,16 +169,31 @@ type winConn struct {
 
 type winHub struct {
 	mu sync.Mutex
-	m  map[int]*winConn
+	m  map[sysID]*winConn
 }
 
-func (h *winHub) get(id int) *winConn {
+// pc is the agent of a client that runs a system of its own.
+func (h *winHub) pc(client int) *winConn { return h.get(pcOf(client)) }
+
+func (h *winHub) get(id sysID) *winConn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.m[id]
 }
 
-func (h *winHub) forget(id int) {
+// forgetAll is for all systems of a client.
+func (h *winHub) forgetAll(client int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, c := range h.m {
+		if id.Client == client {
+			c.ws.CloseNow()
+			delete(h.m, id)
+		}
+	}
+}
+
+func (h *winHub) forget(id sysID) {
 	h.mu.Lock()
 	c := h.m[id]
 	delete(h.m, id)
@@ -146,9 +277,8 @@ func (s *Server) winSetup() ([]byte, error) {
 // to a client that installs Windows.
 func (s *Server) handleWinProgram(w http.ResponseWriter, r *http.Request) {
 	t, st := bearer(r), s.store.Get()
-	if !tokenRE.MatchString(t) || t != st.WinKey && !slices.ContainsFunc(st.Clients, func(c *Client) bool {
-		return c.Token == t || c.Windows != nil && c.Windows.Token == t
-	}) {
+	_, known := st.systemBy(t)
+	if !tokenRE.MatchString(t) || t != st.WinKey && known == nil && !slices.ContainsFunc(st.Clients, func(c *Client) bool { return c.Token == t }) {
 		http.Error(w, "unknown key", http.StatusForbidden)
 		return
 	}
@@ -185,73 +315,75 @@ func (s *Server) sendWinSetup(w http.ResponseWriter) {
 
 // ---- the connection ----
 
-// enroll finds or creates the client that an agent belongs to.
-func enroll(st *State, h *proto.WinHello, token, ip string) (*Client, bool, error) {
-	var c *Client
-	if tokenRE.MatchString(token) {
-		for _, x := range st.Clients {
-			if x.Windows != nil && x.Windows.Token == token {
-				c = x
-			}
-		}
+// enroll finds or creates the client that an agent belongs to, and the place of
+// its system there. live tells whether the agent of a system is connected from
+// another machine than the one with this UUID.
+func enroll(st *State, h *proto.WinHello, token, ip string, live func(id sysID, uuid string) bool) (id sysID, created bool, err error) {
+	h.UUID = strings.ToLower(h.UUID)
+	id, p := st.systemBy(token)
+	if p != nil && live(id, h.UUID) {
+		p = nil // a copy of that system, such as from an image. It gets a key of its own
 	}
-	created := false
-	if c == nil {
+	if p == nil {
 		if st.WinKey == "" || h.EnrollKey != st.WinKey {
-			return nil, false, errors.New("this agent is not known here. Set it up again with a new download from this server")
+			return id, false, errors.New("this agent is not known here. Set it up again with a new download from this server")
 		}
 		macs := helloMACs(&proto.Hello{MAC: strings.Join(h.MACs[:min(1, len(h.MACs))], ""), Inventory: proto.Inventory{NICs: macNICs(h.MACs)}})
 		if len(macs) == 0 {
-			return nil, false, errors.New("the PC reported no network adapter")
+			return id, false, errors.New("the PC reported no network adapter")
 		}
-		h.UUID = strings.ToLower(h.UUID)
-		var shared bool
-		if c = vmClient(st, h.UUID); c == nil {
-			c, shared = findClient(st, h.UUID, macs)
+		id = sysID{}
+		if c := vmClient(st, h.UUID); c != nil {
+			id = sysID{c.ID, c.vmByUUID(h.UUID).ID}
+		} else {
+			c, shared := findClient(st, h.UUID, macs)
+			if c == nil {
+				c, created = newClient(st, h.UUID, macs, shared, time.Now()), true
+			}
+			id = pcOf(c.ID)
 		}
-		if c == nil {
-			c = newClient(st, h.UUID, macs, shared, time.Now())
-			c.VM.Disks, c.VM.NICs, c.VM.Firmware = []proto.VMDisk{}, []proto.VMNIC{}, "bios"
-			created = true
+		w := st.client(id.Client).system(id.VM)
+		if *w == nil {
+			*w = &WinPC{}
 		}
-		if c.Windows == nil {
-			c.Windows = &WinPC{}
+		if p = *w; p.Token == "" || live(id, h.UUID) {
+			p.Token = randomHex(16)
 		}
-		if c.Windows.Token == "" {
-			c.Windows.Token = randomHex(16)
+	} else {
+		c := st.client(id.Client)
+		// The same system can start on the PC itself and in a VM that has its drive.
+		at := id.VM
+		if r := c.vmByUUID(h.UUID); r != nil {
+			at = r.ID
+		} else if h.UUID == c.UUID && usableUUID(h.UUID) || overlap(c.MACs, lowerAll(h.MACs)) {
+			at = sysPC
+		}
+		if at != id.VM {
+			old, now := c.system(id.VM), c.system(at)
+			*old, *now = *now, *old
+			if id.VM = at; id.inVM() {
+				p.VirtIO = false // it tells in a moment whether it has the drivers
+			}
 		}
 	}
-	p := c.Windows
 	p.Linux = h.Linux
-	if r := c.vmByUUID(h.UUID); r != nil && r.Config.UUID != p.VM {
-		p.VM, p.VirtIO = r.Config.UUID, false // it tells in a moment whether it has the drivers
-	}
 	p.Hostname, p.OS, p.Version, p.IP, p.LastSeen = clip(h.Hostname, 64), clip(h.OS, 200), clip(h.Version, 64), ip, time.Now()
-	return c, created, nil
+	return id, created, nil
 }
 
-func (c *Client) vmByUUID(uuid string) *vmRef {
-	for _, r := range c.vms() {
+func lowerAll(l []string) []string {
+	out := make([]string, len(l))
+	for i, x := range l {
+		out[i] = strings.ToLower(x)
+	}
+	return out
+}
+
+func (c *Client) vmByUUID(uuid string) *ClientVM {
+	for _, r := range c.VMs {
 		if r.Config.UUID != "" && strings.EqualFold(r.Config.UUID, uuid) {
-			return &r
+			return r
 		}
-	}
-	return nil
-}
-
-// otherAgent refuses the agent of a second VM of the same client, because a
-// client has one Windows or Linux with an agent. That in the main VM goes first.
-func (s *Server) otherAgent(st *State, h *proto.WinHello) error {
-	c := vmClient(st, h.UUID)
-	if c == nil {
-		return nil
-	}
-	have := s.win.get(c.ID)
-	if have == nil || strings.EqualFold(have.uuid, h.UUID) || strings.EqualFold(c.usualVM().Config.UUID, h.UUID) {
-		return nil
-	}
-	if r := c.vmByUUID(have.uuid); r != nil && s.hub.get(c.ID).runs(r.ID) != nil {
-		return fmt.Errorf("the agent in the VM %s of %s is connected already", r.Name, c.Name)
 	}
 	return nil
 }
@@ -304,22 +436,24 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	token, ip := bearer(r), remoteIP(r)
 	var wel proto.WinWelcome
+	var id sysID
 	created := false
 	err = s.store.Update(func(st *State) error {
-		if err := s.otherAgent(st, &hello); err != nil {
-			return err
-		}
-		c, isNew, err := enroll(st, &hello, token, ip)
+		at, isNew, err := enroll(st, &hello, token, ip, func(x sysID, uuid string) bool {
+			have := s.win.get(x)
+			return have != nil && have.uuid != uuid && s.systemRuns(x)
+		})
 		if err != nil {
 			return err
 		}
-		created = isNew
-		if s.hub.get(c.ID) == nil && !st.isAway(c.ID, hello.UUID) {
+		id, created = at, isNew
+		c := st.client(id.Client)
+		if !id.inVM() {
 			c.LastIP = ip // its DNS name follows
 		}
 		wel = proto.WinWelcome{ClientID: c.ID, Name: c.Name, Domain: st.Settings.Domain}
-		if c.Windows.Token != token {
-			wel.Token = c.Windows.Token
+		if w := c.win(id.VM); w.Token != token {
+			wel.Token = w.Token
 		}
 		return nil
 	})
@@ -337,7 +471,6 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 	if wsjson.Write(ctx, ws, proto.Message{Type: proto.MsgWelcome, Data: b}) != nil {
 		return
 	}
-	id := wel.ClientID
 	conn := &winConn{uuid: strings.ToLower(hello.UUID), old: hello.SHA256 != "" && wel.SHA256 != "" && hello.SHA256 != wel.SHA256, agentConn: &agentConn{ws: ws, mode: "windows", ip: ip, version: hello.Version, since: time.Now(), pending: map[string]chan proto.Message{}, log: s.events}}
 	s.win.mu.Lock()
 	old := s.win.m[id]
@@ -356,12 +489,12 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 		conn.mu.Unlock()
 		if s.win.get(id) == conn && s.ctx.Err() == nil {
 			s.store.Update(func(st *State) error {
-				if c := st.client(id); c != nil && c.Windows != nil {
-					c.Windows.LastSeen = time.Now()
+				if w := st.win(id); w != nil {
+					w.LastSeen = time.Now()
 				}
 				return nil
 			})
-			s.events.add(ctx, id, systemName(hello.Linux)+" disconnected", nil)
+			s.events.add(id.about(ctx), id.Client, systemName(hello.Linux)+" disconnected", nil)
 		}
 		s.win.mu.Lock()
 		if s.win.m[id] == conn {
@@ -373,7 +506,7 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 	if created {
 		what = "New client found, a PC that runs " + systemName(hello.Linux)
 	}
-	s.events.add(ctx, id, what, nil)
+	s.events.add(id.about(ctx), id.Client, what, nil)
 	go s.keepAlive(ctx, cancel, ws)
 	for {
 		var in proto.Message
@@ -394,21 +527,23 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 				conn.setup = time.Now()
 			}
 			conn.mu.Unlock()
-			if s.hub.get(id) == nil && s.windowsOnline(id) { // otherwise Windows runs in the client's own VM
-				s.hub.record(id, &proto.Status{Host: proto.HostStatus{CPUPercent: st.CPUPercent, MemUsed: st.MemUsed}, VM: proto.VMStatus{State: proto.VMStopped}})
+			if !id.inVM() {
+				s.hub.record(id.Client, &proto.Status{Host: proto.HostStatus{CPUPercent: st.CPUPercent, MemUsed: st.MemUsed}, VM: proto.VMStatus{State: proto.VMStopped}})
 			}
-			if c := s.store.Get().client(id); c != nil && c.Windows != nil && c.Windows.VirtIO != st.VirtIO {
+			if w := s.store.Get().win(id); w != nil && w.VirtIO != st.VirtIO {
 				s.store.Update(func(x *State) error {
-					if c := x.client(id); c != nil && c.Windows != nil {
-						c.Windows.VirtIO = st.VirtIO
+					if w := x.win(id); w != nil {
+						w.VirtIO = st.VirtIO
 					}
 					return nil
 				})
 			}
-			s.windowsSeen(id, time.Duration(st.UptimeSec)*time.Second)
+			if !id.inVM() {
+				s.windowsSeen(id.Client, time.Duration(st.UptimeSec)*time.Second)
+			}
 			s.winDeployed(id, conn)
 			s.trackWinJob(id, conn, st.Job)
-			s.settleDeploy(id)
+			s.settleDeploy(id.Client)
 			go s.pumpWindows(id)
 		case proto.MsgTrace:
 			var t proto.Trace
@@ -427,10 +562,10 @@ func (s *Server) handleWinAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // winCommand sends a command to the Windows on a client.
-func (s *Server) winCommand(ctx context.Context, id int, name string, data any) error {
+func (s *Server) winCommand(ctx context.Context, id sysID, name string, data any) error {
 	c := s.win.get(id)
 	if c == nil {
-		return errors.New(s.runs(id) + " on this client is not connected")
+		return errors.New(s.system(id).system() + " on this client is not connected")
 	}
 	ctx, cancel := context.WithTimeout(values(s.ctx, ctx), 30*time.Second)
 	defer cancel()
@@ -438,27 +573,32 @@ func (s *Server) winCommand(ctx context.Context, id int, name string, data any) 
 }
 
 // windowsTrace puts the commands of a job where they belong.
-func (s *Server) windowsTrace(id int, t *proto.Trace) {
-	c := s.store.Get().client(id)
+func (s *Server) windowsTrace(id sysID, t *proto.Trace) {
+	w := s.system(id)
 	if job, ok := strings.CutPrefix(t.Key, "job:"); ok {
-		r := c.winJob(job)
+		r := w.job(job)
 		if r == nil {
 			return
 		}
 		t.Key = r.task()
 	}
-	where := s.runs(id)
-	if s.hub.get(id) != nil {
+	where := w.system()
+	if id.inVM() {
 		where += " in the VM"
 	}
 	s.events.heard(where, t)
 }
 
-func (c *Client) winJob(job string) *WinRecord {
-	if c == nil {
-		return nil
+// winJob finds a job in any system of the client.
+func (c *Client) winJob(job string) (sysID, *WinRecord) {
+	if c != nil {
+		for _, id := range c.systems() {
+			if r := c.win(id.VM).job(job); r != nil {
+				return id, r
+			}
+		}
 	}
-	return c.Windows.job(job)
+	return sysID{}, nil
 }
 
 // task is what the task of a job follows. A job of an installation is a step there.
@@ -470,12 +610,12 @@ func (r *WinRecord) task() string {
 }
 
 // beginWinJob makes the task of a job that waits for its PC.
-func (s *Server) beginWinJob(ctx context.Context, id int, r *WinRecord) {
+func (s *Server) beginWinJob(ctx context.Context, id sysID, r *WinRecord) {
 	if _, _, ok := s.events.of(ctx, r.task()); ok || r.Deploy != "" {
 		return
 	}
-	_, t := s.events.begin(apart(ctx), id, r.Name)
-	t.progress(0, "Waits for "+s.runs(id))
+	_, t := s.events.begin(id.about(apart(ctx)), id.Client, r.Name)
+	t.progress(0, "Waits for "+s.system(id).system())
 	t.follow(r.task())
 }
 
@@ -495,7 +635,19 @@ func (s *Server) winJobSteps(r *WinRecord, j *proto.WinJobStatus) {
 	t.setSteps(l)
 }
 
-// runs names the system on a client that has our agent.
+// system is what is known about a system now, or nil.
+func (s *Server) system(id sysID) *WinPC { return s.store.Get().win(id) }
+
+// systemRuns tells whether the machine of a system can still be on.
+func (s *Server) systemRuns(id sysID) bool {
+	if !id.inVM() {
+		return s.hub.get(id.Client) == nil
+	}
+	a := s.hub.get(id.Client)
+	return a.runs(id.VM) != nil || s.away(id.Client, id.VM)
+}
+
+// runs names the system on a client itself that has our agent.
 func (s *Server) runs(id int) string {
 	if c := s.store.Get().client(id); c != nil {
 		return c.Windows.system()
@@ -503,22 +655,19 @@ func (s *Server) runs(id int) string {
 	return "Windows"
 }
 
-// windowsOnline says whether the client runs a Windows that listens to us.
-func (s *Server) windowsOnline(id int) bool {
-	w := s.win.get(id)
-	return w != nil && !s.store.Get().isAway(id, w.uuid) // that one runs in a VM on another client
-}
+// windowsOnline says whether the client itself runs a Windows or Linux that listens to us.
+func (s *Server) windowsOnline(id int) bool { return s.win.pc(id) != nil }
 
 // windowsPower restarts Windows or turns the PC off. People who are signed in
 // get a minute to save their work. Without force it refuses while a job runs.
-func (s *Server) windowsPower(ctx context.Context, id int, restart, force bool) error {
-	what := "Shut down " + s.runs(id)
+func (s *Server) windowsPower(ctx context.Context, id sysID, restart, force bool) error {
+	what := "Shut down " + s.system(id).system()
 	if restart {
-		what = "Restart " + s.runs(id)
+		what = "Restart " + s.system(id).system()
 	}
-	ctx, t := s.events.begin(ctx, id, what)
+	ctx, t := s.events.begin(id.about(ctx), id.Client, what)
 	err := func() error {
-		if c := s.store.Get().client(id); c != nil && c.Windows.running() != nil && !force {
+		if s.system(id).running() != nil && !force {
 			return errors.New("a job is still running on this PC")
 		}
 		p := proto.WinPower{Restart: restart, Delay: 3}
@@ -536,9 +685,9 @@ func (s *Server) windowsPower(ctx context.Context, id int, restart, force bool) 
 // winDeployed finishes an installation once Windows has set itself up. With an
 // automatic sign-in that is when the first sign-in has done its work, which
 // Windows reports itself. The time limit is for the case that it could not.
-func (s *Server) winDeployed(id int, conn *winConn) {
-	c := s.store.Get().client(id)
-	if c == nil || c.Deploy == nil || c.Deploy.Stage != DeployStarting {
+func (s *Server) winDeployed(id sysID, conn *winConn) {
+	c := s.store.Get().client(id.Client)
+	if c == nil || c.Deploy == nil || c.Deploy.Stage != DeployStarting || c.Deploy.target() != id.VM {
 		return
 	}
 	conn.mu.Lock()
@@ -547,7 +696,7 @@ func (s *Server) winDeployed(id int, conn *winConn) {
 	if since.IsZero() || c.Deploy.SignsIn && time.Since(since) < 15*time.Minute {
 		return
 	}
-	s.deployReady(id, c.Deploy.ID)
+	s.deployReady(id.Client, c.Deploy.ID)
 }
 
 // deployReady notes that Windows has set itself up, and puts the updates and
@@ -578,14 +727,15 @@ func (s *Server) deployReady(id int, deploy string) {
 		if problem = errors.Join(problem, err); len(jobs) == 0 {
 			return nil
 		}
-		if c.Windows == nil {
+		w := c.win(d.target())
+		if w == nil {
 			problem = errors.New("the agent is missing")
 			return nil
 		}
-		c.Windows.Setup, d.Server = d.Server, nil
+		w.Setup, d.Server = d.Server, nil
 		for _, j := range jobs {
 			j.Deploy, j.Linux = d.ID, d.linux()
-			c.Windows.add(j)
+			w.add(j)
 		}
 		d.stage(DeployFinishing)
 		return nil
@@ -594,7 +744,9 @@ func (s *Server) deployReady(id int, deploy string) {
 		s.events.add(ctx, id, "Install updates and software", err)
 	}
 	s.endDeploy(id) // when nothing is left to do
-	go s.pumpWindows(id)
+	if c := s.store.Get().client(id); c != nil && c.Deploy != nil {
+		go s.pumpWindows(sysID{id, c.Deploy.target()})
+	}
 }
 
 // jobs are what a new Windows gets, in this order: updates from files, so that
@@ -642,8 +794,8 @@ func (d *Deploy) jobs(sw *Software) ([]*WinRecord, error) {
 // settleDeploy ends an installation when its updates and software are done.
 func (s *Server) settleDeploy(id int) {
 	done := func(c *Client) bool {
-		return c != nil && c.Deploy != nil && c.Deploy.Stage == DeployFinishing && (c.Windows == nil ||
-			!slices.ContainsFunc(c.Windows.Jobs, func(r *WinRecord) bool { return r.Deploy == c.Deploy.ID && r.open() }))
+		return c != nil && c.Deploy != nil && c.Deploy.Stage == DeployFinishing && (c.win(c.Deploy.target()) == nil ||
+			!slices.ContainsFunc(c.win(c.Deploy.target()).Jobs, func(r *WinRecord) bool { return r.Deploy == c.Deploy.ID && r.open() }))
 	}
 	c := s.store.Get().client(id)
 	if !done(c) {
@@ -664,14 +816,8 @@ func (s *Server) settleDeploy(id int) {
 func (s *Server) handleWinFile(w http.ResponseWriter, r *http.Request) {
 	t, st := bearer(r), s.store.Get()
 	f := proto.WinFile{Storage: r.PathValue("storage"), Path: r.PathValue("path")}
-	i := slices.IndexFunc(st.Clients, func(c *Client) bool {
-		if c.Windows == nil || !tokenRE.MatchString(t) || c.Windows.Token != t {
-			return false
-		}
-		j := c.Windows.running()
-		return j != nil && slices.ContainsFunc(j.Job.Packages, func(p proto.WinPackage) bool { return slices.Contains(p.Files, f) })
-	})
-	if i < 0 {
+	_, pc := st.systemBy(t)
+	if j := pc.running(); j == nil || !slices.ContainsFunc(j.Job.Packages, func(p proto.WinPackage) bool { return slices.Contains(p.Files, f) }) {
 		http.Error(w, "this PC has no job that needs the file", http.StatusForbidden)
 		return
 	}
@@ -787,54 +933,52 @@ func (p *WinPC) moveAfter(r, other *WinRecord) {
 }
 
 // updateWinJob changes one record.
-func (s *Server) updateWinJob(id int, job string, fn func(*WinPC, *WinRecord) error) error {
+func (s *Server) updateWinJob(id sysID, job string, fn func(*WinPC, *WinRecord) error) error {
 	return s.store.Update(func(st *State) error {
-		c := st.client(id)
-		if c == nil {
-			return errors.New("no such client")
-		}
-		r := c.Windows.job(job)
+		w := st.win(id)
+		r := w.job(job)
 		if r == nil {
 			return errors.New("no such job")
 		}
-		return fn(c.Windows, r)
+		return fn(w, r)
 	})
 }
 
 // pumpWindows hands the next job to the PC when it is free.
-func (s *Server) pumpWindows(id int) {
+func (s *Server) pumpWindows(id sysID) {
 	conn := s.win.get(id)
 	if conn == nil || !conn.pump.TryLock() {
 		return
 	}
 	defer conn.pump.Unlock()
-	st, c := conn.last(), s.store.Get().client(id)
-	if st == nil || st.Setup || st.Job.Running() || c == nil || c.Windows.running() != nil || c.Windows == nil {
+	st, c := conn.last(), s.store.Get().client(id.Client)
+	w := c.win(id.VM)
+	if st == nil || st.Setup || st.Job.Running() || w == nil || w.running() != nil {
 		return
 	}
-	if d := c.Deploy; d != nil && d.Stage == DeployStarting {
+	if d := c.Deploy; d != nil && d.Stage == DeployStarting && d.target() == id.VM {
 		return // the first sign-in still sets things up
 	}
-	if c.Waiting != nil {
+	if c.Waiting != nil && !id.inVM() {
 		return // the PC is about to restart
 	}
 	if conn.old && time.Since(conn.since) < 10*time.Minute {
 		return // the newer agent takes the job, as this one may not know all of it
 	}
 	started := time.Now().Add(-time.Duration(st.UptimeSec) * time.Second)
-	if slices.ContainsFunc(c.Windows.Jobs, func(r *WinRecord) bool {
+	if slices.ContainsFunc(w.Jobs, func(r *WinRecord) bool {
 		return r.Status.Restart == proto.RestartStarted && r.Finished.After(started) && time.Since(r.Finished) < 10*time.Minute
 	}) {
 		return // it restarts any moment
 	}
 	now := s.store.Get()
-	i := slices.IndexFunc(c.Windows.Jobs, func(r *WinRecord) bool {
-		return r.Status.State == proto.JobWaiting && r.Linux == c.Windows.Linux && !(r.AfterStart && started.Before(r.Created)) && !s.wazuhWaits(now, r)
+	i := slices.IndexFunc(w.Jobs, func(r *WinRecord) bool {
+		return r.Status.State == proto.JobWaiting && r.Linux == w.Linux && !(r.AfterStart && started.Before(r.Created)) && !s.wazuhWaits(now, r)
 	})
 	if i < 0 {
 		return
 	}
-	r := c.Windows.Jobs[i]
+	r := w.Jobs[i]
 	if s.updateWinJob(id, r.Job.ID, func(_ *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobWaiting {
 			return errors.New("canceled")
@@ -849,14 +993,14 @@ func (s *Server) pumpWindows(id int) {
 	s.beginWinJob(s.ctx, id, r)
 	ctx, task, _ := s.events.of(s.ctx, r.task())
 	if r.Deploy != "" {
-		ctx, _ = s.events.begin(ctx, id, r.Name) // trackWinJob ends it
+		ctx, _ = s.events.begin(ctx, id.Client, r.Name) // trackWinJob ends it
 	} else {
 		task.progress(0, "Running")
 	}
 	if strings.HasPrefix(job.Builtin, serverJob) {
 		err = s.serverScript(id, &job)
 	} else if strings.HasPrefix(job.Builtin, wazuhJob) {
-		err = s.wazuhScript(ctx, c, &job, task)
+		err = s.wazuhScript(ctx, c, w, &job, task)
 	} else if job.Builtin == readBuiltin {
 		job.Script = wintemplate.ReadScript(s.store.Get().Settings.IP())
 	} else if job.Builtin != "" {
@@ -886,22 +1030,18 @@ func (s *Server) pumpWindows(id int) {
 }
 
 // endWinJob notes in the task list how a job ended.
-func (s *Server) endWinJob(id int, r *WinRecord) {
+func (s *Server) endWinJob(id sysID, r *WinRecord) {
 	err := jobError(r.Status.State, r.Status.Error)
 	if r.Deploy == "" && s.events.done(r.task(), err) {
 		return
 	}
 	ctx, _, _ := s.events.of(s.ctx, r.task())
-	s.events.add(ctx, id, r.Name, err)
+	s.events.add(id.about(ctx), id.Client, r.Name, err)
 }
 
 // trackWinJob saves the outcome of a job once the PC reports it.
-func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
-	c := s.store.Get().client(id)
-	if c == nil {
-		return
-	}
-	r := c.Windows.running()
+func (s *Server) trackWinJob(id sysID, conn *winConn, j *proto.WinJobStatus) {
+	r := s.system(id).running()
 	if r != nil && j.Running() && j.ID == r.Job.ID {
 		s.winJobSteps(r, j)
 		return
@@ -959,8 +1099,8 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 	}
 	if strings.HasPrefix(r.Job.Builtin, serverJob) {
 		s.store.Update(func(st *State) error {
-			if c := st.client(id); c != nil && c.Windows != nil {
-				serverStepDone(st, c, r, j)
+			if w := st.win(id); w != nil {
+				serverStepDone(st, id, w, r, j)
 			}
 			return nil
 		})
@@ -979,7 +1119,7 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 		s.beginWinJob(ctx, id, next)
 	}
 	if r.Deploy != "" && j.State == proto.JobFailed {
-		s.updateDeploy(id, r.Deploy, func(_ *Client, d *Deploy) error {
+		s.updateDeploy(id.Client, r.Deploy, func(_ *Client, d *Deploy) error {
 			n := len(d.Notes)
 			for _, x := range j.Items {
 				if x.State == proto.JobFailed && x.Detail != "" {
@@ -994,68 +1134,69 @@ func (s *Server) trackWinJob(id int, conn *winConn, j *proto.WinJobStatus) {
 	}
 }
 
-// queueWindows puts the same job in line on several clients.
-func (s *Server) queueWindows(ctx context.Context, clients []int, name string, job proto.WinJob) error {
-	return s.queueJobs(ctx, clients, name, job, false)
+// queueWindows puts the same job in line for several systems.
+func (s *Server) queueWindows(ctx context.Context, systems []sysID, name string, job proto.WinJob) error {
+	return s.queueJobs(ctx, systems, name, job, false)
 }
 
 // queueJobs is for one of the two systems: neither understands the other's commands.
-func (s *Server) queueJobs(ctx context.Context, clients []int, name string, job proto.WinJob, linux bool) error {
-	if len(clients) == 0 {
+func (s *Server) queueJobs(ctx context.Context, systems []sysID, name string, job proto.WinJob, linux bool) error {
+	if len(systems) == 0 {
 		return errors.New("choose at least one client")
 	}
-	slices.Sort(clients)
-	clients = slices.Compact(clients)
-	added := map[int]*WinRecord{}
+	slices.SortFunc(systems, func(a, b sysID) int { return cmp.Or(cmp.Compare(a.Client, b.Client), strings.Compare(a.VM, b.VM)) })
+	systems = slices.Compact(systems)
+	added := map[sysID]*WinRecord{}
 	err := s.store.Update(func(st *State) error {
 		clear(added)
-		for _, id := range clients {
-			c := st.client(id)
+		for _, id := range systems {
+			c := st.client(id.Client)
 			if c == nil {
 				return errors.New("no such client")
 			}
-			if c.Windows == nil || c.Windows.Token == "" {
-				return fmt.Errorf("%s has no %s agent", c.Name, systemName(linux))
+			w, where := c.win(id.VM), c.systemName(id.VM)
+			if w == nil || w.Token == "" {
+				return fmt.Errorf("%s has no %s agent", where, systemName(linux))
 			}
-			if c.Windows.Linux != linux {
-				return fmt.Errorf("%s runs %s, so it can't do this", c.Name, c.Windows.system())
+			if w.Linux != linux {
+				return fmt.Errorf("%s runs %s, so it can't do this", where, w.system())
 			}
-			if builtin(job.Builtin) != nil && c.Windows.isServer() {
-				return fmt.Errorf("%s runs Windows Server. The hardening commands are made for Windows 10 and 11", c.Name)
+			if builtin(job.Builtin) != nil && w.isServer() {
+				return fmt.Errorf("%s runs Windows Server. The hardening commands are made for Windows 10 and 11", where)
 			}
 			n := 0
-			for _, r := range c.Windows.Jobs {
+			for _, r := range w.Jobs {
 				if r.Status.State == proto.JobWaiting {
 					n++
 				}
 			}
 			if n >= maxWinWaiting {
-				return fmt.Errorf("%s already has %d jobs waiting", c.Name, n)
+				return fmt.Errorf("%s already has %d jobs waiting", where, n)
 			}
 			added[id] = &WinRecord{Job: job, Name: name, Linux: linux}
-			c.Windows.add(added[id])
+			w.add(added[id])
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	for _, id := range clients {
+	for _, id := range systems {
 		s.beginWinJob(ctx, id, added[id])
 		go s.pumpWindows(id)
 	}
 	return nil
 }
 
-func (s *Server) cancelWinJob(ctx context.Context, id int, job string) error {
-	r := s.store.Get().client(id).Windows.job(job)
+func (s *Server) cancelWinJob(ctx context.Context, client int, job string) error {
+	id, r := s.store.Get().client(client).winJob(job)
 	if r == nil || !r.open() {
 		return errors.New("this job is not running any more")
 	}
 	if r.Status.State == proto.JobRunning {
 		return s.winCommand(ctx, id, proto.CmdWinCancel, proto.WinCancel{ID: job})
 	}
-	defer s.settleDeploy(id)
+	defer s.settleDeploy(client)
 	err := s.updateWinJob(id, job, func(p *WinPC, r *WinRecord) error {
 		if r.Status.State != proto.JobWaiting {
 			return errors.New("this job has just started. Cancel it again")
@@ -1065,7 +1206,9 @@ func (s *Server) cancelWinJob(ctx context.Context, id int, job string) error {
 		return nil
 	})
 	if err == nil {
-		s.endWinJob(id, s.store.Get().client(id).winJob(job))
+		if r := s.system(id).job(job); r != nil {
+			s.endWinJob(id, r)
+		}
 	}
 	return err
 }
@@ -1089,6 +1232,7 @@ type winJobView struct {
 }
 
 type winView struct {
+	ID       sysID            `json:"id"` // for commands to several systems
 	Linux    bool             `json:"linux"`
 	Online   bool             `json:"online"`
 	Hostname string           `json:"hostname"`
@@ -1097,7 +1241,6 @@ type winView struct {
 	IP       string           `json:"ip"`
 	LastSeen time.Time        `json:"lastSeen"`
 	VirtIO   bool             `json:"virtio"`
-	VMID     string           `json:"vmId"`     // the VM that it belongs to
 	Server   bool             `json:"server"`   // it is a Windows Server
 	Setup    bool             `json:"setup"`    // and still gets its roles
 	Features []string         `json:"features"` // that it had last
@@ -1122,13 +1265,12 @@ func (r *WinRecord) live(c *winConn) *WinRecord {
 	return &x
 }
 
-func (s *Server) winView(c *Client) *winView {
-	p := c.Windows
+func (s *Server) winView(id sysID, p *WinPC) *winView {
 	if p == nil || p.LastSeen.IsZero() {
 		return nil // prepared for an installation, but never connected
 	}
-	conn := s.win.get(c.ID)
-	v := &winView{Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, VMID: c.windowsVM().ID, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, From: p.From, Wazuh: p.Wazuh, Jobs: []winJobView{}}
+	conn := s.win.get(id)
+	v := &winView{ID: id, Linux: p.Linux, Online: conn != nil, Hostname: p.Hostname, OS: p.OS, Version: p.Version, IP: p.IP, LastSeen: p.LastSeen, VirtIO: p.VirtIO, Server: p.isServer(), Setup: p.Setup != nil, Features: p.Features, From: p.From, Wazuh: p.Wazuh, Jobs: []winJobView{}}
 	if p.Reading != nil {
 		v.ReadAt = p.Reading.At
 	}

@@ -48,7 +48,7 @@ export function makeImage(s, c, v, refresh, id) {
   const lvm = s.pools.length > 0, where = [...places(s), ...(lvm ? [] : [['lvm', 'LVM thin storage: not set up yet']])];
   if (!places(s).length) { toast('Add a storage on the server first, under Storage and devices', true); return; }
   const runs = !!runningVM(c, v.id);
-  const agent = runs && s.clients.find(x => (x.uuid === v.config.uuid || x.id === c.id && x.windows?.vmId === v.id) && x.windows?.online && !x.windows.linux);
+  const agent = runs && [v, ...s.clients.filter(x => x.uuid === v.config.uuid)].find(x => x.windows?.online && !x.windows.linux);
   const image = select('', [['', 'A new root image'], ...s.images.map(x => [x.id, `New version of ${x.name}`])]), name = text('', { maxlength: 60, placeholder: 'Windows 11 Office' });
   const place = select(where[0][0], where);
   if (!lvm) place.options[where.length - 1].disabled = true;

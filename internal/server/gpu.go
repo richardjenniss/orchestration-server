@@ -46,7 +46,7 @@ func checkGPU(c *Client, v *proto.VMConfig) error {
 // wantedCards are the graphics cards that the client keeps free for its VMs.
 func (c *Client) wantedCards() []proto.GPURef {
 	var out []proto.GPURef
-	for _, r := range c.vms() {
+	for _, r := range c.VMs {
 		if g := r.Config.GPU; g != nil && !slices.ContainsFunc(out, func(x proto.GPURef) bool { return x.ID == g.ID }) {
 			out = append(out, *g)
 		}

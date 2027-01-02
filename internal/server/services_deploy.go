@@ -889,7 +889,7 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 			return err
 		}
 		if x := s.store.Get().service(id); x != nil && x.Wazuh != nil && x.Version != v.Version {
-			n, err := s.queueWazuh(ctx, false, func(c *Client) bool { return c.Windows.Wazuh != "" && c.Windows.Wazuh != x.Version })
+			n, err := s.queueWazuh(ctx, false, func(w *WinPC) bool { return w.Wazuh != "" && w.Wazuh != x.Version })
 			if err != nil {
 				t.note("Not every agent can be updated: " + err.Error())
 			}

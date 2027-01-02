@@ -72,7 +72,7 @@ func TestBulkStartProfile(t *testing.T) {
 	pc := connectClient(t, s, url, false, false)
 	pc.vm(proto.VMRunning)
 	until(t, "no status", func() bool { return s.hub.get(100).vmState() == proto.VMRunning })
-	if w := do(t, h, "POST", "/api/bulk/plan", `{"clients":[100],"action":"vm-start","choice":"vm:p00000001"}`); !strings.Contains(w.Body.String(), "Starts Class PC, the VM that runs now shuts down first") || len(s.store.Get().client(100).MoreVMs) != 0 {
+	if w := do(t, h, "POST", "/api/bulk/plan", `{"clients":[100],"action":"vm-start","choice":"vm:p00000001"}`); !strings.Contains(w.Body.String(), "Starts Class PC, the VM that runs now shuts down first") || len(s.store.Get().client(100).others()) != 0 {
 		t.Error(w.Body)
 	}
 	before := s.store.Get().client(100).Orchestration
@@ -104,8 +104,8 @@ func TestBulkStartOwn(t *testing.T) {
 	s, url := bulkServer(t)
 	s.store.Update(func(st *State) error {
 		c := st.client(100)
-		c.VM.Disks = []proto.VMDisk{{ID: "disk1", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path, Bus: "sata"}}
-		c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: "a0000001", Name: "Second", Config: proto.VMConfig{Cores: 1, MemoryMB: 512, Firmware: "bios"}})
+		c.first().Config.Disks = []proto.VMDisk{{ID: "disk1", Kind: proto.DiskDrive, Path: c.Inventory.Disks[0].Path, Bus: "sata"}}
+		c.VMs = append(c.VMs, &ClientVM{ID: "a0000001", Name: "Second", Config: proto.VMConfig{Cores: 1, MemoryMB: 512, Firmware: "bios"}})
 		return nil
 	})
 	pc := connectClient(t, s, url, false, false)

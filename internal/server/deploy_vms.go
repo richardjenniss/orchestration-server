@@ -15,10 +15,10 @@ import (
 // trial is a copy of a client. What is set in it goes nowhere.
 func (s *Server) trial(c *Client) *Client {
 	x := *c
-	x.MoreVMs, x.Containers = nil, slices.Clone(c.Containers)
-	for _, v := range c.MoreVMs {
+	x.VMs, x.Containers = nil, slices.Clone(c.Containers)
+	for _, v := range c.VMs {
 		y := *v
-		x.MoreVMs = append(x.MoreVMs, &y)
+		x.VMs = append(x.VMs, &y)
 	}
 	return &x
 }
@@ -46,7 +46,7 @@ func (s *Server) deployPlan(st *State, c *Client, r *bulkRequest) (string, error
 	}
 	a := s.hub.get(c.ID)
 	switch {
-	case a == nil && s.win.get(c.ID) != nil:
+	case a == nil && s.win.pc(c.ID) != nil:
 		if c.Windows.running() != nil {
 			return "", errors.New("a job is running on this PC")
 		}

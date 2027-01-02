@@ -146,7 +146,7 @@ func (s *Server) followPowerCut(st *State, now time.Time) {
 		}
 		var down []int
 		for _, c := range st.Clients {
-			if !off(func(p *PowerPlan) bool { return slices.Contains(p.Clients, c.ID) }) || s.hub.get(c.ID) == nil && s.win.get(c.ID) == nil {
+			if !off(func(p *PowerPlan) bool { return slices.Contains(p.Clients, c.ID) }) || s.hub.get(c.ID) == nil && s.win.pc(c.ID) == nil {
 				continue
 			}
 			if down = append(down, c.ID); !slices.Contains(cut.Clients, c.ID) {
@@ -290,10 +290,10 @@ func (s *Server) emergencyOff(ctx context.Context, id int) error {
 	err := func() error {
 		a := s.hub.get(id)
 		if a == nil {
-			if s.win.get(id) == nil {
+			if s.win.pc(id) == nil {
 				return nil // off already
 			}
-			return s.windowsPower(ctx, id, false, true)
+			return s.windowsPower(ctx, pcOf(id), false, true)
 		}
 		if a.mode == proto.ModeHypervisor && a.vmState() != "" {
 			if err := s.vmDown(ctx, id, true, func(x string) { t.progress(0, x) }); err != nil {
@@ -331,7 +331,7 @@ func (s *Server) startAll(old *State, cut *PowerCut) {
 		})
 		for _, id := range cut.Clients {
 			c := s.store.Get().client(id)
-			if c == nil || s.hub.get(id) != nil || s.win.get(id) != nil {
+			if c == nil || s.hub.get(id) != nil || s.win.pc(id) != nil {
 				continue
 			}
 			if n > 0 && sleep(ctx, s.waits.gap) != nil { // one after the other, for the sake of the fuses
@@ -341,7 +341,7 @@ func (s *Server) startAll(old *State, cut *PowerCut) {
 			for range 3 { // the switch may still be starting
 				how, err := s.wake(ctx, c)
 				s.events.add(apart(ctx), id, wakeWord(how), err)
-				if ok, _ := s.until(ctx, s.waits.wake, func() bool { return s.hub.get(id) != nil || s.win.get(id) != nil }); ok || ctx.Err() != nil {
+				if ok, _ := s.until(ctx, s.waits.wake, func() bool { return s.hub.get(id) != nil || s.win.pc(id) != nil }); ok || ctx.Err() != nil {
 					break
 				}
 			}

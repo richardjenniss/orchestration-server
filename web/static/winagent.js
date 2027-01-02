@@ -10,24 +10,35 @@ import { installsPanel } from './deploy.js';
 import { editShell, words } from './linux.js';
 import { diagButton } from './diag.js';
 
-export const osOf = c => c.windows?.linux ? 'Linux' : 'Windows';
-const page = c => `client/${c.id}/system`; // where its agent is shown
+// A system with our agent runs on the PC itself or in one of its VMs. inVM gives the client as it is for the system of a VM:
+// windows is that of the VM, and inVM the VM. So what follows works for both.
+export const inVM = (c, v) => ({ ...c, windows: v.windows, inVM: v });
+export const systemsOf = s => s.clients.flatMap(c => [c, ...c.vms.map(v => inVM(c, v))]).filter(x => x.windows);
+export const systemName = x => x.inVM ? `${x.inVM.name} on ${x.id} (${x.name})` : `${x.id} (${x.name})`;
+// ofVM goes behind an address of the API that is about one system.
+export const ofVM = x => x.inVM ? '?vm=' + x.inVM.id : '';
+// deployed is the system that the last installation made, and hasDeploy tells whether that is this one.
+export const deployed = c => c.deploy?.vm ? c.vms.find(v => v.id === c.deploy.vm.id)?.windows : c.windows;
+export const hasDeploy = x => !!x.deploy && (x.deploy.vm?.id ?? null) === (x.inVM ? x.inVM.id : null);
+
+export const osOf = x => x.windows?.linux ? 'Linux' : 'Windows';
+export const systemPage = x => `client/${x.id}/${x.inVM ? `vm/${x.inVM.id || 'first'}/` : ''}system`; // where its agent is shown
 const go = to => () => { location.hash = to; };
 
-// winOnly: the machine itself runs Windows, or Linux with our agent, and not in the client's VM.
+// winOnly: the machine itself runs Windows, or Linux with our agent.
 export const winOnly = c => !c.online && !!c.windows?.online;
-// osPlace names the page about the system with our agent.
-export const osInVM = c => !winOnly(c) && (c.online || !c.boot.local);
-export const osPlace = c => osInVM(c) ? 'OS in the main VM' : 'OS on this PC';
+// ownSystem: the PC runs the system on its own drive, or that is what it starts.
+export const ownSystem = c => winOnly(c) || !c.online && c.boot.local;
+export const osPlace = x => x.inVM ? 'OS in this VM' : 'OS on this PC';
 const openJob = c => c.windows?.jobs.find(j => j.state === 'running');
 const doing = { software: 'Installing software', updates: 'Installing updates', command: 'Running a command' };
 export const usersOf = c => c.windows?.status?.users || [];
 
 export function windowsState(c) {
   if (!winOnly(c)) return null;
-  if (c.deploy?.stage === 'starting' || c.windows.status?.setup) return `${osOf(c)} is finishing its setup`;
+  if (hasDeploy(c) && c.deploy.stage === 'starting' || c.windows.status?.setup) return `${osOf(c)} is finishing its setup`;
   const j = openJob(c);
-  if (!j && c.deploy?.stage === 'finishing') return `${osOf(c)} gets its updates and software`;
+  if (!j && hasDeploy(c) && c.deploy.stage === 'finishing') return `${osOf(c)} gets its updates and software`;
   return j ? doing[j.kind] : `${osOf(c)} running`;
 }
 
@@ -35,8 +46,8 @@ export async function windowsPower(c, restart, refresh) {
   const users = usersOf(c), j = openJob(c), what = restart ? 'Restart' : 'Shut down';
   const msg = h('div', {}, h('p', { style: 'margin-top:0' }, users.length ? `${users.join(', ')} ${users.length > 1 ? 'are' : 'is'} signed in. ${osOf(c)} shows a warning and ${restart ? 'restarts' : 'shuts down'} after one minute. Work that is not saved is lost.` : 'Nobody is signed in.'),
     j ? h('p', {}, `This is still running and will be interrupted: ${j.name}.`) : null);
-  if (!await confirmBox(`${what} ${c.online ? `${osOf(c)} in the VM of ` : ''}${c.name}`, msg, what, true)) return;
-  try { await api('POST', `/clients/${c.id}/action`, { action: !restart ? 'poweroff' : c.online ? 'system-restart' : 'reboot', force: true }); toast(`${what} requested`); } catch (e) { toast(e.message, true); }
+  if (!await confirmBox(`${what} ${c.inVM ? `${osOf(c)} in ${c.inVM.name} on ` : ''}${c.name}`, msg, what, true)) return;
+  try { await api('POST', `/clients/${c.id}/action`, { action: !restart ? 'poweroff' : c.inVM ? 'system-restart' : 'reboot', force: true, vm: c.inVM?.id }); toast(`${what} requested`); } catch (e) { toast(e.message, true); }
   refresh();
 }
 
@@ -47,14 +58,15 @@ let last = null; // the newest state, for the dialogs
 const offlineNote = (s, linux) => s.settings.router ? null
   : h('div', { class: 'note warn' }, h('span', {}, linux ? 'No router is set, so the clients have no internet. Packages and updates are downloaded from it, unless the PCs use a package source on this network.' : 'No router is set, so the clients have no internet. winget packages and Windows updates are downloaded from the internet. Files from a storage work without it.'), button('Set a router', e => { e.target.closest('dialog')?.close(); location.hash = 'server/network'; }));
 
-const withAgent = (s, linux) => s.clients.filter(c => c.windows && !!c.windows.linux === !!linux);
+const withAgent = (s, linux) => systemsOf(s).filter(x => !!x.windows.linux === !!linux);
 
+// clientPicker lists the systems. chosen and ids are the IDs that the server gives them.
 function clientPicker(s, chosen, linux) {
   const l = withAgent(s, linux);
-  const boxes = l.map(c => check(h('span', {}, `${c.id} (${c.name})`, c.windows.online ? null : h('span', { class: 'muted' }, ', offline: waits until it starts')), chosen.includes(c.id) || l.length === 1, { 'data-id': c.id }));
+  const boxes = l.map(c => check(h('span', {}, systemName(c), c.windows.online ? null : h('span', { class: 'muted' }, ', offline: waits until it starts')), chosen.includes(c.windows.id) || l.length === 1, { 'data-id': c.id }));
   const box = h('div', {}, boxes.length ? boxes : h('div', { class: 'muted plain' }, `No client has the ${linux ? 'Linux' : 'Windows'} agent yet.`));
   if (boxes.length > 2) box.prepend(groupButtons(s, boxes));
-  return { box, ids: () => boxes.filter(b => b.input.checked).map(b => Number(b.input.dataset.id)) };
+  return { box, ids: () => l.filter((_, i) => boxes[i].input.checked).map(c => c.windows.id) };
 }
 
 async function send(body, d, refresh) {
@@ -74,13 +86,13 @@ export function agentDialog(s, chosen, refresh, linux) {
 }
 
 export async function removeAgent(s, id, refresh) {
-  const c = s.clients.find(x => x.id === id);
-  if (!c || !await confirmBox('Remove the Wazuh agent', `Wazuh then no longer watches ${c.name}. What it has found so far stays in Wazuh.`, 'Remove', true)) return;
+  const c = systemsOf(s).find(x => x.windows.id === id);
+  if (!c || !await confirmBox('Remove the Wazuh agent', `Wazuh then no longer watches ${systemName(c)}. What it has found so far stays in Wazuh.`, 'Remove', true)) return;
   try { await api('POST', '/windows/jobs', { clients: [id], linux: !!c.windows?.linux, kind: 'command', builtin: 'wazuh-remove' }); toast('Requested'); } catch (e) { toast(e.message, true); }
   refresh();
 }
 
-// chosen are clients, preset is a list or a package to start with.
+// chosen are systems, preset is a list or a package to start with.
 export function installDialog(s, chosen, refresh, preset = {}) {
   const sw = { ...s.software, packages: packagesOf(s) };
   if (!sw.packages.length) {
@@ -329,9 +341,9 @@ export const windowsPCsPage = {
         const pcs = withAgent(s), any = !pcs.length;
         swap(el, pcs.length ? offlineNote(s) : null, installsPanel(s, false, refresh),
           panel('Windows PCs', table(['Client', 'Windows', 'Signed in', 'Last job', ''], pcs.map(c => h('tr', {},
-            h('td', {}, h('a', { href: `#client/${c.id}/system` }, `${c.id} (${c.name})`)), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (c.windows.online ? 'run' : '') }), c.windows.online ? c.windows.os : 'Offline')),
+            h('td', {}, h('a', { href: '#' + systemPage(c) }, systemName(c))), h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (c.windows.online ? 'run' : '') }), c.windows.online ? c.windows.os : 'Offline')),
             h('td', {}, usersOf(c).join(', ')), h('td', {}, c.windows.jobs[0] ? [h('div', {}, c.windows.jobs[0].name), jobCell(c.windows.jobs[0])] : ''),
-            row(button('Show', go(page(c)))))), 'No PC has the agent yet. Windows that this server installs gets it by itself.'),
+            row(button('Show', go(systemPage(c)))))), 'No PC has the agent yet. Windows that this server installs gets it by itself.'),
           button('Set up another PC', () => setupDialog(false)), button('Windows updates', () => updatesDialog(last, [], refresh), '', { disabled: any }), button('Run command', () => commandDialog(last, [], refresh), '', { disabled: any }), button('Install software', () => installDialog(last, [], refresh), 'primary', { disabled: any })));
       },
     };
@@ -423,12 +435,12 @@ export function agentPanels(s, c, refresh) {
   last = s;
   const w = c.windows;
   if (!w) return null;
-  const st = w.status, b = (label, fn, cls) => button(label, () => fn(last, [c.id], refresh), cls, { 'data-k': 'win-' + label });
+  const st = w.status, b = (label, fn, cls) => button(label, () => fn(last, [w.id], refresh), cls, { 'data-k': 'win-' + label });
   const os = osOf(c), wz = w.wazuh ? [b('Remove Wazuh agent', (x, ids, r) => removeAgent(x, ids[0], r))] : s.wazuhAgent ? [b('Install Wazuh agent', (x, ids, r) => agentDialog(x, ids, r, w.linux))] : [];
   return [st?.restartNeeded && w.online ? h('div', { class: 'note warn' }, h('span', {}, `${os} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary', { 'data-k': 'win-note' })) : null,
-    w.online ? null : h('div', { class: 'note', role: 'status' }, h('span', {}, `${osInVM(c) ? `${os} in the main VM` : `${os} on this PC`} is off, or its agent does not answer. This page shows what was known last. New jobs wait until it starts.`)),
+    w.online ? null : h('div', { class: 'note', role: 'status' }, h('span', {}, `${c.inVM ? `${os} in ${c.inVM.name}` : `${os} on this PC`} is off, or its agent does not answer. This page shows what was known last. New jobs wait until it starts.`)),
     panel(osPlace(c), h('div', { class: 'in' }, list([['State', w.online ? 'Running' : `Off, last seen ${when(w.lastSeen)}`], ...systemRows(w), ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`], w.wazuh && ['Wazuh agent', `Version ${w.wazuh}`]])),
-      w.online && c.online ? button(`Restart ${os}`, () => windowsPower(c, true, refresh), '', { 'data-k': 'win-restart' }) : null,
+      w.online && c.inVM ? button(`Restart ${os}`, () => windowsPower(c, true, refresh), '', { 'data-k': 'win-restart' }) : null,
       diagButton(s, c, 'system'), w.linux ? [b('Updates', (x, ids, r) => updatesDialog(x, ids, r, true)), b('Run command', shellDialog), ...wz, b('Install packages', packagesDialog, 'primary')] : [b('Windows updates', updatesDialog), b('Run command', commandDialog), ...wz, b('Install software', installDialog, 'primary')]),
     panel('Jobs', table(['Job', 'Result', 'Requested', ''], w.jobs.map(j => h('tr', {}, h('td', {}, j.name), h('td', {}, jobCell(j)), h('td', { class: 'num' }, when(j.created)),
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];
@@ -447,7 +459,7 @@ export const winSummary = {
       update(s, c) {
         last = s;
         const w = c.windows, st = w.status, j = openJob(c);
-        swap(top, bootNotes(c, refresh), j ? h('div', { class: 'note' }, h('span', {}, `${j.name}. ${j.step || ''}`), button('Show', go(page(c)))) : null,
+        swap(top, bootNotes(c, refresh), j ? h('div', { class: 'note' }, h('span', {}, `${j.name}. ${j.step || ''}`), button('Show', go(systemPage(c)))) : null,
           st?.restartNeeded ? h('div', { class: 'note warn' }, h('span', {}, `${osOf(c)} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary')) : null,
           h('div', { class: 'cols' }, panel(osOf(c), h('div', { class: 'in' }, st ? [meter('Processor', `${pct(st.cpuPercent)} of ${st.threads} threads`, st.cpuPercent / 100),
             meter('Memory', `${bytes(st.memUsed)} of ${bytes(st.memTotal)}, ${bytes(st.memTotal - st.memUsed)} available`, st.memUsed / st.memTotal)] : null,

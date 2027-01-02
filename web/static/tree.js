@@ -3,13 +3,13 @@
 import { h, svg, api, toast, duration, confirmBox } from './ui.js';
 import { icons } from './icons.js';
 import { popup } from './drawers.js';
-import { clientLamp, clientState, runningVM, vmActions, vmOf, leadOf, partOf, act } from './client.js';
-import { mainVM, vmAddress } from './hypervisor.js';
+import { clientLamp, clientState, runningVM, vmActions, vmOf, partOf, act } from './client.js';
+import { vmAddress } from './hypervisor.js';
+import { clientPower, serverPower, wake, isUp, starts } from './power.js';
 import { ctLive, ctAct, startCT } from './containers.js';
 import { openConsole } from './console.js';
 import { setupRuns } from './deploy.js';
 import { sendClients, vmMachine, ctMachine } from './glpi.js';
-import { winOnly, windowsPower } from './winagent.js';
 import { serviceLook, serviceAct } from './services.js';
 import { awayControls, placeText } from './vmaway.js';
 
@@ -17,6 +17,7 @@ import { awayControls, placeText } from './vmaway.js';
 
 // look says how a part of the tree appears: its icon, a dot for its state, and that in words.
 function look(p) {
+  if (p.kind === 'server') return { icon: 'server', dot: p.s.applyError ? 'err' : 'run', state: p.s.applyError ? 'Needs attention' : 'On', name: 'Server' };
   if (p.kind === 'client') return { icon: 'pc', dot: clientLamp(p.c), state: clientState(p.c), name: `${p.c.id} (${p.c.name})` };
   if (p.kind === 'svc') { const [dot, state] = serviceLook(p.x); return { icon: 'ct', dot, state, name: p.x.name }; }
   const ready = p.c.online && p.c.mode === 'hypervisor', off = ready ? 'Stopped' : p.c.online ? 'Not available now' : 'Client is offline';
@@ -36,9 +37,15 @@ async function restartVM(c, v, refresh) {
   refresh();
 }
 
-// controls lists what can be done with a part: main has the buttons, more the rest.
+// controls lists what can be done with a part: main has the buttons, more the rest. A PC and the server have only the menu.
 function controls(s, p, refresh) {
   const c = p.c, x = p.x, i = (id, label, run, can, why, cls) => ({ id, label, run, off: !can, why: can ? null : why, cls, icon: { restart: 'reset' }[id] || id });
+  if (p.kind === 'server') return { main: [], more: [i('restart', 'Restart', () => serverPower(s, true), true), i('shutdown', 'Shut down', () => serverPower(s, false), true)] };
+  if (p.kind === 'client') {
+    const on = isUp(c);
+    return { main: [], more: [i('start', 'Start', () => wake(c, refresh), !on, 'It is on already'), i('restart', 'Restart', () => clientPower(c, true, refresh), on, 'It is off'), i('shutdown', 'Shut down', () => clientPower(c, false, refresh), on, 'It is off'), null,
+      i('console', 'Console', () => openConsole(c, 'main', `client/${c.id}/screen`), on, 'It is off'), i('new-vm', 'Deploy new VM', () => to(`client/${c.id}/new-vm`), !!c.inventory, 'The PC has to start from this server once first')] };
+  }
   if (p.kind === 'svc') {
     const run = x.status?.state === 'running', ready = x.state === 'ready' && !x.busy, why = x.busy ? `${x.busy.what} is running` : x.state !== 'ready' ? 'The deployment is not finished' : run ? 'It runs already' : 'It is not running', go = a => () => serviceAct(s, x, a, refresh);
     return { main: [i('start', 'Start', go('start'), ready && !run, why), i('restart', 'Restart', go('restart'), ready && run, why), i('shutdown', 'Shut down', go('stop'), ready && run, why), i('console', 'Console', () => to(`server/services/${x.id}/terminal`), run, why)],
@@ -53,20 +60,20 @@ function controls(s, p, refresh) {
       x.config.noScreen ? null : i('front', 'Show on the client\'s monitor', () => ctAct(c, x, 'front', refresh), run && !l.front, run ? 'It is shown there' : why), i('glpi', 'Send to GLPI', () => sendClients([ctMachine(c, x)], s, refresh), c.online, 'The client is offline'), null,
       i('stop', 'Stop at once', ask('kill', `Stop ${x.name} at once`, 'This is like pulling the power plug. Unsaved work in the container is lost.', 'Stop at once'), on, why, 'danger')] };
   }
-  if (p.v) {
+  {
     const v = p.v, a = vmActions(c, v.id, refresh), { on, paused } = a, setup = setupRuns(c), can = setup ? {} : a.can, page = `client/${c.id}/${vmAddress(v)}/console`;
     const no = setup ? 'An installation is running on this client' : a.why || (!c.online ? 'The client is offline' : !vmOf(c) ? 'The client does not run the hypervisor' : on ? paused ? 'It is paused' : 'It runs already' : 'It is not running');
     return { main: [i('start', 'Start', a.start, can.start, a.can.start || on || a.why || setup || !vmOf(c) ? no : 'A test, scan, backup or restore is running'), i('restart', 'Restart', () => restartVM(c, v, refresh), can.shutdown, no), i('shutdown', 'Shut down', a.shutdown, can.shutdown, no), i('console', 'Console', () => on ? openConsole(c, vmAddress(v), page) : to(page), true)],
       more: [paused ? i('resume', 'Resume', () => act(c, 'resume', refresh, false, v.id), !setup, no) : i('pause', 'Pause', () => act(c, 'pause', refresh, false, v.id), on && !setup, no),
         i('glpi', 'Send to GLPI', () => sendClients([vmMachine(c, v)], s, refresh), c.online, 'The client is offline'), null, ...awayControls(s, c, v, i, refresh), null, i('reset', 'Reset', a.reset, can.reset, no), i('stop', 'Stop', a.stop, can.stop, no, 'danger')] };
   }
-  const cons = i('console', 'Console', () => openConsole(c, 'main', `client/${c.id}/screen`), c.online || winOnly(c), 'The PC is off');
-  return leadOf(c) === 'storage' ? { main: [cons], more: [] } : { main: [i('restart', 'Restart', () => windowsPower(c, true, refresh), winOnly(c), 'The PC is off'), i('shutdown', 'Shut down', () => windowsPower(c, false, refresh), winOnly(c), 'The PC is off'), cons], more: [] };
 }
 
+export const serverPart = s => ({ kind: 'server', s, key: 'server' });
 // partAt finds a part again by its address, in the newest state.
 function partAt(s, key) {
   const [kind, id, ...rest] = key.split('/');
+  if (key === 'server') return serverPart(s);
   if (kind === 'server') { const x = s.services.find(y => y.id === rest[0]); return x ? { kind: 'svc', x, key } : null; }
   const c = s.clients.find(y => y.id === Number(id)), p = c && partOf(c, rest.join('/'));
   return p?.key === key ? p : null;
@@ -81,16 +88,25 @@ function press(latest, key, id, refresh) {
 }
 const pressed = (l, latest, key, refresh) => l.map(x => x && { ...x, run: () => press(latest, key, x.id, refresh) });
 
+// openMenu opens the menu of a part: what it is, how it is, and all that can be done with it. where is as for popup.
+function openMenu(latest, key, where, refresh) {
+  const now = latest(), p = partAt(now, key);
+  if (!p) return;
+  const l = controls(now, p, refresh), a = look(p), parts = [l.main, l.more].filter(x => x.some(Boolean)), c = p.c;
+  const power = p.kind === 'client' ? isUp(c) ? 'On' : starts(c) ? 'Starting' : 'Off' : '';
+  popup(pressed(parts.flatMap((x, n) => n ? [null, ...x] : x), latest, key, refresh), where,
+    [h('b', {}, a.name), h('span', { class: 'st muted' }, h('span', { class: 'dot ' + a.dot }), [power, power && a.state !== 'Offline' ? a.state : power ? '' : a.state].filter(Boolean).join(', '))]);
+}
+
 // partBar is the line above the page.
 export function partBar(s, p, latest, refresh) {
-  const a = look(p), l = controls(s, p, refresh), more = l.more.filter((x, n) => x || n), lead = p.kind === 'client' && p.v;
+  const a = look(p), l = controls(s, p, refresh), more = l.more.some(Boolean), own = p.kind === 'client' || p.kind === 'server';
   const where = { vm: 'VM on ', ct: 'Container on ', svc: 'Service of this server' }[p.kind];
-  return [svg(icons[a.icon]), h('h2', {}, a.name), where ? h('span', { class: 'muted' }, where, p.c ? h('a', { href: `#client/${p.c.id}` }, `${p.c.id} (${p.c.name})`) : null) : null,
+  return [svg(icons[a.icon]), h('h2', {}, p.kind === 'server' ? `Server ${s.serverIp}` : a.name), where ? h('span', { class: 'muted' }, where, p.c ? h('a', { href: `#client/${p.c.id}` }, `${p.c.id} (${p.c.name})`) : null) : null,
     h('span', { class: 'st muted' }, h('span', { class: 'dot ' + a.dot }), a.state),
     p.kind === 'client' && p.c.oldVersion ? h('a', { class: 'old', href: `#client/${p.c.id}`, title: 'Restart this client to update it' }, `Runs ${p.c.version}`) : null, h('span', { class: 'sp' }),
-    lead ? h('span', { class: 'muted forvm' }, p.v.name === 'VM' ? 'Main VM' : `Main VM: ${p.v.name}`) : null,
-    h('span', { class: 'acts', role: 'group', 'aria-label': lead ? `Main VM ${p.v.name}` : a.name }, l.main.map(x => h('button', { type: 'button', class: 'btn ic' + (x.id === 'start' && !x.off ? ' primary' : ''), disabled: x.off, title: x.why, 'data-k': 'do-' + x.id, onclick: () => press(latest, p.key, x.id, refresh) }, svg(icons[x.icon]), h('span', {}, x.label))),
-      more.some(Boolean) ? h('button', { type: 'button', class: 'btn ic', 'aria-haspopup': 'menu', 'data-k': 'do-more', onclick: e => { const at = e.currentTarget, now = latest(), q = partAt(now, p.key); if (q) popup(pressed(controls(now, q, refresh).more, latest, p.key, refresh), at); } }, h('span', {}, 'More'), svg(icons.more)) : null)];
+    h('span', { class: 'acts', role: 'group', 'aria-label': a.name }, l.main.map(x => h('button', { type: 'button', class: 'btn ic' + (x.id === 'start' && !x.off ? ' primary' : ''), disabled: x.off, title: x.why, 'data-k': 'do-' + x.id, onclick: () => press(latest, p.key, x.id, refresh) }, svg(icons[x.icon]), h('span', {}, x.label))),
+      more ? h('button', { type: 'button', class: 'btn ic', 'aria-haspopup': 'menu', 'data-k': 'do-more', onclick: e => openMenu(latest, p.key, e.currentTarget, refresh) }, h('span', {}, own ? 'Actions' : 'More'), svg(icons.more)) : null)];
 }
 
 // ---- the tree ----
@@ -101,11 +117,19 @@ try { opened = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* the usu
 const isOpen = key => opened[key] ?? key === 'server';
 const setOpen = (key, on) => { opened[key] = on; try { localStorage.setItem(KEY, JSON.stringify(opened)); } catch { /* private window */ } };
 
-// An unused first VM is left out where the client stands for something else.
-const used = (c, v) => v.id || v.config.disks.some(d => d.kind) || runningVM(c, v.id);
-function partsOn(c) {
-  const main = leadOf(c) === 'vm' ? mainVM(c) : null;
-  return [...c.vms.filter(v => v !== main && (main || used(c, v))).map(v => partOf(c, vmAddress(v))), ...c.containers.map(x => partOf(c, 'containers/' + x.id))];
+const partsOn = c => [...c.vms.map(v => partOf(c, vmAddress(v))), ...c.containers.map(x => partOf(c, 'containers/' + x.id))];
+
+// Holding a finger on a row opens its menu, as a right click does. Some browsers do that themselves, and then it opens once.
+let held = 0;
+function longPress(open) {
+  let timer = 0, from = null;
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  return {
+    onpointerdown: e => { if (e.pointerType === 'mouse') return; from = e; stop(); const el = e.currentTarget; timer = setTimeout(() => { timer = 0; held = Date.now(); open(el, { x: from.clientX, y: from.clientY }); }, 550); },
+    onpointermove: e => { if (timer && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) > 10) stop(); },
+    onpointerup: stop, onpointercancel: stop,
+    oncontextmenu: e => { e.preventDefault(); stop(); if (Date.now() - held < 1000) return; const r = e.currentTarget.getBoundingClientRect(); open(e.currentTarget, e.clientX ? { x: e.clientX, y: e.clientY } : { x: r.left + 30, y: r.bottom }); },
+  };
 }
 
 // drawTree returns the rows. at is the key of what is open, page its page, pages are those over all clients,
@@ -117,21 +141,15 @@ export function drawTree(s, at, page, pages, { go, redraw, latest, refresh }) {
   // What stays open when another VM, container or client is clicked.
   const vmPage = page.match(/^vm\/[^/]+(\/.+)/)?.[1], ctPage = page.match(/^containers\/[^/]+(\/.+)/)?.[1], svcPage = page.match(/^services\/[^/]+(\/.+)/)?.[1];
   const target = p => p.kind === 'vm' ? p.key + (vmPage || '/summary') : p.kind === 'ct' ? p.key + (ctPage || '/summary') : p.kind === 'svc' ? p.key + (svcPage || '/summary')
-    : p.key + (p.key === at || !at.startsWith('client/') || vmPage === '/summary' || ctPage ? '' : '/' + page.replace(/^vm\/[^/]+/, 'vm/main'));
-  const row = (key, name, icon, { dot, state, kids, depth = 0, href, part, no }) => h('div', { class: `mach${key === at ? ' here' : ''}`, style: `--depth:${depth}` },
+    : p.key + (p.key === at || !at.startsWith('client/') || vmPage || ctPage ? '' : '/' + page);
+  const row = (key, name, icon, { dot, state, kids, depth = 0, href, part, no, mark }) => h('div', { class: `mach${key === at ? ' here' : ''}`, style: `--depth:${depth}` },
     kids?.length ? h('button', { type: 'button', class: 'fold', 'data-k': 'open-' + key, 'aria-expanded': String(isOpen(key)), 'aria-label': `What is on ${name}`, onclick: () => { setOpen(key, !isOpen(key)); redraw(); } }) : h('span', { class: 'fold' }),
-    h('button', { type: 'button', class: 'go', 'data-k': 'tree-' + key, 'aria-current': String(key === at), 'aria-label': state ? `${name}, ${state.replace(/ for .*/, '')}` : name, title: state ? `${name}: ${state.replace(/ for .*/, '')}` : name, onclick: () => go(href),
-      oncontextmenu: part ? e => {
-        e.preventDefault();
-        const now = latest(), p = partAt(now, key);
-        if (!p) return;
-        const l = controls(now, p, refresh), box = e.currentTarget.getBoundingClientRect();
-        popup([...pressed([...l.main, ...(l.more.some(Boolean) ? [null, ...l.more] : [])], latest, key, refresh), ...(p.kind === 'client' ? [null, { label: 'Deploy new VM', run: () => go(`client/${p.c.id}/new-vm`) }] : [])], e.clientX ? { x: e.clientX, y: e.clientY } : { x: box.left + 30, y: box.bottom });
-      } : null }, h('span', { class: 'mi ' + (dot === undefined ? 'bare' : dot || 'off') }, svg(icons[icon])), no ? h('small', {}, no) : null, h('span', { class: 'name' }, name)));
-  const partRow = (p, depth, kids) => { const a = look(p); return row(p.key, a.name, a.icon, { dot: a.dot, state: a.state, depth, kids, href: target(p), part: true, no: p.kind === 'client' && p.c.id }); };
+    h('button', { type: 'button', class: 'go', 'data-k': 'tree-' + key, 'aria-current': String(key === at), 'aria-label': [name, state?.replace(/ for .*/, ''), mark && 'displayed locally'].filter(Boolean).join(', '), title: [state ? `${name}: ${state.replace(/ for .*/, '')}` : name, mark && 'Displayed on the PC\'s own monitor'].filter(Boolean).join('. '), onclick: () => { if (Date.now() - held > 1000) go(href); },
+      ...(part ? longPress((_, where) => openMenu(latest, key, where, refresh)) : {}) }, h('span', { class: 'mi ' + (dot === undefined ? 'bare' : dot || 'off') }, svg(icons[icon])), no ? h('small', {}, no) : null, h('span', { class: 'name' }, name), mark ? h('span', { class: 'mark' }, svg(icons.monitor)) : null));
+  const partRow = (p, depth, kids) => { const a = look(p); return row(p.key, a.name, a.icon, { dot: a.dot, state: a.state, depth, kids, href: target(p), part: true, no: p.kind === 'client' && p.c.id, mark: p.v?.local }); };
   const services = s.services.map(x => ({ kind: 'svc', x, key: `server/services/${x.id}` }));
   return [
-    row('server', 'Server', 'server', { dot: s.applyError ? 'err' : 'run', state: s.applyError ? 'Needs attention' : 'Running', kids: services, href: 'server/summary' }),
+    row('server', 'Server', 'server', { dot: s.applyError ? 'err' : 'run', state: s.applyError ? 'Needs attention' : 'Running', kids: services, href: 'server/summary', part: true }),
     isOpen('server') ? services.map(p => partRow(p, 1)) : null,
     Object.entries(pages).filter(([, x]) => !x.hidden).map(([k, x]) => row(k, x.name, k === 'screens' ? 'screens' : 'network', { href: k })),
     h('div', { class: 'head' }, 'Clients'),

@@ -99,7 +99,7 @@ func switchLab(t *testing.T) (*Server, *labSwitches, func(method, path, body str
 	s.sw.open = func(_ context.Context, l switches.Login) (switches.Switch, error) { f.l = l; return f, nil }
 	if err := s.store.Update(func(st *State) error {
 		c := &Client{ID: 100, Name: "PC", BootMAC: labPC, MACs: []string{labPC}, Inventory: &proto.Inventory{Threads: 4, NICs: []proto.NIC{{MAC: labPC, Name: "eth0"}}}}
-		c.VM = proto.VMConfig{NICs: []proto.VMNIC{{Adapter: labPC, Model: "virtio", MAC: labVM}}}
+		c.first().Config = proto.VMConfig{NICs: []proto.VMNIC{{Adapter: labPC, Model: "virtio", MAC: labVM}}}
 		st.Clients, st.VLANs = []*Client{c}, []VLANName{{20, "Office"}}
 		return nil
 	}); err != nil {
@@ -121,7 +121,7 @@ func switchLab(t *testing.T) (*Server, *labSwitches, func(method, path, body str
 
 func (s *Server) setVLAN(v int, sw string) {
 	s.store.Update(func(st *State) error {
-		n := &st.client(100).VM.NICs[0]
+		n := &st.client(100).first().Config.NICs[0]
 		n.VLAN, n.Switch = v, sw
 		return nil
 	})

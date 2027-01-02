@@ -75,7 +75,7 @@ func (s *Server) screenKind(st *State, id int) string {
 		}
 		return ""
 	}
-	if w := s.win.get(id); w != nil && st.agentScreens(id) {
+	if w := s.win.pc(id); w != nil && st.agentScreens(id) {
 		if c := st.client(id); c != nil && c.Windows != nil && !c.Windows.Linux {
 			return screenAgent
 		}
@@ -109,7 +109,7 @@ func (s *Server) takeScreen(ctx context.Context, id int, vm *string, width int) 
 		return &x.pic, nil
 	}
 	conn := s.hub.get(id)
-	if w := s.win.get(id); kind == screenAgent && w != nil {
+	if w := s.win.pc(id); kind == screenAgent && w != nil {
 		conn = w.agentConn
 	}
 	if conn == nil {
@@ -156,11 +156,15 @@ func (s *Server) screenRoutes(mux *http.ServeMux) {
 		// others may wait for it.
 		var vm *string
 		if q := r.URL.Query(); q.Has("vm") {
-			vm = new(q.Get("vm"))
+			vm = new(s.store.Get().client(id).runsAs(q.Get("vm")))
 		} else if q.Has("console") { // the same as the console window
 			vm = new(ownScreen)
-			if c := s.store.Get().client(id); c != nil && s.hub.get(id).runs(c.usualVM().ID) != nil {
-				vm = new(c.usualVM().ID)
+			if c := s.store.Get().client(id); c.setupRuns() {
+				vm = new(proto.InstallVM)
+			} else if c != nil {
+				if x := s.store.Get().console(c); !x.NoScreen && s.hub.get(id).runs(x.Monitor) != nil {
+					vm = new(x.Monitor)
+				}
 			}
 		}
 		p, err := s.takeScreen(s.ctx, id, vm, width)

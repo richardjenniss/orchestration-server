@@ -1,7 +1,7 @@
 // Diagnostics: text about the server, a client and the system on it, to copy
 // and pass on to somebody who looks for a fault.
 import { h, api, toast, sentence, button, check, modal } from './ui.js';
-import { osOf } from './winagent.js';
+import { osOf, inVM } from './winagent.js';
 
 // Without https a browser has no clipboard for pages, so the text is marked then.
 async function copy(text, el) {
@@ -17,10 +17,11 @@ function save(text, name) {
 // diagButton opens the window. first is what is ticked: server, client or system.
 export const diagButton = (s, c, first) => button('Diagnostics', () => diagWindow(s, c, first), '', { 'data-k': 'diagnostics' });
 
-function diagWindow(s, c, first) {
-  const ticks = [], tick = (kind, id, label, on, off) => { const x = check(label, on, { disabled: !!off }); ticks.push({ x, kind, id }); return x; };
+function diagWindow(s, of, first) {
+  const c = of && s.clients.find(x => x.id === of.id), own = of?.inVM?.id;
+  const ticks = [], tick = (kind, id, label, on, off, vm) => { const x = check(label, on, { disabled: !!off }); ticks.push({ x, kind, id, vm }); return x; };
   const ofClient = (x, on) => [x.orchestration || x.online || !x.windows ? tick('client', x.id, `${x.name}${x.online ? '' : ' (not connected, only what the server knows)'}`, on === 'client') : null,
-    x.windows ? tick('system', x.id, `${osOf(x)} on ${x.name}${x.windows.online ? '' : ' (agent not connected, only what the server knows)'}`, on === 'system' || on === 'client' && x.windows.online) : null];
+    [x, ...x.vms.map(v => inVM(x, v))].filter(y => y.windows).map(y => tick('system', x.id, `${osOf(y)} ${y.inVM ? `in ${y.inVM.name} ` : ''}on ${x.name}${y.windows.online ? '' : ' (agent not connected, only what the server knows)'}`, y.windows.online && on === 'client' || on === 'system' && y.inVM?.id === own, false, y.inVM?.id))];
   const others = s.clients.filter(x => x.id !== c?.id);
   const short = check('Short version, for a chat', false), plain = check('Leave out names and addresses', false);
   const note = h('div', { role: 'status' }), pre = h('pre', { class: 'out tall', tabindex: 0, hidden: true, 'aria-label': 'Diagnostics' });
@@ -35,7 +36,7 @@ function diagWindow(s, c, first) {
     pre.hidden = size.hidden = tools.hidden = false;
   };
   const collect = button('Collect', async () => {
-    const parts = ticks.filter(t => t.x.input.checked).map(({ kind, id }) => ({ kind, id }));
+    const parts = ticks.filter(t => t.x.input.checked).map(({ kind, id, vm }) => ({ kind, id, vm }));
     if (!parts.length) { note.replaceChildren(h('p', { class: 'err' }, 'Choose at least one machine.')); return; }
     collect.disabled = true;
     note.replaceChildren(h('p', { class: 'muted' }, 'Reading. Windows can take a minute.'));

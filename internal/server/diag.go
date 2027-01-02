@@ -35,6 +35,8 @@ const (
 type diagPart struct {
 	Kind string `json:"kind"`
 	ID   int    `json:"id,omitempty"`
+	// VM is for the system in a VM of the client. Without it, it is the one on the PC.
+	VM *string `json:"vm,omitempty"`
 
 	Title string `json:"title"`
 	Error string `json:"error,omitempty"` // why a part of it is missing
@@ -70,7 +72,7 @@ func (s *Server) diagRoutes(mux *http.ServeMux) {
 		st := s.store.Get()
 		for _, p := range in.Parts {
 			c := st.client(p.ID)
-			if p.Kind == diagServer && p.ID == 0 || c != nil && (p.Kind == diagClient || p.Kind == diagSystem && c.Windows != nil) {
+			if p.Kind == diagServer && p.ID == 0 || c != nil && (p.Kind == diagClient || p.Kind == diagSystem && c.win(p.system().VM) != nil) {
 				continue
 			}
 			httpError(w, http.StatusNotFound, errors.New("that machine does not exist any more"))
@@ -88,7 +90,7 @@ func (s *Server) diagRoutes(mux *http.ServeMux) {
 				case diagClient:
 					s.diagnoseClient(ctx, st.client(p.ID), p)
 				case diagSystem:
-					s.diagnoseSystem(ctx, st.client(p.ID), p)
+					s.diagnoseSystem(ctx, st.client(p.ID), p.system(), p)
 				}
 			})
 		}
@@ -198,7 +200,7 @@ func (s *Server) diagnoseServer(ctx context.Context, st *State, p *diagPart) {
 		state := "offline"
 		if a := s.hub.get(c.ID); a != nil {
 			state = "connected, version " + a.version
-		} else if s.win.get(c.ID) != nil {
+		} else if s.win.pc(c.ID) != nil {
 			state = "its own system is connected"
 		}
 		fmt.Fprintf(&b, "%d %s: %s, boots %s\n", c.ID, c.Name, state, cmp.Or(bootName(c), "nothing"))
@@ -213,8 +215,12 @@ func (s *Server) diagnoseServer(ctx context.Context, st *State, p *diagPart) {
 }
 
 func bootName(c *Client) string {
-	if c.vmOf(c.Orchestration) != nil {
-		return "the hypervisor with VM " + c.vmOf(c.Orchestration).Name
+	if l := c.startsWith(); c.Orchestration == OrchHypervisor && len(l) > 0 {
+		names := []string{}
+		for _, r := range l {
+			names = append(names, r.Name)
+		}
+		return "the hypervisor with VM " + strings.Join(names, " and ")
 	}
 	return c.Orchestration
 }
@@ -291,7 +297,7 @@ func (s *Server) diagnoseClient(ctx context.Context, c *Client, p *diagPart) {
 	p.add(diag.KeepFirst, 22, "Client", b.String())
 
 	b.Reset()
-	for _, v := range c.vms() {
+	for _, v := range c.VMs {
 		x := v.Config
 		fmt.Fprintf(&b, "%s: %d cores, %d MB, %s, screen %s, starts by itself %v, TPM %s, Secure Boot %v, local time %v\n", v.Name, x.Cores, x.MemoryMB, x.Firmware, cmp.Or(v.Screen, x.Screen), x.AutoStart, cmp.Or(x.TPM, "none"), x.SecureBoot, x.LocalTime)
 		if x.GPU != nil {
@@ -347,10 +353,18 @@ func (s *Server) diagnoseClient(ctx context.Context, c *Client, p *diagPart) {
 	s.askDiagnosis(ctx, a, p, "Restart the client, so that it gets the same version as the server")
 }
 
-func (s *Server) diagnoseSystem(ctx context.Context, c *Client, p *diagPart) {
-	w := c.Windows
-	p.Title = fmt.Sprintf("%s of client %d, %s", map[bool]string{true: "Linux", false: "Windows"}[w.Linux], c.ID, c.Name)
-	a := s.win.get(c.ID)
+// system is the one that a part is about.
+func (p *diagPart) system() sysID {
+	if p.VM != nil {
+		return sysID{p.ID, *p.VM}
+	}
+	return pcOf(p.ID)
+}
+
+func (s *Server) diagnoseSystem(ctx context.Context, c *Client, id sysID, p *diagPart) {
+	w := c.win(id.VM)
+	p.Title = fmt.Sprintf("%s of client %d, %s", w.system(), c.ID, c.systemName(id.VM))
+	a := s.win.get(id)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Computer: %s, %s\nAgent:    version %s, server %s, last seen %s\n", w.Hostname, w.OS, w.Version, Version, w.LastSeen.Format("2006-01-02 15:04:05"))
 	p.add(diag.KeepFirst, 4, "Our agent, as the server sees it", b.String())
@@ -511,7 +525,7 @@ type nameless struct {
 }
 
 // What a name is called that says nothing about anybody.
-var openNames = []string{"windows", "linux", "debian", "ubuntu", "server", "client", "main vm", "storage", "backup", "backups", "files", "iso", "isos", "local", "localhost", "root", "admin", "administrator", "user", "users", "public", "default", "system", "memory", "drive", "network", "container", "desktop", "none", "unknown", "all users", "default user", "shared", "name", "usb", "nas", "lan", "home.arpa", "orchestrator", "orch", "microsoft", "workgroup"}
+var openNames = []string{"windows", "linux", "debian", "ubuntu", "server", "client", "storage", "backup", "backups", "files", "iso", "isos", "local", "localhost", "root", "admin", "administrator", "user", "users", "public", "default", "system", "memory", "drive", "network", "container", "desktop", "none", "unknown", "all users", "default user", "shared", "name", "usb", "nas", "lan", "home.arpa", "orchestrator", "orch", "microsoft", "workgroup"}
 
 var (
 	nameKeyRE = regexp.MustCompile(`^(name|hostname|user|username|users|vmName|domain|server|share|computer|computerName|label|organization|owner|email|from|to|mail|rootName|baseDn)$`)

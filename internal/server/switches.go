@@ -496,7 +496,7 @@ func (s *State) switchWants() []vlanWant {
 		}
 	}
 	for _, c := range s.Clients {
-		for _, r := range c.vms() {
+		for _, r := range c.VMs {
 			if g, _ := s.guestOf(c.ID, r.ID); g != nil {
 				continue // it counts where it is
 			}

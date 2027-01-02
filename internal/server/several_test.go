@@ -16,7 +16,7 @@ import (
 func (p *fakePC) reports(s *Server, vms ...string) {
 	st := proto.Status{VM: proto.VMStatus{State: proto.VMStopped}}
 	for n, id := range vms {
-		cfg := *s.store.Get().client(100).vm(id).Config
+		cfg := s.store.Get().client(100).vm(id).Config
 		x := proto.VMStatus{State: proto.VMRunning, VMID: id, Config: &cfg, CPUPercent: float64(10 * (n + 1)), MemHost: 100}
 		if n == 0 {
 			st.VM = x
@@ -48,8 +48,8 @@ func severalVMs(t *testing.T, on bool) (*Server, string) {
 		c.Several = on
 		c.Inventory.MemoryBytes = 4096 << 20 // 2560 MB for VMs
 		c.Inventory.Disks = []proto.Disk{{Path: "/dev/sda", Name: "sda", Model: "A"}, {Path: "/dev/sdb", Name: "sdb", Model: "B"}, {Path: "/dev/sdc", Name: "sdc", Model: "C"}}
-		c.VM = vm("main", "/dev/sda", true)
-		c.MoreVMs = []*ClientVM{{ID: "v00000001", Name: "Two", Config: vm("two", "/dev/sdb", true)}, {ID: "v00000002", Name: "Three", Config: vm("three", "/dev/sdb", false)}}
+		c.first().Config = vm("main", "/dev/sda", true)
+		c.VMs = append([]*ClientVM{c.first()}, []*ClientVM{{ID: "v00000001", Name: "Two", Config: vm("two", "/dev/sdb", true)}, {ID: "v00000002", Name: "Three", Config: vm("three", "/dev/sdb", false)}}...)
 		return nil
 	})
 	return s, url
@@ -87,7 +87,7 @@ func TestSeveralVMs(t *testing.T) {
 	if b := act(`{"action":"start","vm":"v00000002","force":true}`); !strings.Contains(b, "in use by the VM Two") {
 		t.Error(b)
 	}
-	s.store.Update(func(st *State) error { st.client(100).MoreVMs[1].Config.Disks[1].Path = "/dev/sdc"; return nil })
+	s.store.Update(func(st *State) error { st.client(100).others()[1].Config.Disks[1].Path = "/dev/sdc"; return nil })
 	if b := act(`{"action":"start","vm":"v00000002"}`); !strings.Contains(b, `"force":true`) || !strings.Contains(b, "wants 1 GB, and the VMs that run leave 512 MB") {
 		t.Error(b)
 	}
@@ -146,10 +146,10 @@ func TestOneVMAtATime(t *testing.T) {
 	if w := do(t, h, "PUT", "/api/clients/100/several", `{"on":true}`); w.Code != 200 || !s.store.Get().client(100).Several {
 		t.Error(w.Body)
 	}
-	if w := do(t, h, "PUT", "/api/clients/100/several", `{"monitor":"vm:v0000000f"}`); w.Code == 200 {
+	if w := do(t, h, "PUT", "/api/clients/100/vm-options", `{"vm":"v0000000f","local":true}`); w.Code == 200 {
 		t.Error("an unknown VM for the monitor")
 	}
-	go do(t, h, "PUT", "/api/clients/100/several", `{"monitor":"vm:v00000002"}`)
+	go do(t, h, "PUT", "/api/clients/100/vm-options", `{"vm":"v00000002","local":true}`)
 	var c proto.Console
 	if n := pc.command(&c); n != proto.CmdConsole || c.Monitor != "v00000002" {
 		t.Errorf("%s %+v", n, c)

@@ -1,7 +1,7 @@
 // Linux: installing it on a client, and the ISOs it is installed from.
 import { h, api, toast, sentence, bytes, when, button, panel, list, table, meter, field, text, select, check, form, modal, confirmBox } from './ui.js';
-import { agentDialog, agentPanels, shellDialog, updatesDialog, packagesDialog, setupDialog, jobCell, usersOf } from './winagent.js';
-import { stagesPart, notesPart, stepButtons, finishing, confirmErase, confirmEraseVM, driveName, diskName, targetsOf, noTarget, installsPanel } from './deploy.js';
+import { agentDialog, agentPanels, shellDialog, updatesDialog, packagesDialog, setupDialog, jobCell, usersOf, systemsOf, systemPage, systemName, deployed, hasDeploy } from './winagent.js';
+import { stagesPart, notesPart, stepButtons, finishing, placement, installsPanel } from './deploy.js';
 import { uploadButton } from './storage.js';
 
 const MIN_DRIVE = 20e9;
@@ -14,7 +14,7 @@ const helpFor = (c, d) => ({
   installing: 'This usually takes 10 to 30 minutes. Keep the client turned on, and press nothing on it.',
   starting: d.vm ? 'The VM starts Linux from its drive. This page shows that it is ready when its agent has connected.' : d.linux.agent ? 'The client restarts into Linux. This page shows that it is ready when its agent has connected.' : 'The client restarts into Linux.',
   finishing: 'Linux can be used already. It restarts by itself when updates need it.',
-  ready: d.vm ? `Linux runs in the VM ${d.vm.name}, which starts together with the client. Open the console, or sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || c.windows?.ip || d.linux.hostname}.` : `Linux runs on the client itself and starts each time, until you choose something else in the boot menu. Sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || c.windows?.ip || c.name}. Before it starts a changed boot entry, the boot loader asks for the user "root" and the boot loader password.`,
+  ready: d.vm ? `Linux runs in the VM ${d.vm.name}, which starts with the PC. Open the console, or sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || deployed(c)?.ip || d.linux.hostname}.` : `Linux runs on the client itself and starts each time, until you choose something else in the boot menu. Sign in as ${d.linux.user} with ssh ${d.linux.user}@${d.linux.address || c.windows?.ip || c.name}. Before it starts a changed boot entry, the boot loader asks for the user "root" and the boot loader password.`,
   failed: againText(d), canceled: againText(d),
 }[d.stage]);
 const againText = d => d.linux.profile ? '"Install again" uses the same answers. You can change them below first.' : '"Install again" uses the same answers. Enter the passwords below first, because they are not kept.';
@@ -110,17 +110,16 @@ const profilesOf = (s, x) => s.linux.profiles.filter(p => p.system === x.id);
 export const linuxKeys = (s, c) => [s.linux.systems.map(x => isosFor(s, x)), s.linux.profiles, c.inventory?.disks, active(c), c.deploy?.id, c.deploy?.stage === 'canceled', c.online, !!c.windows?.online];
 
 // linuxInstall is the form that installs Linux, or what has to be done before.
-// With v, it goes on a drive of that VM.
-export function linuxInstall(s, c, x, refresh, v = null) {
-  const inv = c.inventory, disks = (inv?.disks || []).filter(d => !d.bootDrive), isos = isosFor(s, x).sort((a, b) => b.path.localeCompare(a.path)), profiles = profilesOf(s, x);
-  if (!inv) return h('div', { class: 'note' }, 'Installing Linux from here becomes possible after the client has started once from the network or its iPXE drive.');
+// With v, it goes on a drive of that VM, and otherwise the form asks where.
+export function linuxInstall(s, c, x, refresh, { v = null, lead = null } = {}) {
+  const isos = isosFor(s, x).sort((a, b) => b.path.localeCompare(a.path)), profiles = profilesOf(s, x);
+  if (!c.inventory) return h('div', { class: 'note' }, 'Installing Linux from here becomes possible after the client has started once from the network or its iPXE drive.');
   if (!isos.length) return h('div', { class: 'note' }, h('span', {}, 'The ISO with the installer is not on this server yet.'), button(`Open ${x.short}`, () => { location.hash = 'server/debian'; }, 'primary'));
-  if (v && !targetsOf(v).length) return noTarget(c, v);
-  const old = ['canceled', 'failed'].includes(c.deploy?.stage) && (c.deploy.vm?.id ?? null) === (v ? v.id : null) && c.deploy.linux?.system === x.id ? c.deploy : null, l = old?.linux || {};
+  const old = ['canceled', 'failed'].includes(c.deploy?.stage) && (!v || c.deploy.vm?.id === v.id) && c.deploy.linux?.system === x.id ? c.deploy : null, l = old?.linux || {};
   const iso = select(key(l.iso ? { storage: l.iso.storage, path: l.iso.path } : isos[0]), isos.map(i => [key(i), i.label]));
   const host = text(l.hostname || (HOST.test(c.name.toLowerCase()) ? c.name.toLowerCase() : ''), { required: true, maxlength: 63 });
-  const usable = disks.filter(d => d.sizeBytes >= MIN_DRIVE && d.transport !== 'usb');
-  const disk = v ? select(old?.vm.disk || targetsOf(v)[0].id, targetsOf(v).map(d => [d.id, diskName(v, d)])) : select(old?.disk || '', [['', 'Choose a drive'], ...usable.map(d => [d.path, driveName(d)])], { required: true });
+  const place = placement(s, c, refresh, { v, again: old, keep: {}, os: 'Linux', least: MIN_DRIVE, usb: false, hint: 'Everything on it is erased. It needs at least 20 GB. USB drives are left out, because the hardening turns them off.' });
+  if (place.none) return place.none;
   const profile = select(old ? l.profile || '' : profiles[0]?.id || '', [...profiles.map(p => [p.id, p.name]), ['', 'None: enter everything here']]);
   const addr = text(l.address, { placeholder: 'For example: 10.77.0.20', maxlength: 15 });
   const addrRow = field('Fixed address', addr, `On the client network, outside of ${s.settings.dhcpStart} to ${s.settings.dhcpEnd}, which this server hands out.`);
@@ -135,27 +134,28 @@ export function linuxInstall(s, c, x, refresh, v = null) {
     needs(fields.fixed());
   };
   profile.addEventListener('change', sync); sync();
-  return form([
+  const f = form([
     isos.length > 1 ? field('Installer', iso) : null,
     field('Profile', profile, about),
     field('Computer name', host, 'Small letters, digits and dashes.'),
-    field('Drive', disk, !v && disks.some(d => d.transport === 'usb') ? 'Everything on it is erased. It needs at least 20 GB. USB drives are left out, because the hardening turns them off.' : 'Everything on it is erased. It needs at least 20 GB.'),
+    place.els,
     own, addrRow], async () => {
-    const d = disks.find(y => y.path === disk.value), name = host.value.trim().toLowerCase();
+    const d = place.drive(), name = host.value.trim().toLowerCase();
     if (!HOST.test(name)) throw new Error('the computer name can use small letters, digits and dashes');
     const choices = fields ? fields.get() : { profile: profile.value };
-    if (v ? !await confirmEraseVM(c, v, disk.value, x.name, 'Linux') : !await confirmErase(c, d, x.name, 'Linux', h('p', {}, c.online || c.windows?.online ? 'The client restarts right away.' : 'The client is offline. The installation starts the next time it starts from the network or its iPXE drive.'))) return;
+    if (!await place.confirm(x.name, h('p', {}, c.online || c.windows?.online ? 'The client restarts right away.' : 'The client is offline. The installation starts the next time it starts from the network or its iPXE drive.'))) return;
     const [storage, path] = JSON.parse(iso.value);
-    await api('POST', `/clients/${c.id}/linux`, { system: x.id, iso: { storage, path }, ...(v ? { vm: { id: v.id, disk: disk.value } } : { disk: d.path, bytes: d.sizeBytes }), hostname: name, address: addrRow.style.display ? '' : addr.value.trim(), ...choices });
+    await api('POST', `/clients/${c.id}/linux`, { system: x.id, iso: { storage, path }, ...place.get(), ...(d ? { bytes: d.sizeBytes } : {}), hostname: name, address: addrRow.style.display ? '' : addr.value.trim(), ...choices });
     fields?.clear();
     toast('Installation requested'); refresh();
   }, 'Install Linux');
+  return place.wrap(f, lead);
 }
 
-// linuxPC is the page of a client whose own Linux has our agent.
+// linuxPC is the page of a PC or VM whose Linux has our agent.
 export const linuxPC = {
   open(el, { refresh, swap }) {
-    return { update(s, c) { swap(el, agentPanels(s, c, refresh), ['ready', 'canceled'].includes(c.deploy?.stage) ? null : linuxProgress(c, refresh)); } };
+    return { update(s, c) { swap(el, agentPanels(s, c, refresh), !hasDeploy(c) || ['ready', 'canceled'].includes(c.deploy.stage) ? null : linuxProgress(c, refresh)); } };
   },
 };
 
@@ -169,10 +169,10 @@ export const linuxPCsPage = {
     return {
       update(s) {
         last = s;
-        const pcs = s.clients.filter(c => c.windows?.linux), none = { disabled: !pcs.length };
-        swap(el, installsPanel(s, true, refresh), panel('Linux PCs', table(['Client', 'Linux', 'Signed in', 'Last job', ''], pcs.map(c => h('tr', {}, h('td', {}, h('a', { href: `#client/${c.id}/system` }, `${c.id} (${c.name})`)),
+        const pcs = systemsOf(s).filter(c => c.windows.linux), none = { disabled: !pcs.length };
+        swap(el, installsPanel(s, true, refresh), panel('Linux PCs', table(['Client', 'Linux', 'Signed in', 'Last job', ''], pcs.map(c => h('tr', {}, h('td', {}, h('a', { href: '#' + systemPage(c) }, systemName(c))),
           h('td', {}, h('span', { class: 'st' }, h('span', { class: 'dot ' + (c.windows.online ? 'run' : '') }), c.windows.online ? c.windows.os : 'Offline')), h('td', {}, usersOf(c).join(', ')),
-          h('td', {}, c.windows.jobs[0] ? [h('div', {}, c.windows.jobs[0].name), jobCell(c.windows.jobs[0])] : ''), cells(button('Show', () => { location.hash = `client/${c.id}/system`; }, '', { 'data-k': 'pc-' + c.id })))),
+          h('td', {}, c.windows.jobs[0] ? [h('div', {}, c.windows.jobs[0].name), jobCell(c.windows.jobs[0])] : ''), cells(button('Show', () => { location.hash = systemPage(c); }, '', { 'data-k': 'pc-' + c.windows.id })))),
         'No PC has the Linux agent yet. Linux that this server installs gets it by itself.'), button('Set up another PC', () => setupDialog(true), '', { 'data-k': 'setup' }), button('Updates', () => updatesDialog(last, [], refresh, true), '', { ...none, 'data-k': 'updates' }),
         button('Run command', () => shellDialog(last, [], refresh), '', { ...none, 'data-k': 'run' }), button('Install packages', () => packagesDialog(last, [], refresh), 'primary', { ...none, 'data-k': 'install' })));
       },
@@ -217,7 +217,7 @@ export const linuxSoftwarePage = {
     return {
       update(s) {
         last = s;
-        const sw = s.linux.software, none = { disabled: !s.clients.some(c => c.windows?.linux) };
+        const sw = s.linux.software, none = { disabled: !systemsOf(s).some(c => c.windows.linux) };
         const a = s.wazuhAgent;
         swap(el, a ? panel('Packages from this server', h('div', {}, table(['Name', 'Version', ''], [h('tr', {}, h('td', {}, a.name), h('td', {}, a.version), cells(button('Install', () => agentDialog(last, [], refresh, true), '', { ...none, 'data-k': 'wazuh' }), button('Show Wazuh', () => { location.hash = 'server/services'; })))]),
           h('p', { class: 'hint in' }, 'For a package list or a profile, its name is ', h('span', { class: 'mono' }, a.linux), '. It then comes from here, too.'))) : null, panel('Package lists', table(['Name', 'Packages', ''], sw.lists.map(l => h('tr', {}, h('td', {}, l.name), h('td', { class: 'mono' }, l.packages.join(' ')),
@@ -255,7 +255,7 @@ export const linuxSystemPage = {
         swap(el, s.linux.systems.map(x => [panel(`Profiles for ${x.short}`, table(['Name', 'Answers', 'Changed', ''], profilesOf(s, x).map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, sentence(profileText(p))), h('td', { class: 'num' }, when(p.updated)),
           cells(button('Edit', () => editProfile(x, p, false, refresh), '', { 'data-k': 'edit-' + p.id }), button('Copy', () => editProfile(x, p, true, refresh), '', { 'data-k': 'copy-' + p.id }), button('Remove', () => remove(p), 'danger', { 'data-k': 'rm-' + p.id })))),
         'No profiles yet. A profile holds the administrator, the passwords, the network, the packages and the agent. For each client you then only enter its name and choose its drive.'), button('New profile', () => editProfile(x, null, false, refresh), 'primary', { 'data-k': 'new' })),
-        source(s, x, refresh), h('p', { class: 'muted' }, `${x.name}: ${x.about} To install it, open the Boot menu of a client, under Settings, and choose Linux under Deployments.`)]));
+        source(s, x, refresh), h('p', { class: 'muted' }, `${x.name}: ${x.about} To install it, open the Boot menu of a client, and choose Linux under Deployments.`)]));
       },
     };
   },
@@ -270,18 +270,18 @@ export const deployLinux = {
     return {
       update(s, c) {
         const systems = s.linux.systems, x = systems.find(y => y.id === system) || systems[0], busy = active(c);
-        swap(top, linuxProgress(c, refresh, c.deploy?.vm ? null : () => bottom.querySelector('form')?.requestSubmit()));
+        swap(top, linuxProgress(c, refresh, () => bottom.querySelector('form')?.requestSubmit()));
         const choose = () => h('select', { 'aria-label': 'System', onchange: e => { system = e.target.value; refresh(); } }, systems.map(y => h('option', { value: y.id, selected: y.id === x.id }, y.name)));
-        swap(pick, busy ? null : panel('Linux systems', h('div', { class: 'in' }, systems.length > 1 ? choose() : h('b', {}, x.name), h('p', { class: 'muted', style: 'margin-bottom:0' }, x.about + ' Installed on the client\'s own drive, without the hypervisor.'))));
+        swap(pick, busy ? null : panel('Linux systems', h('div', { class: 'in' }, systems.length > 1 ? choose() : h('b', {}, x.name), h('p', { class: 'muted', style: 'margin-bottom:0' }, x.about + ''))));
         swap(src, busy || isosFor(s, x).length ? null : source(s, x, refresh));
         const old = bottom.querySelector('form'), k = JSON.stringify([x.id, linuxKeys(s, c)]);
         if (k === shown || (old?.dataset.dirty && !busy && old.dataset.for === x.id + (c.deploy?.id || ''))) return;
         shown = k;
         if (busy || !isosFor(s, x).length) return bottom.replaceChildren();
-        const f = linuxInstall(s, c, x, refresh);
+        const el = linuxInstall(s, c, x, refresh), f = el.querySelector('form') || el;
         f.dataset.for = x.id + (c.deploy?.id || '');
         f.addEventListener('input', () => { f.dataset.dirty = 1; });
-        bottom.replaceChildren(f.tagName !== 'FORM' ? f : panel(`Install ${x.short}`, h('div', { class: 'in' }, f)));
+        bottom.replaceChildren(el);
       },
     };
   },

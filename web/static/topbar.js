@@ -28,8 +28,7 @@ export function topBar(menu, closed, signOut, who) {
   // The version is for screenshots, so it also shows while the bar is away.
   const version = h('span', { class: 'ver' }), small = h('span', { class: 'ver' });
   const handle = h('button', { type: 'button', class: 'handle', onclick: () => flip(!node.classList.contains('shut')) }, led, small);
-  const power = h('div', { class: 'power' });
-  const bar = h('header', { class: 'top' }, button('Menu', menu, 'menu'), h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Orchestration Server'), version, power,
+  const bar = h('header', { class: 'top' }, button('Menu', menu, 'menu'), h('img', { src: 'icon.svg', alt: '' }), h('h1', {}, 'Orchestration Server'), version,
     h('div', { class: 'lamps', role: 'group', 'aria-label': 'Status of the server' }, lamps.map(l => l.node), net), h('span', { class: 'sp' }), h('span', { class: 'me' }, who), button('Sign out', signOut));
   const node = h('div', { class: 'drawer' }, h('div', { class: 'slide' }, bar), handle);
   // On small screens the tree and the hints open below the bar, which has more than one line there.
@@ -59,7 +58,7 @@ export function topBar(menu, closed, signOut, who) {
   label();
 
   return {
-    node, power, // power is for the group of power.js
+    node,
     lost() { node.classList.add('stale'); },
     update(s) {
       node.classList.remove('stale');

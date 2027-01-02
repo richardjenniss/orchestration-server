@@ -32,8 +32,8 @@ func imageServer(t *testing.T) (*Server, *fakePC, string) {
 		reg(t, st, hello("", proto.ModeHypervisor, macB), "")
 		st.Storages = []*Storage{{ID: "s1", Name: "one", Kind: "usb", FSUUID: "1234"}, {ID: "s2", Name: "two", Kind: "usb", FSUUID: "1235"}}
 		c := st.client(100)
-		c.VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Bus: "virtio", Path: c.Inventory.Disks[0].Path}}
-		c.VM.Firmware = "uefi"
+		c.first().Config.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskDrive, Bus: "virtio", Path: c.Inventory.Disks[0].Path}}
+		c.first().Config.Firmware = "uefi"
 		return nil
 	})
 	s.storage.sync(s.store.Get())
@@ -150,7 +150,7 @@ func TestFullCopy(t *testing.T) {
 	s.store.Update(func(st *State) error {
 		st.Images = []*RootImage{{ID: "i00000001", Name: "Linux", Versions: []*ImageVersion{{N: 1, State: imageReady, Place: "s1", File: "root-images/a.qcow2", Bytes: 64 << 20}}}}
 		c := st.client(100)
-		c.VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskClone, Image: "i00000001", Place: "s2", Bus: "virtio"}}
+		c.first().Config.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskClone, Image: "i00000001", Place: "s2", Bus: "virtio"}}
 		return nil
 	})
 	os.MkdirAll(filepath.Join(dir, "root-images"), 0o755)
@@ -201,7 +201,7 @@ func TestNewClientsGetProfile(t *testing.T) {
 	})
 	st := s.store.Get()
 	c := st.Clients[len(st.Clients)-1]
-	if c.Orchestration != "vm:p00000001" || !c.usualVM().Config.AutoStart || c.usualVM().Name != "Class" {
+	if c.Orchestration != OrchHypervisor || c.localVM() != c.usualVM() || !c.usualVM().Config.AutoStart || c.usualVM().Name != "Class" {
 		t.Errorf("%+v", c)
 	}
 	if st.client(101).Orchestration != OrchHypervisor {
@@ -209,7 +209,7 @@ func TestNewClientsGetProfile(t *testing.T) {
 	}
 	s.store.Update(func(st *State) error {
 		h := hello("", proto.ModeHypervisor, "aa:bb:cc:00:00:78")
-		h.UUID = st.client(100).VM.UUID
+		h.UUID = st.client(100).first().Config.UUID
 		reg(t, st, h, "")
 		return nil
 	})
@@ -265,7 +265,7 @@ func TestBackupOfCopy(t *testing.T) {
 	s.store.Update(func(st *State) error {
 		st.Images = []*RootImage{{ID: "i00000001", Name: "Windows", Versions: []*ImageVersion{{N: 1, State: imageReady, Place: "s1", File: "root-images/a.qcow2", Bytes: 64 << 20, Sysprep: true}}}}
 		st.Copies = []*DiskCopy{{ID: "k1", Name: "x", Client: 100, Disk: "disk0", Image: "i00000001", Version: 1, State: imageReady, Place: "s1", File: copyDir + "/a.qcow2"}}
-		st.client(100).VM.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskClone, Image: "i00000001", Bus: "virtio"}}
+		st.client(100).first().Config.Disks = []proto.VMDisk{{ID: "disk0", Kind: proto.DiskClone, Image: "i00000001", Bus: "virtio"}}
 		return nil
 	})
 	run := func(r driveRequest, got any) {

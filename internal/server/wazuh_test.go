@@ -127,7 +127,7 @@ func TestWazuhAgentPackage(t *testing.T) {
 		r := c.Windows.Jobs[1]
 		_, task, _ := s.events.of(s.ctx, r.task())
 		job := r.Job
-		if err := s.wazuhScript(t.Context(), c, &job, task); err != nil {
+		if err := s.wazuhScript(t.Context(), c, c.Windows, &job, task); err != nil {
 			t.Fatal(err)
 		}
 		if c.Windows.Linux != strings.Contains(job.Script, h.token) || c.Windows.Linux == (job.Secrets == h.token) || !strings.Contains(job.Script, "wazuh.orch.internal") {

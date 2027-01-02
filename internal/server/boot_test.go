@@ -139,7 +139,7 @@ func TestNetboot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vm := strings.ReplaceAll(s.store.Get().client(100).VM.NICs[0].MAC, ":", "")
+	vm := strings.ReplaceAll(s.store.Get().client(100).first().Config.NICs[0].MAC, ":", "")
 	for _, w := range []string{"undionly.kpxe", "snponly.efi", "pkt4.mac == 0x" + vm} {
 		if !strings.Contains(string(b), w) {
 			t.Errorf("DHCP configuration lacks %s", w)

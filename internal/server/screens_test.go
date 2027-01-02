@@ -9,7 +9,7 @@ import (
 func TestAgentScreensNeedAGroup(t *testing.T) {
 	s, _ := testServer(t)
 	st := &State{Clients: []*Client{{ID: 1, Windows: &WinPC{}}, {ID: 2, Windows: &WinPC{Linux: true}}, {ID: 3}}}
-	s.win.m = map[int]*winConn{1: {agentConn: &agentConn{}}, 2: {agentConn: &agentConn{}}}
+	s.win.m = map[sysID]*winConn{pcOf(1): {agentConn: &agentConn{}}, pcOf(2): {agentConn: &agentConn{}}}
 	if k := s.screenKind(st, 1); k != "" {
 		t.Error("the screen of a PC is shown without permission:", k)
 	}

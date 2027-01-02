@@ -41,35 +41,33 @@ func TestWindowsKeyIsNotShown(t *testing.T) {
 func TestScreenSize(t *testing.T) {
 	s := bootServer(t)
 	c := s.store.Get().client(100)
-	if c.VM.Screen != proto.ScreenAuto {
-		t.Errorf("a new client has %q", c.VM.Screen)
+	if c.first().Config.Screen != proto.ScreenAuto {
+		t.Errorf("a new client has %q", c.first().Config.Screen)
 	}
 	set := func(size string) int {
-		vm := c.VM
+		vm := c.first().Config
 		vm.Screen = size
 		b, _ := json.Marshal(map[string]any{"vm": vm})
 		return do(t, s.localOnly(s.api()), "PATCH", "/api/clients/100", string(b)).Code
 	}
 	for _, x := range append([]string{proto.ScreenAuto, proto.ScreenFull}, proto.ScreenSizes...) {
-		if code := set(x); code != 200 || s.store.Get().client(100).VM.Screen != x {
+		if code := set(x); code != 200 || s.store.Get().client(100).first().Config.Screen != x {
 			t.Errorf("%s: %d", x, code)
 		}
 	}
-	if set("") != 200 || s.store.Get().client(100).VM.Screen != "3840x2160" {
+	if set("") != 200 || s.store.Get().client(100).first().Config.Screen != "3840x2160" {
 		t.Error("leaving the size out changed it")
 	}
 	if set("1x1") != 400 {
 		t.Error("an unknown size was accepted")
 	}
-	old := *s.store.Get().client(100)
-	old.VM.Screen = ""
-	b, _ := json.Marshal(State{Version: stateVersion, Clients: []*Client{&old}})
-	if st, err := decodeState(b); err != nil || st.Clients[0].VM.Screen != proto.DefaultScreen {
+	b := []byte(`{"version":1,"clients":[{"id":100,"vm":{"cores":1,"autoStart":true},"orchestration":"qemu-hypervisor"}]}`)
+	if st, err := decodeState(b); err != nil || st.Clients[0].first().Config.Screen != proto.DefaultScreen {
 		t.Errorf("a client from before has no size: %v", err)
 	}
 }
 
-func TestAutoStartInBootMenu(t *testing.T) {
+func TestVMInBootMenu(t *testing.T) {
 	s := bootServer(t)
 	post := func(body string) *Client {
 		if c := do(t, s.localOnly(s.api()), "POST", "/api/clients/100/boot", body).Code; c != 200 {
@@ -77,17 +75,15 @@ func TestAutoStartInBootMenu(t *testing.T) {
 		}
 		return s.store.Get().client(100)
 	}
-	post(`{"choice":"drive:/dev/sda","once":true}`)
-	if c := post(`{"choice":"qemu-hypervisor","once":false,"autoStart":true}`); !c.VM.AutoStart || c.Next == nil {
-		t.Error("only the box was changed: it is not saved, or the next start was lost")
+	s.store.Update(func(st *State) error { st.client(100).first(); return nil })
+	post(`{"choice":"drive:/dev/sda","once":false}`)
+	if c := post(`{"choice":"vm:","once":true}`); c.first().Config.AutoStart || c.Next == nil || c.Next.Choice != "vm:" || c.Orchestration != "drive:/dev/sda" {
+		t.Errorf("a VM for the next start: %+v %+v", c.Next, c)
 	}
-	if c := post(`{"choice":"qemu-hypervisor","once":false,"autoStart":true}`); c.Next != nil {
-		t.Error("the choice for every start did not end the one for the next start")
+	if c := post(`{"choice":"vm:","once":false}`); !c.first().Config.AutoStart || c.Next != nil || c.Orchestration != OrchHypervisor {
+		t.Errorf("a VM for every start: %+v", c)
 	}
-	if c := post(`{"choice":"drive:/dev/sda","once":false}`); !c.VM.AutoStart || c.Orchestration != "drive:/dev/sda" {
-		t.Error("the setting changed although it was left out")
-	}
-	if c := post(`{"choice":"drive:/dev/sdb","once":true,"autoStart":false}`); c.VM.AutoStart || c.Next == nil {
-		t.Error("the box does not work together with a choice for the next start")
+	if c := post(`{"choice":"drive:/dev/sda","once":false}`); !c.first().Config.AutoStart {
+		t.Error("the setting of the VM changed")
 	}
 }

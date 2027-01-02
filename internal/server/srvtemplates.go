@@ -31,7 +31,8 @@ type ServerTemplate struct {
 	ID      string             `json:"id"`
 	Name    string             `json:"name"`
 	Note    string             `json:"note"`
-	Client  int                `json:"client"` // the server that it came from
+	Client  int                `json:"client"` // the server that it came from, 0 when it was added from a file
+	VM      string             `json:"vm"`     // and its VM, as in a sysID
 	Source  wintemplate.Source `json:"source"`
 	Counts  map[string]int     `json:"counts"` // chosen items by part
 	Off     []string           `json:"off"`    // keys of items that new servers don't get
@@ -82,10 +83,13 @@ func (s *State) serverTemplate(id string) *ServerTemplate {
 	return nil
 }
 
+// system is the server that it came from.
+func (t *ServerTemplate) system() sysID { return sysID{t.Client, t.VM} }
+
 func (t *ServerTemplate) keep(i *wintemplate.Item) bool { return !slices.Contains(t.Off, i.Key()) }
 
 // fill takes over what was read.
-func (t *ServerTemplate) fill(client int, r *WinReading) error {
+func (t *ServerTemplate) fill(from sysID, r *WinReading) error {
 	x, err := wintemplate.Unpack(r.Data)
 	if err != nil {
 		return err
@@ -99,7 +103,7 @@ func (t *ServerTemplate) fill(client int, r *WinReading) error {
 			t.Off = append(t.Off, i.Key())
 		}
 	}
-	t.Client, t.Source, t.Updated, t.Data = client, x.Source, r.At, r.Data
+	t.Client, t.VM, t.Source, t.Updated, t.Data = from.Client, from.VM, x.Source, r.At, r.Data
 	t.count(x)
 	return nil
 }
@@ -145,8 +149,13 @@ func (s *State) checkServerTemplates() error {
 		}
 	}
 	for _, c := range s.Clients {
-		if c != nil && c.Windows != nil && c.Windows.Reading != nil && !good(c.Windows.Reading.Data) {
-			return bad
+		if c == nil {
+			continue
+		}
+		for _, id := range c.systems() {
+			if r := c.win(id.VM).Reading; r != nil && !good(r.Data) {
+				return bad
+			}
 		}
 	}
 	return nil
@@ -159,12 +168,12 @@ func readJob(name string, f *ReadFor) *WinRecord {
 }
 
 // readServer asks a server for its settings.
-func (s *Server) readServer(ctx context.Context, id int, name string, f *ReadFor) (string, error) {
+func (s *Server) readServer(ctx context.Context, id sysID, name string, f *ReadFor) (string, error) {
 	var r *WinRecord
 	err := s.store.Update(func(st *State) error {
-		c := st.client(id)
-		if c == nil || !c.Windows.isServer() {
-			return errors.New("this client has no Windows Server with our agent")
+		sys := st.win(id)
+		if !sys.isServer() {
+			return errors.New("there is no Windows Server with our agent")
 		}
 		if f.Name != "" {
 			if len(st.ServerTemplates) >= maxServerTemplates {
@@ -174,11 +183,11 @@ func (s *Server) readServer(ctx context.Context, id int, name string, f *ReadFor
 				return err
 			}
 		}
-		if slices.ContainsFunc(c.Windows.Jobs, func(r *WinRecord) bool { return r.Job.Builtin == readBuiltin && r.open() }) {
+		if slices.ContainsFunc(sys.Jobs, func(r *WinRecord) bool { return r.Job.Builtin == readBuiltin && r.open() }) {
 			return errors.New("the settings of this server are being read already")
 		}
 		r = readJob(name, f)
-		c.Windows.add(r)
+		sys.add(r)
 		return nil
 	})
 	if err != nil {
@@ -189,22 +198,19 @@ func (s *Server) readServer(ctx context.Context, id int, name string, f *ReadFor
 	return r.Job.ID, nil
 }
 
-// runningJob finds the PC that asks, by its key, and the job that it runs.
-func (s *Server) runningJob(r *http.Request) (*State, *Client, *WinRecord) {
-	t, st := bearer(r), s.store.Get()
-	for _, c := range st.Clients {
-		if tokenRE.MatchString(t) && c.Windows != nil && c.Windows.Token == t {
-			if j := c.Windows.running(); j != nil && j.Job.ID == r.PathValue("job") {
-				return st, c, j
-			}
-		}
+// runningJob finds the system that asks, by its key, and the job that it runs.
+func (s *Server) runningJob(r *http.Request) (*State, sysID, *WinRecord) {
+	st := s.store.Get()
+	id, w := st.systemBy(bearer(r))
+	if j := w.running(); j != nil && j.Job.ID == r.PathValue("job") {
+		return st, id, j
 	}
-	return st, nil, nil
+	return st, sysID{}, nil
 }
 
 // handleJobResult takes what a server told about its settings.
 func (s *Server) handleJobResult(w http.ResponseWriter, r *http.Request) {
-	_, c, j := s.runningJob(r)
+	_, id, j := s.runningJob(r)
 	if j == nil || !j.Job.Output {
 		http.Error(w, "this PC has no job with a result", http.StatusForbidden)
 		return
@@ -225,15 +231,15 @@ func (s *Server) handleJobResult(w http.ResponseWriter, r *http.Request) {
 	}()
 	if err == nil {
 		err = s.store.Update(func(st *State) error {
-			c := st.client(c.ID)
-			if c == nil || c.Windows == nil {
+			sys := st.win(id)
+			if sys == nil {
 				return errors.New("no such client")
 			}
 			told := ""
-			if c.Windows.Reading != nil {
-				told = c.Windows.Reading.Told
+			if sys.Reading != nil {
+				told = sys.Reading.Told
 			}
-			c.Windows.Reading = &WinReading{At: time.Now(), Job: j.Job.ID, Data: data, Told: told}
+			sys.Reading = &WinReading{At: time.Now(), Job: j.Job.ID, Data: data, Told: told}
 			return nil
 		})
 	}
@@ -245,15 +251,15 @@ func (s *Server) handleJobResult(w http.ResponseWriter, r *http.Request) {
 }
 
 // serverRead goes on when a server has told its settings.
-func (s *Server) serverRead(id int, r *WinRecord) {
+func (s *Server) serverRead(id sysID, r *WinRecord) {
 	f := r.Read
 	if f == nil || f.Name == "" && f.Update == "" {
 		return
 	}
 	what := "Template " + f.Name + " saved"
 	err := s.store.Update(func(st *State) error {
-		c := st.client(id)
-		if c == nil || c.Windows == nil || c.Windows.Reading == nil || c.Windows.Reading.Job != r.Job.ID {
+		sys := st.win(id)
+		if sys == nil || sys.Reading == nil || sys.Reading.Job != r.Job.ID {
 			return errors.New("the server did not send its settings")
 		}
 		if f.Update != "" {
@@ -262,20 +268,20 @@ func (s *Server) serverRead(id int, r *WinRecord) {
 				return errTemplateGone
 			}
 			what = "Template " + t.Name + " read again"
-			return t.fill(id, c.Windows.Reading)
+			return t.fill(id, sys.Reading)
 		}
 		t := &ServerTemplate{ID: "t" + randomHex(4), Created: time.Now()}
 		if err := st.templateName(t, f.Name, f.Note); err != nil {
 			return err
 		}
-		if err := t.fill(id, c.Windows.Reading); err != nil {
+		if err := t.fill(id, sys.Reading); err != nil {
 			return err
 		}
 		st.ServerTemplates = append(st.ServerTemplates, t)
 		return nil
 	})
 	ctx, _, _ := s.events.of(s.ctx, r.task())
-	s.events.add(ctx, id, what, err)
+	s.events.add(id.about(ctx), id.Client, what, err)
 	s.changed()
 }
 
@@ -289,8 +295,9 @@ type templateInput struct {
 	AD          *winserver.AD     `json:"ad"`          // unless the answer file has a domain
 }
 
-// plan adds what the template needs to the options of a server.
-func (in *templateInput) plan(st *State, c *Client, o *winserver.Options, domain string) (*TemplateUse, error) {
+// plan adds what the template needs to the options of a server. sys is the
+// Windows that runs there, or nil for a new one.
+func (in *templateInput) plan(st *State, sys *WinPC, o *winserver.Options, domain string) (*TemplateUse, error) {
 	if in == nil {
 		return nil, nil
 	}
@@ -358,7 +365,7 @@ func (in *templateInput) plan(st *State, c *Client, o *winserver.Options, domain
 			return nil, fmt.Errorf("the DHCP range %s is for the client network, where this server hands out the addresses. Untick it in the template", name)
 		}
 	}
-	member := domain != "" && (c.Windows == nil || !slices.Contains(c.Windows.Features, "AD-Domain-Services"))
+	member := domain != "" && (sys == nil || !slices.Contains(sys.Features, "AD-Domain-Services"))
 	if member && (o.AD == nil || o.AD.User == "") {
 		return nil, errors.New("the domain has to allow this DHCP server. Enter an account of the domain that may do that")
 	}
@@ -389,12 +396,13 @@ func (u *TemplateUse) mapping(t *wintemplate.Template, domain, netbios, address 
 
 // handleJobData gives a server the settings of its template.
 func (s *Server) handleJobData(w http.ResponseWriter, r *http.Request) {
-	st, c, j := s.runningJob(r)
-	if j == nil || !j.Job.Input || c.Windows.Setup == nil || c.Windows.Setup.Template == nil {
+	st, id, j := s.runningJob(r)
+	sys := st.win(id)
+	if j == nil || !j.Job.Input || sys.Setup == nil || sys.Setup.Template == nil {
 		http.Error(w, "this PC has no job that needs settings", http.StatusForbidden)
 		return
 	}
-	x := c.Windows.Setup
+	x := sys.Setup
 	err := errTemplateGone
 	var b bytes.Buffer
 	if saved := st.serverTemplate(x.Template.ID); saved != nil {
@@ -403,10 +411,10 @@ func (s *Server) handleJobData(w http.ResponseWriter, r *http.Request) {
 			domain, netbios := "", ""
 			if a := x.Options.AD; a != nil {
 				domain, netbios = a.Domain, a.NetBIOS
-			} else if conn := s.win.get(c.ID); conn != nil && conn.last() != nil {
+			} else if conn := s.win.get(id); conn != nil && conn.last() != nil {
 				domain = conn.last().Domain
 			}
-			err = t.Map(x.Template.mapping(t, domain, netbios, cmp.Or(x.Options.Address, c.Windows.IP))).Write(&b, func(i *wintemplate.Item) bool {
+			err = t.Map(x.Template.mapping(t, domain, netbios, cmp.Or(x.Options.Address, sys.IP))).Write(&b, func(i *wintemplate.Item) bool {
 				return saved.keep(i) && i.Kind != "feature" && i.Kind != "printer" && i.Kind != "radius" && i.Kind != "program"
 			})
 		}
@@ -428,19 +436,19 @@ type comparison struct {
 }
 
 // compareServer compares what a server told last with a template.
-func (s *State) compareServer(c *Client, id string) (*comparison, error) {
+func (s *State) compareServer(sys *WinPC, id string) (*comparison, error) {
 	saved := s.serverTemplate(id)
 	if saved == nil {
 		return nil, errTemplateGone
 	}
-	if c == nil || c.Windows == nil || c.Windows.Reading == nil {
+	if sys == nil || sys.Reading == nil {
 		return nil, errors.New("this server has not told its settings yet")
 	}
 	want, err := wintemplate.Unpack(saved.Data)
 	if err != nil {
 		return nil, err
 	}
-	have, err := wintemplate.Unpack(c.Windows.Reading.Data)
+	have, err := wintemplate.Unpack(sys.Reading.Data)
 	if err != nil {
 		return nil, err
 	}
@@ -450,7 +458,7 @@ func (s *State) compareServer(c *Client, id string) (*comparison, error) {
 		off[i.Key()] = !keep(i)
 	}
 	use := &TemplateUse{}
-	if f := c.Windows.From; f != nil && f.ID == id {
+	if f := sys.From; f != nil && f.ID == id {
 		use = f
 	}
 	h := have.Source
@@ -461,7 +469,7 @@ func (s *State) compareServer(c *Client, id string) (*comparison, error) {
 			skip[i.Key()] = true
 		}
 	}
-	out := &comparison{At: c.Windows.Reading.At, Notes: have.Notes, Diffs: wintemplate.Compare(now, have, func(i *wintemplate.Item) bool { return !skip[i.Key()] })}
+	out := &comparison{At: sys.Reading.At, Notes: have.Notes, Diffs: wintemplate.Compare(now, have, func(i *wintemplate.Item) bool { return !skip[i.Key()] })}
 	if out.Notes == nil {
 		out.Notes = []string{}
 	}
@@ -474,8 +482,14 @@ func (s *State) compareItems() []*RunItem {
 	out := []*RunItem{}
 	for _, t := range s.ServerTemplates {
 		for _, c := range s.Clients {
-			if c.Windows.isServer() && (c.ID == t.Client || c.Windows.From != nil && c.Windows.From.ID == t.ID) {
-				out = append(out, &RunItem{Client: c.ID, ClientName: c.Name, Drive: t.ID, Name: "Template " + t.Name, State: proto.JobWaiting})
+			for _, id := range c.systems() {
+				if w := c.win(id.VM); w.isServer() && (id == t.system() || w.From != nil && w.From.ID == t.ID) {
+					name := "Template " + t.Name
+					if r := c.vm(id.VM); r != nil && id.inVM() {
+						name += ", " + r.Name
+					}
+					out = append(out, &RunItem{Client: c.ID, VM: id.VM, ClientName: c.Name, Drive: t.ID, Name: name, State: proto.JobWaiting})
+				}
 			}
 		}
 	}
@@ -484,13 +498,18 @@ func (s *State) compareItems() []*RunItem {
 
 // compareScheduled reads a server and reports what is different since the last time.
 func (s *Server) compareScheduled(ctx context.Context, i *RunItem) error {
-	if !s.windowsOnline(i.Client) {
+	id := sysID{i.Client, i.VM}
+	if s.win.get(id) == nil {
 		return errors.New("Windows on this server is not connected")
 	}
-	job, err := s.readServer(ctx, i.Client, "Read the settings to compare them", &ReadFor{})
+	job, err := s.readServer(ctx, id, "Read the settings to compare them", &ReadFor{})
 	if err != nil {
 		// A server can belong to several templates, and is read once.
-		for _, r := range s.store.Get().client(i.Client).Windows.Jobs {
+		sys := s.store.Get().win(id)
+		if sys == nil {
+			return err
+		}
+		for _, r := range sys.Jobs {
 			if r.Job.Builtin == readBuiltin && r.open() {
 				job, err = r.Job.ID, nil
 			}
@@ -500,7 +519,7 @@ func (s *Server) compareScheduled(ctx context.Context, i *RunItem) error {
 		}
 	}
 	err = s.wait(ctx, 3*time.Hour, errors.New("the server did not tell its settings in time"), func() (bool, error) {
-		r := s.store.Get().client(i.Client).winJob(job)
+		_, r := s.store.Get().client(i.Client).winJob(job)
 		if r == nil {
 			return false, errors.New("the job was removed")
 		}
@@ -513,13 +532,13 @@ func (s *Server) compareScheduled(ctx context.Context, i *RunItem) error {
 		return err
 	}
 	st := s.store.Get()
-	c, t := st.client(i.Client), st.serverTemplate(i.Drive)
-	x, err := st.compareServer(c, i.Drive)
+	sys, t := st.win(id), st.serverTemplate(i.Drive)
+	x, err := st.compareServer(sys, i.Drive)
 	if err != nil {
 		return err
 	}
 	l := x.Diffs
-	if t.Client != i.Client { // another server has things of its own
+	if t.system() != id { // another server has things of its own
 		l = slices.DeleteFunc(slices.Clone(l), func(d wintemplate.Diff) bool { return d.State == wintemplate.Extra })
 	}
 	i.Notes = diffLines(l)
@@ -528,7 +547,7 @@ func (s *Server) compareScheduled(ctx context.Context, i *RunItem) error {
 	}
 	b, _ := json.Marshal(l)
 	h := sha256.Sum256(append([]byte(i.Drive), b...))
-	told, before := hex.EncodeToString(h[:8]), c.Windows.Reading.Told
+	told, before := hex.EncodeToString(h[:8]), sys.Reading.Told
 	if len(l) == 0 {
 		told = ""
 	}
@@ -536,14 +555,14 @@ func (s *Server) compareScheduled(ctx context.Context, i *RunItem) error {
 		return nil
 	}
 	if err := s.store.Update(func(st *State) error {
-		if c := st.client(i.Client); c != nil && c.Windows != nil && c.Windows.Reading != nil {
-			c.Windows.Reading.Told = told
+		if w := st.win(id); w != nil && w.Reading != nil {
+			w.Reading.Told = told
 		}
 		return nil
 	}); err != nil || told == "" {
 		return err
 	}
-	s.alert(AlertServer, "", i.Client, fmt.Sprintf("%s differs from the template %s", c.Name, t.Name), i.Detail+":\n\n"+strings.Join(i.Notes, "\n")+"\n")
+	s.alert(AlertServer, "", i.Client, fmt.Sprintf("%s differs from the template %s", st.client(i.Client).systemName(i.VM), t.Name), i.Detail+":\n\n"+strings.Join(i.Notes, "\n")+"\n")
 	return nil
 }
 
@@ -576,14 +595,19 @@ func diffLines(l []wintemplate.Diff) []string {
 
 type serverTemplateView struct {
 	ServerTemplate
-	Data  []byte `json:"data,omitempty"` // stays empty
-	Bytes int    `json:"bytes"`
+	Data   []byte `json:"data,omitempty"` // stays empty
+	System *sysID `json:"system"`         // that it came from
+	Bytes  int    `json:"bytes"`
 }
 
 func (s *State) serverTemplateViews() []serverTemplateView {
 	out := []serverTemplateView{}
 	for _, t := range s.ServerTemplates {
-		out = append(out, serverTemplateView{ServerTemplate: *t, Bytes: len(t.Data)})
+		v := serverTemplateView{ServerTemplate: *t, Bytes: len(t.Data)}
+		if t.Client != 0 {
+			v.System = new(t.system())
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -628,7 +652,7 @@ func (t *ServerTemplate) detail() (*templateDetail, error) {
 func (s *Server) serverTemplateRoutes(mux *http.ServeMux) {
 	ok := map[string]bool{"ok": true}
 	mux.HandleFunc("POST /api/clients/{id}/windows/template", func(w http.ResponseWriter, r *http.Request) {
-		id, found := s.pathClient(w, r)
+		id, found := s.pathSystem(w, r)
 		if !found {
 			return
 		}
@@ -655,12 +679,12 @@ func (s *Server) serverTemplateRoutes(mux *http.ServeMux) {
 		writeJSON(w, map[string]string{"job": job})
 	})
 	mux.HandleFunc("GET /api/clients/{id}/windows/template/{template}", func(w http.ResponseWriter, r *http.Request) {
-		id, found := s.pathClient(w, r)
+		id, found := s.pathSystem(w, r)
 		if !found {
 			return
 		}
 		st := s.store.Get()
-		x, err := st.compareServer(st.client(id), r.PathValue("template"))
+		x, err := st.compareServer(st.win(id), r.PathValue("template"))
 		if err != nil {
 			httpError(w, http.StatusBadRequest, err)
 			return
@@ -718,11 +742,17 @@ func (s *Server) serverTemplateRoutes(mux *http.ServeMux) {
 			}
 			for _, c := range st.Clients {
 				uses := func(x *ServerSetup) bool { return x != nil && x.Template != nil && x.Template.ID == id }
-				if c.Windows != nil && uses(c.Windows.Setup) || c.Deploy != nil && uses(c.Deploy.Server) && (c.Deploy.active() || c.Deploy.Stage == DeployStarting) {
+				if c.Deploy != nil && uses(c.Deploy.Server) && (c.Deploy.active() || c.Deploy.Stage == DeployStarting) {
 					return fmt.Errorf("%s is being set up from this template", c.Name)
 				}
-				if c.Windows != nil && c.Windows.From != nil && c.Windows.From.ID == id {
-					c.Windows.From = nil
+				for _, sys := range c.systems() {
+					w := c.win(sys.VM)
+					if uses(w.Setup) {
+						return fmt.Errorf("%s is being set up from this template", c.systemName(sys.VM))
+					}
+					if w.From != nil && w.From.ID == id {
+						w.From = nil
+					}
 				}
 			}
 			name = t.Name
@@ -775,7 +805,7 @@ func (s *Server) serverTemplateRoutes(mux *http.ServeMux) {
 			if err := st.templateName(t, r.URL.Query().Get("name"), ""); err != nil {
 				return err
 			}
-			if err := t.fill(0, &WinReading{At: cmp.Or(x.Source.Read, time.Now()), Data: b}); err != nil {
+			if err := t.fill(sysID{}, &WinReading{At: cmp.Or(x.Source.Read, time.Now()), Data: b}); err != nil {
 				return err
 			}
 			st.ServerTemplates = append(st.ServerTemplates, t)

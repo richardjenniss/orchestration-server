@@ -267,42 +267,42 @@ type clientView struct {
 	DNS           proto.DNS        `json:"dns"`
 	Static        *proto.StaticNet `json:"static"`
 	NetTrial      *trialView       `json:"netTrial"` // of another address
-	VM            proto.VMConfig   `json:"vm"`
+	VM            *proto.VMConfig  `json:"vm"`       // the one that runs, or else the usual one, or nothing
 	MaxMemoryMB   int              `json:"maxMemoryMb"`
 	GoodMemoryMB  int              `json:"goodMemoryMb"` // the most that leaves enough for the client itself
 	HasNVRAM      bool             `json:"hasNvram"`
-	// VM is the one that runs, or else the usual one. All of them are in VMs.
-	VMID          string         `json:"vmId"`
-	VMs           []vmView       `json:"vms"`
-	Several       bool           `json:"several"`     // VMs may run at the same time
-	MonitorVM     string         `json:"monitorVm"`   // see Client
-	LastMonitor   string         `json:"lastMonitor"` // size
-	Containers    []ctView       `json:"containers"`
-	Menu          LocalMenu      `json:"menu"`
-	Online        bool           `json:"online"`
-	Mode          string         `json:"mode"`
-	IP            string         `json:"ip"`
-	Kernel        string         `json:"kernel"`
-	Version       string         `json:"version"` // that it runs, while it is connected
-	OldVersion    bool           `json:"oldVersion"`
-	NeedsReboot   bool           `json:"needsReboot"` // it runs something other than its orchestration
-	Status        *proto.Status  `json:"status"`
-	Deploy        *Deploy        `json:"deploy"`
-	Test          *JobRecord     `json:"test"`
-	Backup        *JobRecord     `json:"backup"`
-	Restore       *JobRecord     `json:"restore"`
-	BackupTest    *JobRecord     `json:"backupTest"`
-	Copy          *JobRecord     `json:"copy"`
-	Health        *healthView    `json:"health"`
-	VMDisks       []vmDiskView   `json:"vmDisks"` // that can be backed up, besides the drives
-	Scan          *JobRecord     `json:"scan"`
-	BackupPlan    *BackupPlan    `json:"backupPlan"`
-	BackupTargets []BackupTarget `json:"backupTargets"`
-	Windows       *winView       `json:"windows"`
-	Boot          bootView       `json:"boot"`
-	Screen        string         `json:"screen"` // the kind of picture it has for the Screens page
-	SAN           *SAN           `json:"san"`
-	SANTargets    []sanTarget    `json:"sanTargets"`
+	VMID          string           `json:"vmId"` // of VM, empty also without one
+	VMs           []vmView         `json:"vms"`
+	Several       bool             `json:"several"`     // VMs may run at the same time
+	LocalVM       *string          `json:"localVm"`     // the one for its own monitor
+	Picked        *string          `json:"picked"`      // the one that somebody chose there
+	LastMonitor   string           `json:"lastMonitor"` // size
+	Containers    []ctView         `json:"containers"`
+	Menu          LocalMenu        `json:"menu"`
+	Online        bool             `json:"online"`
+	Mode          string           `json:"mode"`
+	IP            string           `json:"ip"`
+	Kernel        string           `json:"kernel"`
+	Version       string           `json:"version"` // that it runs, while it is connected
+	OldVersion    bool             `json:"oldVersion"`
+	NeedsReboot   bool             `json:"needsReboot"` // it runs something other than its orchestration
+	Status        *proto.Status    `json:"status"`
+	Deploy        *Deploy          `json:"deploy"`
+	Test          *JobRecord       `json:"test"`
+	Backup        *JobRecord       `json:"backup"`
+	Restore       *JobRecord       `json:"restore"`
+	BackupTest    *JobRecord       `json:"backupTest"`
+	Copy          *JobRecord       `json:"copy"`
+	Health        *healthView      `json:"health"`
+	VMDisks       []vmDiskView     `json:"vmDisks"` // that can be backed up, besides the drives
+	Scan          *JobRecord       `json:"scan"`
+	BackupPlan    *BackupPlan      `json:"backupPlan"`
+	BackupTargets []BackupTarget   `json:"backupTargets"`
+	Windows       *winView         `json:"windows"`
+	Boot          bootView         `json:"boot"`
+	Screen        string           `json:"screen"` // the kind of picture it has for the Screens page
+	SAN           *SAN             `json:"san"`
+	SANTargets    []sanTarget      `json:"sanTargets"`
 
 	Desktops []DesktopRef  `json:"desktops"`
 	Display  proto.Display `json:"display"`
@@ -512,14 +512,19 @@ func (s *Server) view() stateView {
 	v.VirtIO.ISO, v.VirtIO.Version = s.virtio()
 	v.VirtIO.Download = s.virtioGet.view()
 	for _, c := range st.Clients {
-		shown := c.shownVM(s.hub.get(c.ID))
 		cv := clientView{ID: c.ID, Name: c.Name, UUID: c.UUID, MACs: c.MACs, BootMAC: c.BootMAC, BootFiles: bootFileNames(c),
-			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, Static: c.Static, NetTrial: s.trials.view(c.ID, time.Now()), VM: *shown.Config,
-			HasNVRAM: len(*shown.vars(shown.Config.SecureBoot)) > 0, IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupTest: c.BackupTest, Copy: c.Copy, BackupPlan: c.BackupPlan,
-			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(c), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, NetFlow: c.NetFlow, Shares: c.shareViews(), Backups: c.Backups}
-		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, st.diskLabels(c, shown.Config), shownUses(c.Uses)
-		cv.VMID, cv.VMs, cv.Menu, cv.Containers = shown.ID, st.vmViews(c), c.Menu, st.ctViews(c)
-		cv.Several, cv.MonitorVM, cv.LastMonitor = c.Several, c.MonitorVM, c.LastMonitor
+			Orchestration: c.Orchestration, InventoryAt: c.InventoryAt, DNS: c.DNS, Static: c.Static, NetTrial: s.trials.view(c.ID, time.Now()),
+			IP: c.LastIP, Test: c.Test, Backup: c.Backup, Restore: c.Restore, BackupTest: c.BackupTest, Copy: c.Copy, BackupPlan: c.BackupPlan,
+			BackupTargets: s.backupTargets(st, c), Boot: c.bootView(s.hub.get(c.ID)), Screen: s.screenKind(st, c.ID), SAN: c.SAN, SANTargets: c.sanTargets(), BitLockerKeys: st.bitLockerKeys(c), Console: c.Console, Own: st.ownScreen(c), Windows: s.winView(pcOf(c.ID), c.Windows), Desktops: append([]DesktopRef{}, c.Desktops...), Display: c.Display, USB: c.USB, NetFlow: c.NetFlow, Shares: c.shareViews(), Backups: c.Backups}
+		cv.StorageKey, cv.DiskNames, cv.Uses = c.StorageKey, map[string]string{}, shownUses(c.Uses)
+		if shown := c.shownVM(s.hub.get(c.ID)); shown != nil {
+			cv.VM, cv.VMID, cv.HasNVRAM, cv.DiskNames = &shown.Config, shown.ID, len(*shown.vars(shown.Config.SecureBoot)) > 0, st.diskLabels(c, &shown.Config)
+		}
+		if r := c.localVM(); r != nil {
+			cv.LocalVM = &r.ID
+		}
+		cv.VMs, cv.Menu, cv.Containers = s.vmViews(st, c), c.Menu, st.ctViews(c)
+		cv.Several, cv.Picked, cv.LastMonitor = c.Several, c.Picked, c.LastMonitor
 		cv.Deploy = s.shownDeploy(c.ID, c.Deploy)
 		cv.Inventory, cv.WindowsKey = withoutKey(c.Inventory)
 		if c.Inventory != nil {
@@ -529,7 +534,7 @@ func (s *Server) view() stateView {
 			cv.Online, cv.Mode, cv.Kernel, cv.Version, cv.OldVersion = true, a.mode, a.kernel, a.version, a.version != Version
 			cv.NeedsReboot = clientMode(c) != a.mode && !a.once
 			a.mu.Lock()
-			cv.Status = a.status
+			cv.Status = c.shownStatus(a.status)
 			a.mu.Unlock()
 			if cv.Status != nil {
 				cv.Copy, cv.BackupTest = c.Copy.live(cv.Status.Job), c.BackupTest.live(cv.Status.Job)
@@ -566,6 +571,16 @@ func (s *Server) pathClient(w http.ResponseWriter, r *http.Request) (int, bool) 
 		return 0, false
 	}
 	return id, true
+}
+
+// pathSystem is pathClient for the system on a client, or the one in its VM with the ID in ?vm=.
+func (s *Server) pathSystem(w http.ResponseWriter, r *http.Request) (sysID, bool) {
+	id, found := s.pathClient(w, r)
+	at := pcOf(id)
+	if q := r.URL.Query(); q.Has("vm") {
+		at.VM = q.Get("vm")
+	}
+	return at, found
 }
 
 // save runs a state change for a handler. It answers the request on failure.
@@ -699,7 +714,7 @@ func (s *Server) api() http.Handler {
 			return nil
 		}) {
 			s.hub.forget(id)
-			s.win.forget(id)
+			s.win.forgetAll(id)
 			s.closeShare(id)
 			s.syncVMShares()
 			s.events.add(r.Context(), id, "Client deleted", nil)
@@ -983,7 +998,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			if err := c.checkChoice(*in.Orchestration); err != nil {
 				return err
 			}
-			c.Orchestration, c.Next = *in.Orchestration, nil
+			c.setEvery(*in.Orchestration)
 			what = append(what, "Boot choice set to "+c.choiceName(c.Orchestration))
 		}
 		if in.MainDrive != nil {
@@ -1014,7 +1029,7 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 			if r.Home != nil {
 				return errGuestVM
 			}
-			if err := validateVM(st, c, r.Config, in.VM); err != nil {
+			if err := validateVM(st, c, &r.Config, in.VM); err != nil {
 				return err
 			}
 			for _, n := range in.VM.NICs {
@@ -1023,9 +1038,12 @@ func (s *Server) handlePatchClient(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if in.VM.Firmware == "bios" {
-				*r.NVRAM, *r.SecureNVRAM = nil, nil
+				r.NVRAM, r.SecureNVRAM = nil, nil
 			}
-			*r.Config = *in.VM
+			if in.VM.AutoStart != r.Config.AutoStart {
+				c.startWithPC(r, in.VM.AutoStart)
+			}
+			r.Config = *in.VM
 			what = append(what, "VM hardware changed")
 		}
 		return nil
@@ -1106,8 +1124,12 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		err = s.retryDesktop(r.Context(), id)
 	} else if in.Action == "start" {
 		if in.VM == nil {
-			vm := s.store.Get().client(id).usualVM().ID
-			in.VM = &vm
+			v := s.store.Get().client(id).usualVM()
+			if v == nil {
+				httpError(w, http.StatusConflict, errNoVM)
+				return
+			}
+			in.VM = &v.ID
 		}
 		err = s.startVMAnyway(r.Context(), id, *in.VM, in.Force)
 		if errors.As(err, new(memoryError)) { // the page asks whether to start it anyway
@@ -1117,9 +1139,13 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if (in.Action == "reboot" || in.Action == "poweroff") && s.hub.get(id) == nil && s.windowsOnline(id) {
-		err = s.windowsPower(r.Context(), id, in.Action == "reboot", in.Force)
+		err = s.windowsPower(r.Context(), pcOf(id), in.Action == "reboot", in.Force)
 	} else if in.Action == "system-restart" { // of Windows in the VM, while the client stays on
-		err = s.windowsPower(r.Context(), id, true, in.Force)
+		at := pcOf(id)
+		if in.VM != nil {
+			at.VM = *in.VM
+		}
+		err = s.windowsPower(r.Context(), at, true, in.Force)
 	} else if in.Action == "cancel" && s.cancelWaiting(id) {
 		// It had not reached the client yet.
 	} else if c, known := cmds[in.Action]; known {

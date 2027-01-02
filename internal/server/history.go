@@ -61,7 +61,7 @@ func bootID() string {
 }
 
 // present tells that a client is connected, or the system that runs on it.
-func (s *Server) present(id int) bool { return s.hub.get(id) != nil || s.win.get(id) != nil }
+func (s *Server) present(id int) bool { return s.hub.get(id) != nil || s.win.pc(id) != nil }
 
 func (s *Server) beat(stopped bool) {
 	h := heartbeat{At: time.Now(), Boot: bootID(), Stopped: stopped, On: []int{}}

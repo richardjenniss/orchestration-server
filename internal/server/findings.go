@@ -163,16 +163,17 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 		if x.Thorough {
 			kind = "defender-full"
 		}
+		at := s.scanned(i.Client)
 		rec := &WinRecord{Name: "Microsoft Defender scan", Job: proto.WinJob{Kind: proto.WinCommand, Builtin: kind, Minutes: 24 * 60}}
 		err := s.store.Update(func(st *State) error {
-			c := st.client(i.Client)
-			if c == nil {
+			if st.client(i.Client) == nil {
 				return errors.New("the client was deleted")
 			}
-			if c.Windows == nil || c.Windows.Token == "" || c.Windows.Linux {
+			w := st.win(at)
+			if w == nil || w.Token == "" || w.Linux {
 				return errors.New("this client has no Windows agent")
 			}
-			c.Windows.add(rec)
+			w.add(rec)
 			return nil
 		})
 		if err != nil {
@@ -180,8 +181,8 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 		}
 		i.Job = rec.Job.ID
 		save()
-		s.beginWinJob(ctx, i.Client, rec)
-		go s.pumpWindows(i.Client)
+		s.beginWinJob(ctx, at, rec)
+		go s.pumpWindows(at)
 	}
 	lost, asked := time.Now(), false
 	var out *WinRecord
@@ -193,7 +194,8 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 		if c == nil {
 			return false, errors.New("the client was deleted")
 		}
-		if out = c.Windows.job(i.Job); out == nil {
+		var at sysID
+		if at, out = c.winJob(i.Job); out == nil {
 			return false, errors.New("the job is gone")
 		}
 		if !out.open() {
@@ -203,7 +205,7 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 			asked = true
 			s.cancelWinJob(s.ctx, i.Client, i.Job)
 		}
-		if s.windowsOnline(i.Client) {
+		if s.win.get(at) != nil {
 			lost = time.Now()
 		} else if time.Since(lost) > lostLimit {
 			s.cancelWinJob(s.ctx, i.Client, i.Job)
@@ -231,9 +233,28 @@ func (s *Server) defenderClient(ctx context.Context, x *Schedule, i *RunItem, sa
 	return nil
 }
 
+// scanned is the system that Microsoft Defender scans on a client: the Windows
+// that runs on it or in one of its VMs now, or else the first that it has.
+func (s *Server) scanned(client int) sysID {
+	c := s.store.Get().client(client)
+	if c == nil {
+		return pcOf(client)
+	}
+	var l []sysID
+	for _, id := range c.systems() {
+		if w := c.win(id.VM); w.Token != "" && !w.Linux {
+			if s.win.get(id) != nil {
+				return id
+			}
+			l = append(l, id)
+		}
+	}
+	return append(l, pcOf(client))[0]
+}
+
 // wakeWindows turns a client on for a scan by Defender, if it is off.
 func (s *Server) wakeWindows(ctx context.Context, id int, v *Visit, save func(), o visitOptions) error {
-	if s.windowsOnline(id) {
+	if s.win.get(s.scanned(id)) != nil {
 		return nil
 	}
 	if s.hub.get(id) == nil && o.wake {
@@ -252,7 +273,7 @@ func (s *Server) wakeWindows(ctx context.Context, id int, v *Visit, save func(),
 			save()
 		}
 	}
-	if !s.windowsOnline(id) {
+	if s.win.get(s.scanned(id)) == nil {
 		return errors.New("Windows is not running on this client, or its agent is not connected. Microsoft Defender can only scan a running Windows")
 	}
 	return nil

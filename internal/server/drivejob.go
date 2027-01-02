@@ -233,7 +233,7 @@ func (c *Client) wayBack() string {
 }
 
 func (s *Server) throughRestart(ctx context.Context, id int, j *driveJob, r driveRequest) error {
-	if w := s.win.get(id); w != nil {
+	if w := s.win.pc(id); w != nil {
 		if st := w.last(); st != nil && st.Setup {
 			return errors.New(s.runs(id) + " is still being set up on this PC")
 		}
@@ -271,7 +271,7 @@ func (s *Server) throughRestart(ctx context.Context, id int, j *driveJob, r driv
 		return err
 	}
 	s.changed()
-	if err := s.windowsPower(ctx, id, true, false); err != nil {
+	if err := s.windowsPower(ctx, pcOf(id), true, false); err != nil {
 		s.store.Update(func(st *State) error {
 			if c := st.client(id); c != nil && c.Waiting != nil && c.Waiting.ID == w.ID {
 				c.Waiting, c.Next, c.Back = nil, before.Next, before.Back

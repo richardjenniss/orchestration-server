@@ -1,7 +1,7 @@
 // The form for the hardware of a VM, the VMs of a client, and the VM profiles that many clients share.
 import { h, api, toast, bytes, button, panel, list, table, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { runningVM } from './client.js';
-import { diskEditor, diskText, diskKind } from './disks.js';
+import { diskEditor, diskText } from './disks.js';
 import { usbEditor } from './usb.js';
 import { targetPicker, label, count } from './groups.js';
 import { gpuFields, gpuWarning, gpuText } from './gpu.js';
@@ -55,11 +55,11 @@ export function ownScreen(c, at, own, profile, refresh) {
 const nicModels = [['e1000e', 'Intel e1000e'], ['virtio', 'VirtIO (faster, needs driver)']];
 
 // vmFields are the fields for one VM configuration v. o has: adapters, the choices for a
-// network adapter; state, which returns the latest state; disks, from diskEditor; usb, from usbEditor; auto and mac, whether those can be set here; and hints.
+// network adapter; state, which returns the latest state; disks, from diskEditor; usb, from usbEditor; mac, whether that can be set here; and hints.
 export function vmFields(v, o) {
   const cores = number(v.cores, { min: 1, max: o.maxCores || 512 }), mem = number(v.memoryMb, { min: 128, max: o.maxMemory || 4194304, step: 1 });
   const fw = select(v.firmware, [['bios', 'BIOS'], ['uefi', 'UEFI']]), size = screenPicker(v.screen, o.client);
-  const auto = o.auto ? check('Start this VM when the client starts', v.autoStart) : null, local = check('Clock in local time (for Windows)', v.localTime);
+  const local = check('Clock in local time (for Windows)', v.localTime);
   const nics = h('div'), rows = () => [...nics.children], vlans = vlanNote(rows), sec = securityFields(v, fw, o.client), gpu = gpuFields(v, fw, o.client, o.mark);
   const nicRow = n => {
     const known = o.adapters.some(a => a[0] === n.adapter), mac = o.mac ? text(n.mac, { placeholder: 'Automatic MAC address', 'aria-label': 'MAC address', class: 'mono' }) : null;
@@ -72,12 +72,12 @@ export function vmFields(v, o) {
   v.nics.forEach(nicRow); vlans.draw();
   return {
     els: [
-      panel('System', h('div', { class: 'in' }, field('Processor cores', cores, o.coresHint), field('Memory (MB)', mem, o.memoryHint), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', h('div', {}, auto, local)))),
+      panel('System', h('div', { class: 'in' }, field('Processor cores', cores, o.coresHint), field('Memory (MB)', mem, o.memoryHint), field('Firmware', fw, 'Use the type that the installed system expects. Newer systems use UEFI.'), field('Options', local))),
       panel('Security', h('div', { class: 'in' }, sec.els)),
       panel('Screen', h('div', { class: 'in' }, field('Screen size', size.el, [h('div', {}, 'For the console and the client\'s own monitor. Both scale the picture to fit. With several monitors, the largest one counts. A new size is used from the VM\'s next start, a restart inside the VM is not enough. The system in the VM can still choose another size.'), o.inUse]))),
       gpu.el, o.disks.el, o.identity, o.usb.el,
       panel('Network adapters', h('div', { class: 'in' }, nics, vlans.el, button('Add network adapter', () => { nicRow({ adapter: o.adapters[0][0], model: 'e1000e', mac: '' }); o.mark(); }), h('div', { class: 'hint' }, 'A new VLAN is used at once, also while the VM runs. Other changes count from its next start.')))],
-    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: auto ? auto.input.checked : v.autoStart, localTime: local.input.checked, ...sec.get(), gpu: gpu.get(), screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: rows().map(r => r.read()) }),
+    get: () => ({ uuid: v.uuid, cores: Number(cores.value), memoryMb: Number(mem.value), firmware: fw.value, autoStart: v.autoStart, localTime: local.input.checked, ...sec.get(), gpu: gpu.get(), screen: size.value, disks: o.disks.get(), usb: o.usb.get(), nics: rows().map(r => r.read()) }),
   };
 }
 
@@ -131,7 +131,7 @@ export function editProfile(state, p, refresh, lead) {
 
 function assign(s, p, refresh) {
   const pick = targetPicker(s, { groups: [], clients: p.clients }, c => !!c.inventory), box = diskBox(hasFiles(p.config)), box2 = h('div');
-  const d = modal(`Clients with ${p.name}`, form([h('p', { class: 'lead' }, 'The VM appears in the boot menu of each chosen client. Choose there, or for many clients at once on the Clients page, which of them start it.'), pick.el, box2], async () => {
+  const d = modal(`Clients with ${p.name}`, form([h('p', { class: 'lead' }, 'The VM appears in the boot menu of each chosen client. Choose in the Options of the VM, or for many clients at once on the Clients page, which of them start it.'), pick.el, box2], async () => {
     const ids = pick.clients.map(c => c.id), gone = p.clients.filter(id => !ids.includes(id));
     if (gone.length && !await confirmBox('Take the VM off clients', h('div', {}, h('p', { style: 'margin-top:0' }, `${count(gone.length, 'client')} ${gone.length === 1 ? 'loses' : 'lose'} this VM: ${gone.map(id => s.clients.find(c => c.id === id)?.name || id).join(', ')}.`), box), 'Take off', true)) return;
     await api('PUT', `/profiles/${p.id}/clients`, { clients: ids, disks: !!box?.input.checked });
@@ -141,7 +141,7 @@ function assign(s, p, refresh) {
 
 async function removeProfile(p, refresh) {
   const box = diskBox(hasFiles(p.config));
-  if (!await confirmBox(`Delete the VM profile ${p.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, p.clients.length ? `${count(p.clients.length, 'client')} ${p.clients.length === 1 ? 'loses' : 'lose'} this VM and ${p.clients.length === 1 ? 'starts its' : 'start their'} first VM instead.` : 'No client has it.'), p.clients.length ? box : null), 'Delete profile', true)) return;
+  if (!await confirmBox(`Delete the VM profile ${p.name}`, h('div', {}, h('p', { style: 'margin-top:0' }, p.clients.length ? `${count(p.clients.length, 'client')} ${p.clients.length === 1 ? 'loses' : 'lose'} this VM.` : 'No client has it.'), p.clients.length ? box : null), 'Delete profile', true)) return;
   try { await api('DELETE', `/profiles/${p.id}${box?.input.checked ? '?disks=1' : ''}`); toast('VM profile deleted'); } catch (e) { toast(e.message, true); }
   refresh();
 }

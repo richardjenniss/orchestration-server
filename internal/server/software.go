@@ -230,7 +230,7 @@ func (s *Software) view() Software {
 }
 
 type winRequest struct {
-	Clients  []int                   `json:"clients"`
+	Clients  []sysID                 `json:"clients"`
 	Linux    bool                    `json:"linux"` // the clients run Linux
 	Kind     string                  `json:"kind"`
 	List     string                  `json:"list"`     // software: a package list
@@ -419,12 +419,12 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 		if !found {
 			return
 		}
-		rec := s.store.Get().client(id).Windows.job(r.PathValue("job"))
+		at, rec := s.store.Get().client(id).winJob(r.PathValue("job"))
 		if rec == nil {
 			httpError(w, http.StatusNotFound, errors.New("no such job"))
 			return
 		}
-		writeJSON(w, rec.live(s.win.get(id)))
+		writeJSON(w, rec.live(s.win.get(at)))
 	})
 	mux.HandleFunc("DELETE /api/clients/{id}/windows/jobs/{job}", func(w http.ResponseWriter, r *http.Request) {
 		id, found := s.pathClient(w, r)
@@ -442,15 +442,14 @@ func (s *Server) softwareRoutes(mux *http.ServeMux) {
 // restoreWindows keeps jobs of an old backup from running now.
 func restoreWindows(in *State) {
 	for _, c := range in.Clients {
-		if c.Windows == nil {
-			continue
-		}
-		if d := c.Deploy; d != nil && d.Stage == DeployFinishing {
-			d.stage(DeployReady)
-		}
-		for _, r := range c.Windows.Jobs {
-			if r.open() {
-				r.Status.State, r.Status.Error, r.Finished = proto.JobCanceled, "The server's settings were restored from a backup", time.Now()
+		for _, id := range c.systems() {
+			if d := c.Deploy; d != nil && d.Stage == DeployFinishing {
+				d.stage(DeployReady)
+			}
+			for _, r := range c.win(id.VM).Jobs {
+				if r.open() {
+					r.Status.State, r.Status.Error, r.Finished = proto.JobCanceled, "The server's settings were restored from a backup", time.Now()
+				}
 			}
 		}
 	}
@@ -478,11 +477,10 @@ func checkWindows(in *State) error {
 		return err
 	}
 	for _, c := range in.Clients {
-		if c.Windows == nil {
-			continue
-		}
-		if !tokenRE.MatchString(c.Windows.Token) || slices.Contains(c.Windows.Jobs, nil) {
-			return bad
+		for _, id := range c.systems() {
+			if w := c.win(id.VM); !tokenRE.MatchString(w.Token) || slices.Contains(w.Jobs, nil) {
+				return bad
+			}
 		}
 	}
 	return nil

@@ -203,7 +203,7 @@ func (in *previewRequest) withNICs(st *State) error {
 		return errors.New("no such client")
 	}
 	if in.New && in.Kind == "vm" {
-		c.MoreVMs = append(c.MoreVMs, &ClientVM{ID: "new", Config: proto.VMConfig{NICs: in.NICs}})
+		c.VMs = append(c.VMs, &ClientVM{ID: "new", Config: proto.VMConfig{NICs: in.NICs}})
 	} else if in.New {
 		c.Containers = append(c.Containers, &ClientCT{ID: "new", Config: proto.CTConfig{NICs: ct}})
 	} else if r := c.vm(in.ID); in.Kind == "vm" && r != nil {

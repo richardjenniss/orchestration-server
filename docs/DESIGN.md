@@ -43,10 +43,9 @@ restart. `TestWindowsBootSettingAndCancel` and `TestLinuxBootSettingAndCancel` f
 The entry for remote desktops is always there, like iSCSI storage. It lists all connections of the server, and choosing one
 allows it for the client (`addDesktop`, `keepDesktops`). Saving it before there is a connection opens the form for one.
 
-**The boot menu of a VM** (`web/static/vmboot.js`) is on every VM. What is chosen there for every start is then the main VM. It saves the
-same boot choice as the client's own menu. A VM profile that the client does not have yet is added first. The VM from before
-stays with its drives. "Save and start now" shuts down the VM that runs and starts the chosen one, with the command `vm-start`
-for many clients (`bulk.go`), so the browser can be closed meanwhile.
+**The boot menu of a VM** (`web/static/vmboot.js`) is on every VM. It starts this VM with the PC, at every start or at the next one only,
+or installs Windows or Linux on a drive of it. "Save and start now" shuts down the VM that runs and starts this one, with the command
+`vm-start` for many clients (`bulk.go`), so the browser can be closed meanwhile.
 
 ## iSCSI storage
 
@@ -284,7 +283,8 @@ client, or alone in a window that `openConsole` opens without the browser's tabs
 bar, and the address under it, because no page may hide them outside of full screen. Where windows are blocked, and on the server's own
 screen, the console opens in the page.
 
-- `resolve` decides what a console shows. `main` is the main VM while it runs, and the client's own screen otherwise.
+- `resolve` decides what a console shows. `main` is what the client's monitor shows: the VM that is displayed locally
+  while it runs, and the client's own screen otherwise.
   The pane asks for the state every two seconds and connects again when the answer changes. The other targets are one VM, or the
   desktop or terminal of one container.
 - In the window and in full screen the buttons are in a drawer. Its handle can be dragged along all four edges, and
@@ -519,15 +519,21 @@ what it did. One that fails doesn't stop the others.
 
 ### Installing on a VM's own disk
 
-Windows and Linux can also go on a disk of a VM that is a file or block storage, from the boot menu of the main VM
+**Where the system goes** (`placement` in `web/static/deploy.js`) is asked in every installation: on the PC itself, or as a VM. For a VM one
+chooses a VM of the client or a VM profile. Without one, or with **Make a new VM**, the form for its hardware takes the place
+of the installation's form, which stays in the page with all its answers and comes back with the new VM chosen. If no VM of the
+client is displayed locally yet, the form also asks whether this one is (`DeployVM.Local`).
+
+Windows and Linux can also go on a disk of a VM that is a file or block storage, from the boot menu of the client or of that VM
 (`internal/server/deployvm.go`, `Deploy.VM`). Whole drives of the client and copies of root images are refused.
 
 1. The installer runs in a temporary VM that has only this disk, and the UUID and firmware of the real one. Windows Setup works as
    above. Debian's installer is the one for real clients: the client loads kernel and archives from the server and hands them to
    QEMU (`Install.Linux`). `LinuxSetup.Only` tells our program there that it takes the only drive, and refuses when there is another.
+   The client knows it as `proto.InstallVM`, and for the web interface it stands for the VM that gets the system (`runsAs` in `several.go`).
 2. The temporary VM ends when the installer restarts. The server believes that Linux is finished only when the installer has
    said so before (`DeployVM.Done`).
-3. `startsDeployed` puts the disk first, turns on the start box, makes the VM the main one and clears its UEFI variables and TPM.
+3. `startsDeployed` puts the disk first, turns on Start with the PC and, if that was chosen, Display locally, and clears its UEFI variables and TPM.
    The new UEFI variables have no entries, so Debian also gets its boot loader at the usual place (`Options.Removable`). Then the VM starts.
 
 VMs from a VM profile keep their settings, so there the disk must be the first already. The disk stays reserved for the client
@@ -1198,15 +1204,28 @@ changes, and QEMU's block node is called after it. A disk is one of these:
 
 ### Several VMs and VM profiles
 
-A client can have up to 20 VMs and runs one at a time, unless several are allowed (see below). The first is `Client.VM` and always exists. The others are in
-`Client.MoreVMs`. Each has its own UUID, MAC addresses, UEFI variables and start box. In the boot menu the first VM is
-`qemu-hypervisor`, as before, and the others are `vm:<ID>`. All of them boot the same hypervisor, and the choice only
-says which VM is the usual one. `internal/server/profiles.go` has all of this.
+A client can have up to 20 VMs, or none, and runs one at a time, unless several are allowed (see below). They are in `Client.VMs`, and
+all are equal: each has its own UUID, MAC addresses, UEFI variables, TPM, agent and settings, and each can be deleted. The client's boot choice
+for all of them is `qemu-hypervisor`. Only the choice for the next start can name one, as `vm:<ID>`.
+`internal/server/profiles.go` has all of this.
+
+Two settings belong to each VM on its client, also to one from a VM profile (`PUT /api/clients/{id}/vm-options`):
+
+- **Display locally** (`ClientVM.Local`). The VM is shown on the PC's own monitor and gets the keyboard, mouse and sound there. At most one VM of
+  a client has it, and `showLocally` takes it from the others. Without one, the monitor shows the status screen.
+- **Start with the PC** (`VMConfig.AutoStart`). With one VM at a time, `startWithPC` takes it from the others.
+
+Somebody at the client can start another VM in its local menu. `Client.Picked` then shows that one until the next change, without changing the setting.
+
+**From before v1.17.0** a client had one fixed VM, `Client.VM`, and more in `MoreVMs`. `migrate.go` turns saved data and backups of
+version 1 into version 2: the fixed VM joins the list with everything it had, and keeps the empty ID, so that its drives, backups and
+addresses stay right. The VM that the client's boot choice started is displayed locally, unless another one was on the monitor. A fixed VM that was never
+used is left out. An older server refuses version 2, so go back only with a backup from before.
 
 A **VM profile** is a VM on the server that many clients can have. Every client gets a full copy of its settings, made
 by `derive`. The copy is made again when the profile or the client's hardware changes. These differ on each client:
 
-- The UUID, MAC addresses, UEFI variables and the start box, which stay when the profile changes.
+- The UUID, MAC addresses, UEFI variables, Display locally and Start with the PC, which stay when the profile changes.
 - Processor cores and memory, which are limited to what the client has.
 - The network adapters. A profile only says "the client network" or "another adapter".
 - The disks, through {id} and the other placeholders in their names. A profile can't use drives of a client.
@@ -1233,13 +1252,14 @@ directory, so a restart of the agent finds all of them again.
   starts by itself is then not started, and the log says so.
 - **Drives.** Each VM reserves its own disks (`DiskUse.Owner` is its UUID). A whole drive belongs to one running VM,
   also against files on that drive. Two VMs can have different files on the same partition.
-- **Start with the client.** Every VM with the box starts, the main VM first. With the switch off, only the main one does.
-- **The client's monitor** shows the VM in `Client.MonitorVM`, or the main VM. If that one doesn't run, it shows
-  the first that does. Keyboard, mouse and sound belong to the VM on the monitor.
+- **Start with the PC.** Every VM with this setting starts. With the switch off, only one VM can have it.
+- **The client's monitor** shows the VM that is displayed locally, and no other one in its place while it is off. An installer is always shown.
+  Keyboard, mouse and sound belong to the VM on the monitor.
 - **Backups** need only the VM of that disk to be off. Backups of a whole drive, virus scans, a restart into another system,
   hardware tests and root images need all of them to be off. A schedule shuts down all that are in its way and starts the same ones again.
-- **The Windows or Linux agent.** A client has one connected agent. With several VMs it is the one of the main VM, and the
-  agents in the others are turned away. So software, updates and sysprep by the agent work for the main VM only.
+- **The Windows or Linux agent.** The PC's own system and each VM have an agent of their own (`Client.Windows`, `ClientVM.Windows`). A `sysID`
+  names one of them, and is `101` or `101:v00000001` in the web interface. The server knows which VM an agent is in by the VM's UUID.
+  Jobs, software, updates and sysprep are for one such system, and lists for many clients show each of them.
 
 **Deploy new VM** (`newVMPage` in `hypervisor.js`) asks for the hardware and an ISO file, a root image or a profile. Saved as a
 profile, the VM is made from that profile on this client too. A new disk has a placeholder in its name, so the server makes it at the first start.
@@ -1247,7 +1267,7 @@ profile, the VM is made from that profile on this client too. A new disk has a p
 ### A VM on another client
 
 A VM that is off can start on another client (`internal/server/away.go`, `awayapi.go`, and `vmaway.js` in the web interface). It is a
-**guest** there: an entry in `MoreVMs` with `Home`. Name, UUID, MAC addresses, UEFI variables and virtual TPM stay the same.
+**guest** there: an entry in `VMs` with `Home`. Name, UUID, MAC addresses, UEFI variables and virtual TPM stay the same.
 
 - **Settings** belong to the VM at home. `followGuests` copies them to the guest after every change and fits them to the other client (`guestConfig`): less
   memory or fewer cores where it has less, its own network adapters, no graphics card, and a virtual TPM in place of the PC's own. `fitNotes` tells the administrator.
@@ -1591,9 +1611,12 @@ The page has three parts: the tree of machines at the left (`web/static/tree.js`
 
 **Parts.** What can be selected in the tree is a part: the server, a service, a client, a VM or a container. `partOf` in
 `client.js` and `servicePart` in `tree.js` find the one for an address. `look` in `tree.js` gives its icon, its dot and its state in
-words, `controls` its buttons. The line above the page and the right-click menu both come from `controls`. The main VM has no entry of
-its own below its client, because a click on the client shows it. Which one that is isn't saved anywhere: it is the VM that the client's boot choice
-starts, or the first one. `leadOf` says what a client shows first: its main VM, the system on its own drive, or its iSCSI storage.
+words, `controls` its buttons. The line above the page and the right-click menu both come from `controls`. All VMs and
+containers are below their client, and the one that is displayed locally has a small monitor beside its name. The client itself shows only This PC. Its
+Overview says which VM is displayed locally, and changes it. `leadOf` says what a client shows first.
+
+**The menu of a part** opens with a right click on its row in the tree, or a long press on a touch screen, also in the strip of icons (`openMenu`
+and `longPress`). It starts with the name and state. The server and each PC have their power buttons there, and on the line above the page under **Actions**.
 
 **To add a page**, write an object with `open(el, ctx)` in the file of its subject, and add one line to the right list. The comment at
 the top of `menu.js` lists what an entry can have.
@@ -1601,7 +1624,7 @@ the top of `menu.js` lists what an entry can have.
 | The page is about | The list |
 | --- | --- |
 | the PC itself, such as its network | `clientMenu` in `client.js`, after `{ group: 'This PC' }` |
-| every VM | `vmPages` in `hypervisor.js`. The main VM and the others then both have it |
+| every VM | `vmPages` in `client.js` |
 | every container of a client | `containerPages` in `containers.js` |
 | every service | `servicePages` in `services.js` |
 | the server | `serverMenu` in `server.js` |
@@ -1614,7 +1637,8 @@ For example, `{ id: 'network', name: 'Network', ...networkPage }` under "This PC
 - The `id` is the address after `#server/` or `#client/101/`. What follows it goes to the page as `ctx.sub`. IDs stay when an
   entry moves, and `clientAddress` translates the addresses from before, such as `#client/101/console`.
 - The pages of a VM are `vm/<ID>/summary`, `/console`, `/hardware`, `/boot`, `/settings` (Options), `/backup` and `/history`, and get its
-  ID as `ctx.vm`. The first VM has an empty ID and the address `vm/first`. `vm/main` leads to the main VM of whichever client is open.
+  ID as `ctx.vm`. The first VM has an empty ID and the address `vm/first`. `vm/main` leads to the VM that is displayed locally on
+  whichever client is open.
 - `#client/101` is always the first page. The page "Overview" of the PC has the address `summary`, as before.
 - The state is new every 2 seconds, and `swap` keeps elements that look the same. Handlers must therefore look up the client again by its ID
   instead of using the one they were made with.
@@ -1622,8 +1646,8 @@ For example, `{ id: 'network', name: 'Network', ...networkPage }` under "This PC
 - Choosing iSCSI storage in the boot menu before it is set up opens its setup. The boot choice is saved only after the
   setup was, so canceling changes nothing.
 - The browser remembers which sections and machines are open (`localStorage`).
-- "OS in the main VM" is under the main VM's Summary, and "Manage Windows" or "Manage Linux" under "OS on this PC", while our agent in that
-  system is connected. The address always works, so the page stays open when the VM stops and says so. A client has one such agent.
+- "OS in this VM" is under the Summary of each VM, and "Manage Windows" or "Manage Linux" under "OS on this PC", while our agent in that
+  system is connected. The address always works, so the page stays open when the VM stops and says so.
 - The icons on the Overview (`guests.js`) follow the same rules as the buttons at the top, from `vmActions` in `client.js`.
 - `modal()` in `ui.js` gives every window its X. Windows with fields ask before they throw input away, others also close
   with a click beside them. `confirmBox` closes as "no".

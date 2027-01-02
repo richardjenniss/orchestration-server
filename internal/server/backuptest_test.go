@@ -36,7 +36,7 @@ func TestBackupTests(t *testing.T) {
 	h := s.localOnly(s.api())
 	s.store.Update(func(st *State) error {
 		st.Storages[0].Use = UseBackups
-		st.client(100).VM.AutoStart = false
+		st.client(100).first().Config.AutoStart = false
 		st.Schedules = append(st.Schedules, &Schedule{ID: "t00000002", Name: "S", Kind: SchedSettings, Keep: 1, Storage: "s00000001", Password: "long password", When: When{Every: "day", At: "02:00"}})
 		st.BitLocker = []*BitLockerKey{{KeyIDs: []string{"aaaaaaaa-0000-0000-0000-000000000001"}, Key: "000011-000022-000033-000044-000055-000066-000077-000088", Client: 100}, {KeyIDs: []string{"aaaaaaaa-0000-0000-0000-000000000002"}, Key: "000121-000132-000143-000154-000165-000176-000187-000198", Client: 555}}
 		return nil

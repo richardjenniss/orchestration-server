@@ -194,7 +194,7 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 		refuse(err)
 		return
 	}
-	if _, err := s.store.Get().linuxTarget(s.store.Get().client(id), &in); err != nil {
+	if _, err := s.store.Get().linuxTarget(s.trial(s.store.Get().client(id)), &in); err != nil {
 		refuse(err)
 		return
 	}
@@ -248,12 +248,13 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Name: sys.Name, Edition: sys.Short, Disk: d.Path,
-			DiskName: strings.TrimSpace(d.Name + " " + d.Model), VM: in.VM, InVM: in.VM != nil, Started: time.Now(),
+			DiskName: strings.TrimSpace(d.Name + " " + d.Model), VM: in.VM, Started: time.Now(),
 			Linux: &LinuxInstall{System: sys.ID, ISO: in.ISO, Profile: in.Profile, Hostname: in.Hostname, Address: in.Address, LinuxChoices: *choices,
 				Bytes: d.SizeBytes, Serial: d.Serial}}
-		c.Deploy.Before, c.Windows = c.Windows, nil
+		at := c.system(c.Deploy.target())
+		c.Deploy.Before, *at = *at, nil
 		if choices.Agent {
-			c.Windows = &WinPC{Token: randomHex(16), Linux: true}
+			*at = &WinPC{Token: randomHex(16), Linux: true}
 		}
 		c.Deploy.stage(DeployWaiting)
 		c.Next = nil
@@ -261,7 +262,7 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 	}) {
 		return
 	}
-	s.win.forget(id) // an agent of the old system has to introduce itself again
+	s.win.forget(sysID{id, s.store.Get().client(id).Deploy.target()}) // an agent of the old system has to introduce itself again
 	ctx, t := s.beginDeploy(r.Context(), id)
 	t.hide(in.Password, in.GrubPassword)
 	if in.VM != nil {
@@ -432,8 +433,8 @@ func (s *Server) linuxAnswers(st *State, c *Client, dir string) ([]debinst.Entry
 	if x := c.disk(d.Disk); x != nil {
 		setup.Name = x.Name
 	}
-	if l.Agent && c.Windows != nil {
-		a := s.winConfig(st, c.Windows.Token)
+	if w := c.win(d.target()); l.Agent && w != nil {
+		a := s.winConfig(st, w.Token)
 		setup.Agent = &a
 	}
 	dns := l.DNS

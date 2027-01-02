@@ -118,7 +118,7 @@ type visitOptions struct {
 
 // signedIn lists who uses the Windows or Linux of a client, also in its VM.
 func (s *Server) signedIn(id int) []string {
-	if c := s.win.get(id); c != nil {
+	if c := s.win.pc(id); c != nil {
 		if st := c.last(); st != nil {
 			return st.Users
 		}
@@ -289,12 +289,12 @@ func (s *Server) leaveSystem(ctx context.Context, id int, o visitOptions) error 
 	s.changed()
 	o.note("Restarting into the hypervisor")
 	asked := time.Now()
-	if err = s.windowsPower(ctx, id, true, false); err == nil {
+	if err = s.windowsPower(ctx, pcOf(id), true, false); err == nil {
 		err = s.wait(ctx, intoHypLimit, errors.New("the PC did not start the hypervisor within an hour"), func() (bool, error) {
 			if s.hub.get(id) != nil {
 				return true, nil
 			}
-			if w := s.win.get(id); w != nil {
+			if w := s.win.pc(id); w != nil {
 				if st := w.last(); st != nil && time.Now().Add(-time.Duration(st.UptimeSec)*time.Second).After(asked.Add(5*time.Second)) {
 					return false, errors.New("the PC started " + name + " again instead of the hypervisor. Its BIOS must start from the network or the iPXE drive first")
 				}
@@ -445,7 +445,7 @@ func (s *Server) giveBack(ctx context.Context, id int, v *Visit, save func()) {
 			})
 			s.command(ctx, id, "Power off client", proto.CmdPowerOff, nil, 30*time.Second)
 		} else if s.windowsOnline(id) && len(s.signedIn(id)) == 0 {
-			s.windowsPower(ctx, id, false, false)
+			s.windowsPower(ctx, pcOf(id), false, false)
 		}
 	case c.Back != nil && online:
 		s.goBack(id, nil)

@@ -1,6 +1,5 @@
-// The group in the top bar that turns the PC itself on and off, and the same for the server.
-import { h, svg, api, toast, button, check, confirmBox, modal } from './ui.js';
-import { icons } from './icons.js';
+// Turning a PC itself on and off, and the same for the server. The menus of tree.js have it.
+import { h, api, toast, button, check, confirmBox, modal } from './ui.js';
 import { jobOf, runningVMs, nameOfVM, clientState } from './client.js';
 import { ctRunning } from './containers.js';
 import { winOnly, windowsPower } from './winagent.js';
@@ -42,19 +41,9 @@ export async function serverPower(s, restart) {
 }
 
 const woken = new Map(); // when a PC was sent the signal to turn on
-const starts = c => { if (isUp(c)) woken.delete(c.id); return Date.now() - (woken.get(c.id) || 0) < 180000; };
-async function wake(c, refresh) {
+export const starts = c => { if (isUp(c)) woken.delete(c.id); return Date.now() - (woken.get(c.id) || 0) < 180000; };
+export async function wake(c, refresh) {
   try { await api('POST', `/clients/${c.id}/wake`); woken.set(c.id, Date.now()); toast('Wake-on-LAN sent. The PC appears as on when it has started'); } catch (e) { toast(e.message, true); }
   refresh();
 }
 
-// powerGroup draws the group for a client, or for the server without one. latest returns the newest state.
-export function powerGroup(s, c, latest, refresh) {
-  const on = !c || isUp(c), state = on ? 'On' : starts(c) ? 'Starting' : 'Off', name = c ? `${c.id} (${c.name})` : 'Server';
-  const b = (id, label, icon, run, can, why) => h('button', { type: 'button', class: 'btn', disabled: !can, title: can ? `${label} ${c ? 'this PC' : 'the server'}` : why, 'data-k': 'pc-' + id, onclick: () => { const now = latest(), x = c && now.clients.find(y => y.id === c.id); if (!c || x) run(now, x); } }, svg(icons[icon]), h('span', {}, label));
-  return h('div', { class: 'pcgroup', role: 'group', 'aria-label': `${c ? 'The PC' : 'The server'} ${name}, ${state}` }, h('span', { class: 'pcname', title: name }, svg(icons[c ? 'pc' : 'server']), h('b', {}, name)),
-    h('span', { class: 'pcstate' }, h('span', { class: 'led ' + (on ? 'green' : state === 'Starting' ? 'yellow' : '') }), state),
-    c ? b('start', 'Start', 'start', (_, x) => wake(x, refresh), !on, 'It is on already') : null,
-    b('restart', 'Restart', 'reset', (n, x) => c ? clientPower(x, true, refresh) : serverPower(n, true), on, 'It is off'),
-    b('off', 'Shut down', 'shutdown', (n, x) => c ? clientPower(x, false, refresh) : serverPower(n, false), on, 'It is off'));
-}

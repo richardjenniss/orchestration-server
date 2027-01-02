@@ -36,15 +36,38 @@ func (a *agentConn) runs(vm string) *proto.VMStatus {
 	return nil
 }
 
+// noVM is the ID of no VM at all.
+const noVM = "-"
+
 // pickVM is the VM that a request is for: ?vm=, or else the one that is shown.
 func (s *Server) pickVM(id int, r *http.Request) string {
+	c := s.store.Get().client(id)
 	if q := r.URL.Query(); q.Has("vm") {
-		return q.Get("vm")
+		return c.runsAs(q.Get("vm"))
 	}
-	if c := s.store.Get().client(id); c != nil {
-		return c.shownVM(s.hub.get(id)).ID
+	if c != nil {
+		if c.setupRuns() {
+			return proto.InstallVM
+		}
+		if r := c.shownVM(s.hub.get(id)); r != nil {
+			return r.ID
+		}
 	}
-	return ""
+	return noVM
+}
+
+// setupRuns tells that an installer runs in a temporary VM on the client now.
+func (c *Client) setupRuns() bool {
+	return c != nil && c.Deploy != nil && c.Deploy.Stage == DeployInstalling && (c.Deploy.VM != nil || !c.Deploy.linux())
+}
+
+// runsAs is the ID by which the client knows a VM: while its disk gets a new
+// system, the temporary VM of the installer stands for it.
+func (c *Client) runsAs(vm string) string {
+	if c.setupRuns() && c.Deploy.VM != nil && c.Deploy.VM.ID == vm {
+		return proto.InstallVM
+	}
+	return vm
 }
 
 // vmTask names what is done with a VM for the log. The name matters once a client has more than one.
@@ -52,7 +75,7 @@ func (c *Client) vmTask(what, vm string) string {
 	if c == nil {
 		return what
 	}
-	if r := c.vm(vm); r != nil && len(c.MoreVMs) > 0 {
+	if r := c.vm(vm); r != nil && len(c.VMs) > 1 {
 		return what + " (" + r.Name + ")"
 	}
 	return what
@@ -70,11 +93,17 @@ func (s *Server) vmCommand(ctx context.Context, id int, vm, what, cmd string) er
 func (s *State) console(c *Client) proto.Console {
 	x := c.Console
 	x.Own = s.ownScreen(c)
-	r := c.vmOf(c.MonitorVM)
-	if r == nil {
-		r = c.usualVM()
+	if r := c.localVM(); r != nil {
+		x.Monitor = r.ID
+	} else if c.Picked == nil {
+		x.NoScreen = true
 	}
-	x.Monitor = r.ID
+	if c.Picked != nil { // whoever sits there wants to see it
+		x.Monitor = *c.Picked
+	}
+	if c.setupRuns() { // the installer is shown in any case
+		x.NoScreen, x.Monitor = false, ""
+	}
 	return x
 }
 
@@ -140,7 +169,7 @@ func (c *Client) drivesFree(running []proto.VMStatus, vm string, cfg *proto.VMCo
 			continue
 		}
 		if have == nil {
-			have = r.Config
+			have = &r.Config
 		}
 		for _, d := range cfg.Disks {
 			for _, t := range have.Disks {
@@ -163,29 +192,36 @@ func (c *Client) drivesFree(running []proto.VMStatus, vm string, cfg *proto.VMCo
 	return nil
 }
 
-// startOthers starts the VMs besides one that start by themselves, one after the other.
+// startOthers starts the VMs besides one that start with the client, one after the other.
 func (s *Server) startOthers(ctx context.Context, id int, except string) {
 	c := s.store.Get().client(id)
-	if c == nil || !c.Several {
+	if c == nil {
 		return
 	}
-	for _, r := range c.vms() {
-		if r.ID != except && r.Config.AutoStart && !s.away(id, r.ID) && s.hub.get(id) != nil && s.hub.get(id).runs(r.ID) == nil {
+	for _, r := range c.startsWith() {
+		if r.ID != except && !s.away(id, r.ID) && s.hub.get(id) != nil && s.hub.get(id).runs(r.ID) == nil {
 			s.startVMByID(ctx, id, r.ID) // the log has the reason if it fails
+			if !c.Several {
+				return
+			}
 		}
 	}
 }
 
-// autoStart starts what a client runs by itself after its own start.
+// autoStart starts what a client runs by itself after its own start. A VM that
+// was chosen for this start comes first, and where only one runs it is the only one.
 func (s *Server) autoStart(ctx context.Context, c *Client, choice string) {
-	main := "-"
+	first := noVM
 	if r := c.vmOf(choice); r != nil {
-		main = r.ID
-		if r.Config.AutoStart && !s.away(c.ID, r.ID) {
+		first = r.ID
+		if !s.away(c.ID, r.ID) {
 			s.startVMByID(ctx, c.ID, r.ID)
 		}
+		if !c.Several {
+			return
+		}
 	}
-	s.startOthers(ctx, c.ID, main)
+	s.startOthers(ctx, c.ID, first)
 }
 
 // diskOwners are those of a client's DiskUse that are in use now. Besides them,
@@ -213,36 +249,78 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/clients/{id}/several", func(w http.ResponseWriter, r *http.Request) {
 		id, found := s.pathClient(w, r)
 		var in struct {
-			On      *bool   `json:"on"`
-			Monitor *string `json:"monitor"` // the boot choice of a VM, empty for the main one
+			On *bool `json:"on"`
 		}
 		if !found || !readJSON(w, r, &in) {
 			return
 		}
-		what := "VM for the client's monitor changed"
+		what := ""
 		if !s.save(w, func(st *State) error {
 			c := st.client(id)
 			if c == nil {
 				return errors.New("no such client")
 			}
-			if in.On != nil {
-				what = "Only one VM runs at a time"
-				if c.Several = *in.On; c.Several {
-					what = "Several VMs may run at the same time"
-				}
+			if in.On == nil {
+				return errors.New("unknown setting")
 			}
-			if in.Monitor != nil {
-				if *in.Monitor != "" && c.vmOf(*in.Monitor) == nil {
-					return errors.New("that VM does not exist any more")
-				}
-				c.MonitorVM = *in.Monitor
+			what = "Only one VM runs at a time"
+			if c.Several = *in.On; c.Several {
+				what = "Several VMs may run at the same time"
+			} else if l := c.startsWith(); len(l) > 1 {
+				c.startWithPC(l[0], true)
 			}
 			return nil
 		}) {
 			return
 		}
 		s.events.add(r.Context(), id, what, nil)
-		if in.Monitor != nil {
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+	// What a VM does on its client, also when its hardware comes from a profile.
+	mux.HandleFunc("PUT /api/clients/{id}/vm-options", func(w http.ResponseWriter, r *http.Request) {
+		id, found := s.pathClient(w, r)
+		var in struct {
+			VM        string `json:"vm"`
+			Local     *bool  `json:"local"`     // show it on the client's own monitor, in place of any other VM
+			AutoStart *bool  `json:"autoStart"` // start it with the client
+		}
+		if !found || !readJSON(w, r, &in) {
+			return
+		}
+		var what []string
+		if !s.save(w, func(st *State) error {
+			c := st.client(id)
+			if c == nil || c.vm(in.VM) == nil {
+				return errors.New("that VM does not exist any more")
+			}
+			v := c.vm(in.VM)
+			if in.Local != nil && *in.Local != v.Local {
+				if *in.Local {
+					c.showLocally(v)
+					what = append(what, v.Name+" is displayed locally")
+				} else {
+					c.showLocally(nil)
+					what = append(what, v.Name+" is not displayed locally any more")
+				}
+			}
+			if in.AutoStart != nil && *in.AutoStart != v.Config.AutoStart {
+				if v.Home != nil {
+					return errGuestVM
+				}
+				c.startWithPC(v, *in.AutoStart)
+				if what = append(what, v.Name+" starts with the PC"); !*in.AutoStart {
+					what[len(what)-1] = v.Name + " does not start with the PC any more"
+				}
+			}
+			return nil
+		}) {
+			return
+		}
+		for _, x := range what {
+			s.events.add(about(r.Context(), aboutVM(in.VM)), id, x, nil)
+		}
+		s.menuChanged(id)
+		if in.Local != nil {
 			if err := s.sendConsole(r.Context(), id); err != nil {
 				httpError(w, http.StatusConflict, fmt.Errorf("the setting is saved, but the client could not apply it: %w", err))
 				return
@@ -269,7 +347,7 @@ func (s *Server) severalRoutes(mux *http.ServeMux) {
 			if in.Screen != "" && !proto.ValidScreen(in.Screen) {
 				return errors.New("unknown screen size")
 			}
-			for _, v := range c.MoreVMs {
+			for _, v := range c.VMs {
 				if v.ID == r.PathValue("vm") && v.Profile {
 					name, v.Screen = v.Name, in.Screen
 				}

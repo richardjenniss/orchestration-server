@@ -537,7 +537,7 @@ var connectionIDRE = regexp.MustCompile(`^n[0-9a-f]{8}$`)
 // dropExceptions forgets what was set for a client that is deleted.
 func (s *State) dropExceptions(id int) {
 	for _, c := range s.Clients { // a VM that was kept elsewhere still goes by this client's names
-		for _, v := range c.MoreVMs {
+		for _, v := range c.VMs {
 			for _, n := range v.SANNames {
 				if n.ID == id && c.ID != id {
 					return
