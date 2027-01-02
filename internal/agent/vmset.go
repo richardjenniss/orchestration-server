@@ -29,6 +29,8 @@ type vmSet struct {
 
 	handing atomic.Bool // a graphics card is on its way to a VM
 	screens func()      // like arrange, and looks at the containers too
+
+	lent func() []proto.VMDisk // what VMs of this client have while they run on another one
 }
 
 var vmIDRE = regexp.MustCompile(`^[a-z][0-9a-f]{8}$`)
@@ -109,13 +111,23 @@ func (s *vmSet) off() error {
 	return errors.New("VMs are running. Shut them down first")
 }
 
-// drives are the client's own drives that running VMs have.
+// drives are the client's own drives that running VMs have, here or on another client.
 func (s *vmSet) drives() []string {
 	var l []string
 	for _, v := range s.running() {
 		l = append(l, v.drives()...)
 	}
+	for _, d := range s.lentDisks() {
+		l = append(l, d.Path)
+	}
 	return l
+}
+
+func (s *vmSet) lentDisks() []proto.VMDisk {
+	if s.lent == nil {
+		return nil
+	}
+	return s.lent()
 }
 
 // hasUSB tells whether a running VM has the USB device in a port.
@@ -132,7 +144,7 @@ func (s *vmSet) start(ctx context.Context, in *proto.StartVM) error {
 	if err != nil {
 		return err
 	}
-	var taken []proto.VMDisk
+	taken := s.lentDisks()
 	chip := false
 	var cards []string
 	for _, x := range s.running() {
