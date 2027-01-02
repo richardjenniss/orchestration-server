@@ -202,7 +202,7 @@ export function desktopChoice(s, c, refresh, radio, changed) {
   const now = [c.orchestration].find(x => x.startsWith('rdp:'))?.slice(4) || '';
   const pick = select('', [], { 'aria-label': 'Connection' }), hint = h('div', { class: 'hint' });
   let wanted = now || c.desktops[0]?.id || '', known = '';
-  const line = radio('choice', 'rdp', 'Remote terminal only', 'A thin client without VMs. To keep VMs running behind it, boot the QEMU hypervisor and choose the remote terminal under Display locally on the Summary page.', !!now), on = line.querySelector('input');
+  const line = radio('choice', 'rdp', 'Remote terminal only', 'A thin client without VMs. To keep VMs running behind it, boot the QEMU hypervisor and choose the remote terminal under Display locally on the Overview page.', !!now), on = line.querySelector('input');
   const say = () => {
     const x = s.desktops.find(y => y.id === pick.value);
     hint.textContent = !x ? '' : !x.asks ? 'The client connects by itself, and keeps trying if the computer can\'t be reached.' : 'Somebody at the client has to sign in, because the account is not saved.';
@@ -229,7 +229,7 @@ export function desktopChoice(s, c, refresh, radio, changed) {
   pick.addEventListener('change', () => { wanted = pick.value; on.checked = true; say(); changed(); });
   fill(s);
   return {
-    fill, node: h('div', { class: 'beside' }, line, h('div', { class: 'rdppick' }, h('div', { class: 'actions tight' }, pick, button('Add connection', async () => { if (await add()) { on.checked = true; changed(); } })), hint)),
+    fill, node: h('div', { class: 'beside' }, line, h('div', { class: 'rdppick' }, h('div', { class: 'actions tight' }, pick, button('Add remote terminal', async () => { if (await add()) { on.checked = true; changed(); } })), hint)),
     // value is the boot choice. With nothing saved yet, it asks for a connection first.
     value: async () => { const id = pick.value || await add(); return id ? 'rdp:' + id : ''; },
   };
@@ -256,10 +256,10 @@ export const desktopsPage = {
       const now = s.clients.filter(terminalBusy), extras = x => [x.ssh && 'SSH', x.sound && 'sound', x.microphone && 'microphone', x.monitors && 'all monitors', x.viewOnly && 'view only', x.usbDrives && 'USB drives', x.printers && 'printers', x.kind === 'rdp' && x.gateway && 'gateway', x.command].filter(Boolean).join(', ');
       swap(el, h('p', { class: 'lead' }, 'A client can show another computer on its own monitor and become a thin client, while its VMs run in the background. Add the connection here. Then choose it under Display locally on the client\'s page, or let the person choose it in the menu on the client\'s own monitor.'),
         panel('Remote terminals', table(['Name', 'Connects to', 'Service', 'Sign-in', 'Clients', ''], s.desktops.map(x => h('tr', {}, h('td', {}, h('strong', {}, x.name), extras(x) ? h('div', { class: 'muted' }, extras(x)) : null), 
-          h('td', {}, kindName(x), h('div', { class: 'muted where' }, x.where || 'Entered at the client'), x.host && x.askHost ? h('div', { class: 'muted' }, 'or another one') : null),
+          h('td', {}, kindName(x), h('div', { class: 'muted address' }, x.where || 'Entered at the client'), x.host && x.askHost ? h('div', { class: 'muted' }, 'or another one') : null),
           h('td', { class: 'answers' }, answers(x)), h('td', {}, signInText(x)),
           h('td', {}, x.usedBy.length ? h('span', { title: x.usedBy.map(id => label(s.clients.find(c => c.id === id))).join(', ') }, count(x.usedBy.length, 'client')) : h('span', { class: 'muted' }, 'Nobody')),
-          h('td', {}, h('div', { class: 'actions', style: 'margin:0' }, button('Test', () => testSignIn({ ...x }, x.id), '', { 'data-k': 'test-' + x.id, title: 'Signs in once and says whether that works' }), x.certificates.length ? button('Certificates', () => certificates(x, refresh)) : null, button('Edit', () => open(s, x, refresh), '', { 'data-k': 'edit-' + x.id }), button('Delete', async () => {
+          h('td', {}, h('div', { class: 'actions', style: 'margin:0;gap:6px' }, button('Test', () => testSignIn({ ...x }, x.id), '', { 'data-k': 'test-' + x.id, title: 'Signs in once and says whether that works' }), x.certificates.length ? button('Certificates', () => certificates(x, refresh)) : null, button('Edit', () => open(s, x, refresh), '', { 'data-k': 'edit-' + x.id }), button('Delete', async () => {
             if (!await confirmBox('Delete remote terminal', `"${x.name}" is deleted. Clients that display it locally show our status screen then.`, 'Delete', true)) return;
             try { await api('DELETE', '/desktops/' + x.id); toast('Remote terminal deleted'); } catch (e) { toast(e.message, true); }
             refresh();
@@ -287,7 +287,7 @@ export function localDialog(s, c, refresh) {
     const light = x => { const k = checks[x.id]; return k ? h('span', { class: 'dot inline ' + (k.up ? 'run' : ''), title: k.up ? 'The service answers' : k.no }) : null; };
     const chosen = keep ?? list.querySelector('input:checked')?.value ?? was;
     list.replaceChildren(h('legend', {}, 'VMs of this client'), ...(c.vms.length ? c.vms.map(v => line('vm:' + v.id, v.name, v.away ? `It is on ${v.away.name} now.` : '')) : [h('p', { class: 'muted' }, 'This client has no VM.')]),
-      h('legend', {}, 'Remote terminals'), ...(s.desktops.length ? s.desktops.map(x => line('rdp:' + x.id, x.name, `${kindName(x)}, ${x.where || 'address entered at the client'}. ${x.asks ? 'The person at the client signs in.' : 'It connects by itself.'}`, light(x))) : [h('p', { class: 'muted' }, 'None is saved yet.')]),
+      h('legend', {}, 'Remote terminals'), ...(s.desktops.length ? s.desktops.map(x => line('rdp:' + x.id, x.name, `${kindName(x)}, ${x.where || 'address entered at the client'}. ${x.asks ? 'The person at the client signs in.' : x.kind === 'web' ? 'It opens by itself.' : 'It connects by itself.'}${checks[x.id]?.up === false ? ` No answer now: ${checks[x.id].no}.` : ''}`, light(x))) : [h('p', { class: 'muted' }, 'None is saved yet.')]),
       button('Add remote terminal', async () => { const id = await addDesktop(s, c.id, () => {}); if (id) { s = await api('GET', '/state'); draw('rdp:' + id); } }, '', { 'data-k': 'add-terminal' }),
       h('legend', {}, 'Nothing'), line('', 'Our status screen', 'VMs keep running, and nobody at the client sees them.'));
     for (const i of list.querySelectorAll('input')) i.checked = i.value === chosen;
@@ -301,7 +301,7 @@ export function localDialog(s, c, refresh) {
   const d = modal('Display locally', form([h('p', { style: 'margin-top:0' }, 'This is what the PC\'s own monitor shows. The keyboard, mouse and sound there belong to it. Ctrl+Alt+F12 switches to our own screen and back.'), list, note], async () => {
     const show = list.querySelector('input:checked')?.value ?? '';
     if (show !== was) await api('PUT', `/clients/${c.id}/local`, { show });
-    d.close(); toast(show ? `${list.querySelector('input:checked').closest('label').querySelector('span:not(.dot)').firstChild.textContent || 'It'} is displayed locally` : 'The monitor shows our status screen'); refresh();
+    d.close(); toast(show ? `${(c.vms.find(v => 'vm:' + v.id === show) || s.desktops.find(x => 'rdp:' + x.id === show)).name} is displayed locally` : 'The monitor shows our status screen'); refresh();
   }, 'Save', [button('Cancel', () => d.close())]));
   d.addEventListener('close', watchChecks(() => draw()));
   draw(was);

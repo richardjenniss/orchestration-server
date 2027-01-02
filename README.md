@@ -489,7 +489,7 @@ When nothing needs a VLAN on a port any more, the network map offers to take it 
 
 1. Allow the connection on the other computer: Remote Desktop on Windows, Screen Sharing on a Mac, or SSH, VNC, xrdp or the package `x2goserver` on Linux.
 2. Open **Server**, **Remote terminals** and press **Add remote terminal**. Choose the type, enter its name or address, and press **Test**. It signs in once and says what is wrong.
-3. Open the client's **Summary** page, press **Change** beside **Displayed locally** and choose the remote terminal. The client's VMs keep running in the background.
+3. Open the client's **Overview** page, press **Change** beside **Displayed locally** and choose the remote terminal. The client's VMs keep running in the background.
 
 A PC that only is a thin client can have the remote terminal as its choice in the **Boot menu** instead. Then no VM starts. Or turn on the menu on the
 client's own monitor there, so that the person can choose.

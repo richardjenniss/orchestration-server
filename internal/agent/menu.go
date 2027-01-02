@@ -385,9 +385,10 @@ func (m *monitor) run(ctx context.Context) {
 		m.mu.Lock()
 		m.status, m.works, m.behind = status, works, behind
 		m.mu.Unlock()
-		id := m.tick(time.Now(), m.idle())
+		idle := m.idle() // takes our lock too
+		id := m.tick(time.Now(), idle)
 		m.mu.Lock()
-		shown := m.shown || !ownScreen().ShowStart && m.idle() // F12 works also without a menu
+		shown := m.shown || !ownScreen().ShowStart && idle // F12 works also without a menu
 		m.mu.Unlock()
 		if shown && !was {
 			unix.IoctlSetTermios(tty, unix.TCSETS, &raw)

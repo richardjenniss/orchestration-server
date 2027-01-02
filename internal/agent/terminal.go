@@ -276,7 +276,7 @@ func (r *terminalManager) prepare(ctx context.Context, web bool, step func(strin
 		return nil
 	}
 	// The system's own folder stays reachable, because Linux can't put one such
-	// layer over another one.
+	// layer over another one. It is private, or the layer would appear there too.
 	own := filepath.Join(r.dir, "usr")
 	if err := os.MkdirAll(own, 0o755); err != nil {
 		return err
@@ -285,7 +285,7 @@ func (r *terminalManager) prepare(ctx context.Context, web bool, step func(strin
 		return err
 	}
 	if !isMounted(own) {
-		if err := run(ctx, "mount", "--bind", "/usr", own); err != nil {
+		if err := run(ctx, "mount", "--bind", "--make-private", "/usr", own); err != nil {
 			return err
 		}
 	}
