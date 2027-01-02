@@ -61,6 +61,9 @@ func (s *State) wikiLinks(v *Service) []m {
 	if w := s.wazuh(); w != nil {
 		l = append(l, m{"name": "Wazuh", "url": "https://" + s.fqdn(w), "about": "security of the machines, for administrators"})
 	}
+	if z := s.zabbix(); z != nil {
+		l = append(l, m{"name": "Zabbix", "url": "https://" + s.fqdn(z), "about": "measurements of devices and sensors, with their history"})
+	}
 	return l
 }
 

@@ -215,9 +215,6 @@ func (s *Server) extreme(x Reading, since time.Time) string {
 	return fmt.Sprintf("Lowest %s, highest %s.", x.shown(lo), x.shown(hi))
 }
 
-// sourceOf makes sensor:<ID> of sensor:<ID>/temperature.
-func sourceOf(key string) string { s, _, _ := strings.Cut(key, "/"); return s }
-
 // silentAfter is how long a sensor may say nothing. Many with a battery report only
 // when something changes, and a smoke detector perhaps once a day.
 func silentAfter(x Reading) time.Duration {

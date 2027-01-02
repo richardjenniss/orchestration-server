@@ -138,7 +138,8 @@ function niceStep(v) {
 }
 
 // timeChart shows one value over any length of time: a line for the average, a light band from the lowest to the
-// highest value, and gray areas for the times on battery. Points are {t, min, avg, max}. zero begins the axis at 0, full ends it at 100.
+// highest value, and gray areas for the times on battery. Points are {t, min, avg, max}. zero begins the axis at 0, or by itself when
+// it is left out, and full ends it at 100.
 export function timeChart(title, { format, zero, full }) {
   const svg = s('svg', { role: 'img', 'aria-label': title }), tip = h('div', { class: 'tip', hidden: true }), box = h('div', { class: 'chart' }, svg, tip), note = h('span', { class: 'muted' });
   const el = h('section', { class: 'panel' }, h('header', {}, h('h3', {}, title), h('span', { class: 'sp' }), note), box);
@@ -151,7 +152,7 @@ export function timeChart(title, { format, zero, full }) {
     tip.hidden = true;
     if (!data.length) { svg.append(s('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle' }, 'Nothing was measured in this time.')); return; }
     let lo = Math.min(...data.map(d => d.min), ...lines), hi = Math.max(...data.map(d => d.max), ...lines);
-    if (full) { lo = 0; hi = 100; } else if (zero) lo = Math.min(lo, 0);
+    if (full) { lo = 0; hi = 100; } else if (zero ?? (lo >= 0 && lo < hi * .7)) lo = Math.min(lo, 0);
     const step = niceStep((hi - lo) / 4);
     lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
     if (hi === lo) { lo -= step; hi += step; }

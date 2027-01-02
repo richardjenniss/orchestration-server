@@ -33,28 +33,29 @@ const (
 
 // serviceCopy is what the .json file next to a backup holds.
 type serviceCopy struct {
-	Format   string       `json:"format"`
-	Service  string       `json:"service"` // its ID
-	Kind     string       `json:"kind"`
-	Host     string       `json:"host"`
-	Address  string       `json:"address"`
-	VLAN     int          `json:"vlan,omitempty"`
-	Cores    int          `json:"cores"`
-	MemoryMB int          `json:"memoryMb"`
-	DiskGB   int          `json:"diskGb"`
-	Version  string       `json:"version"`
-	App      string       `json:"app"` // user of the program's local login
-	Base     string       `json:"base,omitempty"`
-	Rights   []groupRight `json:"rights,omitempty"`
-	Wiki     *wikiService `json:"wiki,omitempty"`
-	Flow     *flowService `json:"netflow,omitempty"`
-	MQTT     *mqttService `json:"mqtt,omitempty"`
-	Node     *nodeService `json:"nodered,omitempty"`
-	Home     *homeService `json:"home,omitempty"`
-	Template Template     `json:"template"`
-	Debian   string       `json:"debian"` // file with the copy of the template
-	Made     time.Time    `json:"made"`
-	Schedule string       `json:"schedule,omitempty"`
+	Format   string         `json:"format"`
+	Service  string         `json:"service"` // its ID
+	Kind     string         `json:"kind"`
+	Host     string         `json:"host"`
+	Address  string         `json:"address"`
+	VLAN     int            `json:"vlan,omitempty"`
+	Cores    int            `json:"cores"`
+	MemoryMB int            `json:"memoryMb"`
+	DiskGB   int            `json:"diskGb"`
+	Version  string         `json:"version"`
+	App      string         `json:"app"` // user of the program's local login
+	Base     string         `json:"base,omitempty"`
+	Rights   []groupRight   `json:"rights,omitempty"`
+	Wiki     *wikiService   `json:"wiki,omitempty"`
+	Flow     *flowService   `json:"netflow,omitempty"`
+	Zabbix   *zabbixService `json:"zabbix,omitempty"`
+	MQTT     *mqttService   `json:"mqtt,omitempty"`
+	Node     *nodeService   `json:"nodered,omitempty"`
+	Home     *homeService   `json:"home,omitempty"`
+	Template Template       `json:"template"`
+	Debian   string         `json:"debian"` // file with the copy of the template
+	Made     time.Time      `json:"made"`
+	Schedule string         `json:"schedule,omitempty"`
 }
 
 type serviceBackupView struct {
@@ -82,6 +83,8 @@ func (c *serviceCopy) check() error {
 		v.Wiki = c.Wiki
 	case svcFlow:
 		v.Flow = c.Flow
+	case svcZabbix:
+		v.Zabbix = c.Zabbix
 	case svcMQTT:
 		v.MQTT = c.MQTT
 	case svcNodeRED:
@@ -246,6 +249,11 @@ func (s *Server) backupService(ctx context.Context, id, storage string, x *Sched
 		f.Routers = nil
 		c.Flow = &f
 	}
+	if v.Zabbix != nil {
+		z := *v.Zabbix
+		z.Password, z.Hosts, z.Open = nil, nil, nil
+		c.Zabbix = &z
+	}
 	if v.MQTT != nil {
 		c.MQTT = v.MQTT.withoutSecrets()
 	}
@@ -355,6 +363,11 @@ func (s *Server) restoreService(from context.Context, in serviceRestore) (id, ta
 		if v.Flow != nil && c.Flow != nil {
 			v.Flow = c.Flow
 		}
+		if v.Zabbix != nil && c.Zabbix != nil {
+			z := *c.Zabbix
+			z.Password, z.Hosts, z.Open = nil, nil, nil
+			v.Zabbix = &z
+		}
 		if v.MQTT != nil && c.MQTT != nil {
 			v.MQTT = c.MQTT
 		}
@@ -453,6 +466,11 @@ func (s *Server) restoreSteps(ctx context.Context, id string, in serviceRestore,
 		}
 		if v.Wiki != nil {
 			v.Wiki.Copied = time.Time{}
+		}
+		if v.Zabbix != nil { // it is as it was then
+			z := *v.Zabbix
+			z.Hosts = nil
+			v.Zabbix = &z
 		}
 		return nil
 	}); err != nil {

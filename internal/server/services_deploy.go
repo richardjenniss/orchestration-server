@@ -74,6 +74,7 @@ const (
 	doTryWazuh  = "Test the sign-in to Wazuh"
 	doAgents    = "Get the Wazuh agents for Windows and Linux"
 	doTryFlow   = "Test the sign-in and the collector"
+	doTryZabbix = "Test the sign-in and store a test value"
 	doTryWiki   = "Test the sign-in and write a test page"
 	doTryMQTT   = "Send a test message"
 	doHome      = "Get Home Assistant"
@@ -112,7 +113,7 @@ func (s *Server) deployService(from context.Context, id string) (string, error) 
 			steps = append(steps, partStep("app"))
 		}
 		steps = append(steps, doSeal, doRestart)
-		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcWazuh: doTryWazuh, svcMQTT: doTryMQTT, svcNodeRED: doTryNode, svcHome: doTryHome}[v.Kind])
+		steps = append(steps, map[string]string{svcLDAP: doPerson, svcGLPI: doTry, svcWiki: doTryWiki, svcFlow: doTryFlow, svcZabbix: doTryZabbix, svcWazuh: doTryWazuh, svcMQTT: doTryMQTT, svcNodeRED: doTryNode, svcHome: doTryHome}[v.Kind])
 		t.plan(steps...)
 		err := s.deploySteps(ctx, id)
 		if err != nil {
@@ -283,6 +284,8 @@ func (s *Server) deploySteps(ctx context.Context, id string) error {
 		return do(doTryHome, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
 	case svcNodeRED:
 		return do(doTryNode, func(ctx context.Context, t *work) error { return s.ping(ctx, id) })
+	case svcZabbix:
+		return do(doTryZabbix, func(ctx context.Context, t *work) error { return s.tryZabbix(ctx, id) })
 	case svcWiki:
 		return do(doTryWiki, func(ctx context.Context, t *work) error { return s.tryWiki(ctx, id) })
 	}
@@ -531,6 +534,8 @@ func (s *Server) installProgram(ctx context.Context, st *State, v *Service, arch
 		vars := svc.WikiFiles()
 		vars["NAME"], vars["PROXY"] = st.fqdn(v), s.proxyURL(st)
 		return s.inService(ctx, v, vars, "wiki")
+	case svcZabbix:
+		return s.inService(ctx, v, svc.Vars{"NAME": st.fqdn(v), "PROXY": s.proxyURL(st)}, "zabbix")
 	case svcFlow:
 		at := ""
 		if archive != nil {
@@ -642,6 +647,9 @@ func (s *Server) ping(ctx context.Context, id string) error {
 	}
 	if v.Kind == svcFlow {
 		return s.pingFlow(ctx, st, v)
+	}
+	if v.Kind == svcZabbix {
+		return s.pingZabbix(ctx, st, v)
 	}
 	if v.Kind == svcMQTT {
 		return s.pingMQTT(ctx, st, v)
@@ -813,7 +821,7 @@ func (s *Server) updateService(from context.Context, id string, own *fileRef, ba
 		}); err != nil {
 			return err
 		}
-		if v.Kind == svcWiki || v.Kind == svcMQTT { // the program is one of these packages, and the database of the wiki may have to follow
+		if v.Kind == svcWiki || v.Kind == svcMQTT || v.Kind == svcZabbix { // the program is one of these packages, and its database may have to follow
 			if err := do(doProgram, func(ctx context.Context, t *work) error { return s.installProgram(ctx, st, v, nil) }); err != nil {
 				return err
 			}

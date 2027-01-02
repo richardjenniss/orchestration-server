@@ -48,6 +48,7 @@ type serviceView struct {
 	Rights   []groupRight `json:"rights,omitempty"`
 	Wiki     *wikiService `json:"wiki,omitempty"`
 	Flow     *flowView    `json:"netflow,omitempty"`
+	Zabbix   *zabbixView  `json:"zabbix,omitempty"`
 	MQTT     *mqttView    `json:"mqtt,omitempty"`
 	Node     *nodeService `json:"nodered,omitempty"`
 	Home     *homeService `json:"home,omitempty"`
@@ -166,6 +167,9 @@ func (s *Server) servicesView() servicesView {
 		if v.Flow != nil {
 			x.Flow = st.flowView(v)
 		}
+		if v.Zabbix != nil {
+			x.Zabbix = s.zabbixView(st, v)
+		}
 		if v.MQTT != nil {
 			x.MQTT = st.mqttView(v)
 		}
@@ -201,6 +205,8 @@ func newService(kind string) *Service {
 		v.Wiki = &wikiService{Title: "Intranet", Rights: slices.Clone(k.Rights)}
 	case svcFlow:
 		v.Flow = &flowService{Days: 30, GB: 20, Rights: slices.Clone(k.Rights)}
+	case svcZabbix:
+		v.Zabbix = newZabbix()
 	case svcHome:
 		v.Home = &homeService{Rights: slices.Clone(k.Rights)}
 	case svcNodeRED:
@@ -299,6 +305,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services                     *bool // Wazuh: the other services get its agent
 			Wiki                         *wikiService
 			NetFlow                      *flowService
+			Zabbix                       *zabbixService
 			MQTT                         *struct{ Plain bool }
 			NodeRED                      *struct{ Open bool }
 			Home                         *struct{ Release string }
@@ -330,6 +337,10 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 		if err == nil && in.NetFlow != nil && v.Flow != nil {
 			v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
 			err = v.Flow.check(v.DiskGB)
+		}
+		if err == nil && in.Zabbix != nil && v.Zabbix != nil {
+			v.Zabbix = v.Zabbix.with(in.Zabbix)
+			err = v.Zabbix.check()
 		}
 		if in.MQTT != nil && v.MQTT != nil {
 			v.MQTT.Plain = in.MQTT.Plain
@@ -401,6 +412,7 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			Services        *bool
 			Wiki            *wikiService
 			NetFlow         *flowService
+			Zabbix          *zabbixService
 			MQTT            *struct{ Plain bool }
 			NodeRED         *struct{ Open bool }
 			Home            *struct{ Release string }
@@ -449,6 +461,12 @@ func (s *Server) serviceRoutes(mux *http.ServeMux) {
 			if v.Flow != nil && in.NetFlow != nil {
 				v.Flow.Days, v.Flow.GB = in.NetFlow.Days, in.NetFlow.GB
 				if err := v.Flow.check(v.DiskGB); err != nil {
+					return err
+				}
+			}
+			if v.Zabbix != nil && in.Zabbix != nil {
+				v.Zabbix = v.Zabbix.with(in.Zabbix)
+				if err := v.Zabbix.check(); err != nil {
 					return err
 				}
 			}

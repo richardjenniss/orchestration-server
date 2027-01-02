@@ -34,9 +34,10 @@ const (
 	AlertPower    = "power"    // a power cut, or a UPS that needs attention
 	AlertClimate  = "climate"  // a measured value is outside its limits
 	AlertSmoke    = "smoke"    // smoke, gas or water
+	AlertZabbix   = "zabbix"   // Zabbix found a problem, or does not work itself
 )
 
-var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke}
+var alertKinds = []string{AlertBackup, AlertStorage, AlertDrive, AlertNetwork, AlertVirus, AlertFirmware, AlertInternet, AlertPower, AlertClimate, AlertSmoke, AlertZabbix}
 
 // How the connection to the mail server is protected.
 const (
