@@ -171,6 +171,14 @@ func describeFiles(names []string, count int) string {
 	return text
 }
 
+// below is the whole path of a file as its own system writes it.
+func below(dir, name string) string {
+	if strings.Contains(dir, `\`) {
+		return strings.TrimSuffix(dir, `\`) + `\` + strings.ReplaceAll(name, "/", `\`)
+	}
+	return path.Join(dir, name)
+}
+
 // of names where the files are.
 func (t *fileTarget) of() string {
 	if t.name == "" {
@@ -432,7 +440,7 @@ func (s *Server) transferRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/clients/{id}/transfers/{transfer}", of(func(w http.ResponseWriter, r *http.Request, t *transfer) {
 		err := s.putFile(r, t)
 		name := r.URL.Query().Get("name")
-		trace.Note(t.ctx, "write "+t.dir+" "+name, "", err)
+		trace.Note(t.ctx, "write "+below(t.dir, name), "", err)
 		t.mu.Lock()
 		if err == nil {
 			t.done++
