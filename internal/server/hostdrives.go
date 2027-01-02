@@ -519,7 +519,7 @@ func (s *Server) drivesBusy(id int, drives []string) error {
 	if c == nil || a == nil {
 		return nil
 	}
-	for _, v := range a.running() {
+	for _, v := range append(a.running(), s.store.Get().lentVMs(c)...) {
 		r, have := c.vm(v.VMID), v.Config
 		if have == nil && r != nil {
 			have = r.Config

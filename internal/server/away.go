@@ -551,7 +551,7 @@ func (s *Server) kept(ctx context.Context, id int, vm string) error {
 		name, from, start = v.Name, v.Home.Client, v.Move != nil && v.Move.Start
 		return s.keepGuest(st, id, vm)
 	})
-	s.events.add(ctx, id, "VM "+name+" of "+before.clientName(from)+" stays here", err)
+	s.events.add(ctx, id, "VM "+name+" from "+before.clientName(from)+" stays here", err)
 	if err != nil {
 		return err
 	}
@@ -986,5 +986,10 @@ func (s *State) isAway(id int, uuid string) bool {
 		return false
 	}
 	g, _ := s.guestOf(id, r.ID)
+	return g != nil
+}
+
+func (s *Server) away(id int, vm string) bool {
+	g, _ := s.store.Get().guestOf(id, vm)
 	return g != nil
 }

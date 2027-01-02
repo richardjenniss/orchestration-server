@@ -179,6 +179,9 @@ func (s *Server) machineNames(st *State) map[string]leaseView {
 	n.mu.Unlock()
 	for _, c := range st.Clients {
 		for _, r := range c.vms() {
+			if g, _ := st.guestOf(c.ID, r.ID); g != nil {
+				continue // the guest stands for it
+			}
 			for _, x := range r.Config.NICs {
 				known[strings.ToLower(x.MAC)] = leaseView{Kind: "vm", Client: c.ID, Name: r.Name}
 			}

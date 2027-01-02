@@ -170,7 +170,7 @@ func (s *Server) startOthers(ctx context.Context, id int, except string) {
 		return
 	}
 	for _, r := range c.vms() {
-		if r.ID != except && r.Config.AutoStart && s.hub.get(id) != nil && s.hub.get(id).runs(r.ID) == nil {
+		if r.ID != except && r.Config.AutoStart && !s.away(id, r.ID) && s.hub.get(id) != nil && s.hub.get(id).runs(r.ID) == nil {
 			s.startVMByID(ctx, id, r.ID) // the log has the reason if it fails
 		}
 	}
@@ -181,7 +181,7 @@ func (s *Server) autoStart(ctx context.Context, c *Client, choice string) {
 	main := "-"
 	if r := c.vmOf(choice); r != nil {
 		main = r.ID
-		if r.Config.AutoStart {
+		if r.Config.AutoStart && !s.away(c.ID, r.ID) {
 			s.startVMByID(ctx, c.ID, r.ID)
 		}
 	}

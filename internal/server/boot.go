@@ -564,6 +564,10 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 			choice, once = c.Next.Choice, true
 			c.Next = nil
 		}
+		if s.lending(cid) != nil && bootMode(choice) != proto.ModeHypervisor {
+			// A VM on another client has its drive. What is on it must not start now.
+			choice = OrchHypervisor
+		}
 		script = c.startScript(st.Settings.IP(), s.fingerprint(), choice, once)
 		last = LastStart{Choice: choice, Name: c.choiceName(choice), Once: once, At: time.Now()}
 		c.LastStart = &last

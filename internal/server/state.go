@@ -467,6 +467,7 @@ func (s *Store) Update(fn func(*State) error) error {
 		return err
 	}
 	next.followDesktops()
+	next.followGuests()
 	b, err := json.Marshal(next)
 	if err != nil {
 		return err

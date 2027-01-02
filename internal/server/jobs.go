@@ -77,6 +77,9 @@ func (s *Server) busy(id int) error {
 	if err == nil && len(s.hub.get(id).shareUsers("")) > 0 {
 		err = errors.New("other computers are connected to the drives that this client shares")
 	}
+	if err == nil {
+		err = s.lending(id)
+	}
 	return err
 }
 

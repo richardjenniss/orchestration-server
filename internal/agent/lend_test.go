@@ -65,6 +65,18 @@ func TestLend(t *testing.T) {
 	}
 	open(l.Key)
 
+	// A VM that stays gets a copy.
+	a := &Agent{vm: other, jobs: &jobManager{changed: func() {}}}
+	j := &job{}
+	if err := a.copyDisk(t.Context(), j, &proto.CopyDisk{From: proto.VMDisk{Kind: proto.DiskLent, Format: "raw"}, Read: proto.DiskSource{NBD: &proto.NBDDisk{Host: "127.0.0.1", Port: l.Port, Key: l.Key}},
+		To: proto.DiskSource{Local: files, File: "copy.qcow2", Format: "qcow2", Create: 64 << 20}, Bytes: 64 << 20, Blank: true, Plain: true}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("qemu-io", "-r", "-f", "qcow2", "-c", "read -P 7 1M 64k", filepath.Join(files, "copy.qcow2")).CombinedOutput(); err != nil || strings.Contains(string(out), "failed") {
+		t.Fatal("the copy differs: ", string(out))
+	}
+
+	open(l.Key)
 	// The same list again changes nothing, an empty one ends it.
 	before := m.open[l.ID]
 	if err := m.apply(t.Context(), []proto.Lend{l}, free); err != nil || m.open[l.ID] != before {
