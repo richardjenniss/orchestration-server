@@ -9,13 +9,21 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
+	"github.com/richardjenniss/orchestration-server/internal/agent"
 	"github.com/richardjenniss/orchestration-server/internal/server"
 )
 
 func main() {
 	log.SetFlags(0)
+	if filepath.Base(os.Args[0]) == "drive-image" { // a link to this program, for backups of the server's own drives
+		if err := agent.DriveImage(os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: orchd serve|console|version [options]")
 		os.Exit(2)

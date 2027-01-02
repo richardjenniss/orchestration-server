@@ -7,6 +7,10 @@ printf '127.0.0.1 localhost\n127.0.1.1 orchestration-client\n' > "$r/etc/hosts"
 chroot "$r" systemctl --quiet mask systemd-networkd-wait-online.service getty@tty1.service nfs-blkmap.service
 # The agent starts these itself when it needs them.
 chroot "$r" systemctl --quiet mask clamav-daemon.service clamav-daemon.socket clamav-freshclam.service clamav-freshclam-once.timer clamav-clamonacc.service fwupd-refresh.timer
+# It starts these two when a drive is shared. Nothing finds them by name.
+chroot "$r" systemctl --quiet disable smbd.service nfs-server.service
+chroot "$r" systemctl --quiet mask nmbd.service
+chroot "$r" systemctl --quiet mask samba-ad-dc.service 2>/dev/null || true
 # The agent runs the containers and connects them to the network.
 chroot "$r" systemctl --quiet mask lxc.service lxc-net.service lxc-monitord.service
 chroot "$r" systemctl --quiet disable udisks2.service 2>/dev/null || true # D-Bus still starts it for fwupd

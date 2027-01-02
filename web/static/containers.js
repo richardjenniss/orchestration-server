@@ -1,5 +1,6 @@
 // Linux containers: those of a client with their terminals and desktops, and
 // the profiles and templates on the server.
+import { vmDrivesPanel } from './drives.js';
 import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, panel, list, table, meter, field, text, number, select, check, form, modal, confirmBox } from './ui.js';
 import { addDrive, diskText, diskKind } from './disks.js';
 import { screenPicker, ownScreen, adapters, diskBox } from './vms.js';
@@ -167,6 +168,7 @@ function card(s, c, x, refresh, latest) {
       run && !x.config.noScreen ? button(l.front ? 'On the client\'s monitor' : 'Show on the client\'s monitor', act(c, x.id, 'front', refresh), '', { disabled: l.front, ...key('front') }) : null,
       button('Send to GLPI', now((c2, y) => sendClients([ctMachine(c2, y)], latest().state, refresh)), '', { disabled: !c.online, ...key('glpi') }),
       on ? null : button('Save as template', now((c2, y) => saveAs(latest().state, c2, y, refresh)), '', { disabled: !can || !x.config.disk.kind, title: x.config.disk.kind ? null : 'Without a disk, a stopped container has nothing to save', ...key('save') }),
+      x.config.disk.kind ? button('Backups', now((c2, y) => { const m = modal(`Backups of ${y.name}`, vmDrivesPanel(s, c2, { ...y, ct: true }, () => [latest().state, latest().client], refresh) || 'Its disk is not known yet.'); m.classList.add('wide'); }), '', key('bak')) : null,
       x.profile ? null : button('Save as profile', now((c2, y) => editContainer(() => latest().state, null, profileOf(c2, y), refresh, 'Many clients can have a container profile. Choose a disk with {id} in its name, so that each of them gets a disk of its own.')), '', key('prof')),
       on ? null : button(x.profile ? 'Take off this client' : 'Delete', now((c2, y) => remove(c2, y, refresh)), 'danger', key('del')))),
   on ? button('Stop', act(c, x.id, 'stop', refresh), '', { disabled: !run, ...key('stop') }) : button('Start', now((c2, y) => start(c2, y, refresh)), 'primary', { disabled: !can, ...key('start') }),

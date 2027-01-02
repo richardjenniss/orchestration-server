@@ -44,9 +44,10 @@ export function scanFields(s, x) {
     get value() { return { targets: pick.value, engine: engine.value, thorough: !!deep.value, wake: wake.input.checked, signedHours: Number(hours.value), parallel: Number(par.value) }; } };
 }
 
-function edit(s, x, kind, refresh) {
+// edit makes a schedule when x is empty, at first for these clients.
+export function edit(s, x, kind, refresh, clients) {
   const isNew = !x;
-  x ||= { kind, name: { settings: 'Settings', images: 'Root images', scan: 'Virus scan' }[kind] || '', engine: 'clamav', thorough: false, when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
+  x ||= { kind, name: { settings: 'Settings', images: 'Root images', scan: 'Virus scan' }[kind] || '', engine: 'clamav', thorough: false, when: { every: kind === 'settings' ? 'day' : 'week', days: [6], day: 1, at: '02:00' }, targets: clients ? { clients } : {}, drives: 'all', wake: true, signedHours: 6, parallel: 2, method: '', keep: 4, storage: '' };
   const name = text(x.name, { maxlength: 60, required: true, placeholder: 'Weekly backup' }), on = check('Runs by itself', !x.off), w = whenFields(x.when);
   const stores = s.storages.filter(t => t.use !== 'files');
   const storage = select(x.storage || stores[0]?.id, stores.map(t => [t.id, t.name])), keep = number(x.keep, { min: 1, max: 1000 });
