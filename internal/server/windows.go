@@ -70,6 +70,8 @@ type Deploy struct {
 	Server *ServerSetup `json:"server,omitempty"` // what a Windows Server gets afterwards
 	InVM   bool         `json:"inVm,omitempty"`   // it then runs in the client's VM, and not on the machine itself
 
+	VM *DeployVM `json:"vm,omitempty"` // it goes on a VM's own disk, see deployvm.go. Disk is empty then
+
 	Before *WinPC `json:"before,omitempty"` // the system until now, which stays if this is canceled early enough
 
 	Linux *LinuxInstall `json:"linux,omitempty"` // it installs Linux, see linux.go
@@ -294,9 +296,10 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Answer string `json:"answer"`
-		Disk   string `json:"disk"`
-		InVM   bool   `json:"inVm"`
+		Answer string    `json:"answer"`
+		Disk   string    `json:"disk"`
+		InVM   bool      `json:"inVm"`
+		VM     *DeployVM `json:"vm"` // instead of Disk
 		serverInput
 	}
 	if !readJSON(w, r, &in) {
@@ -332,13 +335,22 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 		if c.Deploy.active() {
 			return errors.New("an installation is already under way on this client")
 		}
-		i := slices.IndexFunc(c.Inventory.Disks, func(d proto.Disk) bool { return d.Path == in.Disk })
-		if i < 0 {
-			return errors.New("choose the drive to install Windows on")
-		}
-		d := c.Inventory.Disks[i]
-		if d.BootDrive {
-			return errors.New("Windows can't be installed on the client's iPXE drive")
+		diskName := ""
+		if in.VM != nil {
+			var err error
+			if diskName, err = st.deployTarget(c, in.VM, false, a.Options.VirtIO); err != nil {
+				return err
+			}
+			in.Disk, in.InVM = "", true
+		} else {
+			d := c.disk(in.Disk)
+			if d == nil {
+				return errors.New("choose the drive to install Windows on")
+			}
+			if d.BootDrive {
+				return errors.New("Windows can't be installed on the client's iPXE drive")
+			}
+			diskName = strings.TrimSpace(d.Name + " " + d.Model)
 		}
 		if maxVMMemory(c.Inventory) < 2048 {
 			return errors.New("Windows Setup needs a client with at least 4 GB of memory")
@@ -353,12 +365,12 @@ func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 			}
 			setup.Secrets[winserver.SecretAdmin] = a.Options.AdminPassword
 		}
-		if in.InVM && len(c.VM.Disks) > 4 {
+		if in.InVM && in.VM == nil && len(c.VM.Disks) > 4 {
 			return errors.New("the VM of this client has no room for another drive")
 		}
 		st.dropDomains(c.ID)
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Answer: a.ID, Name: a.Name, Edition: a.Options.Image.Name,
-			Disk: d.Path, DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
+			Disk: in.Disk, DiskName: diskName, VM: in.VM, Started: time.Now(),
 			Software: a.Options.Software, UpdateFiles: a.Options.UpdateFiles, SignsIn: a.Options.Logon != "none", VirtIO: a.Options.VirtIO, Paused: a.Options.Pause, VMD: vmd, Server: setup, InVM: in.InVM}
 		if u := a.Options.Updates; u.Install {
 			c.Deploy.Updates = &proto.WinUpdateOptions{Optional: u.Optional, Drivers: u.Drivers, Restart: proto.RestartAlways}
@@ -459,7 +471,7 @@ func (s *Server) updateDeploy(id int, deploy string, fn func(*Client, *Deploy) e
 
 func (s *Server) startInstall(ctx context.Context, id int) {
 	c := s.store.Get().client(id)
-	if c == nil || c.Deploy == nil || c.Deploy.linux() || c.Deploy.Stage != DeployWaiting {
+	if c == nil || c.Deploy == nil || c.Deploy.netboot() || c.Deploy.Stage != DeployWaiting {
 		return
 	}
 	did := c.Deploy.ID
@@ -471,6 +483,10 @@ func (s *Server) startInstall(ctx context.Context, id int) {
 		d.stage(DeployInstalling)
 		return nil
 	}); err != nil {
+		return
+	}
+	if c.Deploy.VM != nil {
+		s.startVMInstall(ctx, id, did)
 		return
 	}
 	req, err := s.installRequest(id)
@@ -537,6 +553,10 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 	if in == nil || in.State == proto.InstallRunning || c == nil || c.Deploy == nil || c.Deploy.ID != in.ID || c.Deploy.Stage != DeployInstalling {
 		return
 	}
+	step := c.Deploy.copyStep()
+	if c.Deploy.linux() && in.State == proto.InstallDone && !c.Deploy.VM.Done { // what the client can't know
+		in = &proto.InstallStatus{ID: in.ID, State: proto.InstallFailed, Error: "the VM ended before the installer was finished"}
+	}
 	err := s.updateDeploy(id, in.ID, func(c *Client, d *Deploy) error {
 		if in.State != proto.InstallDone {
 			d.fail(errors.New(in.Error))
@@ -557,6 +577,10 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 			d.BIOSDrive = in.BIOSDrive
 		}
 		c.Next = nil
+		if d.VM != nil {
+			c.startsDeployed(d)
+			return nil
+		}
 		if d.InVM {
 			c.Orchestration = OrchHypervisor
 			c.VM = installedVM(c, d)
@@ -569,8 +593,11 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 	if err == nil && in.State != proto.InstallDone {
 		err = errors.New(in.Error)
 	}
+	if c = s.store.Get().client(id); err == nil && c != nil && c.Deploy != nil && c.Deploy.Stage == DeployFailed {
+		err = errors.New(c.Deploy.Error)
+	}
 	ctx := s.ofDeploy(id)
-	s.events.add(ctx, id, stepCopy, err)
+	s.events.add(ctx, id, step, err)
 	s.endDeploy(id) // after a failure
 	if err == nil {
 		// The boot file already points to the drive.
@@ -581,12 +608,16 @@ func (s *Server) installReport(id int, in *proto.InstallStatus) {
 			if c != nil && c.Deploy != nil && c.Deploy.ID == in.ID && c.Deploy.Stage == DeployCanceled {
 				return
 			}
-			if c != nil && c.Deploy != nil && c.Deploy.InVM {
+			if c != nil && c.Deploy != nil && c.Deploy.VM != nil {
+				s.startDeployed(ctx, c)
+			} else if c != nil && c.Deploy != nil && c.Deploy.InVM {
 				s.events.add(ctx, id, stepRestart, s.startVM(ctx, id))
 			} else {
 				s.command(ctx, id, stepRestart, proto.CmdReboot, nil, 20*time.Second)
 			}
-			s.events.begin(ctx, id, stepFirst) // deployReady ends it
+			if c == nil || c.Deploy == nil || c.Deploy.Stage == DeployStarting {
+				s.events.begin(ctx, id, stepFirst) // deployReady ends it
+			}
 		}()
 	}
 }
@@ -597,15 +628,19 @@ func (s *Server) deployOnConnect(c *Client, mode string, firstBoot bool) {
 	if !d.active() {
 		return
 	}
-	if d.linux() {
+	if d.netboot() {
 		s.linuxOnConnect(c, firstBoot)
 		return
 	}
 	switch {
 	case d.Stage == DeployInstalling && firstBoot:
-		err := errors.New("the client restarted before Windows was copied to its drive")
+		if d.VM != nil && d.VM.Done { // the installer had finished already
+			go s.installReport(c.ID, &proto.InstallStatus{ID: d.ID, State: proto.InstallDone})
+			return
+		}
+		err := errors.New("the client restarted before " + d.system() + " was copied to its drive")
 		if s.updateDeploy(c.ID, d.ID, func(_ *Client, d *Deploy) error { d.fail(err); return nil }) == nil {
-			s.events.add(s.ofDeploy(c.ID), c.ID, stepCopy, err)
+			s.events.add(s.ofDeploy(c.ID), c.ID, d.copyStep(), err)
 			s.endDeploy(c.ID)
 		}
 	case d.Stage == DeployWaiting && mode == proto.ModeHypervisor:

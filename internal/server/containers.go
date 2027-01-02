@@ -536,6 +536,24 @@ func (s *Server) stopContainer(ctx context.Context, id int, ct string, kill bool
 	return s.command(ctx, id, what, proto.CmdCTStop, proto.CTAction{ID: ct, Kill: kill}, 2*time.Minute)
 }
 
+// restartContainer shuts a container down and starts it again.
+func (s *Server) restartContainer(ctx context.Context, id int, ct string) error {
+	if s.held(id) { // it could not start again
+		return errHeld
+	}
+	if err := s.stopContainer(ctx, id, ct, false); err != nil {
+		return err
+	}
+	// The answer to the command can be here before the client's new status.
+	for range 50 {
+		if a := s.hub.get(id); a == nil || !a.ctRuns(ct) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return s.startContainer(values(s.ctx, ctx), id, ct) // also when the browser is gone meanwhile
+}
+
 // startContainers is for a client that has just started. choice is what it booted.
 func (s *Server) startContainers(ctx context.Context, c *Client, choice string) {
 	for _, x := range c.Containers {
@@ -760,6 +778,8 @@ func (s *Server) containerRoutes(mux *http.ServeMux) {
 			err = s.startContainer(r.Context(), id, ct)
 		case "stop":
 			err = s.stopContainer(r.Context(), id, ct, false)
+		case "restart":
+			err = s.restartContainer(r.Context(), id, ct)
 		case "kill":
 			err = s.stopContainer(r.Context(), id, ct, true)
 		case "front":

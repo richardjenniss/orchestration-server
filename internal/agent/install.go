@@ -31,6 +31,11 @@ type installation struct {
 	Disk     string `json:"disk"`
 	Firmware string `json:"firmware"`
 	VMD      string `json:"vmd,omitempty"` // the Intel controller that the drive is behind
+	Linux    bool   `json:"linux,omitempty"`
+
+	// The VM's own disk that it installs on, instead of Disk.
+	Target *proto.VMDisk     `json:"target,omitempty"`
+	Source *proto.DiskSource `json:"source,omitempty"`
 }
 
 func (v *vmManager) installStatus() *proto.InstallStatus {
@@ -220,6 +225,21 @@ func vmdError(id string) error {
 }
 
 func (v *vmManager) prepareInstall(ctx context.Context, in *proto.StartVM) error {
+	if in.Install.Target != "" {
+		i := slices.IndexFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.ID == in.Install.Target && !d.CDROM })
+		if i < 0 {
+			return errors.New("the VM does not have the disk to install on")
+		}
+		n := &installation{Firmware: in.Config.Firmware, Linux: in.Install.Linux != nil, Target: &in.Config.Disks[i], Source: in.Sources[in.Install.Target]}
+		n.ID, n.State = in.Install.ID, proto.InstallRunning
+		if !n.Linux {
+			if err := v.writeAnswers(ctx, in.Install); err != nil {
+				return err
+			}
+		}
+		v.setInstall(n)
+		return nil
+	}
 	i := slices.IndexFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.Kind == proto.DiskDrive })
 	if i < 0 || !slices.ContainsFunc(in.Config.Disks, func(d proto.VMDisk) bool { return d.CDROM && !d.Empty() }) {
 		return errors.New("an installation needs one drive and an ISO")
@@ -241,28 +261,7 @@ func (v *vmManager) prepareInstall(ctx context.Context, in *proto.StartVM) error
 	if counter(sys+"/queue/logical_block_size") == 4096 {
 		d.Bus = "nvme"
 	}
-	dir := v.file("answer")
-	os.RemoveAll(dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if !in.Install.Pause {
-		defer os.RemoveAll(dir) // it holds passwords
-	}
-	if err := os.WriteFile(filepath.Join(dir, "autounattend.xml"), in.Install.Answer, 0o600); err != nil {
-		return err
-	}
-	if in.Install.WinAgent {
-		if err := os.Rename(v.file(proto.WinAgentFile), filepath.Join(dir, proto.WinAgentFile)); err != nil {
-			return err
-		}
-	}
-	if in.Install.Drivers {
-		if err := os.Rename(v.file("drivers"), filepath.Join(dir, proto.DriverDir)); err != nil {
-			return err
-		}
-	}
-	if err := v.makeAnswers(ctx, "answer.iso"); err != nil {
+	if err := v.writeAnswers(ctx, in.Install); err != nil {
 		return err
 	}
 	n := &installation{Disk: d.Path, Firmware: in.Config.Firmware, VMD: vmd}
@@ -272,6 +271,32 @@ func (v *vmManager) prepareInstall(ctx context.Context, in *proto.StartVM) error
 	}
 	v.setInstall(n)
 	return nil
+}
+
+// writeAnswers makes the CD for Windows Setup.
+func (v *vmManager) writeAnswers(ctx context.Context, in *proto.Install) error {
+	dir := v.file("answer")
+	os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if !in.Pause {
+		defer os.RemoveAll(dir) // it holds passwords
+	}
+	if err := os.WriteFile(filepath.Join(dir, "autounattend.xml"), in.Answer, 0o600); err != nil {
+		return err
+	}
+	if in.WinAgent {
+		if err := os.Rename(v.file(proto.WinAgentFile), filepath.Join(dir, proto.WinAgentFile)); err != nil {
+			return err
+		}
+	}
+	if in.Drivers {
+		if err := os.Rename(v.file("drivers"), filepath.Join(dir, proto.DriverDir)); err != nil {
+			return err
+		}
+	}
+	return v.makeAnswers(ctx, "answer.iso")
 }
 
 // behindVMD returns the PCI device ID of the Intel VMD controller that a drive
@@ -331,6 +356,12 @@ func withAnswers(in *proto.StartVM, file string) ([]proto.VMDisk, map[string]*pr
 // as the VM reads more from the CD than the part that asks. From then on a
 // restart means that Setup has finished here. Before that, it can be the firmware.
 func (v *vmManager) pressKey() {
+	v.mu.Lock()
+	linux := v.inst != nil && v.inst.Linux
+	v.mu.Unlock()
+	if linux {
+		return
+	}
 	ctx := v.installTrace()
 	for {
 		time.Sleep(time.Second)
@@ -382,12 +413,20 @@ func (v *vmManager) endInstall(ctx context.Context) {
 	}
 	v.removeAnswers()
 	next := *i
-	esp, err := checkInstalled(ctx, &next, v.file("target"))
+	next.Target, next.Source = nil, nil // it can hold a password
+	esp, err := "", error(nil)
+	switch {
+	case i.Linux: // the installer told the server itself how it went
+	case i.Target != nil:
+		esp, err = v.checkTarget(ctx, i, &next)
+	default:
+		esp, err = checkInstalled(ctx, &next, v.file("target"))
+	}
 	if err != nil {
 		next.State, next.Error = proto.InstallFailed, err.Error()
 	} else {
 		next.State, next.ESP = proto.InstallDone, esp
-		if i.Firmware == "uefi" {
+		if i.Firmware == "uefi" && i.Target == nil {
 			if err := addBootEntry(ctx, i.Disk, esp); err != nil {
 				log.Print("efibootmgr: ", err) // iPXE starts Windows without it
 			}
@@ -420,6 +459,125 @@ func partitions(ctx context.Context, disk string) ([]partition, error) {
 		return nil, errors.New("the drive's partitions can't be read")
 	}
 	return d.Blockdevices[0].Children, nil
+}
+
+// checkTarget looks at a disk of a VM the same way.
+func (v *vmManager) checkTarget(ctx context.Context, i, next *installation) (string, error) {
+	defer v.closeDisks(ctx)
+	l, err := v.openDisks(ctx, []proto.VMDisk{*i.Target}, map[string]*proto.DiskSource{i.Target.ID: i.Source})
+	if err != nil {
+		return "", fmt.Errorf("the disk could not be checked after Windows Setup: %w", err)
+	}
+	dev, detach, err := v.attachNBD(ctx, &l[0], false)
+	if err != nil {
+		return "", fmt.Errorf("the disk could not be checked after Windows Setup: %w", err)
+	}
+	next.Disk = dev
+	esp, err := checkInstalled(ctx, next, v.file("target"))
+	next.Disk = ""
+	if derr := detach(); err == nil && derr != nil {
+		log.Print("install: ", derr)
+	}
+	return esp, err
+}
+
+// What the systems need, as their own installers say.
+const (
+	minWindowsDisk = 32 << 30
+	minLinuxDisk   = 20e9
+)
+
+// checkRoom refuses a disk that is too small, before anything is erased.
+func (v *vmManager) checkRoom(ctx context.Context, in *proto.Install, disks []vmDisk) error {
+	i := slices.IndexFunc(disks, func(d vmDisk) bool { return d.ID == in.Target })
+	if in.Target == "" || i < 0 {
+		return nil
+	}
+	info, err := imageInfo(ctx, &disks[i])
+	if err != nil {
+		return err
+	}
+	if in.Linux != nil && info.Bytes < minLinuxDisk {
+		return errors.New("Linux needs a disk of at least 20 GB")
+	}
+	if in.Linux == nil && info.Bytes < minWindowsDisk {
+		return errors.New("Windows needs a disk of at least 32 GB")
+	}
+	return nil
+}
+
+// fetchInstaller loads the Debian installer into memory. QEMU keeps it open, so
+// dropInstaller can follow as soon as the VM runs.
+func (v *vmManager) fetchInstaller(ctx context.Context, in *proto.InstallLinux) error {
+	v.dropInstaller(ctx)
+	dir := v.file("installer")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// The usual place for such files is too small for this one.
+	if err := run(ctx, "mount", "-t", "tmpfs", "-o", "size=3g,mode=700", "installer", dir); err != nil {
+		return err
+	}
+	if err := fetchParts(ctx, filepath.Join(dir, "kernel"), []string{in.Kernel}); err != nil {
+		return err
+	}
+	return fetchParts(ctx, filepath.Join(dir, "initrd"), in.Initrd)
+}
+
+func (v *vmManager) dropInstaller(ctx context.Context) {
+	if dir := v.file("installer"); isMounted(dir) {
+		trace.Plain(ctx, "umount", "-l", dir).Run()
+	}
+}
+
+func (v *vmManager) installerArgs(in *proto.InstallLinux) []string {
+	dir := v.file("installer")
+	return []string{"-kernel", filepath.Join(dir, "kernel"), "-initrd", filepath.Join(dir, "initrd"), "-append", in.Command, "-action", "reboot=shutdown"}
+}
+
+// fetchParts writes files of the server behind each other. The kernel wants
+// each archive in its first file system to begin at a multiple of four.
+func fetchParts(ctx context.Context, to string, urls []string) error {
+	f, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	at := int64(0)
+	for _, u := range urls {
+		if err = func() error {
+			req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+			if err != nil {
+				return err
+			}
+			r, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return err
+			}
+			defer r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				b, _ := io.ReadAll(io.LimitReader(r.Body, 300))
+				return fmt.Errorf("the server answered %s: %s", r.Status, strings.TrimSpace(string(b)))
+			}
+			n, err := io.Copy(f, r.Body)
+			if err != nil {
+				return err
+			}
+			if r.ContentLength >= 0 && n != r.ContentLength {
+				return io.ErrUnexpectedEOF
+			}
+			at += n
+			pad := (4 - at%4) % 4
+			at += pad
+			_, err = f.Write(make([]byte, pad))
+			return err
+		}(); err != nil {
+			break
+		}
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("the installer could not be loaded from the server: %w", err)
+	}
+	return nil
 }
 
 func checkInstalled(ctx context.Context, i *installation, dir string) (string, error) {

@@ -14,6 +14,9 @@ const go = to => () => { location.hash = to; };
 
 // winOnly: the machine itself runs Windows, or Linux with our agent, and not in the client's VM.
 export const winOnly = c => !c.online && !!c.windows?.online;
+// osPlace names the page about the system with our agent.
+const osInVM = c => !winOnly(c) && (c.online || !c.boot.local);
+export const osPlace = c => osInVM(c) ? 'OS in the main VM' : 'OS on this PC';
 const openJob = c => c.windows?.jobs.find(j => j.state === 'running');
 const doing = { software: 'Installing software', updates: 'Installing updates', command: 'Running a command' };
 export const usersOf = c => c.windows?.status?.users || [];
@@ -412,6 +415,9 @@ function jobDialog(c, id, refresh) {
   draw();
 }
 
+// A Linux agent reports its kernel behind the name of the distribution.
+const systemRows = w => { const [os, kernel] = w.linux ? w.os.split(', kernel ') : [w.os]; return [[w.linux ? 'Distribution' : 'Windows', os], kernel && ['Kernel', kernel]]; };
+
 // agentPanels is the upper part of the page of a client's own system.
 export function agentPanels(s, c, refresh) {
   last = s;
@@ -420,7 +426,8 @@ export function agentPanels(s, c, refresh) {
   const st = w.status, b = (label, fn, cls) => button(label, () => fn(last, [c.id], refresh), cls, { 'data-k': 'win-' + label });
   const os = osOf(c), wz = w.wazuh ? [b('Remove Wazuh agent', (x, ids, r) => removeAgent(x, ids[0], r))] : s.wazuhAgent ? [b('Install Wazuh agent', (x, ids, r) => agentDialog(x, ids, r, w.linux))] : [];
   return [st?.restartNeeded && w.online ? h('div', { class: 'note warn' }, h('span', {}, `${os} needs a restart to finish installing updates.`), button('Restart', () => windowsPower(c, true, refresh), 'primary', { 'data-k': 'win-note' })) : null,
-    panel(`${os} ${w.online && c.online ? 'in the VM' : 'on this PC'}`, h('div', { class: 'in' }, list([['State', w.online ? c.online ? 'Running in this client\'s VM' : 'Running' : `Offline, last seen ${when(w.lastSeen)}`], [osOf(c), w.os], ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`], w.wazuh && ['Wazuh agent', `Version ${w.wazuh}`]])),
+    w.online ? null : h('div', { class: 'note', role: 'status' }, h('span', {}, `${osInVM(c) ? `${os} in the main VM` : `${os} on this PC`} is off, or its agent does not answer. This page shows what was known last. New jobs wait until it starts.`)),
+    panel(osPlace(c), h('div', { class: 'in' }, list([['State', w.online ? 'Running' : `Off, last seen ${when(w.lastSeen)}`], ...systemRows(w), ['Computer name', w.hostname], w.status?.domain && ['Domain', w.status.domain], ['Signed in', w.online ? usersOf(c).join(', ') || 'Nobody' : 'Unknown'], ['Agent', `Version ${w.version}`], w.wazuh && ['Wazuh agent', `Version ${w.wazuh}`]])),
       w.linux ? [b('Updates', (x, ids, r) => updatesDialog(x, ids, r, true)), b('Run command', shellDialog), ...wz, b('Install packages', packagesDialog, 'primary')] : [b('Windows updates', updatesDialog), b('Run command', commandDialog), ...wz, b('Install software', installDialog, 'primary')]),
     panel('Jobs', table(['Job', 'Result', 'Requested', ''], w.jobs.map(j => h('tr', {}, h('td', {}, j.name), h('td', {}, jobCell(j)), h('td', { class: 'num' }, when(j.created)),
       h('td', {}, button('Details', () => jobDialog(c, j.id, refresh), '', { 'data-k': 'job-' + j.id })))), 'Nothing was requested yet. Jobs for a PC that is off wait until it starts.'))];

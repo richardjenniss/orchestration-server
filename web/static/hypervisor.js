@@ -9,11 +9,12 @@ import { ctRunning, ctNames } from './containers.js';
 import { sendClients, vmMachine } from './glpi.js';
 import { diskEditor, discDialog, localParts, diskKind, diskText, storageIdentity } from './disks.js';
 import { usbEditor } from './usb.js';
-import { makeImage, readyImages, cloneFields } from './images.js';
+import { readyImages, cloneFields } from './images.js';
 import { count } from './groups.js';
 import { securityFields, securityText, tpmWarning, wantsTPM, vlanPicker, vlanNote, vlanText, silentNote } from './security.js';
 import { gpuText, gpuWarning } from './gpu.js';
 import { switchPreview, switchNotes, switchText } from './switchports.js';
+import { vmBootPage } from './vmboot.js';
 import { vmFields, screenPicker, deleteVM, profileFrom, editProfile, profileNote } from './vms.js';
 
 // The first VM of a client has an empty ID.
@@ -91,11 +92,12 @@ const GB = 2 ** 30, MB = 2 ** 20;
 const sources = [['iso', 'An ISO file, to install a system'], ['image', 'A root image: the VM gets its own copy of it'], ['profile', 'A VM profile'], ['copy', 'A copy of a VM on this client, with the same drives'], ['none', 'Nothing yet: only the hardware']];
 
 // newVMForm asks for the hardware of a VM and for what to install on it. state returns the latest state.
-function newVMForm(state, c, refresh) {
+// With main, the boot menu asks: main gets the ID of the new VM, and starts it.
+export function newVMForm(state, c, refresh, { main } = {}) {
   const s = state(), inv = c.inventory, images = readyImages(s), free = s.profiles.filter(p => !p.clients.includes(c.id));
   const stores = s.storages.filter(t => t.live.online && t.use !== 'backups'), parts = localParts(inv), drives = inv.disks.filter(d => !d.bootDrive);
   const newFile = v => stores.some(t => t.id === v) ? { kind: 'file', storage: v } : parts.some(p => p[0] === v) ? { kind: 'local', path: v } : null;
-  const possible = sources.filter(([k]) => ({ image: images.length, profile: free.length }[k] ?? true));
+  const possible = sources.filter(([k]) => !main || k !== 'profile').filter(([k]) => ({ image: images.length, profile: free.length }[k] ?? true));
   const name = text('', { required: true, maxlength: 40, placeholder: 'Linux' }), from = select('iso', possible);
   const cores = number(Math.min(4, inv.threads || 1), { min: 1, max: inv.threads || 1 }), mem = number(Math.min(4096, c.maxMemoryMb), { min: 128, max: c.maxMemoryMb });
   const fw = select('uefi', [['uefi', 'UEFI'], ['bios', 'BIOS']]), clock = check('Clock in local time (for Windows)', false), size = screenPicker('auto', c), sec = securityFields({}, fw, c);
@@ -129,10 +131,10 @@ function newVMForm(state, c, refresh) {
     sizeRow.style.display = newFile(place.value) ? '' : 'none';
     save.parentElement.style.display = k === 'copy' || follows() ? 'none' : '';
     const now = state().clients.find(x => x.id === c.id) || c, other = !now.several && runningVMs(now)[0], can = vmOf(now) && !other && k !== 'none' && k !== 'copy';
-    start.parentElement.style.display = k === 'none' || k === 'copy' ? 'none' : '';
+    start.parentElement.style.display = main || k === 'none' || k === 'copy' ? 'none' : '';
     start.input.disabled = !can;
     if (!can) start.input.checked = false;
-    startNote.textContent = can ? '' : other ? `${nameOfVM(now, other.vmId || '')} runs now. Turn on several VMs at the same time on the Hypervisor page to run both.` : 'The client has to run the QEMU hypervisor for that.';
+    startNote.textContent = can || main ? '' : other ? `${nameOfVM(now, other.vmId || '')} runs now. Turn on several VMs at the same time on the Hypervisor page to run both.` : 'The client has to run the QEMU hypervisor for that.';
   };
   from.addEventListener('change', () => { if (from.value === 'image') fill(clone.version()); if (from.value === 'profile') fill(chosenProfile().config); start.input.checked = true; sync(); });
   clone.image.addEventListener('change', () => fill(clone.version()));
@@ -175,10 +177,12 @@ function newVMForm(state, c, refresh) {
       } else id = (await api('POST', `/clients/${c.id}/vms`, { name: name.value, config: x })).id;
     }
     await after();
-    delete f.dataset.dirty; toast('VM added');
+    delete f.dataset.dirty;
+    if (main && k !== 'none') return main(id);
+    toast('VM added');
     if (wants) await startVM(c, id, refresh); else await refresh();
     goTo(c, `${vmAddress({ id })}${wants ? '' : k === 'none' ? '/hardware' : '/summary'}`);
-  }, 'Deploy VM');
+  }, main ? 'Save and start' : 'Deploy VM');
   sync();
   return f;
 }
@@ -273,37 +277,8 @@ export const vmSettings = vmPage({
   },
 });
 
-// What the VM starts from, where its settings come from, and how to get it back.
-export const vmBoot = vmPage({
-  open(el, { refresh, swap }) {
-    let state = null, client = null, vm = null, shown = '';
-    const drives = h('div'), more = h('div');
-    el.append(drives, more);
-    const saveProfile = () => {
-      const { profile, left } = profileFrom(client, vm);
-      editProfile(() => state, profile, refresh, 'Many clients can have a VM profile. Put {id} into the name of a disk file, so that each of them gets a disk of its own.' + (left ? ' The drives of this client were left out, because other clients don\'t have them.' : ''));
-    };
-    const startFresh = async () => {
-      if (!await confirmBox(`Start ${vm.name} fresh`, 'Everything that was changed or saved on its copies of root images is lost. At its next start, the VM gets a new copy of the newest version.', 'Start fresh', true)) return;
-      attempt(async () => { await api('POST', '/copies/delete', { ids: state.copies.filter(k => k.client === client.id && k.vm === vm.id).map(k => k.id) }); toast('The VM gets a new copy at its next start'); }, refresh);
-    };
-    return {
-      update(s, c, v) {
-        state = s; client = c; vm = v;
-        const on = !!runningVM(c, v.id), key = JSON.stringify([v.id, v.config.disks, c.inventory?.disks, on, s.storages.map(t => t.name), s.images.map(x => x.name)]);
-        if (key !== shown) { shown = key; drives.replaceChildren(diskEditor(c, () => state, () => {}, refresh, { id: v.id, config: v.config, fixed: true }).el); }
-        const copies = s.copies.filter(k => k.client === c.id && k.vm === v.id), hardDisk = v.config.disks.some(d => !d.cdrom);
-        swap(more, h('p', { class: 'muted' }, 'To change the order or add a drive, open ', h('a', { href: `#client/${c.id}/${vmAddress(v)}/hardware` }, 'Hardware'), '.'),
-          panel('VM profile', h('div', { class: 'in' }, v.profile ? `The hardware of this VM comes from the VM profile ${v.name}, which other clients can have too.` : 'This VM belongs to this client only. Save it as a VM profile to give it to other clients.'),
-            v.profile ? button('Show VM profiles', () => { location.hash = 'server/profiles'; }, '', { 'data-k': 'profiles' }) : button('Save as VM profile', saveProfile, '', { 'data-k': 'save-profile' })),
-          panel('Backup', h('div', { class: 'in' }, 'Saves a copy of a drive to a storage or to a drive that is plugged in, and writes it back. Disks that are files or on a SAN can be saved while the VM runs, whole drives of the client only while it is stopped.'), button('Back up or restore', () => goTo(client, `${vmAddress({ id: vmId })}/hardware`), '', { 'data-k': 'backup' })),
-          panel('Re-deploy', h('div', { class: 'in' }, copies.length ? ['This VM runs from its own copy of a root image: ', copies.map(k => `${s.images.find(x => x.id === k.image)?.name || 'a deleted image'}, version ${k.version}`).join('; '), on ? '. Shut it down first to start fresh.' : '. Start fresh replaces the copy with a new one.']
-            : 'Install its system again, or make a root image of this VM first and give it to many clients.'),
-          copies.length ? button('Start fresh', startFresh, 'danger', { disabled: on, 'data-k': 'fresh' }) : [hardDisk ? button('Make root image', () => makeImage(state, client, vm, refresh), '', { disabled: !vmOf(c), 'data-k': 'image', title: 'For copies of its disk on many clients' }) : null, button('Install Windows', () => goTo(client, 'boot/windows'), '', { 'data-k': 'windows' })]));
-      },
-    };
-  },
-});
+// The boot menu decides which VM is the main one, so only that one has it.
+export const vmBoot = vmPage({ open: (...a) => vmBootPage.open(...a) });
 
 export const vmHardware = vmPage({
   open(el, { refresh, swap, vm: vmId }) {
@@ -311,6 +286,10 @@ export const vmHardware = vmPage({
     const inUse = h('div'), page = h('div'), drives = h('div');
     el.append(page, drives);
     const dirty = () => el.querySelector('form')?.dataset.dirty;
+    const saveProfile = () => {
+      const v = client.vms.find(x => x.id === vmId), { profile, left } = profileFrom(client, v);
+      editProfile(() => state, profile, refresh, 'Many clients can have a VM profile. Put {id} into the name of a disk file, so that each of them gets a disk of its own.' + (left ? ' The drives of this client were left out, because other clients don\'t have them.' : '') + (dirty() ? ' What you changed on this page and have not saved yet is not in it.' : ''));
+    };
     return {
       update(s, c, v) {
         const inv = c.inventory, live = runningVM(c, vmId);
@@ -322,7 +301,7 @@ export const vmHardware = vmPage({
         if (key === shown || (shown && dirty())) return;
         shown = key;
         if (!inv) { page.replaceChildren(h('div', { class: 'note' }, 'Hardware becomes available after the client\'s first start.')); return; }
-        const head = h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, `Hardware of ${v.name}`));
+        const head = h('div', { class: 'sechead first' }, h('h2', { class: 'sec' }, `Hardware of ${v.name}`), h('span', { class: 'sp' }), v.profile ? button('Show VM profiles', () => { location.hash = 'server/profiles'; }) : button('Save as VM profile', saveProfile, '', { title: 'For other clients' }));
         if (v.profile) { usb = usbEditor(c, () => state, () => {}, { id: v.id, config: v.config, fixed: true }); page.replaceChildren(head, ...profileNote(() => state, c, v, refresh, usb)); return; }
         const mark = () => { frm.dataset.dirty = 1; };
         usb = usbEditor(c, () => state, mark, { id: v.id, config: v.config });

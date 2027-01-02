@@ -530,6 +530,9 @@ func (s *Server) startVMAnyway(ctx context.Context, id int, vm string, force boo
 	if s.heldFor(id, ref.Config) {
 		return fail(errHeld)
 	}
+	if c.Deploy.vmDisk() && c.Deploy.vmID() == vm {
+		return fail(errors.New("a system is being installed on this VM"))
+	}
 	if a := s.hub.get(id); a != nil && a.mode != proto.ModeHypervisor {
 		return fail(errors.New("this client is not running the QEMU hypervisor. Assign it and restart the client"))
 	}

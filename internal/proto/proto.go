@@ -324,7 +324,7 @@ type StartVM struct {
 	NVRAM   []byte                 `json:"nvram,omitempty"`
 	TPM     []byte                 `json:"tpm,omitempty"` // contents of the virtual TPM, empty for a new one
 	// Install makes this a temporary VM that installs an operating system on
-	// the client's own drive. It ends when the installer wants to restart.
+	// the client's own drive, or on a disk of a VM. It ends when the installer wants to restart.
 	Install *Install `json:"install,omitempty"`
 	// Several allows it while other VMs run on this client.
 	Several bool `json:"several,omitempty"`
@@ -403,6 +403,18 @@ type Install struct {
 	Pause bool `json:"pause,omitempty"`
 	// VMD lists the Intel VMD controllers that the drivers know, by PCI device ID.
 	VMD []string `json:"vmd,omitempty"`
+	// Target is the ID of the VM's own disk to install on. Without it, that is
+	// the whole drive among the disks.
+	Target string `json:"target,omitempty"`
+	// Linux starts the Debian installer instead of Windows Setup.
+	Linux *InstallLinux `json:"linux,omitempty"`
+}
+
+// InstallLinux says where the Debian installer is.
+type InstallLinux struct {
+	Kernel  string   `json:"kernel"`  // address
+	Initrd  []string `json:"initrd"`  // addresses of its parts, in this order
+	Command string   `json:"command"` // the kernel's arguments
 }
 
 // InstallContinue ends the pause of an installation.

@@ -167,7 +167,7 @@ func (c *Client) choiceName(choice string) string {
 			if s := c.systemOn(d); s != "" {
 				name = s + " on " + name
 			}
-		} else if c.Deploy != nil && c.Deploy.Disk == path {
+		} else if c.Deploy != nil && c.Deploy.Disk == path && path != "" {
 			name = c.Deploy.Edition + " on " + c.Deploy.DiskName
 		} else {
 			name = "Missing drive (" + filepath.Base(path) + ")"
@@ -509,11 +509,11 @@ const startEvery = "every"
 
 // bootScript is the client's own boot file.
 func (c *Client) bootScript(ip, fingerprint string) string {
-	if c.Deploy.active() && c.Deploy.linux() {
+	if c.Deploy.active() && c.Deploy.netboot() {
 		return c.linuxStart(ip, linuxScript(fmt.Sprintf("Client %d: fallback", c.ID), ip, fingerprint, proto.ModeHypervisor, c.Token))
 	}
 	if c.Deploy.active() {
-		return linuxScript(fmt.Sprintf("Client %d: Windows installation", c.ID), ip, fingerprint, proto.ModeHypervisor, c.Token)
+		return linuxScript(fmt.Sprintf("Client %d: %s installation", c.ID, c.Deploy.system()), ip, fingerprint, proto.ModeHypervisor, c.Token)
 	}
 	every := c.startScript(ip, fingerprint, c.Orchestration, false)
 	if c.Next == nil && !c.startsLocally() {

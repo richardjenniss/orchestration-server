@@ -319,6 +319,10 @@ func trimmed(p string) string {
 	return strings.TrimSpace(string(b))
 }
 
+func realDrive(n string) bool {
+	return !slices.ContainsFunc([]string{"loop", "ram", "sr", "fd", "dm-", "md", "zram"}, func(p string) bool { return strings.HasPrefix(n, p) })
+}
+
 // pickDisk finds the confirmed drive, whatever it is called now. When in
 // doubt it finds none.
 func pickDisk(c *proto.LinuxSetup, root string) (string, error) {
@@ -331,9 +335,21 @@ func pickDisk(c *proto.LinuxSetup, root string) (string, error) {
 	var names []string
 	for _, e := range ents {
 		n := e.Name()
-		if !slices.ContainsFunc([]string{"loop", "ram", "sr", "fd", "dm-", "md", "zram"}, func(p string) bool { return strings.HasPrefix(n, p) }) && c.Bytes > 0 && size(n) == c.Bytes {
+		if realDrive(n) && c.Bytes > 0 && size(n) == c.Bytes {
 			names = append(names, n)
 		}
+	}
+	if c.Only { // the VM has one drive, which is the confirmed one
+		names = nil
+		for _, e := range ents {
+			if n := e.Name(); realDrive(n) && size(n) > 0 {
+				names = append(names, n)
+			}
+		}
+		if len(names) == 1 {
+			return "/dev/" + names[0], nil
+		}
+		return "", errors.New("the installer did not find exactly one drive in the VM. Nothing was erased")
 	}
 	if real, err := filepath.EvalSymlinks(filepath.Join(root, c.Disk)); err == nil && strings.HasPrefix(c.Disk, "/dev/disk/") {
 		if n := filepath.Base(real); slices.Contains(names, n) {
@@ -388,7 +404,8 @@ func finish(c *proto.LinuxSetup) error {
 		}
 	}
 	note := ""
-	if err := keepBootOrder(ctx); err != nil {
+	if c.Only { // the VM starts from this drive anyway
+	} else if err := keepBootOrder(ctx); err != nil {
 		note = err.Error() // the installation is good all the same
 	}
 	d, err := describeDisk(ctx, disk)

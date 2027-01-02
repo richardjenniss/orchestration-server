@@ -683,7 +683,11 @@ func (v *vmManager) testDisk(ctx context.Context, s *proto.DiskSource) (*proto.D
 	if err != nil {
 		return nil, err
 	}
-	delete(d.node, "discard")
+	return imageInfo(ctx, d)
+}
+
+// imageInfo asks for the size and format of an open disk.
+func imageInfo(ctx context.Context, d *vmDisk) (*proto.DiskInfo, error) {
 	objects, name := d.imgArgs()
 	args := append([]string{"info", "--output=json"}, objects...)
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)

@@ -36,7 +36,7 @@ const choiceLocal = "local"
 type bulkRequest struct {
 	Targets
 	Action  string `json:"action"`
-	Choice  string `json:"choice"`  // for boot a choice of the boot menu or choiceLocal, for vm-start a VM profile or "" for the usual VM, for containers choiceCT and a profile
+	Choice  string `json:"choice"`  // for boot a choice of the boot menu or choiceLocal, for vm-start a VM profile, a VM that the clients have or "" for the usual VM, for containers choiceCT and a profile
 	Every   bool   `json:"every"`   // boot only: for every start, not just the next one
 	StartVM bool   `json:"startVm"` // boot only: turn on "start the VM when the client starts"
 	Restart bool   `json:"restart"` // boot only: restart the clients now
@@ -53,8 +53,8 @@ func (r *bulkRequest) validate(st *State) error {
 	if r.Gap < 0 || r.Gap > 600 {
 		return errors.New("the time between two clients must be between 0 and 600 seconds")
 	}
-	if r.Action == bulkVMStart && r.Choice != "" && st.profile(strings.TrimPrefix(r.Choice, choiceVM)) == nil {
-		return errors.New("that VM profile does not exist any more")
+	if r.Action == bulkVMStart && r.Choice != "" && st.profile(strings.TrimPrefix(r.Choice, choiceVM)) == nil && !st.allHave(r) {
+		return errors.New("that VM does not exist any more")
 	}
 	switch r.Action {
 	case bulkBoot, bulkRestart, bulkPowerOff, bulkWake, bulkVMStart, bulkVMShutdown, bulkVMStop:
@@ -131,7 +131,7 @@ func (c *Client) mainLocal() (string, error) {
 	if c.startsLocally() && c.Orchestration != choiceUSB {
 		return c.Orchestration, nil
 	}
-	if c.Deploy.installed() {
+	if c.Deploy.installed() && c.Deploy.Disk != "" {
 		return choiceDrive + c.Deploy.Disk, nil
 	}
 	if c.Inventory == nil {
@@ -208,6 +208,12 @@ func (s *State) bulkChoice(c *Client, r *bulkRequest) error {
 	}
 	c.Orchestration, c.Next = choice, nil
 	return nil
+}
+
+// allHave says that the command is for a VM that the chosen clients have themselves.
+func (st *State) allHave(r *bulkRequest) bool {
+	id, ok := strings.CutPrefix(r.Choice, choiceVM)
+	return ok && len(r.Groups) == 0 && len(r.Clients) > 0 && !slices.ContainsFunc(r.Clients, func(n int) bool { c := st.client(n); return c == nil || c.vm(id) == nil })
 }
 
 func (r *bulkRequest) title(st *State) string {
@@ -391,8 +397,10 @@ func (s *Server) bulkPlan(st *State, c *Client, r *bulkRequest) (what string, er
 		if id, ok := strings.CutPrefix(r.Choice, choiceVM); ok {
 			x := *c // what is added here goes nowhere
 			x.MoreVMs = slices.Clone(c.MoreVMs)
-			if _, err := st.addProfile(&x, id); err != nil {
-				return "", err
+			if x.vm(id) == nil {
+				if _, err := st.addProfile(&x, id); err != nil {
+					return "", err
+				}
 			}
 			what, want = "Starts "+x.vm(id).Name, id
 			if vm && a.runs(id) == nil && !c.Several {

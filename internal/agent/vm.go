@@ -336,7 +336,14 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 		}
 	}()
 
+	var installer *proto.InstallLinux
 	if in.Install != nil {
+		if installer = in.Install.Linux; installer != nil {
+			defer v.dropInstaller(ctx)
+			if err := v.fetchInstaller(ctx, installer); err != nil {
+				return err
+			}
+		}
 		if err := v.prepareInstall(ctx, in); err != nil {
 			return err
 		}
@@ -347,12 +354,17 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 		}()
 	}
 	list, sources := in.Config.Disks, in.Sources
-	if in.Install != nil {
+	if in.Install != nil && installer == nil {
 		list, sources = withAnswers(in, v.file("answer.iso"))
 	}
 	disks, err := v.openDisks(ctx, list, sources)
 	if err != nil {
 		return err
+	}
+	if in.Install != nil {
+		if err := v.checkRoom(ctx, in.Install, disks); err != nil {
+			return err
+		}
 	}
 	for i := range disks {
 		if s := sources[disks[i].ID]; s != nil && s.Prepare != nil {
@@ -402,6 +414,9 @@ func (v *vmManager) start(ctx context.Context, in *proto.StartVM) (err error) {
 		ses.Remote = ses.Remote || d.remote
 	}
 	args = append(args, tpm...)
+	if installer != nil {
+		args = append(args, v.installerArgs(installer)...)
+	}
 	args = append(args, v.screenArgs(in)...)
 	if in.Install == nil && !in.Console.NoSound {
 		var a []string

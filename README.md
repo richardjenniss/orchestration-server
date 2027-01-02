@@ -41,11 +41,11 @@ that you choose them then. A client with an Intel RST or VMD storage controller 
 **Windows Server 2025** has a wizard of its own, under **Deployments**, **Windows**, **Server**: Standard or Datacenter, with a desktop or as Server Core, a fixed address,
 Active Directory (a new domain, an extra domain controller, or a member), and roles with their settings: certificate
 authority, NPS, DHCP, DNS, file server, IIS, print server, Hyper-V, WSUS and Remote Desktop. Every other role and feature
-can be ticked in a list. You can add and remove roles later on the client's page **Windows on this PC** or **Windows in the VM**. An installation can run on
+can be ticked in a list. You can add and remove roles later on the client's page **OS on this PC** or **OS in the main VM**, under **Summary**. An installation can run on
 the machine itself or in the client's VM.
 
 To move an existing Windows in a client's VM from SATA to VirtIO, use **Prepare for VirtIO** on the client's page
-**Windows in the VM**. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
+**OS in the main VM**. It installs the drivers, tries them with a small temporary drive, and then changes the VM. If you install Windows by
 hand in the VM, add a second CD/DVD drive with the `virtio-win` ISO and use **Load driver** in Windows Setup.
 
 The client then starts Windows from its own drive each time, until you choose something else in its boot menu.
@@ -211,6 +211,8 @@ the box to add it to the server's DNS. The phone has to find that name, so its n
 | VM profiles | A VM set up once on the server for many clients. Each client can get a disk of its own. |
 | Menu at the client | Whoever sits at a client chooses the VM, a remote desktop or the client's own system. After a countdown the usual one starts. Off by default, set per client under **Boot menu**. |
 | Remote desktop | A client shows the desktop of a Windows computer on its own monitor, as a thin client, with sound, microphone, several monitors, USB drives and printers. Also through a Remote Desktop Gateway. The password is asked each time or saved. |
+| Buttons on the Summary | Start, shut down, reset and stop each VM and container from the client's **Summary** page. |
+| Boot menu of the main VM | Switch to another VM or a VM profile, set up a new one, or install Windows or Linux on the VM's own virtual drive. The VM from before keeps its drives. |
 | Root images | Windows installed and prepared once, then a copy for each client that is ready at once and saves only what is different. New versions, **Start fresh** per client, and a wizard that deploys it to many clients. |
 | Linux containers | Small Linux systems (LXC) on a client, several at the same time and also beside the VM. Each starts and stops on its own, with a terminal in the browser. Templates are downloaded from linuxcontainers.org or Proxmox, uploaded, or made from a container. |
 | Containers with a desktop | A light desktop (XFCE) in a container with Debian or Ubuntu: in the browser, on the **Screens** page and on the client's own monitor. |
@@ -252,7 +254,7 @@ drive in the server, format that drive with ext4.
 
 ## One VM for many clients
 
-1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open a client whose VM is already right, then **Settings**, **Boot menu** of that VM, and press **Save as VM profile**.
+1. Open **Server**, **VM profiles** and press **Add VM profile**. Or open a client whose VM is already right, then **Settings**, **Hardware** of that VM, and press **Save as VM profile** at the top.
 2. Add the drives. Keep {id} in the name of a disk file, so that each client gets a disk of its own.
 3. Press **Clients** beside the profile and choose who gets it.
 4. Choose the VM in each client's **Boot menu**. For many at once, tick them on the **Clients** page, press **Command** and choose what they boot.
@@ -416,7 +418,7 @@ certificate until you install the one under **Certificate authority** on them, o
 
 1. Install Windows in the VM of one client, with everything that all clients need. Install the Windows agent in it too, from
    **Server**, **Deployments**, **Windows**.
-2. Open **Settings**, **Boot menu** of that VM and press **Make root image**. Windows is prepared with sysprep and shuts down, and its disk
+2. Open **Settings**, **Hardware** of that VM and press **Make root image** beside the drive. Windows is prepared with sysprep and shuts down, and its disk
    is copied. Without the agent, run `C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown` in the VM first.
 3. Open **Server**, **Deployments**, **Windows**, **Root images** and press **Deploy to clients**. Choose the saved Windows answers and a computer name, tick the
    clients, and press **Deploy**. Each gets its own copy, and the VMs start one after the other.

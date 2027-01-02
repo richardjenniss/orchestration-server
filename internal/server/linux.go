@@ -53,6 +53,9 @@ type LinuxInstall struct {
 
 func (d *Deploy) linux() bool { return d != nil && d.Linux != nil }
 
+// netboot says that the client itself starts the installer.
+func (d *Deploy) netboot() bool { return d.linux() && d.VM == nil }
+
 // system names what an installation installs, for messages.
 func (d *Deploy) system() string {
 	if d.linux() {
@@ -131,6 +134,7 @@ type linuxRequest struct {
 	Hostname string       `json:"hostname"`
 	Address  string       `json:"address"`
 	Profile  string       `json:"profile"` // instead of the choices below
+	VM       *DeployVM    `json:"vm"`      // instead of Disk and Bytes
 	linuxChoicesInput
 }
 
@@ -191,7 +195,7 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 		refuse(err)
 		return
 	}
-	if _, err := s.store.Get().client(id).linuxDrive(&in); err != nil {
+	if _, err := s.store.Get().linuxTarget(s.store.Get().client(id), &in); err != nil {
 		refuse(err)
 		return
 	}
@@ -226,7 +230,7 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 		if c.Waiting != nil {
 			return errors.New("this client is about to start a backup or restore")
 		}
-		d, err := c.linuxDrive(&in)
+		d, err := st.linuxTarget(c, &in)
 		if err != nil {
 			return err
 		}
@@ -245,7 +249,7 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		c.Deploy = &Deploy{ID: randomHex(8), Token: randomHex(16), Name: sys.Name, Edition: sys.Short, Disk: d.Path,
-			DiskName: strings.TrimSpace(d.Name + " " + d.Model), Started: time.Now(),
+			DiskName: strings.TrimSpace(d.Name + " " + d.Model), VM: in.VM, InVM: in.VM != nil, Started: time.Now(),
 			Linux: &LinuxInstall{System: sys.ID, ISO: in.ISO, Profile: in.Profile, Hostname: in.Hostname, Address: in.Address, LinuxChoices: *choices,
 				Bytes: d.SizeBytes, Serial: d.Serial}}
 		c.Deploy.Before, c.Windows = c.Windows, nil
@@ -261,7 +265,11 @@ func (s *Server) handleLinux(w http.ResponseWriter, r *http.Request) {
 	s.win.forget(id) // an agent of the old system has to introduce itself again
 	ctx, t := s.beginDeploy(r.Context(), id)
 	t.hide(in.Password, in.GrubPassword)
-	if s.hub.get(id) != nil {
+	if in.VM != nil {
+		if a := s.hub.get(id); a != nil {
+			s.deployOnConnect(s.store.Get().client(id), a.mode, false)
+		}
+	} else if s.hub.get(id) != nil {
 		go s.command(ctx, id, "Restart client to start the Linux installer", proto.CmdReboot, nil, 20*time.Second)
 	}
 	writeJSON(w, map[string]bool{"ok": true})
@@ -302,7 +310,7 @@ func (c *Client) linuxStart(ip, fallback string) string {
 func (s *Server) handleLinuxBoot(w http.ResponseWriter, r *http.Request) {
 	token := r.PathValue("token")
 	c := s.store.Get().linuxDeploy(token)
-	if c == nil {
+	if c == nil || c.Deploy.VM != nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -337,20 +345,26 @@ func (s *Server) handleLinuxBoot(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, script)
 }
 
-// linuxInstallerScript loads everything into memory. Without rootfstype the
-// kernel limits the first file system to half of it, too little for the disc.
+// linuxKernelArgs are for the installer, which uses the adapter bootif. Without
+// rootfstype the kernel limits the first file system to half of the memory, too
+// little for the disc.
+func linuxKernelArgs(bootif string) string {
+	return "rootfstype=ramfs auto=true priority=critical locale=en_US.UTF-8 keymap=us BOOTIF=" + bootif + " vga=788"
+}
+
+// linuxInstallerScript loads everything into memory.
 func linuxInstallerScript(id int, ip, token string) string {
 	at := "http://" + ip + "/linux/" + token
 	return fmt.Sprintf(`#!ipxe
 %s# Client %d: Linux installer
 imgfree
 echo Loading the Linux installer, about 800 MB
-kernel %[3]s/vmlinuz initrd=initrd.magic rootfstype=ramfs auto=true priority=critical locale=en_US.UTF-8 keymap=us BOOTIF=01-${netX/mac:hexhyp} vga=788 --- quiet
+kernel %[3]s/vmlinuz initrd=initrd.magic %[4]s --- quiet
 initrd %[3]s/initrd.gz
 initrd %[3]s/disc.cpio
 initrd %[3]s/answers.cpio
 boot
-`, generated, id, at)
+`, generated, id, at, linuxKernelArgs("01-${netX/mac:hexhyp}"))
 }
 
 // handleLinuxFile hands out the parts of the installer while it is started.
@@ -415,7 +429,7 @@ func (s *Server) linuxAnswers(st *State, c *Client, dir string) ([]debinst.Entry
 	}
 	d, l := c.Deploy, c.Deploy.Linux
 	base := s.winConfig(st, "")
-	setup := &proto.LinuxSetup{Server: base.Server, Fingerprint: base.Fingerprint, Token: d.Token, Disk: d.Disk, Serial: l.Serial, Bytes: l.Bytes}
+	setup := &proto.LinuxSetup{Server: base.Server, Fingerprint: base.Fingerprint, Token: d.Token, Disk: d.Disk, Serial: l.Serial, Bytes: l.Bytes, Only: d.VM != nil}
 	if x := c.disk(d.Disk); x != nil {
 		setup.Name = x.Name
 	}
@@ -430,7 +444,7 @@ func (s *Server) linuxAnswers(st *State, c *Client, dir string) ([]debinst.Entry
 	if len(dns) == 0 {
 		dns = st.Settings.nameServers()
 	}
-	o := &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, DNS: dns, User: l.User, PasswordHash: l.PasswordHash, GrubPassword: l.GrubPassword}
+	o := &debinst.Options{Hostname: l.Hostname, Domain: st.Settings.Domain, DNS: dns, User: l.User, PasswordHash: l.PasswordHash, GrubPassword: l.GrubPassword, Removable: d.VM != nil}
 	if l.Address != "" {
 		p, err := netip.ParsePrefix(st.Settings.Address)
 		if err != nil {
@@ -488,8 +502,12 @@ func (s *Server) linuxDone(id int, d *Deploy, disk *proto.Disk) error {
 		if d.Stage != DeployInstalling {
 			return errors.New("it has ended already")
 		}
-		d.stage(DeployStarting)
 		d.Linux.forget()
+		if d.VM != nil { // installReport goes on when its VM has ended
+			d.VM.Done = true
+			return nil
+		}
+		d.stage(DeployStarting)
 		// The boot file names the new partitions, and the client starts from it
 		// before it can send its hardware again.
 		if x := c.disk(d.Disk); x != nil && disk != nil && ipxeID(disk.TableID) != "" {
@@ -505,7 +523,9 @@ func (s *Server) linuxDone(id int, d *Deploy, disk *proto.Disk) error {
 		c.Orchestration, c.Next = choiceDrive+d.Disk, nil
 		return nil
 	})
-	if err == nil {
+	if err == nil && d.VM != nil {
+		s.linuxRuns.set(id, linuxRun{deploy: d.ID, at: time.Now(), LinuxReport: proto.LinuxReport{Step: "Restarting the VM", Percent: 100}})
+	} else if err == nil {
 		ctx := s.ofDeploy(id)
 		s.events.add(ctx, id, stepLinux, nil)
 		if d.Linux.Agent {

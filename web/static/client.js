@@ -3,7 +3,8 @@ import { h, api, toast, sentence, bytes, speed, pct, duration, when, button, pan
 import { chart } from './chart.js';
 import { deployWindows, windowsPC, deployState, installing } from './windows.js';
 import { deployLinux, linuxPC } from './linux.js';
-import { osOf, winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
+import { deployPage } from './deploy.js';
+import { osPlace, winOnly, windowsState, windowsBar, winSummary } from './winagent.js';
 import { sendClients } from './glpi.js';
 import { labelButton, printLabels } from './labels.js';
 import { bootMenu, sanTab, bootState, bootNotes, bootFacts, isStorage, wakeButton, waiting } from './boot.js';
@@ -14,6 +15,7 @@ import { clientHealth } from './health.js';
 import { rdpOf, rdpBusy, rdpState, rdpNotes } from './rdp.js';
 import { reserved } from './disks.js';
 import { containersTab, ctRunning, ctNames } from './containers.js';
+import { guestsPanel } from './guests.js';
 import { vmAddress, mainVM, hypervisorPage, newVMPage, vmScreen, vmSummary, vmSettings, vmBoot, vmHardware } from './hypervisor.js';
 import { monitorName } from './vms.js';
 import { machinePanel, processorPanel, devicePanels } from './machine.js';
@@ -86,23 +88,32 @@ const refreshButton = (c, refresh) => button('Refresh hardware', async e => {
   refresh();
 }, '', { disabled: !c.online, 'data-k': 'refresh-hw' });
 const askAct = (c, action, refresh, title, msg, label, danger, vm) => async () => { if (await confirmBox(title, msg, label, danger)) act(c, action, refresh, true, vm); };
+// vmActions are what can be done with one VM, and whether it can be done now. why says what is in the way of a start.
+export function vmActions(c, id, refresh) {
+  const all = runningVMs(c), vm = runningVM(c, id), on = !!vm, paused = vm?.state === 'paused', other = !on && !c.several && all.length > 0, job = jobOf(c), name = c.vms.length > 1 ? nameOfVM(c, id) : 'the VM';
+  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : other ? `${nameOfVM(c, all[0].vmId || '')} runs now, and this client runs one VM at a time. You can change that on its Hypervisor page` : null;
+  return { vm, on, paused, why,
+    can: { start: !!vmOf(c) && !on && !other && !job && !rdpBusy(c), shutdown: on && !paused, reset: on, stop: on },
+    start: () => startVM(c, id, refresh), shutdown: () => act(c, 'shutdown', refresh, false, id),
+    reset: askAct(c, 'reset', refresh, `Reset ${name}`, 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true, id),
+    stop: askAct(c, 'stop', refresh, `Stop ${name}`, 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true, id) };
+}
 
 const picked = new Map(); // the VM that was picked beside the buttons, by client
 
 // clientBar has the buttons for one VM: the one that runs, the picked one or, on the pages of a VM, that one.
 export function clientBar(c, refresh, page) {
   const all = runningVMs(c), known = id => c.vms.some(v => v.id === id) ? id : undefined, pick = c.several ? picked.get(c.id) : all.length ? undefined : picked.get(c.id);
-  const id = page ?? known(pick) ?? c.vmId, vm = runningVM(c, id), on = !!vm, other = !on && !c.several && all.length > 0, paused = vm?.state === 'paused', job = jobOf(c);
-  const why = isStorage(c) ? 'This client runs as iSCSI storage, so it has no VM' : rdpBusy(c) ? 'Somebody uses a remote desktop on this client' : other ? `${nameOfVM(c, all[0].vmId || '')} runs now, and this client runs one VM at a time. You can change that on its Hypervisor page` : null;
+  const id = page ?? known(pick) ?? c.vmId, a = vmActions(c, id, refresh), { on, paused, why, can } = a;
   const k = name => `${name}${page === undefined ? '' : '-' + page}`;
   const b = (label, action, enabled, cls = '') => button(label, () => act(c, action, refresh, false, id), cls, { disabled: !enabled, title: why, 'data-k': k('act-' + action) });
   const which = select(id, c.vms.map(v => [v.id, c.several && runningVM(c, v.id) ? `${v.name} (running)` : v.name]), { 'aria-label': 'VM', 'data-k': 'which-vm', onchange: e => { picked.set(c.id, e.target.value); refresh(); } });
   const head = [h('h2', {}, `${c.id} (${c.name})`), h('span', { class: 'st muted' }, clientDot(c), clientState(c)), h('span', { class: 'sp' })];
   if (winOnly(c)) return [...head, windowsBar(c, refresh)];
   return [...head, c.online ? null : wakeButton(c, refresh),
-    vmOf(c) && (!on || c.several) && c.vms.length > 1 && page === undefined ? which : null, button('Start', () => startVM(c, id, refresh), 'primary', { disabled: !(vmOf(c) && !on && !other && !job && !rdpBusy(c)), title: why, 'data-k': k('act-start') }), b('Shut down', 'shutdown', on && !paused), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
-    button('Reset', askAct(c, 'reset', refresh, 'Reset the VM', 'This is like the reset button on a computer. Unsaved work in the VM is lost.', 'Reset', true, id), '', { disabled: !on, title: why }),
-    button('Stop', askAct(c, 'stop', refresh, 'Stop the VM', 'This is like pulling the power plug. Unsaved work in the VM is lost.', 'Stop', true, id), 'danger', { disabled: !on, title: why }),
+    vmOf(c) && (!on || c.several) && c.vms.length > 1 && page === undefined ? which : null, button('Start', a.start, 'primary', { disabled: !can.start, title: why, 'data-k': k('act-start') }), b('Shut down', 'shutdown', can.shutdown), paused ? b('Resume', 'resume', true) : b('Pause', 'pause', on),
+    button('Reset', a.reset, '', { disabled: !can.reset, title: why }),
+    button('Stop', a.stop, 'danger', { disabled: !can.stop, title: why }),
     button('Console', () => (on || page !== undefined ? openConsole(c, vmAddress({ id }), `client/${c.id}/${vmAddress({ id })}`) : openConsole(c, 'main', `client/${c.id}/screen`)), '', { disabled: !on && (page !== undefined || !c.online || rdpBusy(c)), title: !on && rdpBusy(c) ? why : on ? null : 'Shows the client\'s own screen while no VM runs' })];
 }
 
@@ -117,8 +128,9 @@ export function notes(c, refresh) {
   const vm = vmOf(c), out = [];
   const inv = c.inventory;
   if (installing(c)) {
-    if (c.deploy.linux) return [h('div', { class: 'note' }, h('span', {}, 'A Linux installation waits for this client to restart.'), button('Show installation', () => { location.hash = `client/${c.id}/boot/linux`; }, 'primary'))];
-    return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : c.deploy.paused ? 'Windows Setup is paused before it erases the drive. You can choose drivers now.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = `client/${c.id}/boot/windows`; }, 'primary'))];
+    if (c.deploy.vm && c.deploy.stage === 'installing' && !c.deploy.paused) return [h('div', { class: 'note' }, h('span', {}, `${c.deploy.linux ? 'Linux' : 'Windows'} is being installed on the drive of ${c.deploy.vm.name}, in a temporary VM.`), button('Show installation', () => { location.hash = deployPage(c); }, 'primary'))];
+    if (c.deploy.linux) return [h('div', { class: 'note' }, h('span', {}, c.deploy.vm ? 'A Linux installation waits for this client.' : 'A Linux installation waits for this client to restart.'), button('Show installation', () => { location.hash = deployPage(c); }, 'primary'))];
+    return [h('div', { class: 'note' }, h('span', {}, c.deploy.stage === 'waiting' ? 'A Windows installation waits for this client.' : c.deploy.paused ? 'Windows Setup is paused before it erases the drive. You can choose drivers now.' : 'Windows Setup is running in a temporary VM and copies Windows to the client\'s drive.'), button('Show installation', () => { location.hash = deployPage(c); }, 'primary'))];
   }
   out.push(...rdpNotes(c, refresh), ...bootNotes(c, refresh));
   const res = reserved(c, refresh);
@@ -173,11 +185,13 @@ const summary = {
     const top = h('div'), s1 = 'var(--s1)';
     const graphs = lastHour(id, [chart('Processor', [{ key: 'hostCpu', name: 'Client', color: s1 }], { format: v => `${Math.round(v)}%`, max: 100 }), chart('Memory', [{ key: 'hostMem', name: 'Client', color: s1 }], { format: v => bytes(v, 1) })],
       [['#Processor', d => pct(d.hostCpu)], ['#Memory', d => bytes(d.hostMem)]]);
+    let client = null;
     el.append(top, graphs.el);
     return {
       close: graphs.close,
       update(state, c) {
-        const st = c.status, hst = c.online ? st?.host : null, vm = vmOf(c);
+        client = c;
+        const st = c.status, hst = c.online ? st?.host : null;
         swap(top, notes(c, refresh), h('div', { class: 'cols' },
           panel('Client', h('div', { class: 'in' }, hst ? [
             meter('Processor', `${pct(hst.cpuPercent)} of ${c.inventory.threads} threads`, hst.cpuPercent / 100),
@@ -186,9 +200,7 @@ const summary = {
           list([['Connection', c.online ? 'Connected' : 'Offline'], ['Address', c.ip || 'None'], hst && ['Running for', duration(hst.uptimeSec)], c.online && ['Kernel', c.kernel], ...bootFacts(c),
             c.test && ['Hardware test', h('a', { href: `#client/${c.id}/hardware/tests` }, `${results[c.test.state]}, ${when(c.test.at)}`)], ...[['Last backup', c.backup], ['Last restore', c.restore]].map(([n, j]) => j && [n, h('a', { href: `#client/${c.id}/hardware` }, `${j.state === 'passed' ? 'Finished' : results[j.state]}, ${when(j.at)}`)])])),
           refreshButton(c, refresh), button('Send to GLPI', () => sendClients([c], state, refresh), '', { disabled: !c.online }), labelButton(state, () => printLabels({ clients: [c.id] }, () => c.online ? sendClients([c], state, refresh, true) : toast('Turn the client on first, so that its hardware can be read', true)), { 'data-k': 'print-label' }), button('Delete client', () => deleteClient(c, refresh), 'danger')),
-          panel('Virtual machines and containers', h('div', { class: 'in' }, list([
-            ...c.vms.map(v => { const r = runningVM(c, v.id); return [h('a', { href: `#client/${c.id}/${vmAddress(v)}/summary` }, v.name), r ? [r.state === 'paused' ? 'Paused' : `Running for ${duration(r.uptimeSec)}`, h('div', { class: 'muted' }, `Processor ${pct(r.cpuPercent)}, memory ${bytes(r.memTotal)}`)] : vm ? 'Stopped' : c.online ? 'Not available in this mode' : 'Unknown']; }),
-            c.containers.length > 0 && [h('a', { href: `#client/${c.id}/containers` }, 'Containers'), ctNames(c) ? `${ctNames(c)} running` : `None of ${c.containers.length} running`]])))),
+          guestsPanel(c, () => client, refresh)),
         hst ? panel('Client network adapters', table(['Adapter', 'Address', 'Cable', '#Receiving', '#Sending'], hst.nics.map(n => h('tr', {}, h('td', {}, n.name, n.mac === c.bootMac ? h('span', { class: 'muted' }, ' (boot adapter)') : null),
           h('td', { class: 'mono' }, n.mac), h('td', {}, n.up ? 'Connected' : 'No cable'), h('td', { class: 'num' }, speed(n.rxPs)), h('td', { class: 'num' }, speed(n.txPs)))), 'None')) : null);
         graphs.update(!!st);
@@ -339,13 +351,13 @@ export function clientMenu(s, c) {
     const at = vmAddress(v), page = (id, name, p, kids) => ({ id: at + id, name, vm: v.id, ...p, kids });
     return page('', v !== main ? v.name : v.name === 'VM' ? 'Main' : `Main: ${v.name}`, vmScreen, [
       page('/summary', 'Summary', vmSummary),
-      page('/settings', 'Settings', vmSettings, [page('/boot', 'Boot menu', vmBoot), page('/hardware', 'Hardware', vmHardware)])]);
+      page('/settings', 'Settings', vmSettings, [v === main ? page('/boot', 'Boot menu', vmBoot) : null, page('/hardware', 'Hardware', vmHardware)].filter(Boolean))]);
   };
   return [
-    { id: 'summary', name: 'Summary', ...summaryTab },
+    { id: 'summary', name: 'Summary', unfold: true, ...summaryTab, kids: [
+      // Only while our agent in that system is connected, but links to it always work.
+      { id: 'system', name: osPlace(c), hidden: !w?.online, ...(w?.linux ? linuxPC : windowsPC) }] },
     { id: 'screen', name: 'Console', hidden: true, flush: true, open: (el, ctx) => consolePane(el, { ...ctx, target: 'main', page: `client/${ctx.id}/screen` }) },
-    // Only while our agent in that system is connected, but links to it always work.
-    { id: 'system', name: !w ? 'Own system' : `${osOf(c)} ${winOnly(c) || !w.online ? 'on this PC' : 'in the VM'}`, hidden: !w?.online, ...(w?.linux ? linuxPC : windowsPC) },
     { id: 'hypervisor', name: 'Hypervisor', ...hypervisorPage, kids: [
       vmPages(main), ...c.vms.filter(v => v !== main).map(vmPages),
       { id: 'containers', name: 'Containers', ...containersTab },
@@ -366,5 +378,6 @@ export function clientAddress(c, page) {
     windows: w && !w.linux && !installing(c) ? 'system' : 'boot/windows', linux: w?.linux && !installing(c) ? 'system' : 'boot/linux' };
   if (first === 'vm' && rest[0] === 'main') return [vmAddress(mainVM(c)), ...rest.slice(1)].join('/');
   if (first === 'vm' && !c.vms.some(v => vmAddress(v) === `vm/${rest[0]}`)) return 'hypervisor'; // it was deleted
+  if (first === 'vm' && rest[1] === 'boot' && rest[0] !== vmAddress(mainVM(c)).slice(3)) return `vm/${rest[0]}/hardware`; // only the main VM has a boot menu
   return Object.hasOwn(old, first) ? to(old[first]) : page;
 }
