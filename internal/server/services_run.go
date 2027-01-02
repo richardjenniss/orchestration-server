@@ -29,7 +29,7 @@ type containerHost interface {
 	Stop(ctx context.Context, id string, kill bool) error
 	Status() []proto.CTStatus
 	Running(id string) bool
-	Ready(ctx context.Context, id string) error
+	Ready(ctx context.Context, id string, patience time.Duration) error
 	Script(ctx context.Context, id, script string, line func(string)) error
 	Put(ctx context.Context, id, name string, r io.Reader) error
 	Shell(id string) (net.Conn, error)
@@ -176,7 +176,11 @@ func (s *Server) startService(ctx context.Context, id string) error {
 		s.releaseFor(id)
 		return err
 	}
-	return h.Ready(ctx, id)
+	patience := 2 * time.Minute
+	if v.Kind == svcWazuh {
+		patience = 12 * time.Minute // its programs tell when they work, which takes long after a hard stop
+	}
+	return h.Ready(ctx, id, patience)
 }
 
 func (s *Server) stopService(ctx context.Context, id string) error {
@@ -321,6 +325,8 @@ func (s *Server) lookAtServices() {
 			s.serviceTask(s.ctx, v.ID, "Bring the settings into "+v.name(), false, func(ctx context.Context, t *work) error {
 				return x.tried(v.ID, s.settle(ctx, v.ID))
 			})
+		} else if r.why != "" && x.host.Ready(s.ctx, v.ID, 0) == nil {
+			x.forget(v.ID) // it only took longer
 		}
 	}
 }

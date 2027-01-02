@@ -52,7 +52,7 @@ func (h *fakeHost) Running(id string) bool {
 	_, ok := h.on[id]
 	return ok
 }
-func (h *fakeHost) Ready(context.Context, string) error { return nil }
+func (h *fakeHost) Ready(context.Context, string, time.Duration) error { return nil }
 func (h *fakeHost) Script(_ context.Context, _ string, script string, line func(string)) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()

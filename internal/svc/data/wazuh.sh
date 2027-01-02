@@ -37,6 +37,16 @@ ReadOnlyPaths=-/etc/os-release -/usr/lib/os-release
 Environment=OPENSEARCH_TMPDIR=/var/lib/wazuh-indexer/tmp
 ExecStartPre=+/usr/bin/install -d -o wazuh-indexer -g wazuh-indexer -m 0700 /var/lib/wazuh-indexer/tmp
 EOF
+# On a slow drive, or after a hard stop, the database needs longer than the 3 minutes
+# that the package gives it. Nobody would start it again then.
+for u in indexer manager; do
+  put 0644 root:root /etc/systemd/system/wazuh-$u.service.d/patience.conf <<'EOF'
+[Service]
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=15
+EOF
+done
 add wazuh-indexer wazuh-indexer.service
 # A container may not lock its memory. This server has no swap for it anyway.
 sed -ri 's/^#?\s*bootstrap\.memory_lock:.*/bootstrap.memory_lock: false/' /etc/wazuh-indexer/opensearch.yml

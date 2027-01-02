@@ -82,9 +82,9 @@ type later func([]byte)
 func (f later) Write(b []byte) (int, error) { f(b); return len(b), nil }
 
 // Ready waits until the system in the container has started.
-func (h *Host) Ready(ctx context.Context, id string) error {
+func (h *Host) Ready(ctx context.Context, id string, patience time.Duration) error {
 	c := h.m.get(id)
-	for i := 0; ; i++ {
+	for end := time.Now().Add(patience); ; {
 		if c == nil || c.pid() == 0 {
 			return errNotRunning
 		}
@@ -93,7 +93,7 @@ func (h *Host) Ready(ctx context.Context, id string) error {
 		case "running", "degraded":
 			return nil
 		}
-		if i >= 90 {
+		if time.Now().After(end) {
 			return errors.New("the system in the container did not start in time")
 		}
 		select {
