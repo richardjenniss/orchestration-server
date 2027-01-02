@@ -100,7 +100,7 @@ func (s *Server) serviceTask(from context.Context, id, what string, stop bool, f
 		return "", fmt.Errorf("wait until this is done: %s", b.What)
 	}
 	ctx, cancel := context.WithCancel(values(s.ctx, from))
-	ctx, t := s.events.begin(ctx, 0, what)
+	ctx, t := s.events.begin(about(ctx, aboutService(id)), 0, what)
 	b := &serviceWork{What: what, Task: t.id, cancel: cancel}
 	x.busy[id] = b
 	if stop {

@@ -1,8 +1,12 @@
-import { h, api, toast, button, form, check } from './ui.js';
+import { h, swap, api, toast, button, form, check } from './ui.js';
 import { startKiosk } from './kiosk.js';
 import { findPage, showPage, drawMenu } from './menu.js';
 import { serverMenu } from './server.js';
-import { clientMenu, clientAddress, clientBar, clientDot } from './client.js';
+import { clientMenu, clientAddress, partOf } from './client.js';
+import { servicePages } from './services.js';
+import { drawTree, partBar, servicePart } from './tree.js';
+import { powerGroup } from './power.js';
+import { drawer } from './drawers.js';
 import { screensPage } from './screens.js';
 import { networkPage } from './network.js';
 import { tasksPanel } from './tasks.js';
@@ -49,59 +53,46 @@ function login(info) {
 
 function buildShell(info) {
   const s = {
-    tree: h('nav', { class: 'tree', 'aria-label': 'Clients' }), warning: h('div', { class: 'across' }), bar: h('div', { class: 'bar' }),
-    tabs: h('nav', { class: 'tabs', 'aria-label': 'Pages' }), view: h('div', { class: 'view' }), tasks: tasksPanel(swap),
+    tree: h('nav', { class: 'tree', 'aria-label': 'Machines' }), warning: h('div', { class: 'across' }), bar: h('div', { class: 'bar' }),
+    tabs: h('nav', { class: 'tabs', 'aria-label': 'Pages' }), view: h('div', { class: 'view' }), tasks: tasksPanel(),
   };
   const showMenu = on => { s.tabs.classList.toggle('show', on); s.where.setAttribute('aria-expanded', String(on)); };
   s.where = h('button', { type: 'button', class: 'where', 'aria-expanded': 'false', onclick: () => showMenu(!s.tabs.classList.contains('show')) }); // on small screens
   s.closeMenu = () => showMenu(false);
   s.top = topBar(() => s.root.classList.toggle('open'), () => s.root.classList.remove('open'), async () => { await api('POST', '/logout').catch(() => {}); start(); },
     (info.user || '') + (info.readOnly ? ' (read only)' : ''));
+  const side = h('aside', { class: 'side' }, s.tree);
+  drawer(side, { key: 'orch-tree', side: 'left', name: 'the machines', size: [250, 180, 0.4], closed: 52, shut: innerWidth > 760 && innerWidth <= 1000 });
   s.root = h('div', { class: 'shell' },
     s.top.node,
-    s.tree, h('main', { class: 'main' }, s.warning, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.tasks.node);
+    side, h('main', { class: 'main' }, s.warning, s.bar, h('div', { class: 'body' }, s.where, s.tabs, s.view)), s.tasks.node);
   app.replaceChildren(s.root);
   return s;
 }
 
-// swap replaces content only when it changed, so focus and scroll survive.
-function swap(el, ...kids) {
-  const next = h('div', {}, kids);
-  if (el.innerHTML === next.innerHTML) return;
-  const id = el.contains(document.activeElement) ? document.activeElement.dataset.k : null, top = el.scrollTop;
-  el.replaceChildren(...next.childNodes);
-  el.scrollTop = top;
-  if (id) el.querySelector(`[data-k="${id}"]`)?.focus();
-}
-
-// samePage is where a click on another client leads. VMs have other IDs there.
-const samePage = page => page.replace(/^vm\/[^/]+/, 'vm/main') || 'summary';
-
 // The menu of another client can look the same and then is not drawn again, so this asks which one is open.
 const goHere = id => { const r = route(); go(r.kind === 'client' ? `client/${r.id}/${id}` : `server/${id}`); };
+const latest = () => state;
 
 function drawFrame() {
   const r = route(), client = r.kind === 'client' ? state.clients.find(c => c.id === r.id) : null;
   if (r.kind === 'client' && !client) { go('server/clients'); return; }
-  const node = (to, cls, dot, name, current) => h('button', { type: 'button', class: cls, 'data-k': to, 'aria-current': String(current), onclick: () => { shell.root.classList.remove('open'); go(to); } }, dot, h('span', { class: 'name' }, name));
-  swap(shell.tree,
-    node('server/summary', '', h('span', { class: 'dot ' + (state.applyError ? 'err' : 'run') }), 'Server', r.kind === 'server'),
-    Object.entries(pages).map(([k, x]) => node(k, '', x.icon(), x.name, r.kind === k)),
-    h('div', { class: 'head' }, 'Clients'),
-    state.clients.length ? state.clients.map(c => node(`client/${c.id}/${r.kind === 'client' ? samePage(r.page) : 'summary'}`, 'kid', clientDot(c), `${c.id} (${c.name})`, c === client))
-      : h('div', { class: 'empty' }, 'None yet. Start a machine from the network or an iPXE drive.'));
-
-  const whole = pages[r.kind], menu = whole ? [] : client ? clientMenu(state, client) : serverMenu(state);
-  const page = whole ? { node: whole, up: [], sub: [] } : findPage(menu, client ? clientAddress(client, r.page) : r.page), entry = page.node, sub = page.sub;
+  const whole = pages[r.kind], address = client ? clientAddress(client, r.page) : r.page;
+  // part is the VM, container, service or client that the page is about, and has the buttons above it. The server and pages like Screens have none.
+  const part = client ? partOf(client, address) : r.kind === 'server' && address.startsWith('services/') ? servicePart(state, address.split('/')[1]) : null;
+  const menu = whole ? [] : client ? clientMenu(state, part) : part ? servicePages(part.x) : serverMenu(state), menuKind = part ? part.kind : r.kind;
+  const page = whole ? { node: whole, up: [], sub: [] } : findPage(menu, address), entry = page.node, sub = page.sub;
   const key = [r.kind, r.id, entry.id || '', entry.vm ?? '-', ...sub].join('/'), fresh = view?.key !== key;
-  if (fresh && !whole) { showPage(r.kind, page); shell.closeMenu(); }
+  swap(shell.tree, drawTree(state, part?.key || r.kind, whole ? '' : [entry.id, ...sub].join('/'), pages, { go: to => { shell.root.classList.remove('open'); go(to); }, redraw: drawFrame, latest, refresh }));
+  if (fresh && !whole) { showPage(menuKind, page); shell.closeMenu(); }
   shell.tabs.hidden = shell.where.hidden = !!whole;
   shell.where.textContent = [...page.up, entry].map(n => n.name).join(', ');
-  swap(shell.bar, client ? clientBar(client, refresh, entry.vm) : whole ? h('h2', {}, whole.name) : h('h2', {}, 'Server ' + state.serverIp));
-  swap(shell.tabs, drawMenu(r.kind, menu, page, goHere, drawFrame));
+  swap(shell.bar, part ? partBar(state, part, latest, refresh) : h('h2', {}, whole ? whole.name : 'Server ' + state.serverIp));
+  swap(shell.tabs, drawMenu(menuKind, menu, page, goHere, drawFrame));
   swap(shell.warning, savingWarning(state, me, refresh));
   shell.tasks.update(state);
   shell.top.update(state);
+  swap(shell.top.power, powerGroup(state, client, latest, refresh));
 
   if (fresh) {
     view?.close?.();

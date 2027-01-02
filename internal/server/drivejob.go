@@ -112,11 +112,13 @@ func (s *Server) runDriveJob(ctx context.Context, id int, j *driveJob, r driveRe
 	vm := ""
 	if j.vmDisk != nil && ct == "" {
 		vm, _, _ = splitVMDisk(j.vmDisk.Drive)
+		ctx = about(ctx, aboutVM(vm))
 		if j.vmDisk.VM = vm; j.rec.Kind == proto.JobRestore && s.hub.get(id).runs(vm) != nil {
 			return errors.New("the VM is running. Shut it down first, because a restore needs the disk to itself")
 		}
 	}
 	if ct != "" {
+		ctx = about(ctx, aboutCT(ct))
 		done, err := s.openCTDisk(id, ct, j)
 		if err != nil {
 			return err

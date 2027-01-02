@@ -21,6 +21,8 @@ import { updatePanel, screenPanel } from './system.js';
 import { lampsPage } from './topbar.js';
 import { vlanPanel } from './security.js';
 import { servicesPage } from './services.js';
+import { serverPower } from './power.js';
+import { taskHistory } from './tasks.js';
 import { directoryPage } from './directory.js';
 import { downloadBackup } from './saving.js';
 import { reachState, checkButton, leasesWindow } from './reach.js';
@@ -124,10 +126,7 @@ const admin = {
     const file = h('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Backup file' });
     const seal = h('input', { type: 'password', autocomplete: 'new-password' }), unseal = h('input', { type: 'password', autocomplete: 'off' });
     const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true }), a = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 }), b = h('input', { type: 'password', autocomplete: 'new-password', required: true });
-    const power = (action, title, label) => async () => {
-      if (!await confirmBox(title, 'Virtual machines on the clients keep running, but you can\'t manage them until the server is back. A VM that uses an ISO from this server\'s USB drive waits for it.', label, true)) return;
-      try { await api('POST', '/server/' + action); toast(label + ' requested'); } catch (e) { toast(e.message, true); }
-    };
+    let state = null;
     el.replaceChildren(version,
       panel('Backup', h('div', { class: 'in' }, h('p', { style: 'margin-top:0' }, 'The backup holds all settings, clients, VM hardware and storage. It also contains the passwords of your Windows shares, Windows answer files, GLPI account, mail account and network devices, and the keys of your Windows PCs, so keep it somewhere safe.'),
         form([field('Password', seal, 'Optional, at least 8 characters. It encrypts the backup. Without it, saved BitLocker keys, the passwords of remote desktops and the saved logins of the server services are left out.')], async () => {
@@ -144,8 +143,8 @@ const admin = {
         await api('POST', '/password', { current: cur.value, new: a.value });
         toast('Password changed. Please sign in again'); refresh();
       }, 'Change password'))),
-      panel('Power', h('div', { class: 'in actions', style: 'margin:0' }, button('Restart server', power('reboot', 'Restart the server', 'Restart server')), button('Shut down server', power('poweroff', 'Shut down the server', 'Shut down server'), 'danger'))));
-    return { update: s => swap(version, updatePanel(s, refresh), screenPanel(s, refresh)) };
+      panel('Power', h('div', { class: 'in actions', style: 'margin:0' }, button('Restart server', () => serverPower(state, true)), button('Shut down server', () => serverPower(state, false), 'danger'))));
+    return { update(s) { state = s; swap(version, updatePanel(s, refresh), screenPanel(s, refresh)); } };
   },
 };
 
@@ -185,4 +184,5 @@ export const serverMenu = () => [
     { id: 'lamps', name: 'Status lamps', ...lampsPage },
     { id: 'glpi', name: 'GLPI', ...glpiPage },
     { id: 'admin', name: 'Administration', ...admin }] },
+  { id: 'history', name: 'Task history', ...taskHistory(0) },
 ];

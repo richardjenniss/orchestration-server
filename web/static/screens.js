@@ -97,7 +97,7 @@ export const screensPage = {
       if (!c.screen) { t.text = ''; if (!t.img.hidden) wipe(t); }
       const ct = c.screen === 'container' && ctFront(c);
       t.target = c.screen === 'vm' && vm ? 'vm/' + (vm.vmId || 'first') : ct ? `ct/${ct}/screen` : c.screen === 'agent' ? 'main' : '';
-      t.open.href = `#client/${c.id}/${t.target.startsWith('vm') ? t.target : ct ? `containers/${ct}/screen` : ctRunning(c).length ? 'containers' : 'summary'}`;
+      t.open.href = `#client/${c.id}/${t.target.startsWith('vm') ? t.target + '/console' : ct ? `containers/${ct}/screen` : ctRunning(c).length ? 'containers' : ''}`;
       t.open.setAttribute('aria-label', `${what}, ${clientState(c)}`);
       swap(t.note, t.text ? h('b', {}, t.text) : c.screen ? 'Loading the picture...' : card(c));
       swap(t.cap, clientDot(c), h('span', {}, what), vm?.state === 'paused' ? h('span', { class: 'muted' }, 'paused') : null);
